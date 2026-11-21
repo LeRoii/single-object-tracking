@@ -3683,6 +3683,67 @@ void test_supported_probe_keeps_local_crop_after_detector_expiry() {
   }
 }
 
+void test_supported_probe_keeps_verified_shape_after_detector_expiry() {
+  using namespace nanotrack;
+  for (int variant = 0; variant < 5; ++variant) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.search_reacquisition_min_age_ms = 0;
+    config.detector_target_mode = DetectorTargetMode::kFullObject;
+    config.recovery_requires_detector_support = true;
+    config.recovery_confirmation_required = 3;
+    ResolvedControllerFixture controller(config);
+    const FrameSize frame{400, 300};
+    const BBox committed{100, 80, 20, 20};
+    const BBox observed{90, 70, 40, 40};
+    controller.initialize(committed, 0, 0, frame, make_fixed_target_class(2, true));
+    reject_frame(controller, 1, 40);
+    auto plan = controller.begin_frame(2, 80, false);
+    const auto key = controller.recovery_candidates_.observe(
+        RecoveryCandidateSource::kDetector, observed, .9F, 0, 2, false);
+    controller.finish_frame(plan, {}, std::nullopt);
+    ControllerOutput output;
+    for (std::uint64_t id = 3; id <= (variant == 4 ? 6U : 5U); ++id) {
+      plan = controller.begin_frame(id, id * 40, false);
+      if (variant == 4 && (id == 4 || id == 5)) {
+        controller.finish_frame(plan, {}, std::nullopt);
+        continue;
+      }
+      auto raw = observed;
+      if (variant == 3 && id > 3) raw = {70, 50, 80, 80};
+      auto recent = constrain_tracker_observation(
+          reliable_observation(plan, TemplateKind::kRecent, raw, id), committed, frame);
+      auto safe = constrain_tracker_observation(
+          reliable_observation(plan, TemplateKind::kSafe,
+              variant == 2 && id > 3 ? BBox{145, 70, 40, 40} : raw, id), committed, frame);
+      if (variant == 1 && id == 3) {
+        recent.metrics.raw_score = safe.metrics.raw_score = .1F;
+      }
+      output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+      if (id == 3 && variant != 1) {
+        expect_true(!output.accepted && output.recovery_confirmation_hits == 1,
+                    "first detector-supported shape is provisional and counts once");
+      }
+      if (id == 4 && variant == 0) {
+        const auto* candidate = key ? controller.recovery_candidates_.find(*key) : nullptr;
+        expect_true(candidate && !candidate->from(RecoveryCandidateSource::kDetector),
+                    "shape continuity does not keep expired detector metadata alive");
+        expect_true(!output.accepted && output.recovery_confirmation_hits == 2 &&
+                        output.recovery_supported_shape_continuity,
+                    "second fresh pair preserves the same candidate and still waits");
+        expect_true(candidate && candidate->detector_supported_hit_frame == 3,
+                    "shape continuity does not renew the original detector support hit");
+      }
+    }
+    expect_true((output.accepted && output.reacquired) == (variant == 0),
+                "only the supported consistent pair completes the original three-hit window");
+    if (variant == 4) expect_true(!output.recovery_supported_shape_continuity,
+                                 "expired verification cannot retain the provisional shape reference");
+    if (variant == 0) expect_near(output.tracking_bbox.width, observed.width, 1e-4F,
+                                 "confirmed shape does not snap back to the old committed width");
+  }
+}
+
 void test_tracker_pair_can_admit_off_motion_detector() {
   using namespace nanotrack;
   for (const bool enabled : {false, true}) {
@@ -4944,6 +5005,7 @@ int main() {
   test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
   test_supported_probe_keeps_local_crop_after_detector_expiry();
+  test_supported_probe_keeps_verified_shape_after_detector_expiry();
   test_tracker_pair_can_admit_off_motion_detector();
   test_motion_gate_grows_without_authorizing_recovery();
   test_verified_recovery_blends_fresh_detector_center();

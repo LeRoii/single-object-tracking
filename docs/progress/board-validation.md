@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T05:45:59+08:00 g5000三轮完成且不能替换官方；候选已验证尺寸连续性修正主机通过
+
+- 本次起点73fef66a59097c314e2f90226f4f6af9aa084c94，工作树/分支仍`/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`。上一轮完成代码/板测/证据提交，本轮继续，不是无进展重报；没有外部阻塞。
+- g5000进程51502已实查terminal Done、REPEATS_COMPLETE，30次exit0/271帧，仍为源码a0858557fa1c3c788487e868e867ccfbdd75b865、程序6df9a37887726fbbfbfc78c74e1fe5003d55b02cef514b9b47c618a791dc534a、profile9c1d6c…、同板runtime2.1.0/driver0.9.8。模型manifest/三网络SHA沿用上一条现场已复核身份；session逐件确认model_dir为g5000。结果`runs/triad-rejoin-g5000-20261122/on-{1,2,3}/car_*/`；archive两端SHA b2a6f0f450e067980ad67aeb22ef1ea4576b4c97f3100e7fe1954411ddac4535，主机`artifacts/board-validation/ten-car-triad-rejoin-g5000-20261122`，150文本SHA通过、无视频；三轮分析、静态JPG和脚本保留。旧官方及本g5000共60次session逐件核对首帧GT、known class2、初始化detector请求0：bbox最大误差0.000038px，protocol-verification.json保留，不受detector初始化0.5置信门影响。
+- g5000三轮恢复001189/187/189，002229/229/231，003均未恢复（139～216持续不接受），004均217误捕，005187/188/187，006228/225/230，007均227，008未恢复/259/260，010177/248/265。004217距真值2.95对角线，217～240持续误接受白色邻车，241～270目标出画后仍接受；图像确认。003中心误差约60.7px主要为漏恢复预测，不误报成accepted_far。005三轮172、006三轮200与202在全遮挡时接受。新REJOIN事件均0，detector preemption0、deferrals25。不能把g5000作为稳定替代，本候选两模型都未达目标。
+- 官方前一批007243/244的候选形状切换已用控制器单测独立复现：已由detector+双模板验证的40×40候选，在detector元数据过期后落回旧20×20 committed尺寸约束，确认无法接续。原测试实际失败三项，保留`shape-continuity-host-20261122/before-test.log`。修正：仅full_object、非motion audit、无冲突、原detector支持hit仍在确认窗口、当前双头几何一致且各自可靠时，用同候选的已验证形状重评估decoded框；不再因为元数据过期切回旧尺度。检测支持stamp不刷新、不延长有效期、Detector不授权，最终仍经过原运动/身份/确认门。
+- 新事件`RECOVERY_SUPPORTED_SHAPE_CONTINUITY`。五个控制器变体覆盖正常三帧确认、初次未验证无支持、当前双头分歧、尺寸突变、原验证窗口过期；正常第二帧仍未接受、原support frame仍3、第三帧才恢复40×40；过期不保留形状。主机build/CTest24/24与diff check通过，日志已归档。尚无此新代码RK3588效果证据。
+- 下一步官方权重相同profile执行原生构建/CTest和三轮十车，不把主机机制测试当作稳定性验收；目标未完成，未合main/Debug、未push、未替换手动程序、未发布handoff。
+
 ## 2026-11-22T05:40:30+08:00 当前三框候选合流修复官方三轮完成，g5000同协议对照运行中
 
 - 源码a0858557fa1c3c788487e868e867ccfbdd75b865，板端`/home/neardi/Project/SOT/nt-ten-car-triad-rejoin-a085855`，程序SHA 6df9a37887726fbbfbfc78c74e1fe5003d55b02cef514b9b47c618a791dc534a，source archive两端SHA 4f6b025172231aa02a3ccfff452b28c0ee02b1b32fd9d40c1471b784253a6f54。沿用profile9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46。原进程49440正常结束、原生build/CTest24/24通过，30次exit0/271帧、官方/GT首帧/known car2/30FPS/无录像。

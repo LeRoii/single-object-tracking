@@ -1615,6 +1615,44 @@ LongTermController::confirm_recovery_candidate(
       }
     }
   }
+  // A detector-supported decoded shape remains the candidate's reference
+  // while its original verification hit is live. Expiring detector metadata
+  // must not switch the same object back to the old committed size clamp.
+  // This cannot create or renew detector support: the original hit still
+  // expires in the ordinary confirmation window.
+  if (!detector_recentered_recent &&
+      config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+      planned_candidate && !plan.recovery_motion_audit &&
+      !planned_candidate->from(RecoveryCandidateSource::kDetector) &&
+      planned_candidate->has_detector_supported_hit() &&
+      !recovery_candidates_.conflicted() && recent && safe) {
+    const auto& reference = planned_candidate->preferred_evidence().bbox;
+    const BBox recent_raw = recent->observation.decoded_bbox.value_or(recent->observation.bbox);
+    const BBox safe_raw = safe->observation.decoded_bbox.value_or(safe->observation.bbox);
+    if (!touches_image_boundary(recent_raw, frame_size_) &&
+        !touches_image_boundary(safe_raw, frame_size_) &&
+        recovery_candidates_.geometry_consistent(reference, recent_raw) &&
+        recovery_candidates_.geometry_consistent(reference, safe_raw) &&
+        recovery_candidates_.geometry_consistent(recent_raw, safe_raw)) {
+      auto reference_plan = plan;
+      reference_plan.predicted_bbox = reference;
+      auto recent_observation = recent->observation;
+      auto safe_observation = safe->observation;
+      recent_observation.bbox = recent_raw;
+      safe_observation.bbox = safe_raw;
+      recent_observation.decoded_bbox.reset();
+      safe_observation.decoded_bbox.reset();
+      auto evaluated_recent = evaluate(recent_observation, reference_plan);
+      auto evaluated_safe = evaluate(safe_observation, reference_plan);
+      if (evaluated_recent.quality == QualityLevel::kReliable &&
+          evaluated_safe.quality == QualityLevel::kReliable) {
+        detector_recentered_recent = evaluated_recent;
+        detector_recentered_safe = evaluated_safe;
+        output.template_iou = bbox_iou(recent_raw, safe_raw);
+        output.recovery_supported_shape_continuity = true;
+      }
+    }
+  }
   const auto& recovery_recent = detector_recentered_recent ? detector_recentered_recent : recent;
   const auto& recovery_safe = detector_recentered_safe ? detector_recentered_safe : safe;
   output.recovery_triad_eligible =

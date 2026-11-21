@@ -1127,6 +1127,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RESPONSE_BASELINE_PAUSED_CLIPPED";
   }
+  if (output.recovery_supported_shape_continuity) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_SUPPORTED_SHAPE_CONTINUITY";
+  }
   if (output.recovery_triad_rejoined_sources != 0) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_TRIAD_REJOINED(sources=" +
