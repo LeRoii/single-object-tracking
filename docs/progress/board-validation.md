@@ -1,5 +1,16 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:09:09+08:00 当前证据裁剪尺度三轮十车：路径实际执行，稳定性目标仍失败
+
+- 板测源码 `8f95dd1fe54baa3737d6f047ea43627f14411eab`，板端 `/home/neardi/Project/SOT/nt-ten-car-scale-8f95dd1`；source archive SHA `97c773cc9b80c07fc354c5dc41d6d3f409abcfc84799509edcb9206717a48f33`，程序SHA `4e810a00a76e75dc3804d06755fdaac5f8eea4cbb91429bf0833ba7b45751d22`，profile仍 `93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24`。实际 `nohup bash /tmp/build-run-scale.sh` 完成原生build/CTest24/24、输入SHA核验及三轮十车；30次exit0/271帧，官方模型/首帧GT/car2/30FPS/无视频。板runtime文件SHA和uname保留board-identity.txt。
+- 两端 `/tmp/nt-scale-results.tar.gz` SHA `3535a3f86c7aa20d593bc2a36c65a22f9c58de5c8d6812e79e8cefee5b1fcc48`；主机 `artifacts/board-validation/ten-car-scale-20261122/`，60+100件文本SHA全部一致、视频数0。三组analysis报告、repeat-comparison.json、new-path-execution.json保留；pipeline均值范围26.26～32.68ms，不据此称稳定30FPS。
+- 新局部裁剪路径确实执行：首批car006138/139、car010143，重复1 car005184，重复2 car007239。off-motion双模板检测入口仍零触发。因此只能证明新尺度路径接线并运行，不能把其他目标时序变化当作该修正的因果效果。
+- 正常恢复对照：001188/192/189，002228/230/230（首批228中心正确，遵从用户允许提前恢复，不视为过早错误），003146/150/160，004154/151/152，005182/190/187，006最后222/221/217，007242/244/239，008260/错误/264，010182/175/错误。009没有遮挡后重现事件。
+- **失败未消除**：重复1 car008100帧误捕，距真值中心3.34对角线；100～210、231～241、252～270接受错误位置，231再次误捕2.43对角线，可见中心均误差112.89px，242～251全遮挡仍接受。重复2 car010169～241持续未接受，242误捕1.28对角线后一直跟错至270，均误差36.22px。重复2 car004237～240偏离，241～270出画后仍接受邻车。005首批263～265、第三轮172和263～270全遮挡接受仍在。以上失败前没有新局部裁剪路径触发，保留其运行时序/旧路径证据，不能无证据归因于新尺度修改，也不能因此忽略失败。
+- 已查看failure-review.jpg：00863/65原始框仍在真车，100/150转到另一辆白车；010169/172 Recent在真目标附近，242/260转到旁边白车；004237起转到出画目标左侧邻车。相应完整原始字段保留car_008/car_010/car_004-failure-trace.json和生成脚本，没有生成视频。
+- 下一诊断线索：00853～56 `DETECTOR_SUPPORTED_RECENT`正常接受，62/63再次SUSPECTED，63只有一个guard匹配，64短暂接受，65再次SUSPECTED，66～70 guard没有新批次并清零，75已SEARCHING，100误捕。需要追查这段共享detector请求/局部探针是否阻断本来正确的检测支持，同时检查相机运动变化下预测与未接受视觉轨迹的分离；这只是后续线索，尚未新增算法或宣称原因已证实。
+- 目标未完成。保持实验分支与已验证失败证据，不合main/Debug、不推送、不替换手动程序、不发布生产handoff；尚未重新验证g5000的新实验算法。
+
 ## 2026-11-22T04:01:15+08:00 双模板候选入口三轮十车：零实际触发，仍有漏恢复与遮挡后背景接受
 
 - 实测源码 `a891611ca119946e8a4cd235d6ea8f1d43b5f190`，板端 `/home/neardi/Project/SOT/nt-ten-car-paired-a891611`；source archive SHA `2038a862a0abdde4df4b80e27fbc2265bbff0d5da33b8cd2775e9aa901c14c75`，程序SHA `2648aef2e73dfc7807b9409ddf394107209e9bb78d1fb9e1d00ef7fc824e9387`，profile SHA `93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24`。实际 `nohup bash /tmp/build-run-paired.sh`，原生build和CTest24/24、输入SHA核验通过，三轮十车全部exit0/271帧；官方/首帧GT/car2/30FPS/无录像。
