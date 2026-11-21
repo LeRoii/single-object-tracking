@@ -1,5 +1,15 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T03:00:20+08:00 保留趋势板测：005/007恢复，004误捕；无视频脚本复核
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，分支 `codex/rk3588-ten-car-trajectory`；实测源码 `6019b7973d2245f7aba34208cee615d7f5511315`。板端 `/home/neardi/Project/SOT/nt-ten-car-held-6019b79`，源码包SHA `389ae033db7ace47696c14f676988afb87a9999beec644598bd680d50595ff33`，程序SHA `1be214abfe1a633c4a83dabec0301b308986c22054a60aead4e19ab853ed6f3c`，profile SHA `bd2829216e4060ffe8fcc87ce76a2d52dff4534fd23f10b1f4a16a27b0301940`。实际 `bash /tmp/build-run-held.sh` 完成原生构建、CTest24/24、既有模型/视频SHA核验、完整十车与car001三次；官方模型、首帧GT、固定car2、30FPS、无录像。13次全部exit0、271帧。
+- 两端 `/tmp/nt-held-results.tar.gz` SHA `c55499b85dab33fcd5153cf458d64e840507822cb48ac3cce911e0332a70e97d`；主机 `artifacts/board-validation/ten-car-held-20261122/`，60+15件文本SHA逐一通过。实际 `python3 /tmp/summarize-trajectory-batch.py <root>` 生成 `runs/held-20261122/fps-30/analysis/` 与 `runs/held-repeat-20261122/on-{1,2,3}/analysis/`。保留分析脚本、`search-trends.json`、`car004-search-diagnostic.json`，没有新视频。
+- car001四次192/191/191/198正确恢复，较可靠重现晚10/9/9/16帧；005187正确（晚11），007232正确（晚9）。002233、003155、006218、008257、010172均正确恢复，009没有重现事件。**car004228误捕，中心偏3.91真值对角线，228～240持续偏离、241～270出画后仍接受**；可见均误差49.12px。005172以及263～270全遮挡仍接受。平均pipeline26.49～30.66ms。此轮不能称十车通过或稳定30FPS。
+- 搜索入口日志证实001选择参考速度(1.024,12.148)而非当前(7.843,23.955)px/s；005选择(-13.495,39.656)而非(-1.640,14.470)，与漏恢复改善相符，但异步调度不同，不能由跨批次单次对比断言唯一因果。004131帧当前与参考速度均(-11.535,13.551)，因此不能把它本次失败简单归因于新开关替换速度；137帧预测中心已偏约0.51对角线，225～228 Recent/Safe与detector三路最终一致地误捕，仍需处理冻结趋势及身份约束。
+- 另外离线检查前两批冻结位置门：半对角线偏差且检测位置确认在1000ms内会标记47帧，其中29帧实际正确，故未接入普通跟踪的全局距离否决。进一步仅保留预测贴边且候选向内返回，剩16帧均为此前position批car004错误/出画接受；这只是离线诊断，不是修复或板测通过，尚需独立负例与运行时验证。证据 `artifacts/board-validation/frozen-position-guard-probe-20261122/`。
+- 用户“视频不用保存了”：再核实板端手动 `run-interactive.sh` 仍使用 `--output-video ""`，`bash -n`/`--help`通过，脚本SHA `3120a0657d1cca16a3a006e01f9dc63969043bfa2f4d628d47ad87bd22ba14d9`，手动程序SHA仍 `cdde5b575084ace2baaed2e893dcd39be0c0ecd3b1287c6df4516cc77f893265`。没有启动交互窗口、替换程序或删除历史证据。
+- Handoff：目标仍未完成；不合main/Debug，不推送、不替换手动部署。下一步聚焦car004冻结趋势与错误三路恢复，以及遮挡接受；保持完整十目标和重复检查，不以car001四次正确替代目标验收。
+
 ## 2026-11-22T02:51:00+08:00 短时运动门保住car001但漏恢复005/007；保留趋势选择实验待板测
 
 - 源码 `cbcb61191f9fe7e622cf784537198bd3d406f623` 板端根 `/home/neardi/Project/SOT/nt-ten-car-confident-cbcb611`，源码包SHA `a7178155bc125d15f0ed9bcc1a88fc0550a214e187314f767bd67dd99e19d692`，程序SHA `f2c47c59718b54929782cd0298fddfa37a4a6effdc1156d9cb33ddbfae413bd7`，profile SHA `35db4488ebef5362901ccf60992ab8afe61acce8f2f8dff466b8e1d8e6b4ffc4`。`bash /tmp/build-run-confident.sh` 原生CTest24/24、既有输入SHA核验、十车+car001三次，全部exit0/271帧，官方模型/首帧GT/car2/30FPS/无录像。
