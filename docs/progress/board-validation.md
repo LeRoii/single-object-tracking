@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T03:57:52+08:00 检测支持候选按当前证据选择验证尺度，待板测
+
+- 起点 `a891611ca119946e8a4cd235d6ea8f1d43b5f190`，工作树/分支不变。a891611的板端三轮十车仍在独立进程31653运行；本条新代码尚未进入该批结果，不以正在执行的旧版本结果验证本修正。
+- sparse重复2 car008260帧实际已有匹配检测region，但候选key最初来源为RECENT，`begin_frame`仅按key.source决定hypothesis_source，仍使用MOTION的search_scale3；如果同一候选最初由DETECTOR创建则会使用1.5。260的Recent/Safe raw score0.377/0.201；同一episode无候选的宽预测253/256/265有0.9以上Recent，仅说明裁剪路径影响，不能用它替代新板测。
+- 修正：已有新鲜detector证据且与本次predicted crop几何一致时，使用detector_search_scale，不依赖候选创建顺序。保留原detector-origin行为，tracker-only或不匹配检测仍用原尺度，不改确认门或控制授权。新增同几何/不同创建顺序、不同几何检测不改变尺度、计划不授权观测三项测试；主机build和CTest24/24通过，日志 `/tmp/nt-probe-scale-host-{build,ctest}.log`。
+- 下一步先收齐a891611三轮数据，再用相同profile验证此修正三轮十车；全部无视频，保持main/Debug和手动部署不变。目标未完成。
+
 ## 2026-11-22T03:50:31+08:00 允许新鲜双模板轨迹提出运动门外的检测候选，待板测
 
 - 基线 `7bcf9277af7784dbd112d1509084efae92b46d4d`，工作树/分支仍 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`，编辑前干净。上一sparse重复1 car010170～175 Recent/Safe连续可靠、172起3hits，但171/174检测批全部POSITION_REJECTED，直到233在预测附近误捕邻车；全帧检测诊断源167/172分别有贴真目标的class2框，和此处预测中心相距较大。car008重复2后段并非同一阻挡，存在head分歧、低score与裁剪变化，先保留其失败证据。

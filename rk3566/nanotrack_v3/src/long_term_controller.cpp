@@ -425,7 +425,12 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       plan.detector_probe_index = index;
       plan.subtarget_probe_is_final = index + 1 == probes.size();
     }
-    if (probe->key.source == RecoveryCandidateSource::kDetector) {
+    // Use the evidence supporting this crop, not the order in which the
+    // candidate was created. A tracker-first candidate later corroborated
+    // by a fresh detector needs the same local verification scale as an
+    // otherwise identical detector-first candidate.
+    if (probe->key.source == RecoveryCandidateSource::kDetector ||
+        (detector && recovery_candidates_.geometry_consistent(detector->bbox, predicted))) {
       source = HypothesisSource::kDetector;
     }
   }

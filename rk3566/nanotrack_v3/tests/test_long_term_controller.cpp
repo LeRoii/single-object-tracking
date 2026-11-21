@@ -3532,6 +3532,41 @@ void test_confident_motion_gate_expires_without_authorizing_detector() {
   }
 }
 
+void test_corroborated_probe_scale_is_independent_of_candidate_origin() {
+  using namespace nanotrack;
+  for (int variant=0;variant<3;++variant) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.search_reacquisition_min_age_ms = 0;
+    config.detector_target_mode = DetectorTargetMode::kFullObject;
+    config.detector_search_scale = 1.5F;
+    config.search_uncertain = 2.0F;
+    config.search_local_initial = 2.0F;
+    ResolvedControllerFixture controller(config);
+    controller.initialize({100,80,20,20},0,0,{400,300},make_fixed_target_class(2,true));
+    reject_frame(controller,1,40);
+    const auto before = controller.begin_frame(2,80,false);
+    const BBox candidate{105,80,20,20};
+    if (variant==0) controller.recovery_candidates_.observe(
+        RecoveryCandidateSource::kDetector,candidate,.9F,80,2,false);
+    controller.recovery_candidates_.observe(RecoveryCandidateSource::kRecent,candidate);
+    controller.recovery_candidates_.observe(RecoveryCandidateSource::kSafe,candidate);
+    if (variant!=0) controller.recovery_candidates_.observe(
+        RecoveryCandidateSource::kDetector,variant==1?candidate:BBox{150,80,20,20},.9F,80,2,false);
+    controller.finish_frame(before,{},std::nullopt);
+    const auto probe = controller.begin_frame(3,120,false);
+    expect_true(probe.recovery_probe.has_value(), "origin fixture retains a live probe");
+    expect_true(probe.predicted_bbox.x==candidate.x && probe.predicted_bbox.y==candidate.y,
+                "crop geometry is identical for both candidate creation orders");
+    expect_true(probe.search_scale==(variant==2?2.0F:1.5F) &&
+                    probe.hypothesis_source==(variant==2?HypothesisSource::kMotion:HypothesisSource::kDetector),
+                "fresh matching detector selects local scale regardless of candidate origin");
+    expect_true(!probe.observation_valid && probe.control_source != ControlSource::kObservation,
+                "crop scale does not grant observation authorization");
+    controller.abort_frame();
+  }
+}
+
 void test_tracker_pair_can_admit_off_motion_detector() {
   using namespace nanotrack;
   for (const bool enabled : {false, true}) {
@@ -4789,6 +4824,7 @@ int main() {
   test_fresh_detector_anchor_survives_unconfirmed_tracker_offset();
   test_frozen_motion_single_near_detector_probe();
   test_confident_motion_gate_expires_without_authorizing_detector();
+  test_corroborated_probe_scale_is_independent_of_candidate_origin();
   test_tracker_pair_can_admit_off_motion_detector();
   test_motion_gate_grows_without_authorizing_recovery();
   test_verified_recovery_blends_fresh_detector_center();
