@@ -2146,6 +2146,72 @@ void test_delayed_display_guard_on_moving_target(const nanotrack::ImageView& ima
   }
 }
 
+void test_guard_confirmation_waits_one_frame_for_reliable_tracker(
+    const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  for (int variant = 0; variant < 10; ++variant) {
+    ControllerConfig config;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_detector_guard_required_hits = 2;
+    config.detector_stale_ms = 150;
+    config.stable_frames_for_update = 99;
+    config.reliable_psr = 5.0F;
+    config.reliable_peak_margin = .04F;
+    config.response_psr_drop_ratio = .20F;
+    config.occlusion_peak_margin_drop = .05F;
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = true;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    const auto box = [](std::uint64_t frame) {
+      return BBox{40.F + 4.F * static_cast<float>(frame), 30, 20, 20};
+    };
+    runtime.initialize(image, box(0), 0, 0);
+    int step = 0;
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      auto observed = box(plan.frame_id);
+      if (variant == 5 && step == 10) observed.x = 130.F;
+      ResponseMetrics metrics{.92F, .90F, 10.F, 12.F, .20F};
+      if (step >= 5) metrics = {.92F, .90F, 6.F, 12.F, .05F};
+      if ((step == 9 && variant != 9) || (variant == 4 && step >= 10)) metrics.psr = 4.F;
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, observed, metrics,
+           TemplateKind::kRecent, tracker.search_token + 1}};
+      if (variant == 8 && step == 10) tracker.observation_override->clear();
+    };
+    std::vector<RuntimeFrameResult> frames;
+    for (step = 1; step <= 11; ++step) {
+      detector.ready = false;
+      const auto frame = static_cast<std::uint64_t>(step + (variant == 6 && step >= 10));
+      const auto time = static_cast<std::int64_t>(step * 40 + (variant == 7 && step >= 10 ? 200 : 0));
+      if ((step == 8 && variant != 1) || step == 9 || (step == 10 && variant == 3)) {
+        DetectorBatch batch;
+        batch.source_frame_id = step == 10 ? frame : frame - 3;
+        batch.source_timestamp_ms = step == 10 ? time : (frame - 3) * 40;
+        if (variant == 2 && step == 9) batch.source_timestamp_ms -= 80;
+        batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+        batch.candidates = {{box(batch.source_frame_id), .80F, step == 10 ? 0 : 2}};
+        detector.next_batch = batch;
+      }
+      frames.push_back(runtime.process_frame(image, frame, time));
+    }
+    if (variant == 0) {
+      expect_true(frames[8].guard_batch_fresh && frames[8].suspected_detector_guard_hits == 2 &&
+                      frames[8].plan.suspected_detector_guard && !frames[8].output.accepted,
+                  "fresh independent confirmations wait when the current tracker is weak");
+      expect_true(frames[9].suspected_detector_guard_applied && frames[9].output.accepted &&
+                      frames[9].guard_confirmation_continued && !frames[9].guard_batch_fresh,
+                  "the immediately following reliable observation can consume pending confirmation");
+    } else {
+      expect_true(!frames[9].suspected_detector_guard_applied,
+                  "incomplete, stale, contradicted, weak, discontinuous or consumed confirmation cannot apply");
+    }
+    expect_true(!frames[10].plan.suspected_detector_guard,
+                "pending confirmation never extends beyond the immediately following frame");
+  }
+}
+
 void test_suspected_detector_guard(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const auto run = [&](bool enabled, BBox detection, int class_id,
@@ -2685,6 +2751,7 @@ int main() {
   test_visual_probe_preserves_pending_guard_detection();
   test_guarded_visual_miss_revocation();
   test_lower_band_visibility_veto();
+  test_guard_confirmation_waits_one_frame_for_reliable_tracker(image);
   test_suspected_detector_guard(image);
   test_delayed_display_guard_on_moving_target(image);
   test_tracking_size_detector_evidence(image);

@@ -297,6 +297,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_guard_request_ms_.reset();
   last_guard_batch_frame_id_.reset();
   last_guard_source_ms_.reset();
+  pending_guard_confirmation_.reset();
   last_guard_candidate_bbox_.reset();
   published_tracking_bbox_.reset();
   last_published_output_bbox_.reset();
@@ -703,6 +704,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   auto next_guard_hits = guard_hits_;
   auto next_guard_batch_frame_id = last_guard_batch_frame_id_;
   auto next_guard_source_ms = last_guard_source_ms_;
+  auto next_guard_confirmation = pending_guard_confirmation_;
   auto next_guard_candidate_bbox = last_guard_candidate_bbox_;
   auto next_guard_confidence = last_guard_confidence_;
   const auto recent = std::find_if(result.observations.begin(),
@@ -793,7 +795,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       next_guard_source_ms = guard_batch->source_timestamp_ms;
       next_guard_candidate_bbox = match->bbox;
       next_guard_confidence = match->confidence;
+      if (guard_stream && next_guard_hits >= guard_config.suspected_detector_guard_required_hits) {
+        next_guard_confirmation = GuardConfirmation{frame_id, timestamp_ms};
+      } else {
+        next_guard_confirmation.reset();
+      }
     } else {
+      next_guard_confirmation.reset();
       next_guard_hits = 0;
       next_guard_source_ms.reset();
       next_guard_candidate_bbox.reset();
@@ -802,14 +810,26 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   const auto current_guard_box = next_guard_candidate_bbox && next_guard_batch_frame_id
       ? align_guard_box(*next_guard_candidate_bbox, *next_guard_batch_frame_id) : std::nullopt;
+  const bool guard_source_fresh = next_guard_source_ms &&
+      timestamp_ms >= *next_guard_source_ms &&
+      timestamp_ms - *next_guard_source_ms <= guard_config.detector_stale_ms;
+  // Independently received fresh confirmations can arrive on a weak
+  // tracker frame. Preserve that unconsumed decision for the immediately
+  // following frame only; the source batch itself is never made fresh again.
+  // A new miss/ambiguity above clears it, and trace/quality gates still apply.
+  const bool pending_guard_frame = next_guard_confirmation &&
+      frame_id > next_guard_confirmation->frame_id &&
+      frame_id - next_guard_confirmation->frame_id == 1 &&
+      timestamp_ms > next_guard_confirmation->timestamp_ms &&
+      timestamp_ms - next_guard_confirmation->timestamp_ms <=
+          std::min(guard_config.detector_stale_ms, guard_config.motion_max_dt_ms);
   if (guard_stream && recent != result.observations.end() &&
       next_guard_hits >= guard_config.suspected_detector_guard_required_hits &&
-      next_guard_source_ms && next_guard_candidate_bbox &&
-      timestamp_ms >= *next_guard_source_ms &&
-      timestamp_ms - *next_guard_source_ms <= guard_config.detector_stale_ms &&
+      next_guard_candidate_bbox && (guard_source_fresh || pending_guard_frame) &&
       current_guard_box && bbox_iou(*current_guard_box, recent->bbox) >=
           guard_config.suspected_detector_guard_min_iou * 0.6F) {
     result.plan.suspected_detector_guard = true;
+    result.guard_confirmation_continued = !guard_source_fresh && pending_guard_frame;
   }
   result.suspected_detector_guard_hits = next_guard_hits;
   result.suspected_detector_guard_confidence = next_guard_confidence;
@@ -1061,7 +1081,12 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (result.output.tracking_phase == TrackingPhase::kTracking) {
     guarded_visual_misses_ = 0;
   }
+  if (result.suspected_detector_guard_applied ||
+      (next_guard_confirmation && frame_id > next_guard_confirmation->frame_id)) {
+    next_guard_confirmation.reset();
+  }
   if (!guard_stream_active_) {
+    next_guard_confirmation.reset();
     next_guard_hits = 0;
     next_guard_source_ms.reset();
     next_guard_candidate_bbox.reset();
@@ -1070,6 +1095,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   guard_hits_ = next_guard_hits;
   last_guard_batch_frame_id_ = next_guard_batch_frame_id;
   last_guard_source_ms_ = next_guard_source_ms;
+  pending_guard_confirmation_ = next_guard_confirmation;
   last_guard_candidate_bbox_ = next_guard_candidate_bbox;
   last_guard_confidence_ = next_guard_confidence;
   // The controller and NanoTrack have already committed their own box. Only

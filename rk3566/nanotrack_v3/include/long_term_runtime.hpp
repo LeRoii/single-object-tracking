@@ -81,6 +81,7 @@ struct RuntimeFrameResult {
   ControllerOutput output{};
   DetectorDiagnostics detector{};
   bool suspected_detector_guard_applied = false;
+  bool guard_confirmation_continued = false;
   bool guard_stream_active = false;
   bool guard_batch_received = false;
   bool guard_batch_fresh = false;
@@ -181,6 +182,11 @@ class LongTermRuntime {
   std::optional<std::int64_t> last_guard_request_ms_;
   std::optional<std::uint64_t> last_guard_batch_frame_id_;
   std::optional<std::int64_t> last_guard_source_ms_;
+  struct GuardConfirmation {
+    std::uint64_t frame_id;
+    std::int64_t timestamp_ms;
+  };
+  std::optional<GuardConfirmation> pending_guard_confirmation_;
   std::optional<BBox> last_guard_candidate_bbox_;
   std::optional<BBox> published_tracking_bbox_;
   std::optional<BBox> last_published_output_bbox_;

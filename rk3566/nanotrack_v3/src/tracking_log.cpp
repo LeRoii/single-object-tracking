@@ -1093,6 +1093,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     }
     row.note += ")";
   }
+  if (result.guard_confirmation_continued) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "GUARD_CONFIRMATION_CONTINUED";
+  }
   if (result.identity_foreign_tracks || result.identity_excluded_observations ||
       result.identity_excluded_detections ||
       (result.identity_tracks && result.detector.batch_received)) {

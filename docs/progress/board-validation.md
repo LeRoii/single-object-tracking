@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T06:04:03+08:00 已到达但未消费的guard确认允许下一帧一次接续，主机通过待板测
+
+- 干净基线5185b69bc5d13cf382e46319715b750a12840064，继续同实验分支/工作树。上一轮为形状连续性代码和三轮真实板测进展，仍有010延迟等明确未完成项；无外部阻塞。新修改不覆盖已完成dc4ba6e板测证据，板端确认无旧任务进程。
+- 根据a085855官方on-2/car008的56～58帧证据，新增runtime真实流程fixture：两个独立新鲜DisplayRefresh结果在弱响应帧凑齐，下一帧PSR恢复可靠时源时间已过150ms。初始旧版边界测试实际失败1项；并增强为每帧移动4px的目标，确保通过连续观测对齐，而非静态当前帧IoU巧合。
+- 新pending confirmation仅在当前guard流收到足够独立且新鲜的唯一匹配批次时建立；同帧接受即消费。尚未接受时只允许紧接的一帧，且时间差不超过min(detector_stale_ms,motion_max_dt_ms)，原source freshness本身不改变。当前NanoTrack仍须Reliable、轨迹连续并与对齐检测框几何一致；新miss/歧义清除，跳帧/长间隔/缺头/再次弱响应不授权，接续机会用后即清除，初始化清空状态。没有放宽search重捕门，也没有延长所有检测元数据有效期。
+- 新日志`GUARD_CONFIRMATION_CONTINUED`区分此路径与新鲜检测。10变体覆盖正常接续、只一批、第二批过期、新反证、头继续弱、轨迹跳变、帧号跳跃、时间间隔过长、缺头、确认已消费；第二个后续帧不再允许。最终主机构建/CTest24/24和diff check通过，日志`artifacts/board-validation/guard-continuation-host-20261122`（before-test为最初边界fixture，最终已增强移动轨迹）。
+- 下一步同官方/首帧GT/known car2/30FPS/profile9c1d6c…执行原生构建/CTest及三轮十车，显式`--output-video ""`。尚无新修正板端效果，不把单测通过当十目标PASS。不合main/Debug、不push、不换手动部署，目标active。
+
 ## 2026-11-22T05:58:23+08:00 形状连续性三轮完成：多次实际参与正确恢复，仍有明显延迟
 
 - 实测源码dc4ba6e1730925a13a23c0132c70aeadeeaf64ff，板端`/home/neardi/Project/SOT/nt-ten-car-shape-continuity-dc4ba6e`，程序SHA 639871a0626ccf9a3e13ae158db2b5fb16710692307c259b7122f873db2b92ce，source archive两端SHA bb5cb1381fdd9fd94a51ce425a1b49b216c838d1b4110d80fad967986689d30e。profile仍9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46，原生build/CTest24/24通过。进程52230已terminal Done，确认无旧测试进程活跃。
