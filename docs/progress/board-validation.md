@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T02:12:00+08:00 car001 身份撤销因果重放与独立运动裁剪复核实验
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、分支 `codex/rk3588-ten-car-trajectory`，干净起点 `167d7cf4bb3a65880133b691a7e97e26aefadd87`。用该版本真实 `detector_track_identity.cpp`，按 `09a26a0` 板测 car001 CSV 中实际完整检测的源帧/返回时刻，复用已保存板端全帧 detections.csv 重放。接受框取CSV发布框而非内部框，故不是整个运行时位级复现；关键171帧 tracks/consistent/votes/foreign 为199/81/6/34，与板测完全一致。未使用真值作为算法输入。
+- 已确证误捕对象ID51在171帧已属于foreign，最后观测源162；源180重新关联代价0.612502，**唯一撤销原因是600ms断档超过500ms**，不是行/列匹配歧义。184帧距离该ID中心7.58px、当前检测年龄133ms，但identity_consistent=false，所以未排除。保留此断档保护，不用扩大阈值把未知身份强行当作旁车。重放源码、事件、输出及SHA保存在 `artifacts/board-validation/ten-car-identity-replay-20261122/`；它是主机因果诊断，不是新的板端跟踪通过证据。
+- 进一步核对实际恢复：182帧Recent/Safe仍位于运动预测附近；183帧detector候选7将搜索裁剪移到旁车，184帧继续围绕其首次命中裁剪，两次三路一致提前恢复。新增默认false的 `recovery_motion_audit_enabled`，只在实验 `rk3588-motion-audit-candidate.conf` 启用：全目标detector支持候选首次命中后，若离运动预测超过已有0.5对角线近邻尺度，先用独立运动预测中心和普通搜索尺度复核一帧。每个候选只复核一次；复核未命中后允许继续原候选，不把距离变成永久否决。只使用既有NanoTrack推理次数，不增加模型；仍通过原恢复证据/冲突/确认链路授权。
+- 搜索提示记录used=false，日志增加 `RECOVERY_MOTION_AUDIT`；候选身份保留用于溯源。初始化/恢复证据作废清除复核状态，仅完成帧才记为已复核。新增近邻不触发、远候选用运动中心、规划未等于完成、空结果不能恢复、候选可继续及abort清理测试；配置默认/解析/非法值/fingerprint覆盖。主机实际 `cmake --build /tmp/nt-ten-car-pacing-build -j4` 与 `ctest --test-dir /tmp/nt-ten-car-pacing-build --output-on-failure -j2`，24/24通过；日志 `/tmp/nt-motion-audit-host-{build,ctest}.log`。
+- 此项是待板测实验，同时包含前条原目标身份保护；不改手动部署、不合main/Debug、不录像。下一步隔离原生构建并完整十目标首帧GT、官方模型、固定car2、30FPS回归，继续验证car001身份、car003出画、car004恢复延迟及car008误SEARCH，不能把单测当算法通过。
+
 ## 2026-11-22T02:00:59+08:00 历史身份间断修复板测仍失败；防止错误恢复反向排除原目标
 
 - 源码 `09a26a02178a6114fc42f1336fac6cdf27c36c8c` 板端根 `/home/neardi/Project/SOT/nt-ten-car-identity-gap-09a26a0`，源码包 SHA `f4d566d5c48470810eb901608edbe54be4e1429f403088ff786d8cd37ea7a75f`，原生程序 SHA `37f0f06f08e6f5916f202026a90a4aeb7c4b1549435e13722d8c552a21536fff`。实际 `bash /tmp/build-run-identity-gap.sh` 先原生构建/CTest24/24和既有模型输入SHA核验，再执行 `run-batch.sh`；与前批同官方模型、identity candidate配置、首帧GT、固定car2、30 FPS、不录像，十路exit0/271帧。归档两端 `/tmp/nt-ten-car-identity-gap-results.tar.gz` SHA `9a4e1a37776e979dfabdd547324dcd30dd4f38b7d12b2b9ccc0cca52ee001be7`，主机 `artifacts/board-validation/ten-car-identity-gap-20261122/`，60件原始文本SHA一致，完整summary和identity-diagnostics保存在 `runs/identity-gap-20261122/fps-30/analysis/`。

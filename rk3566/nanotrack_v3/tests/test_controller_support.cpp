@@ -332,6 +332,15 @@ int main() {
               "identity experiment is opt-in and included in config identity");
   write_file(config_path, "detector_identity_enabled=invalid\n");
   expect_config_error(config_path, "detector_identity_enabled");
+  write_file(config_path, "recovery_motion_audit_enabled=true\n");
+  const auto motion_audit = load_controller_config(config_path);
+  expect_true(motion_audit.recovery_motion_audit_enabled &&
+                  !current_texture_config.recovery_motion_audit_enabled &&
+                  controller_config_identity(motion_audit) !=
+                      controller_config_identity(current_texture_config),
+              "motion audit is opt-in and included in config identity");
+  write_file(config_path, "recovery_motion_audit_enabled=invalid\n");
+  expect_config_error(config_path, "recovery_motion_audit_enabled");
   expect_true(controller_config_identity(legacy_texture_config) ==
                   controller_config_identity(current_texture_config),
               "historical texture setting has no effect on the controller");

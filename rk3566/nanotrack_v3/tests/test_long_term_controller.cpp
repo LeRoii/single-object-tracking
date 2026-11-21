@@ -2201,6 +2201,57 @@ void test_atomic_search_reacquisition_and_template_probation() {
               "second hit outside confirmation window cannot commit");
 }
 
+void test_off_center_recovery_motion_audit() {
+  using namespace nanotrack;
+  const BBox initial{40, 30, 20, 20};
+  for (const bool far : {false, true}) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.detector_target_mode = DetectorTargetMode::kFullObject;
+    config.recovery_motion_audit_enabled = true;
+    config.recovery_confirmation_required = 3;
+    config.max_center_distance = 10.0F;
+    const BBox candidate = far ? BBox{75, 50, 20, 20} : initial;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(initial, 0, 0, {240, 160});
+    reject_frame(controller, 1, 40);
+    auto plan = controller.begin_frame(2, 80, false);
+    controller.recovery_candidates_.observe(
+        RecoveryCandidateSource::kDetector, candidate, 0.9F,
+        plan.timestamp_ms, 2, false, 0.0F);
+    auto output = controller.finish_frame(plan,
+        {reliable_observation(plan, TemplateKind::kRecent, candidate, 2),
+         reliable_observation(plan, TemplateKind::kSafe, candidate, 2)}, std::nullopt);
+    expect_true(!output.accepted, "first candidate hit remains provisional");
+    plan = controller.begin_frame(3, 120, false);
+    expect_true(plan.recovery_motion_audit == far,
+                "only an off-center detector-supported hit triggers the audit");
+    if (!far) {
+      controller.abort_frame();
+      continue;
+    }
+    expect_true(plan.hypothesis_source == HypothesisSource::kMotion &&
+                    plan.recovery_probe && plan.search_hint && !plan.search_hint->used,
+                "motion audit preserves candidate identity without using its crop");
+    expect_near(plan.predicted_bbox.x, plan.motion_predicted_bbox.x, 0.001F,
+                "audit uses independent motion center");
+    expect_true(!controller.recovery_motion_audited_candidate_,
+                "planning alone must not count as a completed motion audit");
+    output = controller.finish_frame(plan, {}, std::nullopt);
+    expect_true(controller.recovery_motion_audited_candidate_ == plan.recovery_probe,
+                "completed audit records the inspected candidate");
+    expect_true(!output.accepted, "empty motion audit cannot authorize recovery");
+    plan = controller.begin_frame(4, 160, false);
+    expect_true(!plan.recovery_motion_audit && plan.recovery_probe &&
+                    plan.hypothesis_source == HypothesisSource::kDetector,
+                "missing motion evidence does not permanently veto a distant candidate");
+    controller.abort_frame();
+    expect_true(!controller.recovery_motion_audited_candidate_ &&
+                    controller.recovery_candidates_.size() == 0,
+                "abort invalidates both recovery evidence and audit history");
+  }
+}
+
 void test_far_recovery_needs_verified_detector_triad() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -4484,6 +4535,7 @@ int main() {
   test_verified_recovery_blends_fresh_detector_center();
   test_subtarget_probe_abort_does_not_advance_cursor();
   test_atomic_search_reacquisition_and_template_probation();
+  test_off_center_recovery_motion_audit();
   test_far_recovery_needs_verified_detector_triad();
   test_near_detector_triad_recovers_changed_target_aspect();
   test_conflicted_recovery_needs_matching_detector_evidence();

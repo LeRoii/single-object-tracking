@@ -59,6 +59,7 @@ struct SearchPlan {
   float motion_scale_velocity_width = 0.0F;
   float motion_scale_velocity_height = 0.0F;
   std::optional<RecoveryCandidateKey> recovery_probe;
+  bool recovery_motion_audit = false;
   // Present only when this frame plans an unlocked subtarget offset.
   std::optional<bool> subtarget_probe_is_final;
   TemplateRunMode template_run_mode = TemplateRunMode::kRecentOnly;
@@ -483,6 +484,7 @@ class LongTermController {
   bool legacy_anchor_observations_ = false;
   bool recent_safe_observations_ = false;
   RecoveryCandidateTable recovery_candidates_;
+  std::optional<RecoveryCandidateKey> recovery_motion_audited_candidate_;
   OcclusionEvidenceTracker occlusion_evidence_;
   OcclusionEvidenceDecision occlusion_decision_{};
   FrameSize frame_size_{};

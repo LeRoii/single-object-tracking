@@ -157,6 +157,7 @@ void LongTermController::initialize(const BBox& initial_bbox,
   next_detector_candidate_id_ = 1;
   confirmations_.clear();
   recovery_candidates_.clear();
+  recovery_motion_audited_candidate_.reset();
   last_consumed_detector_frame_.reset();
   coast_probe_candidate_.reset();
   last_frame_id_ = frame_id;
@@ -429,6 +430,26 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     }
   }
 
+  // A detector-centered crop can make both heads repeatedly prefer the same
+  // neighboring object. Before continuing its confirmation, inspect the held
+  // motion center once with the ordinary search crop. This is another tracker
+  // observation, not detector authorization or a permanent distance veto.
+  if (probe && config_.recovery_motion_audit_enabled && probe->hits() > 0 &&
+      config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+      probe->from(RecoveryCandidateSource::kDetector) &&
+      recovery_motion_audited_candidate_ != probe->key) {
+    const auto& box = probe->preferred_evidence().bbox;
+    const float distance = std::hypot(
+        box.x + 0.5F * box.width - motion_predicted.x - 0.5F * motion_predicted.width,
+        box.y + 0.5F * box.height - motion_predicted.y - 0.5F * motion_predicted.height);
+    if (distance > 0.5F * std::hypot(motion_predicted.width, motion_predicted.height)) {
+      predicted = motion_predicted;
+      source = HypothesisSource::kMotion;
+      detector_anchored_probe = false;
+      plan.recovery_motion_audit = true;
+    }
+  }
+
   plan.frame_id = frame_id;
   plan.timestamp_ms = timestamp_ms;
   plan.mode = mode_;
@@ -473,7 +494,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     plan.recovery_probe = probe->key;
     if (probe->hits() > 0) {
       plan.search_hint = search_hint_for(*probe);
-      plan.search_hint->used = true;
+      plan.search_hint->used = !plan.recovery_motion_audit;
       if (detector_anchored_probe) {
         const auto& detector = *probe->from(RecoveryCandidateSource::kDetector);
         plan.search_hint->source_frame_id = detector.frame_id;
@@ -780,6 +801,7 @@ void LongTermController::restore_prediction_checkpoint() noexcept {
 
 void LongTermController::complete_frame(const SearchPlan& plan,
                                         ControllerOutput& output) {
+  if (plan.recovery_motion_audit) recovery_motion_audited_candidate_ = plan.recovery_probe;
   output.motion_input_frozen = motion_freeze_since_ms_.has_value();
   if (motion_freeze_since_ms_) {
     output.motion_freeze_age_ms = plan.timestamp_ms - *motion_freeze_since_ms_;
@@ -1431,6 +1453,7 @@ bool LongTermController::search_reacquisition_eligible(
 
 void LongTermController::invalidate_unified_recovery() noexcept {
   recovery_candidates_.clear();
+  recovery_motion_audited_candidate_.reset();
   ++detector_eligibility_generation_;
   last_detector_request_frame_.reset();
   last_detector_request_motion_bbox_.reset();
@@ -1709,7 +1732,8 @@ LongTermController::confirm_recovery_candidate(
     output.recovery_confirmation_hits = candidate->hits();
     if (candidate->hits() > 0) {
       output.search_hint = search_hint_for(*candidate);
-      output.search_hint->used = candidate->key == plan.recovery_probe;
+      output.search_hint->used = candidate->key == plan.recovery_probe &&
+          !plan.recovery_motion_audit;
     }
     if (candidate->from(RecoveryCandidateSource::kDetector)) {
       output.detector_candidate_id = candidate->key.id;
