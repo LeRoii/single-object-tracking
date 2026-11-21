@@ -1,5 +1,15 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T05:40:30+08:00 当前三框候选合流修复官方三轮完成，g5000同协议对照运行中
+
+- 源码a0858557fa1c3c788487e868e867ccfbdd75b865，板端`/home/neardi/Project/SOT/nt-ten-car-triad-rejoin-a085855`，程序SHA 6df9a37887726fbbfbfc78c74e1fe5003d55b02cef514b9b47c618a791dc534a，source archive两端SHA 4f6b025172231aa02a3ccfff452b28c0ee02b1b32fd9d40c1471b784253a6f54。沿用profile9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46。原进程49440正常结束、原生build/CTest24/24通过，30次exit0/271帧、官方/GT首帧/known car2/30FPS/无录像。
+- 结果`runs/triad-rejoin-20261122/on-{1,2,3}/car_*/`；两端archive SHA 124cd4eff7a8c932ceb2b645fc76cfbbc879abc5e929871bbc807b60366b3075，主机`artifacts/board-validation/ten-car-triad-rejoin-20261122`。150文本SHA通过，分析、逐帧trace、静态JPG及脚本已保留，视频0；共享detector覆盖0、显式让出47。
+- 三轮重捕001189/188/189，002252/232/230，003155/155/156，004154/154/153，005189/186/189，006最后232/222/224，007241/252/238，008未恢复/错误105与232/258，010183/175/177。008第二轮105距真值1.55对角线，232距1.94，105～210/232～241/252～270持续接受邻车，可见中心均误差71.87px；242～251真值全遮挡仍接受。JPG已确认，错误前没有新REJOIN路径执行，不能据此归因为本修复但整体仍失败。005三轮172、006首/第三轮199～204、第二轮199全遮挡接受仍在；003/005尾段背景接受未再出现。
+- 新路径实际仅第二轮car007242触发`RECOVERY_TRIAD_REJOINED(sources=3)`，当帧hits1不立即授权；243/244虽双头Reliable但没有当前triad且hits停1，245换候选，246再UNREPRESENTED_MATCH，最终252正确恢复。不能把新路径一次执行称为成功解除全部漏恢复。
+- 下一线索：该007242 raw/候选57.275×59.807，243检测元数据过期后仍保持局部1.5裁剪但raw68.790×62.211，旧全局constrain参考43.394×46.011；新建候选245回到43.394×46.011。尺寸表示在live detector解码重评估与旧committed clamp之间切换，可能另行造成候选分裂。原始完整trace保留，待独立复现，不立即放宽尺寸/身份阈值。006199～204响应参考随衰减继续下降的trace也保留在前一edge-reference artifact，待独立验证。
+- 当前g5000三轮已在同源码/同程序/同profile顺序启动：`nohup bash /tmp/run-triad-rejoin-g5000.sh > /tmp/nt-triad-rejoin-g5000-console.log 2>&1 &`，进程51502，结果`runs/triad-rejoin-g5000-20261122/on-{1,2,3}/`。仅增加`--model-dir /home/neardi/Project/SOT/nt-gt-weight-compare-b693910/g5000`。现场复核manifest8bde79120af2be7366b0a829a52c9974a087e9c60d3cf13a97be77d969093206、template daa9609ca21c95292757faf023b4486446de821a62c57eb479187ae068a20931、search4ec265f417396d2bbafc8a9085b1b07be882b4fbc26f5fcd5b497e8849a7ec49、head abbb90b06b370f9fe8e0464751eec6be59da25a1f9ab402532613b1e9725aa3d一致。前14次exit0，剩余运行中；未宣称效果/验收。
+- 目标active。未合main/Debug、未push、未替换手动程序、未发布handoff。上一轮和本轮进展均为代码/真实板测证据，暂无外部阻塞。
+
 ## 2026-11-22T05:29:48+08:00 复现并修复当前三框一致但历史Safe位置导致候选分裂，主机通过待板测
 
 - 基线45d34f8985fe8f74ddb030c41cec1015f6681311，继续同实验分支/工作树。上一轮为真实进展（686ef05代码、30次完整板测及45d34f8证据提交），目标仍未完成，无外部阻塞。板端已确认无旧nanotrack/build-run活跃进程。
