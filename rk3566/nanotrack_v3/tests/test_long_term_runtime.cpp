@@ -2322,6 +2322,63 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
   }
 }
 
+void test_known_neighbor_cannot_recover(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.stable_frames_for_update = 999;
+  FakeTracker tracker;
+  tracker.emit_recent_safe_roles = true;
+  FakeDetector detector;
+  detector.enabled = true;
+  const BBox target{40,30,20,20}, neighbor{90,30,20,20};
+  LongTermRuntime runtime(config, tracker, detector, {2,9,{}});
+  runtime.initialize(image,target,0,0);
+  const auto deliver = [&](std::uint64_t frame) {
+    DetectorBatch batch;
+    batch.source_frame_id = frame-1;
+    batch.source_timestamp_ms = (frame-1)*40;
+    batch.purpose = frame<=6 ? DetectorRequestPurpose::kDisplayRefresh
+                            : DetectorRequestPurpose::kSearchRecovery;
+    batch.candidates = {{target,.9F,2},{neighbor,.9F,2}};
+    detector.next_batch = batch;
+    detector.ready = false;
+  };
+  for(std::uint64_t frame=1;frame<=5;++frame) {
+    deliver(frame);
+    runtime.process_frame(image,frame,frame*40);
+  }
+  tracker.emit_reliable = false;
+  deliver(6);
+  const auto lost=runtime.process_frame(image,6,240);
+  expect_true(lost.output.tracking_phase==TrackingPhase::kSearching &&
+                  lost.identity_foreign_tracks==1,
+              "loss freezes established neighbor identity from accepted source observations");
+  const auto commits=tracker.commit_calls;
+  tracker.emit_reliable = true;
+  tracker.reliable_bbox = neighbor;
+  for(std::uint64_t frame=7;frame<=9;++frame) {
+    deliver(frame);
+    const auto rejected=runtime.process_frame(image,frame,frame*40);
+    expect_true(rejected.observations.size()==2 &&
+                    rejected.identity_excluded_observations==2 &&
+                    rejected.identity_excluded_detections==1 &&
+                    !rejected.output.accepted && !rejected.output.reacquired &&
+                    tracker.commit_calls==commits && tracker.stage_calls==0,
+                "reliable Recent/Safe on known neighbor cannot mutate bbox or templates");
+    expect_true(make_tracking_log_row(rejected).note.find("DETECTOR_IDENTITY")!=std::string::npos,
+                "rejected raw observations remain traceable in diagnostics");
+  }
+  tracker.reliable_bbox = target;
+  bool recovered=false;
+  for(std::uint64_t frame=10;frame<=14;++frame) {
+    deliver(frame);
+    const auto result=runtime.process_frame(image,frame,frame*40);
+    recovered=recovered || result.output.reacquired;
+  }
+  expect_true(recovered,"known-neighbor exclusion preserves verified target recovery");
+}
+
 int main() {
   using namespace nanotrack;
   test_tentative_recent_does_not_commit();
@@ -2329,6 +2386,7 @@ int main() {
 
   std::vector<std::uint8_t> pixels(200 * 120 * 3, 0);
   const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+  test_known_neighbor_cannot_recover(image);
   test_visual_suspect_gate();
   test_visual_probe_corrob_requires_reliable_tracker_response();
   test_guarded_visual_miss_revocation();

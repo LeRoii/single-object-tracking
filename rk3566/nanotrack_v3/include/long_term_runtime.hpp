@@ -2,6 +2,7 @@
 
 #include "adaptive_display_box.hpp"
 #include "detector_adapter.hpp"
+#include "detector_track_identity.hpp"
 #include "long_term_controller.hpp"
 #include "short_term_tracker.hpp"
 
@@ -66,6 +67,10 @@ struct TemplateSlotRevocation {
 const char* to_string(TemplateSlotRevocationReason reason);
 
 struct RuntimeFrameResult {
+  std::size_t identity_tracks = 0;
+  std::size_t identity_foreign_tracks = 0;
+  std::size_t identity_excluded_observations = 0;
+  std::size_t identity_excluded_detections = 0;
   SearchPlan plan{};
   std::vector<TrackerObservation> observations;
   TemplateHeadExecution template_heads;
@@ -168,6 +173,7 @@ class LongTermRuntime {
     BBox recent_bbox{};
   };
   std::deque<GuardObservation> guard_observations_;
+  DetectorTrackIdentity detector_identity_;
   std::optional<std::int64_t> last_guard_request_ms_;
   std::optional<std::uint64_t> last_guard_batch_frame_id_;
   std::optional<std::int64_t> last_guard_source_ms_;

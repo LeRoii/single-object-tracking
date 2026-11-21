@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T01:37:02+08:00 已知旁车身份排除候选，待板端十车复测
+
+- 前项逐帧工具源码 `62052a712d5608cac48d60b38f3ed8da006c478e` 已在 RK3588 原生构建。板端根 `/home/neardi/Project/SOT/nt-ten-car-detections-62052a7`，源码包 SHA-256 `b864a33f7d20f6c521401a49462a0ed4fc4dbc604bf28076350b9ed191a4cd36`，`build/yolo_frame_replay` SHA-256 `6765b8f0cc8e194d22cd7f86430ac0009a8f1ffea579fabbecf0c71dff53e400`。实际调用 `./build/yolo_frame_replay <assets/releases/yolov8n-visdrone9-rk3588-fp16-v1/models/yolov8n-visdrone9-rk3588-fp16.rknn> <detector-manifest.json> <visdrone9.txt> <assets/data/occ_video_1/1.mp4> detections.csv`，全部 assets 根 `/home/neardi/Project/SOT/nt-ten-target-33f34ba`；exit0、271帧、37916候选，其中33930个car。每帧最多165框未触及1000上限。平均 detector total_ms71.23。日志再次确认 detector/manifest/labels 三哈希与基线一致、RKNN API2.1.0/driver0.9.8。
+- 板端及本机 `/tmp/nt-ten-car-detections-results.tar.gz` SHA-256 `13c0125f86e4ec162e4a8c5863dc6134f50bfdf73f70c2f563e8c72f0b35efea`，本机 `artifacts/board-validation/ten-car-detections-20261122/`，CSV SHA-256 `1d9ce5efdcbf3800ad105f3fa9d40480a46b5993998275a975b93f56c141bd31`。其中保留 Python 关联/分析脚本和每帧及4帧步长四个采样起点的结果。关联使用一对一最小代价匹配与恒速滤波，不读取后续真值；真值只作首帧标识及事后检查。历史 coast/aligned/early 34次实际重捕中，四个稀疏采样起点均：26个中心正确候选无误拒、8个负例排除6个。两个未排除负例为 car004 长时间搜索后的新生ID、car006 已错误恢复之后重新丢失而污染的身份参考。该统计是离线诊断，不能当运行时通过。
+- 新增 `DetectorTrackIdentity`：消费已有全帧 batch，以 detector 源帧对应的可靠已接受 tracker 框建立目标关联；进入 SEARCH 时冻结此前至少3次观察到的其他车辆ID，且目标至少有2份源帧关联。仅在新鲜且唯一匹配时排除这些旁车的 recovery detector 候选及 tracker 恢复观测，原始观测仍保留日志；未知类别、无关联、缺检测、新出现目标、歧义、过期等均不凭该机制拒绝。关联发生近似并列或交叉时永久撤销该ID的排除资格；最多512条活跃轨迹，溢出清空排除证据。状态随单帧成功提交，失败回滚不会提交关联副作用。新增 `DETECTOR_IDENTITY` note 记录轨迹数、旁车数及排除的候选/观测数。
+- 主机 `/tmp/nt-ten-car-pacing-build` 构建、CTest24/24。新增模块测试覆盖源帧延迟、漏检、重复/乱序/未来/过期、错类、未知、资源上限、近似匹配歧义与新目标；运行时负例证明 Recent/Safe 对旁车同样高响应仍不能提交框/模板，随后真目标仍可验证恢复。未改变恢复阈值、模型、真值初始化或接受标准。下一步以此提交在新板端目录构建，先跑完整十目标30 FPS，再检查其余时序；目标尚未完成，不合并、不替换手动部署。
+
 ## 2026-11-22T01:23:36+08:00 全帧车辆关联诊断准备
 
 - 同工作分支，干净起点 `cd1dc80fe3a0955606f841762d535da2390c5859`。新增独立离线 `yolo_frame_replay`，复用 RKNN detector 的全帧预处理/后处理，固定与现部署相同 confidence0.25/NMS0.45，保留全部类别及原始排序，候选上限1000。每帧 CSV 含类别、置信度、框及候选数，零候选显式记录；不调用 tracker、不加载真值、不写视频。用于验证连续观测能否区分目标与已知旁车，尚未接入恢复算法。

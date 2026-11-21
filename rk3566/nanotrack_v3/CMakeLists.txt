@@ -65,6 +65,7 @@ target_include_directories(nanotrack_interactive_control
 target_compile_options(nanotrack_interactive_control PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(nanotrack_controller_support
+  src/detector_track_identity.cpp
   src/adaptive_display_box.cpp
   src/controller_config.cpp
   src/long_term_controller.cpp
@@ -110,6 +111,9 @@ target_include_directories(nanotrack_sha256 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/i
 target_compile_options(nanotrack_sha256 PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BUILD_TESTING)
+  add_executable(test_detector_track_identity tests/test_detector_track_identity.cpp)
+  target_link_libraries(test_detector_track_identity PRIVATE nanotrack_controller_support)
+  add_test(NAME detector_track_identity COMMAND test_detector_track_identity)
   if(BUILD_ANNOTATION_TOOLS)
     add_executable(test_bidirectional_annotation
       tests/test_bidirectional_annotation.cpp

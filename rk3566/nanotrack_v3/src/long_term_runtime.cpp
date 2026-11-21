@@ -282,6 +282,9 @@ TargetClassInitializationResult LongTermRuntime::initialize(
                                FrameSize{image.width, image.height}, &image);
   result.display_bbox = adaptive_display_.current();
   tracker_.initialize(image, initial_bbox);
+  detector_identity_.reset(FrameSize{image.width, image.height},
+      result.target_class.target_class_id.value_or(-1));
+  detector_identity_.observe_accepted(frame_id, timestamp_ms, initial_bbox);
   trusted_brightness_.clear();
   if (visual_suspect_bright_ratio_ > 0.0F || lower_band_visibility_veto_)
     trusted_brightness_.push_back(bright_fraction(image, initial_bbox));
@@ -326,6 +329,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (revocation_waiting_for_ack_) throw std::logic_error("template slot revocation has not been logged");
   const auto total_start = std::chrono::steady_clock::now();
   RuntimeFrameResult result;
+  auto next_identity = detector_identity_;
   result.target_class = last_initialization_.target_class;
   result.detector.configured = detector_configured_;
   bool completed = false;
@@ -659,6 +663,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   std::optional<DetectorBatch> display_batch;
   std::optional<DetectorBatch> guard_batch;
   if (detector_batch) {
+    if (detector_batch->source_frame_id <= frame_id) {
+      next_identity.ingest(*detector_batch, timestamp_ms);
+    }
     if (detector_batch->purpose == DetectorRequestPurpose::kDisplayRefresh) {
       display_batch = detector_batch;
     } else if (detector_batch->purpose == DetectorRequestPurpose::kSearchRecovery) {
@@ -791,8 +798,26 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // state until every fallible tracker callback has completed. The controller
   // already holds the pre-prediction checkpoint for the open frame.
   application_checkpoint.emplace(controller_);
+  auto recovery_observations = result.observations;
+  if (previous_output_phase_ == TrackingPhase::kSearching) {
+    recovery_observations.erase(std::remove_if(recovery_observations.begin(),
+        recovery_observations.end(), [&](const TrackerObservation& observation) {
+          return next_identity.foreign_track(observation.bbox, timestamp_ms).has_value();
+        }), recovery_observations.end());
+    result.identity_excluded_observations = result.observations.size() - recovery_observations.size();
+    if (recovery_batch) {
+      auto& candidates = recovery_batch->candidates;
+      const auto count = candidates.size();
+      candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+          [&](const DetectorCandidate& candidate) {
+            return next_identity.foreign_track(candidate.bbox,
+                recovery_batch->source_timestamp_ms).has_value();
+          }), candidates.end());
+      result.identity_excluded_detections = count - candidates.size();
+    }
+  }
   result.output =
-      controller_.finish_frame(result.plan, result.observations, recovery_batch);
+      controller_.finish_frame(result.plan, recovery_observations, recovery_batch);
   result.suspected_detector_guard_applied =
       result.plan.suspected_detector_guard && result.output.accepted;
   if (result.plan.visual_occlusion_search &&
@@ -1203,6 +1228,19 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     search_output_smoothing_active_ = false;
   }
   last_published_output_bbox_ = result.output.tracking_bbox;
+  if (result.output.tracking_phase == TrackingPhase::kSearching &&
+      previous_output_phase_ != TrackingPhase::kSearching) {
+    next_identity.begin_search(timestamp_ms);
+  } else if (result.output.tracking_phase != TrackingPhase::kSearching) {
+    next_identity.end_search();
+  }
+  if (result.output.accepted && result.output.quality == QualityLevel::kReliable &&
+      result.output.tracking_phase == TrackingPhase::kTracking) {
+    next_identity.observe_accepted(frame_id, timestamp_ms, controller_.current_bbox());
+  }
+  result.identity_tracks = next_identity.track_count();
+  result.identity_foreign_tracks = next_identity.foreign_count();
+  detector_identity_ = std::move(next_identity);
   previous_output_phase_ = result.output.tracking_phase;
   result.template_slot_revocation = pending_template_slot_revocation_;
   revocation_waiting_for_ack_ = result.template_slot_revocation.has_value();
