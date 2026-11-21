@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:01:15+08:00 双模板候选入口三轮十车：零实际触发，仍有漏恢复与遮挡后背景接受
+
+- 实测源码 `a891611ca119946e8a4cd235d6ea8f1d43b5f190`，板端 `/home/neardi/Project/SOT/nt-ten-car-paired-a891611`；source archive SHA `2038a862a0abdde4df4b80e27fbc2265bbff0d5da33b8cd2775e9aa901c14c75`，程序SHA `2648aef2e73dfc7807b9409ddf394107209e9bb78d1fb9e1d00ef7fc824e9387`，profile SHA `93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24`。实际 `nohup bash /tmp/build-run-paired.sh`，原生build和CTest24/24、输入SHA核验通过，三轮十车全部exit0/271帧；官方/首帧GT/car2/30FPS/无录像。
+- 两端 `/tmp/nt-paired-results.tar.gz` SHA `c453c8fa91abb75b11ff21d45ca428adcd9a9cf07f89d279b2b646462c72d2f4`，主机 `artifacts/board-validation/ten-car-paired-20261122/`，60+100件文本SHA通过；三轮analysis/summary.json、brief.json、repeat-comparison.json及生成脚本保留。**30次新增TRACKER_SUPPORTED_DETECTOR_ADMISSION均未触发，不能把本轮变化归功于新入口，也不能认为该入口已在实测中证明有效。**
+- 001190/190/187正确恢复；002237/231/232；003153/155/156；004147/148/146；005188/187/189；006最后220/216/225；007244/242/244（比正式可见晚21/19/21帧）；008无/264/无（两轮252～270不接受）；010189/无正式重捕/177。010重复1提前154恢复，158及160～168标注全遮挡期间仍接受，随后连续跟踪；不是一次遮挡后重捕成功。
+- 虽30次可见accepted_far和out_of_view_acceptance为空，仍不能宣布无错误：重复2 car003217～234全遮挡期间接受，重复1 car005263～270全遮挡接受。已查看同目录failure-review.jpg：003230/234和005268/270绿框停在道路上，足以说明仅检查可见框误差会漏掉背景接受。010154框向上偏，164/168图中能看到部分黄色车身，但原GT标记full_occlusion，保留原标记及该证据边界，不擅自修改真值。
+- 另做 `suspected-identity-probe-20261122/` 离线近似探针：用既有逐帧全图检测，按sparse日志消费source frame/time重放身份表，把排除集合冻结时机从SEARCHING提前到SUSPECTED，30次没有新增排除。它使用公布框代替隐藏controller框，也未复现局部检测/假想排除后的轨迹，不能视为准确运行时反事实；当前证据不支持盲目加早期身份veto，尚未实现。
+- 新裁剪尺度源码 `8f95dd1fe54baa3737d6f047ea43627f14411eab` 已另起板端进程33745于 `/home/neardi/Project/SOT/nt-ten-car-scale-8f95dd1` 构建验证，source archive SHA `97c773cc9b80c07fc354c5dc41d6d3f409abcfc84799509edcb9206717a48f33`；与本条a891611证据严格区分。目标继续，未合并/推送/替换手动程序。
+
 ## 2026-11-22T03:57:52+08:00 检测支持候选按当前证据选择验证尺度，待板测
 
 - 起点 `a891611ca119946e8a4cd235d6ea8f1d43b5f190`，工作树/分支不变。a891611的板端三轮十车仍在独立进程31653运行；本条新代码尚未进入该批结果，不以正在执行的旧版本结果验证本修正。
