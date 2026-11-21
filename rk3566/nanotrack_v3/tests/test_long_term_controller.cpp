@@ -2941,6 +2941,25 @@ void test_search_rejects_unverified_velocity_reversal() {
                   searching.motion_velocity_y == 10.0F &&
                   searching.motion_acceleration_y == 0.0F,
               "search restores last accepted direction after open-loop reversal");
+
+  ResolvedControllerFixture accelerating(config);
+  accelerating.initialize({100, 80, 20, 20}, 0, 0, {400, 300});
+  plan = accelerating.begin_frame(1, 40, false);
+  accelerating.search_motion_reference_->velocity_x = 10.0F;
+  accelerating.search_motion_reference_->velocity_y = 5.0F;
+  accelerating.motion_.velocity_x_ = 10.0F;
+  accelerating.motion_.velocity_y_ = 5.0F;
+  accelerating.motion_.acceleration_x_ = 20.0F;
+  accelerating.motion_.acceleration_y_ = -10.0F;
+  lost = rejected_observation(plan, TemplateKind::kRecent, plan.predicted_bbox);
+  lost.metrics.raw_score = 0.10F;
+  const auto coasting = accelerating.finish_frame(plan, {lost}, std::nullopt);
+  expect_true(coasting.tracking_phase == TrackingPhase::kSearching &&
+                  coasting.motion_velocity_x == 10.0F &&
+                  coasting.motion_velocity_y == 5.0F &&
+                  coasting.motion_acceleration_x == 0.0F &&
+                  coasting.motion_acceleration_y == 0.0F,
+              "search clears residual acceleration even without a velocity reversal");
 }
 
 void test_motion_input_freeze_and_reanchor() {

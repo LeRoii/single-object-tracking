@@ -984,6 +984,34 @@ int main() {
                   bounded_motion.snapshot(sample_time + 67).search_age_ms == -1,
               "ending search removes motion-control confidence");
 
+  // A final correction can carry nonzero acceleration even when the target
+  // then disappears. Search must coast rather than amplify that correction.
+  MotionEstimator coasting(motion_config);
+  coasting.initialize(BBox{400, 300, 40, 30}, 0, 2000, 1200);
+  coasting.predict(100);
+  coasting.correct(BBox{402, 301, 40, 30}, 100);
+  coasting.predict(200);
+  coasting.correct(BBox{407, 304, 40, 30}, 200);
+  const auto before_search = coasting.snapshot(200);
+  expect_true(std::hypot(before_search.acceleration_x, before_search.acceleration_y) > 0.0F,
+              "fixture has acceleration from the final measured correction");
+  coasting.begin_search(200);
+  for (std::int64_t stamp = 300; stamp <= 1200; stamp += 100) {
+    coasting.predict(stamp);
+    const auto coast = coasting.snapshot(stamp);
+    const float seconds = static_cast<float>(stamp - 200) / 1000.0F;
+    expect_near(coast.velocity_x, before_search.velocity_x, 1e-5F,
+                "unobserved search preserves horizontal velocity");
+    expect_near(coast.velocity_y, before_search.velocity_y, 1e-5F,
+                "unobserved search preserves vertical velocity");
+    expect_near(coast.bbox.x, before_search.bbox.x + seconds * before_search.velocity_x,
+                1e-3F, "search position follows the retained velocity");
+    expect_near(coast.bbox.y, before_search.bbox.y + seconds * before_search.velocity_y,
+                1e-3F, "search position does not gain quadratic drift");
+    expect_true(coast.acceleration_x == 0.0F && coast.acceleration_y == 0.0F,
+                "search has no unsupported acceleration");
+  }
+
   MotionEstimator frozen_motion(motion_config);
   frozen_motion.initialize(BBox{40, 30, 20, 20}, 0, 200, 160);
   frozen_motion.predict(100);

@@ -1,5 +1,11 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T00:33:44+08:00 搜索阶段旧加速度外推修复候选
+
+- 继续 `codex/rk3588-ten-car-trajectory` 同一工作树，基线 `691aa2b0a9e20352a93b56f948d44bd8e4022e29`。该基线板端原生 Release 构建和 CTest 23/23 通过，二进制 `/home/neardi/Project/SOT/nt-ten-car-pacing-691aa2b/build/nanotrack_v3` SHA-256 `1a603cfeb193a90cb951e91b4f58b8d5173e4122b9306fd836b3d7290c97dae0`，源码包 SHA-256 `cb35ca17e1a4026af35936813124e4369f8c5abdd70a3c1b2b6261f283a6d694`。基线无视频 0/30/10 FPS 三速批次仍在运行，不能提前裁决。
+- 已保存的 `ten-car-fixed-no-video-20261122` 明确显示：car001 第 171 帧 SEARCH 速度 `(7.84,23.95)`、加速度 `(96.57,70.24)`；car007 第 129 帧 SEARCH 速度 `(-0.69,4.24)`、加速度 `(67.70,-81.93)`，第 218 帧速度已增至约 `(200,-239)` px/s。代码普通 `begin_search(timestamp)` 没有清除加速度，只有显式恢复 clean trend 的重载清除，导致未观察到目标时仍持续积分旧校正残差。
+- `MotionEstimator::begin_search` 现在保留平移速度、清除开环加速度及尺寸速度，覆盖普通搜索和重载路径。新增带非零末次校正加速度的连续一秒预测回归，以及 controller 无速度反转时进入搜索的回归。修改后主机 CTest 23/23，通过新增 controller 路径断言后定向两项再次通过。尚未完成此修复的板端效果验证，不提升为基线、不合 main/Debug，不改变阈值和模型。
+
 ## 2026-11-22T00:31:00+08:00 文件回放限速诊断工具
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、分支 `codex/rk3588-ten-car-trajectory`，起点 `16c1a7af42ea4b59ee8af94569de9b39ebf87958`。复查 `main.cpp` 文件读取不等待视频帧周期，`YoloDetectorAdapter` 使用真实线程时间完成推理，而 runtime 以视频时间计算 batch age；前述编码与无编码差异需要独立控制回放速率后测量。

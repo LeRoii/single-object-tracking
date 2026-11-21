@@ -168,6 +168,11 @@ void MotionEstimator::begin_search(std::int64_t timestamp_ms) {
         "motion search must start at the latest prediction timestamp");
   }
   if (!search_start_ms_) search_start_ms_ = timestamp_ms;
+  // Acceleration is a correction residual from the last observed frame, not
+  // evidence that the target keeps accelerating while it is unobserved.
+  // Preserve translation velocity for coasting, but do not compound that
+  // residual throughout an occlusion or prolonged recovery search.
+  freeze_open_loop_dynamics();
 }
 
 void MotionEstimator::begin_search(
