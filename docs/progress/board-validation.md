@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T05:14:56+08:00 单因素入口对照三轮完成；边缘响应参考保护主机通过，待板测
+
+- 分支`codex/rk3588-ten-car-trajectory`，工作树`/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，本次修改基线3cfff4c4f2672f98de4409a8c95bbe183916be48。未覆盖主工作树旧分支、main/Debug或手动部署。
+- 关闭运动门外tracker支持入口的三轮已正常完成：源码7db2ea247aee523702f9a26a7ec52f9f6b903323、同板端`nt-ten-car-local-window-7db2ea2`及程序SHA f25bfcfe175c5f387b308ac0c7ee85fa6e03d79841783a86230831d4a130806a，单改profile为`config/no-tracker-admission.conf` SHA 9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46。脚本`run-no-tracker-admission.sh`，输出`runs/no-tracker-admission-20261122/on-{1,2,3}/car_*/`。30次exit0/271帧，官方模型、首帧GT、固定car2、30FPS、无视频。150文本SHA通过；结果archive cffa99c23947a78c9782a4a22eb914b63f87b192cdcbc9d557382ad5d7431046，主机`artifacts/board-validation/ten-car-no-tracker-admission-20261122`保留三轮analysis及repeat-comparison.json。
+- 三轮重捕帧：001189/185/187，002232/229/233，003146/156/156，004150/156/151，005189/188/190（第三轮另142），006最后222/218/219，007238/241/246，008259/258/257，010177/错误234/241。001这三次未再误捕，但不能据此证明已稳定。010第二轮234中心偏2.49对角线、234～263持续接受偏离，第三轮241虽正确但相对可见169延迟72帧。005第一轮263～265及270、第三轮263～265仍在全遮挡时接受；003第三轮217～230全遮挡接受。总体目标未完成，关闭该入口不是充分修复。
+- 新修改仅保护已有响应参考：普通Recent接受框或原始解码框触碰图像边界时，暂停ResponseBaseline学习；回到图像内部恢复。此前只暂停模板更新，ResponseBaseline仍可被逐渐下降的边缘响应拉低。已有car005记录252～265的PSR参考下降使衰减变得不明显，本修改不新增放宽接受门、不改变重捕事务。新增事件`RESPONSE_BASELINE_PAUSED_CLIPPED`，复用原模板学习的1px边界定义。
+- 首次主机测试暴露初始化即贴边时不能建立参考的问题（既有tentative_control_envelopes五项断言失败）；修正为已有response.reference后才暂停，保持最少样本初始化。四边测试覆盖：内部建立参考、边缘较低响应不更新、回到内部恢复学习。最终主机构建及CTest24/24通过，日志`/tmp/nt-edge-reference-host-{build,ctest}.log`，git diff --check通过。没有把初次失败称为通过。
+- 下一步同9c1d6c…关闭入口profile对新源码执行原生构建/CTest及三轮十车，以分离代码变化和profile变化。尚无新代码板端效果证据；不将主机通过当效果验收，不合并、不替换手动程序，g5000本候选尚未跑。开发板手动`nt-debug-b693910-interactive/run-interactive.sh`已现场核实显式`--output-video ""`且bash -n通过，按用户要求仅保存日志/CSV/session，不录视频。
+
 ## 2026-11-22T05:04:10+08:00 局部验证裁剪三轮完成：新路径有成功与误捕，启动单因素入口对照
 
 - 源码7db2ea247aee523702f9a26a7ec52f9f6b903323，板端`/home/neardi/Project/SOT/nt-ten-car-local-window-7db2ea2`，二进制SHA `f25bfcfe175c5f387b308ac0c7ee85fa6e03d79841783a86230831d4a130806a`，source archive SHA `8a35017220fb205f2887e0246d8d0bf41403bb7482f3d1f2e7d89dd3209e834b`，profile仍93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24。原进程44437正常结束，原生CTest24/24、输入核验通过，30次exit0/271行，官方/GT首帧/car2/30FPS/无视频。结果两端archive SHA `d0cc55ed0749e34fac5f5e41297f33166b02c81117f96335cb48ad77e236405f`，主机`artifacts/board-validation/ten-car-local-window-20261122`，60+100文本SHA通过；analysis、repeat-comparison、local-probe-execution、tracker-admission-events、001原始trace、静态JPG及生成脚本保留。异步覆盖0，显式让出31帧。

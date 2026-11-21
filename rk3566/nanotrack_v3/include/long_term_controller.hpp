@@ -126,6 +126,7 @@ struct ControllerOutput {
   bool template_transition_applied = false;
   bool template_probation_active = false;
   bool template_learning_paused_clipped = false;
+  bool response_baseline_paused_clipped = false;
   const char* template_transition_reason = "NONE";
   const char* state_change_reason = "NONE";
   // Diagnostic masks: score=1, PSR=2, APCE=4, peak margin=8.

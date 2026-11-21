@@ -3568,6 +3568,38 @@ void test_clipped_boxes_pause_ordinary_template_learning() {
   }
 }
 
+void test_clipped_tracking_does_not_lower_response_reference() {
+  using namespace nanotrack;
+  const BBox edges[]={{0,30,20,20},{40,0,20,20},{180,30,20,20},{40,100,20,20}};
+  const BBox interiors[]={{2,30,20,20},{40,2,20,20},{178,30,20,20},{40,98,20,20}};
+  for (int side=0;side<4;++side) {
+    ControllerConfig config;
+    config.stable_frames_for_update=1000;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(interiors[side],0,0,{200,120},make_fixed_target_class(2,true));
+    const auto window=static_cast<std::uint64_t>(config.occlusion_reference_window);
+    for (std::uint64_t f=1;f<=3*window;++f) {
+      const bool clipped=f>window && f<=2*window;
+      auto plan=controller.begin_frame(f,f*40,false);
+      auto observation=reliable_observation(plan,TemplateKind::kRecent,
+          clipped?edges[side]:interiors[side],f);
+      if (f>window) {observation.metrics.psr=9.0F;observation.metrics.apce=11.0F;}
+      const auto output=controller.finish_frame(plan,{observation},std::nullopt);
+      expect_true(output.accepted && output.observation_valid,
+                  "mild edge response change can keep tracking without teaching the baseline");
+      expect_true(output.response_baseline_paused_clipped==clipped,
+                  "baseline learning follows actual edge clipping on all four sides");
+      if (f==2*window || f==3*window) {
+        const auto baseline=controller.response_baseline_.evaluate(observation.metrics);
+        expect_true(baseline.reference.has_value(),"clean pre-edge response reference is retained");
+        if (baseline.reference) expect_near(baseline.reference->psr,
+            f==2*window?10.0F:9.0F,1e-6F,
+            "clipped responses preserve the reference; returning inside resumes adaptation");
+      }
+    }
+  }
+}
+
 void test_corroborated_probe_scale_is_independent_of_candidate_origin() {
   using namespace nanotrack;
   for (int variant=0;variant<3;++variant) {
@@ -4909,6 +4941,7 @@ int main() {
   test_frozen_motion_single_near_detector_probe();
   test_confident_motion_gate_expires_without_authorizing_detector();
   test_clipped_boxes_pause_ordinary_template_learning();
+  test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
   test_supported_probe_keeps_local_crop_after_detector_expiry();
   test_tracker_pair_can_admit_off_motion_detector();

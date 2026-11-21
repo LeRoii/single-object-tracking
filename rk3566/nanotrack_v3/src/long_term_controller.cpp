@@ -19,6 +19,12 @@ bool finite_bbox(const BBox& bbox) {
          std::isfinite(bbox.width) && std::isfinite(bbox.height);
 }
 
+bool touches_image_boundary(const BBox& box, FrameSize size) {
+  return box.x <= 1.0F || box.y <= 1.0F ||
+      box.x + box.width >= size.width - 1.0F ||
+      box.y + box.height >= size.height - 1.0F;
+}
+
 bool contains_center(const BBox& region, const BBox& bbox) {
   const float x = bbox.x + 0.5F * bbox.width;
   const float y = bbox.y + 0.5F * bbox.height;
@@ -3210,8 +3216,20 @@ ControllerOutput LongTermController::finish_frame(
       search_motion_reference_ = motion_.snapshot(plan.timestamp_ms);
     }
     if (ordinary_recent && !recent_probation_) {
-      response_baseline_.resume_tracking();
-      if (!plan.suspected_detector_guard && !output.unknown_learning_paused &&
+      // Edge-censored samples cannot redefine an established response
+      // reference. Otherwise a slow disappearance lowers the reference along
+      // with the response and can normalize tracking the remaining background.
+      // A target initialized at the edge still needs its initial reference;
+      // preserve that ordinary minimum-sample bootstrap.
+      output.response_baseline_paused_clipped =
+          response.reference &&
+          (touches_image_boundary(output.tracking_bbox, frame_size_) ||
+          touches_image_boundary(selected->observation.decoded_bbox.value_or(
+              selected->observation.bbox), frame_size_));
+      if (output.response_baseline_paused_clipped) response_baseline_.freeze();
+      else response_baseline_.resume_tracking();
+      if (!output.response_baseline_paused_clipped &&
+          !plan.suspected_detector_guard && !output.unknown_learning_paused &&
           !recognized_learning_paused) {
         response_baseline_.observe_trusted(selected->observation.metrics);
       }
@@ -3306,15 +3324,10 @@ ControllerOutput LongTermController::finish_frame(
     confirmations_.clear();
   }
 
-  const auto touches_image_boundary = [&](const BBox& box) {
-    return box.x <= 1.0F || box.y <= 1.0F ||
-        box.x + box.width >= frame_size_.width - 1.0F ||
-        box.y + box.height >= frame_size_.height - 1.0F;
-  };
   const bool clipped_learning_sample = accepted &&
-      (touches_image_boundary(output.tracking_bbox) ||
+      (touches_image_boundary(output.tracking_bbox, frame_size_) ||
        (selected && touches_image_boundary(selected->observation.decoded_bbox.value_or(
-           selected->observation.bbox))));
+           selected->observation.bbox), frame_size_)));
 
   if (accepted && acceptance_path ==
                       AcceptedObservationPath::kSearchReacquisition) {

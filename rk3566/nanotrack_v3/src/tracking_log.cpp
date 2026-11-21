@@ -1123,6 +1123,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "TEMPLATE_LEARNING_PAUSED_CLIPPED";
   }
+  if (output.response_baseline_paused_clipped) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RESPONSE_BASELINE_PAUSED_CLIPPED";
+  }
   if (output.detector_tracker_supported_admissions > 0) {
     if (!row.note.empty()) row.note += ";";
     row.note += "TRACKER_SUPPORTED_DETECTOR_ADMISSION(count=" +
