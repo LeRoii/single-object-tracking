@@ -1,10 +1,20 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T02:28:00+08:00 复核过期修复板测仍失败；冻结位置与出画判定后续诊断
+
+- 源码 `44177a7c1e2a8729c3a09736b673a9c5193d2ba8` 板端根 `/home/neardi/Project/SOT/nt-ten-car-motion-audit-handoff-44177a7`，源码归档SHA `4f1e44a1079db2f09e7dd12391b25dec387e07947a55d9f81de2a6be4b09b135`，程序SHA `c59724bec99771bdd3ccac2c41f3ca6039688e25b842265b8c1723e831fc6ec3`，实验profile仍为 `9dbd24e7f0efc72b248f12b4bf62bbf33aead48e1ea2f27cddc347f2b7214df2`。实际 `bash /tmp/build-run-motion-audit-handoff.sh`：原生CTest24/24，既有模型/视频SHA再核验，十目标官方模型、首帧GT、固定car2、30FPS、无录像回归后再执行三次car001。全部13次exit0/271帧。
+- 输出归档两端 `/tmp/nt-motion-audit-handoff-results.tar.gz` SHA `e08a134cad4ec89aa1b4fdde92966cc03cc152ac21f5b654fd762912211ecf97`，主机 `artifacts/board-validation/ten-car-motion-audit-handoff-20261122/`，十车60件及重复15件原始文本SHA一致。完整统计 `runs/motion-audit-handoff-20261122/fps-30/analysis/summary.json` / `brief.json`，重复 `runs/motion-audit-handoff-repeat-20261122/comparison.json`；保留两份失败逐帧JPG和生成脚本，没有新录像。
+- 十车中001193正确，002236正确，003148正确且此轮出画后无误捕，**004223误捕旁边白车，持续至出画后270**；005186、006218、007230、008257正确；009无恢复事件，010172部分偏移后176连续中心贴合。005172及263～265完全遮挡仍接受。car004可见中心均误差52.89px，不能通过。不同调度结果并不能证明003边界问题已经修复。
+- car001三次重复为：on-1 **184帧实际触发MOTION复核，但仍误捕同一右侧车辆**（中心均误差34.24px，184～265连续偏离）；on-2 192正确，on-3 201复核后204正确。逐帧图确认on-1中运动预测仍在原车附近，普通宽搜索中的Recent/Safe却再次选了邻车，说明仅改变裁剪中心不足以建立身份。独立复核实验未达到稳定性目标，不推广、不替换用户程序、不合main/Debug。默认开关仍false；后续实验应明确保留开关对照，不把本次称为修复成功。
+- car004延迟根因的新证据（取上一8576f06完整批）：22帧冻结后直到222帧恢复才解除；80帧接受框约(756.6,831.1)贴GT，而运动预测约(799.0,793.2)，130帧接受框约(727.8,876.8)而预测(760.0,858.7)。冻结中的位置也长期不更新。既有 `DETECTOR_CORROBORATED_TREND` 同时要求两次display确认间隔<=300ms、IoU>=0.5、速度<=1框对角线/s、方向与冻结趋势同向；29/37/44/66/74/81/88/98/111/122虽有确认，但没有一次trend修正。37/44等IoU不足，66/98/111/122间隔超时，74实测vx=+30.66、vy=-2.86与旧趋势(-23.42,+39.29)反向；81/88速度约1.025/1.011对角线/s且IoU不足。不能靠解除所有速度门解决；优先把已经NanoTrack接受且被新鲜检测验证的位置与不确定速度分开，保留速度保护时允许位置重新锚定。**尚未实现**。
+- car003出画误捕的新证据（取上一8576f06）：243帧运动框约(698.7,1031.8,49.9,48.2)贴底，误捕框横向已跳约130px，但中心向上只退约30px，未超过当前半对角线约35px的单轴边界阈值，远三路恢复因而通过。可补通用边界用例：目标与预测均贴某边，候选向画内移动幅度小、沿边移动巨大时，也应识别整体位置大跳；不能用目标名或特定帧硬编码。**尚未改动**。
+- 后续：先处理冻结位置陈旧和边界大横移漏洞，再做完整十车及car001重复；仍需解决强Recent/Safe/Detector同时偏向相似车辆的身份混淆。当前goal未达到，不是板端/吊舱验收通过。主机/板端所有实验文件保留，手动部署继续保持原批准版本。
+
 ## 2026-11-22T02:20:00+08:00 独立运动复核十车和car001重复对照；修复检测元数据过期绕过
 
 - 源码 `8576f06ca87de1825a29c391197a5efafd2b14c5` 板端隔离根 `/home/neardi/Project/SOT/nt-ten-car-motion-audit-8576f06`，源码归档SHA `c23fbe004f62fe8fcefc6235bce850e53b98bbc58a9e474aeebe91eb26768576`，原生程序SHA `331493746cbf793ad77ebf86bc03044f3ff6a6e45af58b3f25c0e9d8012ec976`，实验profile SHA `9dbd24e7f0efc72b248f12b4bf62bbf33aead48e1ea2f27cddc347f2b7214df2`。原生CTest24/24、模型输入SHA核验全部通过；`bash /tmp/build-run-motion-audit.sh` 的十车首帧GT/固定car2/官方模型/30FPS/无录像全部exit0/271帧。
 - 十车原始归档两端 `/tmp/nt-ten-car-motion-audit-results.tar.gz` SHA `65f105283cfe3c0366bd891b141592bfa7bca6937ad840dca3120cf7fd57bf43`，主机 `artifacts/board-validation/ten-car-motion-audit-20261122/`，60件原始文本SHA一致。统计在 `runs/motion-audit-20261122/fps-30/analysis/summary.json` 与 `comparison.json`。本轮可见已接受框未出现>0.5真值对角线的中心偏移，但**car003在243～261出画后误接受、car004222帧才恢复（晚85帧）、car005172帧全遮挡仍接受**。001/002/003/005/006/007/008/010正常返回时分别193/230/147/188/221/228/262/172帧正确恢复。各路平均pipeline26.37～29.49ms，不是稳定30FPS或十车通过。复核实际执行于003228、004218、005188、008255；car001此轮没有触发，不能归因于此改动。
-- 为验证一致性，同一程序交替关闭/开启复核各3次car001，其他输入不变：`bash /tmp/run-motion-audit-paired.sh`，6次exit0/271帧。off三次为184误捕、185误捕、204正确；on三次为200正确、185误捕、187正确；六次都没有触发audit。归档 `/tmp/nt-motion-audit-paired-results.tar.gz` SHA `5f923eaa369785658f222b77e41cda7ef60bba31257b1491928dd3e9c1c9d117`，同主机根下 `runs/motion-audit-paired-20261122/`，24件原始文本SHA一致；不能称此功能已修复car001。
+- 为验证一致性，同一程序交替关闭/开启复核各3次car001，其他输入不变：`bash /tmp/run-motion-audit-paired.sh`，6次exit0/271帧。off三次为184误捕、185误捕、204正确；on三次为200正确、185误捕、187正确；六次都没有触发audit。归档 `/tmp/nt-motion-audit-paired-results.tar.gz` SHA `5f923eaa369785658f222b77e41cda7ef60bba31257b1491928dd3e9c1c9d117`，同主机根下 `runs/motion-audit-paired-20261122/`，30件原始文本SHA一致；不能称此功能已修复car001。
 - 已定位绕过：on-2在183帧得到第一次detector支持的NanoTrack命中，184帧detector元数据跨过3帧缓存窗口过期，但有效的tracker支持/handoff仍保留。触发条件误用 `from(kDetector)` 导致没复核，185帧第三次命中后误接受。当前改为检查 `has_detector_supported_hit()`，与真正仍可恢复的证据生命周期一致，沿用时效/候选清理边界。增加元数据已过期但有效支持命中仍存续时必须复核的回归，主机24/24通过（`/tmp/nt-motion-audit-handoff-host-{build,ctest}.log`）；**该补丁待新板测**。
 - 保留全部失败证据、默认功能关闭、手动部署未替换、不合main/Debug、不录视频。下一步用修正后的同协议十车及car001重复验证，再处理car003边界误捕与car004大幅延迟。
 
