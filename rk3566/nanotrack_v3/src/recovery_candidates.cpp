@@ -144,16 +144,16 @@ void RecoveryCandidateTable::expire(std::uint64_t frame_id,
                      std::numeric_limits<std::uint64_t>::max()) &&
             (candidate.from(RecoveryCandidateSource::kRecent) ||
              candidate.from(RecoveryCandidateSource::kSafe))) {
-          candidate.detector_handoff_timestamp_ms = item->timestamp_ms;
+          candidate.detector_handoff = *item;
         }
         item.reset();
       }
     }
-    if (candidate.detector_handoff_timestamp_ms &&
+    if (candidate.detector_handoff &&
         static_cast<std::uint64_t>(frame_->timestamp_ms) -
-                static_cast<std::uint64_t>(*candidate.detector_handoff_timestamp_ms) >
+                static_cast<std::uint64_t>(candidate.detector_handoff->timestamp_ms) >
             static_cast<std::uint64_t>(detector_stale_ms_)) {
-      candidate.detector_handoff_timestamp_ms.reset();
+      candidate.detector_handoff.reset();
     }
     for (auto& hit : candidate.verifications) {
       if (hit && expired({hit->frame_id, hit->timestamp_ms}, gap_ms_)) hit.reset();
@@ -343,7 +343,7 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     }
     if (detector && subtarget_region) entry->subtarget_carrier = subtarget_region;
     source_evidence = evidence;
-    if (detector) entry->detector_handoff_timestamp_ms.reset();
+    if (detector) entry->detector_handoff.reset();
   }
   if (!detector && tracker_verified) {
     auto& hits = entry->verifications;
@@ -358,8 +358,12 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
       }
       hits[required_hits_ - 1] = evidence;
     }
-    if (entry->from(RecoveryCandidateSource::kDetector) ||
-        entry->detector_handoff_timestamp_ms) {
+    const auto& detection = entry->from(RecoveryCandidateSource::kDetector);
+    const auto& support = detection ? detection : entry->detector_handoff;
+    // Same-source temporal association permits gradual movement. It does not
+    // imply continued agreement with an older detector box. Stamp only an
+    // actual match; an earlier genuine hit keeps its own bounded lifetime.
+    if (support && geometry_consistent(support->bbox, bbox)) {
       entry->detector_supported_hit_frame = frame_->frame_id;
     }
   }
@@ -373,7 +377,7 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     for (auto& candidate : entries_) {
       candidate.verifications = {};
       candidate.detector_supported_hit_frame.reset();
-      candidate.detector_handoff_timestamp_ms.reset();
+      candidate.detector_handoff.reset();
     }
   }
   return entry->key;
@@ -443,7 +447,7 @@ bool RecoveryCandidateTable::focus_detector(RecoveryCandidateKey key) noexcept {
   for (auto& entry : entries_) {
     entry.verifications = {};
     entry.detector_supported_hit_frame.reset();
-    entry.detector_handoff_timestamp_ms.reset();
+    entry.detector_handoff.reset();
   }
   return true;
 }
@@ -492,7 +496,7 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::focus_triad(
   for (auto& candidate : entries_) {
     candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
-    candidate.detector_handoff_timestamp_ms.reset();
+    candidate.detector_handoff.reset();
   }
   return key;
 }
@@ -581,7 +585,7 @@ void RecoveryCandidateTable::mark_identity_conflict() noexcept {
   for (auto& candidate : entries_) {
     candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
-    candidate.detector_handoff_timestamp_ms.reset();
+    candidate.detector_handoff.reset();
   }
 }
 

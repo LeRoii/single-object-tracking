@@ -29,8 +29,9 @@ struct RecoveryCandidate {
   std::optional<std::uint64_t> detector_supported_hit_frame = std::nullopt;
   // The detector may leave the candidate table's short frame window while
   // still within its timestamp limit. This handoff belongs only to a
-  // candidate that already has matching tracker evidence.
-  std::optional<std::int64_t> detector_handoff_timestamp_ms = std::nullopt;
+  // candidate that already has matching tracker evidence. Preserve its box
+  // as well as its timestamp: association alone cannot support later drift.
+  std::optional<RecoveryCandidateEvidence> detector_handoff = std::nullopt;
   // Geometry for associating a refreshed detector region with a live
   // tracker-verified subtarget. Only live detector evidence can seed offsets.
   std::optional<BBox> subtarget_carrier = std::nullopt;

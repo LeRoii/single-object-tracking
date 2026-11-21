@@ -235,13 +235,13 @@ int main() {
   supported.expire(33, 1320, 5);
   expect(supported.find(*candidate) &&
              !supported.find(*candidate)->from(Source::kDetector) &&
-             supported.find(*candidate)->detector_handoff_timestamp_ms,
+             supported.find(*candidate)->detector_handoff,
          "detector-only rivals expire while the matched candidate keeps a fresh handoff");
   expect(supported.observe(Source::kRecent, first) == candidate &&
              supported.find(*candidate)->has_detector_supported_hit(),
          "first NanoTrack hit binds the still-fresh detector to this identity");
   supported.expire(34, 1360, 5);
-  expect(!supported.find(*candidate)->detector_handoff_timestamp_ms &&
+  expect(!supported.find(*candidate)->detector_handoff &&
              supported.find(*candidate)->has_detector_supported_hit(),
          "detector expiry between two tracker hits preserves only the bound hit");
   expect(supported.observe(Source::kRecent, moved) == candidate &&
@@ -258,6 +258,57 @@ int main() {
                                        1440, 2, false);
   expect(!stale && supported.size() == 0,
          "detector older than the time limit cannot seed a supported hit");
+  }
+  {
+    ControllerConfig binding_config = config;
+    binding_config.recovery_confirmation_required = 3;
+    binding_config.recovery_conflict_requires_detector = true;
+    RecoveryCandidateTable binding(binding_config);
+    const BBox detection{100, 100, 60, 60};
+    binding.expire(1, 0, 1);
+    const auto key = binding.observe(Source::kDetector, detection, .9F);
+    for (std::uint64_t frame = 1; frame <= 5; ++frame) {
+      binding.expire(frame, (frame - 1) * 30, 1);
+      const float offset = frame == 1 ? 0.F : frame == 2 ? 20.F :
+                           frame == 3 ? 35.F : 50.F;
+      const BBox drifting{100 + offset, 100, 60, 60};
+      expect(binding.observe(Source::kRecent, drifting) == key,
+             "small consecutive drift remains the same tracker candidate");
+      expect(binding.observe(Source::kSafe, drifting) == key,
+             "both heads can share the drifting candidate");
+      if (frame >= 3) {
+        expect(!binding.geometry_consistent(detection, drifting),
+               "current tracker position no longer agrees with the detector");
+        expect(binding.find(*key)->detector_supported_hit_frame == 2,
+               "unmatched live or handed-off detector cannot renew a support stamp");
+        expect(binding.find(*key)->has_detector_supported_hit() == (frame < 5),
+               "only the original matching hit survives its own bounded window");
+      }
+    }
+    binding.expire(6, 150, 1);
+    const BBox refreshed{150, 100, 60, 60};
+    expect(binding.observe(Source::kDetector, refreshed, .9F) == key,
+           "a new matching detector can refresh the same candidate");
+    binding.observe(Source::kRecent, refreshed);
+    expect(binding.find(*key)->detector_supported_hit_frame == 6 &&
+               binding.find(*key)->has_detector_supported_hit(),
+           "new genuine geometry agreement establishes a new supported hit");
+
+    // The handoff may precede the first reliable head. Retaining its geometry
+    // must prevent a gradually displaced unverified track from borrowing it.
+    RecoveryCandidateTable unverified(binding_config);
+    unverified.expire(1, 0, 1);
+    const auto seed = unverified.observe(Source::kDetector, detection, .9F);
+    for (std::uint64_t frame = 1; frame <= 4; ++frame) {
+      unverified.expire(frame, (frame - 1) * 30, 1);
+      const BBox moving{100 + (frame - 1) * 15.F, 100, 60, 60};
+      expect(unverified.observe(Source::kRecent, moving, 0.F,
+                 std::nullopt, std::nullopt, frame == 4) == seed,
+             "unverified track retains its candidate through detector handoff");
+    }
+    expect(unverified.find(*seed)->hits() == 1 &&
+               !unverified.find(*seed)->has_detector_supported_hit(),
+           "first reliable head far from handed-off detection is not detector-supported");
   }
   {
   ControllerConfig three_hit_config = config;

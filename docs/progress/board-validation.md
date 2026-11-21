@@ -1,5 +1,17 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T06:17:01+08:00 guard接续版官方三轮完成；修正detector支持戳续期，主机通过待板测
+
+- 起点efa90594df433e0cefa391c92a1299cc122816a1，分支`codex/rk3588-ten-car-trajectory`，工作树`/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，本轮开始干净。读取STATUS、契约及两个模型上游文件；继续独立实验，未将过时协调基线当作当前源码或正式handoff。
+- efa9059已完成RK3588原生build/CTest24/24（13.17s），程序SHA `986bfffb60477c4f9bff5f3071ddde15c947da6f2aa488279f0391c1b3b4e0fc`，板端`/home/neardi/Project/SOT/nt-ten-car-guard-continuation-efa9059`。source archive两端SHA `af8b0dac0482b2edd84cd22257f946ed4ba079cef25ad735ea2120dbf63ba70f`，profile9c1d6c…及官方模型/输入校验通过。实际启动`nohup bash /tmp/build-run-guard-continuation.sh`，PID54364已terminal Done。
+- 官方首帧GT/固定car2/30FPS/无视频三轮共30次exit0/271帧；`runs/guard-continuation-20261122/on-{1,2,3}/car_*`。两端结果archive SHA `7193f0d59321de8436db054abf59058d48996bef332b3ae083050337d683c04c`，主机`artifacts/board-validation/ten-car-guard-continuation-20261122`，150文本哈希、30份初始化协议通过，首框最大差0.000038px，init detector请求0，视频0，异步覆盖0/让出35。原始记录、分析、协议核验、事件扫描、JPG与脚本保留。
+- 三轮重捕001190/188/189，002234/231/230，003146/150/146，004152/151/152，005187/189/187，006最后222/220/220，007241/238/240，008257/257/263，010178/176/174。30次无accepted_far与出画后接受，005三轮172仍在标注全遮挡时接受；不能称全PASS，002等仍偏晚。`GUARD_CONFIRMATION_CONTINUED`零触发，不能把本轮时序变化归功于接续修正。已看JPG：007241/250原目标附近但框过大并向邻车偏，说明中心0.5对角线诊断不等于紧贴目标；004出画后框未授权；005172仍部分车顶可见但维持现有full_occlusion标注，不改真值。
+- 同efa9059程序和profile的g5000三轮已启动PID56441，`nohup bash run-g5000.sh`，输出`runs/guard-continuation-g5000-20261122`；六个g5000文件SHA在板复核，核心manifest8bde791…/template daa9609…/search4ec265f…/headabbb90b…与既有冻结身份一致。仍运行中，不把当前主机新修正算入该批。
+- 新修正来自候选表通用证据错误：同一个候选只需逐帧小位移，就会给已不再与detector重合的NanoTrack命中持续刷新`detector_supported_hit_frame`；frame-window过期后的handoff只有时间戳，完全不能验证几何。新增fixture实际在旧实现失败5项。现handoff保留原检测Evidence（含bbox和源时间），只有当前验证框与live/handoff检测几何一致才更新支持戳；旧的真实匹配命中仍保留自己的三帧窗口，不因当前不匹配立即抹掉，也不能借关联延长。新鲜匹配检测仍可重新建立支持，身份冲突/刷新/过期清理逻辑同步。
+- 测试覆盖live检测下渐漂、handoff后渐漂、原支持自然失效、新匹配恢复，以及首次可靠命中已远离handoff的未验证轨迹；既有正常handoff首命中及过期后第二命中保持通过。主机build/CTest24/24（7.81s）、diff check通过，日志`artifacts/board-validation/support-binding-host-20261122`。此修正尚未真实板测；下一步g5000当前批收齐后，用本次提交另建目录原生构建并三轮回归。
+- 另保存dc4ba6e/on-3/car010的125～174逐帧trace及静态JPG于`ten-car-shape-continuity-20261122/car010-pre-occlusion-*`：144冻结时中心仍贴GT，后续保持vy+22.53px/s；但150～157属于估计遮挡框且原始框逐渐停在桥面/上部残片，不能直接拿该段向上原始轨迹当真实速度。169重现时仍受旧向下预测影响。仅诊断，不据此盲目取消冻结或修改真值。
+- 手动`nt-debug-b693910-interactive/run-interactive.sh`当前SHA3120a065…已实际读取，明确`--output-video ""`且仅保存CSV/session/log/exit_code；本轮所有自动任务同样无录像。保持main/Debug、手动二进制和生产handoff不变，不push；目标active，尚未完成稳定、及时、无误捕要求。
+
 ## 2026-11-22T06:04:03+08:00 已到达但未消费的guard确认允许下一帧一次接续，主机通过待板测
 
 - 干净基线5185b69bc5d13cf382e46319715b750a12840064，继续同实验分支/工作树。上一轮为形状连续性代码和三轮真实板测进展，仍有010延迟等明确未完成项；无外部阻塞。新修改不覆盖已完成dc4ba6e板测证据，板端确认无旧任务进程。
