@@ -1,5 +1,11 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T00:24:04+08:00 交互启动脚本关闭录像
+
+- 按用户“视频不用保存了”，在 `codex/rk3588-ten-car-trajectory`、工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、基线 `4ae6005` 修改 `rk3566/nanotrack_v3/scripts/run_rk3588_interactive.sh`，将录像参数设为 `--output-video ""`；保留每次独立目录的 `frames.csv`、`session.json`、`run.log` 和程序返回码。同步帮助和启动提示。
+- 已安装到 `neardi@192.168.1.106:/home/neardi/Project/SOT/nt-debug-b693910-interactive/run-interactive.sh`，本机与板端 SHA-256 均为 `3120a0657d1cca16a3a006e01f9dc63969043bfa2f4d628d47ad87bd22ba14d9`。两端 `bash -n` 和 `--help` 通过，`git diff --check` 通过。板端程序 SHA-256 仍为 `cdde5b575084ace2baaed2e893dcd39be0c0ecd3b1287c6df4516cc77f893265`。
+- 启动：`cd /home/neardi/Project/SOT/nt-debug-b693910-interactive && ./run-interactive.sh`；g5000 使用 `./run-interactive.sh g5000`。本次只校验脚本部署，未启动交互窗口或新增算法验收；历史视频不删除。
+
 ## 2026-11-22T00:19:23+08:00 十车固定类别、首帧真值初始化：无视频批次暴露恢复与调度问题
 
 - 独立工作分支 `codex/rk3588-ten-car-trajectory`，工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，起点 `ee1e6502060c4f8fe3915b650f2b4d98609f381e`。本轮实查远端仍为 `main@86144774888db58da4ffb9be6d47461f6dfa2e54`、`Debug@b6939105cc1728b641d40f63dff294d4da72f7bf`。使用已部署程序 SHA-256 `cdde5b575084ace2baaed2e893dcd39be0c0ecd3b1287c6df4516cc77f893265`、控制配置 `2f386b4bcc7c64210115324fbaed9d47c596d47ad3f0d4368e3dd8daef6bfaed`、非交互配置 `cdbe8ff59216262bf9adb8cbe3a3b607c91ad1fbb0c648133fae85e8de0a7e7f`，官方模型、VisDrone9 与视频身份沿用并绑定前述部署记录。板端 LKD3588 / Linux 6.1.84 / RKNN API 2.1.0、driver 0.9.8。十路均 `--detector-class-id 2 --bbox <首帧真值>`，日志确认 `FIXED/FIXED_OVERRIDE/class_id=2`，不执行 detector 初始化匹配。逐路检查初始 tracking_bbox 与 canonical 首帧真值误差小于 0.001px。

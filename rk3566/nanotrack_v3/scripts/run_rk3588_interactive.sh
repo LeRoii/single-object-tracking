@@ -4,6 +4,7 @@ set -euo pipefail
 usage() {
   printf 'Usage: %s [official|g5000]\n' "$(basename "$0")"
   printf 'Set NT_DISPLAY to override the board display (default :0).\n'
+  printf 'Saves frames.csv, session.json and run.log; video recording is disabled.\n'
 }
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
@@ -39,7 +40,7 @@ mkdir -p "$program_dir/runs"
 run_dir="$(mktemp -d "$program_dir/runs/manual-${weight}-$(date +%Y%m%d-%H%M%S)-XXXX")"
 command=(
   "$program" --config "$config"
-  --output-video "$run_dir/output.avi"
+  --output-video ""
   --output-boxes "$run_dir/frames.csv"
   --session-metadata "$run_dir/session.json"
 )
@@ -48,6 +49,7 @@ if [[ "$weight" == g5000 ]]; then
 fi
 
 printf 'Weight: %s\nDisplay: %s\nOutput: %s\n' "$weight" "${NT_DISPLAY:-:0}" "$run_dir"
+printf 'Video recording: disabled\n'
 printf 'Press R, then click the target in NanoTrack Display. Press Q to quit.\n'
 set +e
 DISPLAY="${NT_DISPLAY:-:0}" stdbuf -oL -eL "${command[@]}" 2>&1 | tee "$run_dir/run.log"
