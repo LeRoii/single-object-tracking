@@ -151,6 +151,7 @@ void set_value(ControllerConfig& config,
   else if (key == "visual_suspect_max_center_px") config.visual_suspect_max_center_px = parse_float(key, value);
   else if (key == "visual_suspect_consecutive_frames") config.visual_suspect_consecutive_frames = parse_int(key, value);
   else if (key == "suspected_detector_guard_enabled") config.suspected_detector_guard_enabled = parse_bool(key, value);
+  else if (key == "detector_identity_enabled") config.detector_identity_enabled = parse_bool(key, value);
   else if (key == "suspected_detector_guard_min_confidence") config.suspected_detector_guard_min_confidence = parse_float(key, value);
   else if (key == "suspected_detector_guard_min_iou") config.suspected_detector_guard_min_iou = parse_float(key, value);
   else if (key == "suspected_detector_guard_required_hits") config.suspected_detector_guard_required_hits = parse_int(key, value);
@@ -721,6 +722,7 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.visual_suspect_bright_ratio << '|'
          << config.visual_suspect_min_confidence << '|'
          << config.suspected_detector_guard_enabled << '|'
+         << config.detector_identity_enabled << '|'
          << config.suspected_detector_guard_min_confidence << '|'
          << config.suspected_detector_guard_min_iou << '|'
          << config.suspected_detector_guard_required_hits << '|'

@@ -34,6 +34,10 @@ DetectorTrackIdentity established(bool observed=true) {
 int main() {
   try {
     auto identity=established();
+    check(identity.should_request(240),"recognized target requests identity evidence");
+    identity.mark_requested(240);
+    check(!identity.should_request(439) && identity.should_request(440),
+          "identity requests are bounded to five per second independently of display");
     check(identity.foreign_count()==1,"one established non-target identity");
     check(identity.foreign_track(other(7),240).has_value(),"moving known neighbor excluded");
     check(!identity.foreign_track(target(7),240),"target cannot become foreign");
@@ -74,6 +78,7 @@ int main() {
     check(!identity.ingest(overflow,330) && identity.foreign_count()==0,
           "overflow discards exclusion evidence rather than assigning partial ownership");
     identity.reset({240,120},-1);
+    check(!identity.should_request(0),"unknown class cannot request identity detection");
     check(!identity.ingest(batch(0),0),"unknown class has no detector identity veto");
     identity.reset({240,120},2);
     auto invalid=batch(0);invalid.candidates[0].bbox.width=std::numeric_limits<float>::quiet_NaN();

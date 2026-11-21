@@ -7,8 +7,9 @@
 namespace nanotrack {
 namespace {
 constexpr std::size_t kMaximumTracks = 512;
-constexpr std::int64_t kHistoryMs = 667;
+constexpr std::int64_t kHistoryMs = 1000;
 constexpr std::int64_t kFreshMs = 150;
+constexpr std::int64_t kRefreshMs = 200;
 constexpr double kUnmatchedCost = 0.9;
 
 double overlap(const BBox& a, const BBox& b) {
@@ -72,6 +73,10 @@ void DetectorTrackIdentity::observe_accepted(std::uint64_t frame,
       (!accepted_.empty() && frame<=accepted_.back().frame)) return;
   accepted_.push_back({frame,timestamp,box});
   while (accepted_.size()>32) accepted_.pop_front();
+  // A fast detector can return before this same frame has been accepted.
+  if (source_frame_ == frame && source_time_ == timestamp) {
+    if (const auto id=match(box,timestamp)) votes_.push_back({timestamp,*id});
+  }
 }
 
 bool DetectorTrackIdentity::ingest(const DetectorBatch& batch, std::int64_t now) {
@@ -191,13 +196,25 @@ void DetectorTrackIdentity::begin_search(std::int64_t timestamp) {
     const auto recent=std::count_if(t.sightings.begin(),t.sightings.end(),[&](auto time) {
       return timestamp>=time && timestamp-time<=kHistoryMs;
     });
-    if(t.identity_consistent && recent>=3 && timestamp>=t.seen && timestamp-t.seen<=267 && !target_ids.count(t.id)) {
+    if(t.identity_consistent && recent>=3 && timestamp>=t.seen &&
+        timestamp-t.seen<=kRefreshMs+kFreshMs && !target_ids.count(t.id)) {
       foreign_ids_.insert(t.id);
     }
   }
 }
 
 void DetectorTrackIdentity::end_search() { foreign_ids_.clear(); }
+
+bool DetectorTrackIdentity::should_request(std::int64_t timestamp) const {
+  return class_id_>=0 && timestamp>=0 &&
+      (!requested_time_ || timestamp-*requested_time_>=kRefreshMs);
+}
+
+std::size_t DetectorTrackIdentity::consistent_count() const {
+  return std::count_if(tracks_.begin(),tracks_.end(),[](const Track& t) {
+    return t.identity_consistent;
+  });
+}
 
 std::optional<std::uint64_t> DetectorTrackIdentity::foreign_track(const BBox& box,
                                                                 std::int64_t timestamp) const {

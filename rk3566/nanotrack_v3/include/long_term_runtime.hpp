@@ -68,6 +68,8 @@ const char* to_string(TemplateSlotRevocationReason reason);
 
 struct RuntimeFrameResult {
   std::size_t identity_tracks = 0;
+  std::size_t identity_consistent_tracks = 0;
+  std::size_t identity_votes = 0;
   std::size_t identity_foreign_tracks = 0;
   std::size_t identity_excluded_observations = 0;
   std::size_t identity_excluded_detections = 0;

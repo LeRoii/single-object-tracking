@@ -283,7 +283,8 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   result.display_bbox = adaptive_display_.current();
   tracker_.initialize(image, initial_bbox);
   detector_identity_.reset(FrameSize{image.width, image.height},
-      result.target_class.target_class_id.value_or(-1));
+      controller_.config().detector_identity_enabled
+          ? result.target_class.target_class_id.value_or(-1) : -1);
   detector_identity_.observe_accepted(frame_id, timestamp_ms, initial_bbox);
   trusted_brightness_.clear();
   if (visual_suspect_bright_ratio_ > 0.0F || lower_band_visibility_veto_)
@@ -386,6 +387,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.detector.request_purpose = result.plan.detector_request->purpose;
     try {
       detector_.submit(image, *result.plan.detector_request);
+      next_identity.mark_requested(timestamp_ms);
       result.detector.request_submitted = true;
     } catch (const std::exception& error) {
       result.detector.error = error.what();
@@ -393,14 +395,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   } else if (!guard_stream &&
              !(visual_suspect_bright_ratio_ > 0.0F &&
                previous_output_phase_ == TrackingPhase::kSuspected) &&
-             adaptive_display_.should_request(result.plan.tracking_phase,
+             (adaptive_display_.should_request(result.plan.tracking_phase,
                                               timestamp_ms,
-                                              result.detector.ready)) {
+                                              result.detector.ready) ||
+              (result.plan.tracking_phase == TrackingPhase::kTracking &&
+               result.detector.ready && next_identity.should_request(timestamp_ms)))) {
     display_request = adaptive_display_.make_request(frame_id, timestamp_ms);
     result.detector.request_frame_id = frame_id;
     result.detector.request_purpose = display_request->purpose;
     try {
       detector_.submit(image, *display_request);
+      next_identity.mark_requested(timestamp_ms);
       adaptive_display_.mark_request_submitted(timestamp_ms);
       result.detector.request_submitted = true;
     } catch (const std::exception& error) {
@@ -630,6 +635,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.detector.request_purpose = request.purpose;
     try {
       detector_.submit(image, request);
+      next_identity.mark_requested(timestamp_ms);
       result.detector.request_submitted = true;
       last_guard_request_ms_ = timestamp_ms;
     } catch (const std::exception& error) {
@@ -1239,6 +1245,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     next_identity.observe_accepted(frame_id, timestamp_ms, controller_.current_bbox());
   }
   result.identity_tracks = next_identity.track_count();
+  result.identity_consistent_tracks = next_identity.consistent_count();
+  result.identity_votes = next_identity.vote_count();
   result.identity_foreign_tracks = next_identity.foreign_count();
   detector_identity_ = std::move(next_identity);
   previous_output_phase_ = result.output.tracking_phase;

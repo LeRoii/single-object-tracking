@@ -1094,9 +1094,12 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += ")";
   }
   if (result.identity_foreign_tracks || result.identity_excluded_observations ||
-      result.identity_excluded_detections) {
+      result.identity_excluded_detections ||
+      (result.identity_tracks && result.detector.batch_received)) {
     if (!row.note.empty()) row.note += ";";
     row.note += "DETECTOR_IDENTITY(tracks=" + std::to_string(result.identity_tracks) +
+        ";consistent=" + std::to_string(result.identity_consistent_tracks) +
+        ";votes=" + std::to_string(result.identity_votes) +
         ";foreign=" + std::to_string(result.identity_foreign_tracks) +
         ";excluded_observations=" + std::to_string(result.identity_excluded_observations) +
         ";excluded_detections=" + std::to_string(result.identity_excluded_detections) + ")";

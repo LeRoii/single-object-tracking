@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T01:45:44+08:00 旁车排除首轮板测与身份检测调度解耦
+
+- 源码 `38534d3abf8582e421a8f326045203d1e8b32e45`，板端隔离根 `/home/neardi/Project/SOT/nt-ten-car-identity-38534d3`，源码包 SHA-256 `cb52d480ffcc9c82e62be4f634ba6a0711ca90c6e8d57df53e4fb98848759b73`，原生程序 `330b08dc51c65e982f27bfa6bb0bbd8d22c6d8368e202285283af7a09261dec3`。主机/板端 CTest均24/24。实际 `bash run-batch.sh`，30 FPS、官方模型、GT首帧、固定car2、无录像，十路exit0/271帧。模型/manifest/labels/视频通过板端既有 `model-inputs.sha256` 再核验，输出 `input-verification.txt`。归档两端 `/tmp/nt-ten-car-identity-results.tar.gz` SHA-256 `85543c7b6ce9d2d6449dca8b09aeb2b32722a003a4e41b5559ddcf087ef02073`；本机 `artifacts/board-validation/ten-car-identity-20261122/`，60件原始文本哈希一致。
+- 首轮 car001/002/003/005/006/008/010 分别正确重捕193/228/144/187/219/267/177，但003在227帧完全遮挡期间再次误重捕，004在214帧跟到其他车辆并持续至出画后。此批不能通过；除008/009外所有目标的 `DETECTOR_IDENTITY` note均为0，不能把差异宣称为排除机制收益。car001从100到171帧只有源帧151的一次完整检测，168/170是局部视觉探针；完整检测还受显示 `runtime_p95` 的降频/暂停控制。缺少前史使排除身份未建立。
+- 当前新增显式 `detector_identity_enabled`（默认false，包含在配置fingerprint中），实验 profile `config/rk3588-identity-candidate.conf` 为原controller配置追加true，SHA-256 `dc56e710427f244b10ac923644f42549a70f6e224b92e669de20842c0e76c94d`。身份观测在TRACKING且worker空闲时最多每200ms请求一次全帧检测；沿用同一个worker和DISPLAY_REFRESH结果供显示消费，独立于显示降频/暂停。SEARCH/SUSPECTED沿用既有请求，统一标记最近请求时间避免重复调度。不增加模型实例或并发请求，但提高原先暂停时的检测负载，必须实测耗时。
+- 身份前史窗口改为1000ms容纳200ms采样及异步返回，冻结时最后观测须在200+150ms内；实际排除仍必须匹配150ms内新鲜检测。支持检测同帧返回后才产生accepted观测的关联，补充consistent/votes诊断；交叉歧义撤销规则保持。新增无显示也按200ms刷新、同帧投票、未知不请求、配置解析/fingerprint测试；主机CTest24/24。下一步板端按新提交完整复测；不把离线6/8结果当实际验收，十车目标仍未完成。
+
 ## 2026-11-22T01:37:02+08:00 已知旁车身份排除候选，待板端十车复测
 
 - 前项逐帧工具源码 `62052a712d5608cac48d60b38f3ed8da006c478e` 已在 RK3588 原生构建。板端根 `/home/neardi/Project/SOT/nt-ten-car-detections-62052a7`，源码包 SHA-256 `b864a33f7d20f6c521401a49462a0ed4fc4dbc604bf28076350b9ed191a4cd36`，`build/yolo_frame_replay` SHA-256 `6765b8f0cc8e194d22cd7f86430ac0009a8f1ffea579fabbecf0c71dff53e400`。实际调用 `./build/yolo_frame_replay <assets/releases/yolov8n-visdrone9-rk3588-fp16-v1/models/yolov8n-visdrone9-rk3588-fp16.rknn> <detector-manifest.json> <visdrone9.txt> <assets/data/occ_video_1/1.mp4> detections.csv`，全部 assets 根 `/home/neardi/Project/SOT/nt-ten-target-33f34ba`；exit0、271帧、37916候选，其中33930个car。每帧最多165框未触及1000上限。平均 detector total_ms71.23。日志再次确认 detector/manifest/labels 三哈希与基线一致、RKNN API2.1.0/driver0.9.8。

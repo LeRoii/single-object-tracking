@@ -2326,6 +2326,7 @@ void test_known_neighbor_cannot_recover(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   ControllerConfig config;
   config.motion_search_enabled = true;
+  config.detector_identity_enabled = true;
   config.stable_frames_for_update = 999;
   FakeTracker tracker;
   tracker.emit_recent_safe_roles = true;
@@ -2379,6 +2380,28 @@ void test_known_neighbor_cannot_recover(const nanotrack::ImageView& image) {
   expect_true(recovered,"known-neighbor exclusion preserves verified target recovery");
 }
 
+void test_identity_refresh_without_display(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.detector_identity_enabled = true;
+  config.adaptive_display_enabled = false;
+  config.display_detector_refresh_enabled = false;
+  config.stable_frames_for_update = 999;
+  FakeTracker tracker;
+  FakeDetector detector;
+  detector.enabled = true;
+  detector.complete_immediately = true;
+  detector.automatic_candidates = {{{40,30,20,20},.9F,2},{{90,30,20,20},.9F,2}};
+  LongTermRuntime runtime(config,tracker,detector,{2,9,{}});
+  runtime.initialize(image,{40,30,20,20},0,0);
+  RuntimeFrameResult result;
+  for(std::uint64_t frame=1;frame<=20;++frame) {
+    result=runtime.process_frame(image,frame,frame*40);
+  }
+  expect_true(detector.submit_calls==4 && result.identity_votes>=3,
+              "identity refresh runs at 200ms without display, including same-frame responses");
+}
+
 int main() {
   using namespace nanotrack;
   test_tentative_recent_does_not_commit();
@@ -2387,6 +2410,7 @@ int main() {
   std::vector<std::uint8_t> pixels(200 * 120 * 3, 0);
   const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
   test_known_neighbor_cannot_recover(image);
+  test_identity_refresh_without_display(image);
   test_visual_suspect_gate();
   test_visual_probe_corrob_requires_reliable_tracker_response();
   test_guarded_visual_miss_revocation();
