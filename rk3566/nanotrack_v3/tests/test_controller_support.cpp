@@ -368,6 +368,15 @@ int main() {
               "held search trend is opt-in and affects config identity");
   write_file(config_path, "search_preserve_held_trend_enabled=invalid\n");
   expect_config_error(config_path, "search_preserve_held_trend_enabled");
+  write_file(config_path, "corroborated_motion_history_enabled=true\n");
+  const auto motion_history = load_controller_config(config_path);
+  expect_true(motion_history.corroborated_motion_history_enabled &&
+                  !current_texture_config.corroborated_motion_history_enabled &&
+                  controller_config_identity(motion_history) !=
+                      controller_config_identity(current_texture_config),
+              "corroborated history is opt-in and affects config identity");
+  write_file(config_path, "corroborated_motion_history_enabled=invalid\n");
+  expect_config_error(config_path, "corroborated_motion_history_enabled");
   expect_true(controller_config_identity(legacy_texture_config) ==
                   controller_config_identity(current_texture_config),
               "historical texture setting has no effect on the controller");

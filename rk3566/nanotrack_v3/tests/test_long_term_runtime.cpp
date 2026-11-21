@@ -2322,11 +2322,47 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
   }
 }
 
+void test_corroborated_velocity_history() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_max_speed_diagonals_per_s = 1.0F;
+  CorroboratedMotionHistory history;
+  expect_true(!history.observe(0, {20,20,20,20}, config) &&
+                  !history.observe(200, {22,24,20,20}, config),
+              "two corroborations cannot establish a history velocity");
+  auto velocity = history.observe(400, {24,28,20,20}, config);
+  expect_true(velocity && std::fabs(velocity->first-10.0F)<.001F &&
+                  std::fabs(velocity->second-20.0F)<.001F,
+              "time-separated corroborations recover translation");
+  history.observe(600, {26,32,20,20}, config);
+  velocity = history.observe(800, {30,36,20,20}, config);
+  expect_true(velocity && std::fabs(velocity->first-10.0F)<.001F,
+              "one small localization error does not dominate pairwise median velocity");
+  expect_true(!history.observe(800, {30,36,20,20}, config),
+              "duplicate timestamps cannot supply new evidence");
+  expect_true(!history.observe(2000, {40,60,20,20}, config),
+              "expired corroborations cannot establish a fresh trend");
+  history.clear();
+  expect_true(!history.observe(2100, {41,62,20,20}, config),
+              "a broken observation chain discards velocity evidence");
+  history.clear();
+  history.observe(0, {20,20,20,20}, config);
+  history.observe(200, {40,20,20,20}, config);
+  expect_true(!history.observe(400, {60,20,20,20}, config),
+              "corroborated motion still obeys the configured speed bound");
+  history.clear();
+  history.observe(0, {20,20,20,20}, config);
+  history.observe(200, {50,20,20,20}, config);
+  expect_true(!history.observe(400, {20,20,20,20}, config),
+              "an inconsistent trajectory cannot become a trusted zero velocity");
+}
+
 void test_corroborated_position_preserves_frozen_velocity(const nanotrack::ImageView& image) {
   using namespace nanotrack;
-  for (int variant=0; variant<6; ++variant) {
+  for (int variant=0; variant<7; ++variant) {
     ControllerConfig config;
     config.frozen_motion_position_reanchor_enabled = variant!=5;
+    config.corroborated_motion_history_enabled = variant==6;
     config.adaptive_display_enabled = false;
     config.display_detector_refresh_enabled = false;
     config.occlusion_min_reference_samples = 3;
@@ -2369,8 +2405,40 @@ void test_corroborated_position_preserves_frozen_velocity(const nanotrack::Image
       position_updated=position_updated ||
           std::string(result.output.motion_gate_reason)=="DETECTOR_CORROBORATED_POSITION";
     }
-    expect_true(position_updated==(variant==0),
+    expect_true(position_updated==(variant==0 || variant==6),
                 "position requires enabled experiment, accepted tracker, fresh unique same-class detection support");
+    if (variant==6) {
+      const BBox start=result.output.tracking_bbox;
+      tracker.on_infer = [&] {
+        const auto& plan=tracker.inferred_plans.back();
+        auto box=start;
+        box.x += .4F * static_cast<float>(plan.frame_id-11);
+        box.y += .2F * static_cast<float>(plan.frame_id-11);
+        tracker.observation_override=std::vector<TrackerObservation>{
+            {plan.frame_id,plan.timestamp_ms,box,
+             {.98F,.96F,20.0F,30.0F,.55F},TemplateKind::kRecent,plan.frame_id}};
+      };
+      bool history_updated=false;
+      for (std::uint64_t f=12;f<=27;++f) {
+        DetectorBatch batch;
+        batch.source_frame_id=f-1;
+        batch.source_timestamp_ms=(f-1)*50;
+        batch.purpose=DetectorRequestPurpose::kDisplayRefresh;
+        batch.candidates={{result.output.tracking_bbox,.9F,2}};
+        detector.next_batch=batch;
+        detector.ready=false;
+        result=runtime.process_frame(image,f,f*50);
+        history_updated=history_updated ||
+            std::string(result.output.motion_gate_reason)=="DETECTOR_CORROBORATED_HISTORY";
+      }
+      expect_true(history_updated && result.output.motion_input_frozen &&
+                      result.adaptive_display.source!=DisplayBoxSource::kDetectorConfirmed,
+                  "fresh corroborations update frozen trend independently of display");
+      const auto next=runtime.process_frame(image,28,1400);
+      expect_true(std::fabs(next.plan.motion_velocity_x-8.0F)<.05F &&
+                      std::fabs(next.plan.motion_velocity_y-4.0F)<.05F,
+                  "next prediction uses the corroborated multi-point translation");
+    }
     if (variant==0) {
       expect_true(result.output.motion_input_frozen && result.output.motion_update_valid &&
                       !result.output.motion_correction_applied &&
@@ -2475,6 +2543,7 @@ int main() {
 
   std::vector<std::uint8_t> pixels(200 * 120 * 3, 0);
   const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+  test_corroborated_velocity_history();
   test_corroborated_position_preserves_frozen_velocity(image);
   test_known_neighbor_cannot_recover(image);
   test_identity_refresh_without_display(image);

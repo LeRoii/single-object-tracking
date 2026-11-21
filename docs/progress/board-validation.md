@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T03:05:29+08:00 检测确认轨迹多点速度估计实验，待板测
+
+- 干净基线 `774189a870915a5a42829666e48c365c80afa79f`，工作树/分支仍 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`。从position/confident/held三轮car004检测支持的Recent原始中心做离线诊断：搜索前多点估计vy35.85/30.16/36.57px/s，实际冻结vy39.29/39.29/13.55，支持两帧差分可能把短时抖动长期写入冻结速度。诊断脚本与输入说明保存在 `artifacts/board-validation/corroborated-trend-probe-20261122/`，不视为反事实板测。
+- 新增默认false `corroborated_motion_history_enabled`；实验profile `rk3588-corroborated-history-candidate.conf` 从held-trend派生。每次新鲜、唯一、同类的连续detector确认，只采集已接受Reliable Recent的内部中心；与display选择无关。保留既有motion_search_confidence_ms内最多32点，至少3次支持且跨2*detector_stale_ms，忽略短于suspicion_clear_ms的差分，取成对斜率中位数；检查既有速度上限和检测确认几何残差。只在冻结中用所得速度重锚当前NanoTrack位置，不授权新观测/模板/控制。该模式替代旧display两帧差分，未获有效多点速度时仍可按现有位置重锚保留速度。
+- 任何未接受、非Reliable Recent、非TRACKING、重捕或重新初始化清空历史；同一detector批次不会重复计数。测试覆盖真实runtime响应/innovation触发freeze后，在关闭display时多次支持产生8/4px/s并进入下一帧预测，以及2点不足、重复/过期时间、清空链、噪声中位数、超速和非线性跳变拒绝；已有错误类/过期/歧义/未接受回归仍通过。配置默认/解析/非法值/fingerprint均覆盖。主机build与完整CTest24/24通过，日志 `/tmp/nt-history-host-{build,ctest}.log`。
+- 本条是实现和主机证据，尚未板端效果验证。下一步同协议完整十目标，并重复car001与car004；官方模型/首帧GT/car2/30FPS/无视频。目标未完成，手动部署、main/Debug及生产handoff不变。
+
 ## 2026-11-22T03:00:20+08:00 保留趋势板测：005/007恢复，004误捕；无视频脚本复核
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，分支 `codex/rk3588-ten-car-trajectory`；实测源码 `6019b7973d2245f7aba34208cee615d7f5511315`。板端 `/home/neardi/Project/SOT/nt-ten-car-held-6019b79`，源码包SHA `389ae033db7ace47696c14f676988afb87a9999beec644598bd680d50595ff33`，程序SHA `1be214abfe1a633c4a83dabec0301b308986c22054a60aead4e19ab853ed6f3c`，profile SHA `bd2829216e4060ffe8fcc87ce76a2d52dff4534fd23f10b1f4a16a27b0301940`。实际 `bash /tmp/build-run-held.sh` 完成原生构建、CTest24/24、既有模型/视频SHA核验、完整十车与car001三次；官方模型、首帧GT、固定car2、30FPS、无录像。13次全部exit0、271帧。

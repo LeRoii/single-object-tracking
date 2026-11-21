@@ -312,6 +312,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_tracking_size_batch_frame_id_.reset();
   last_guard_confidence_.reset();
   last_display_motion_support_.reset();
+  corroborated_motion_history_.clear();
   guard_hits_ = 0;
   guard_stream_active_ = false;
   guard_protection_active_ = false;
@@ -916,7 +917,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     last_display_motion_support_.reset();
   } else if (result.adaptive_display.source == DisplayBoxSource::kDetectorConfirmed &&
              result.output.selected_template == TemplateKind::kRecent) {
-    if (controller_.motion_freeze_since_ms_ &&
+    if (!controller_.config().corroborated_motion_history_enabled &&
+        controller_.motion_freeze_since_ms_ &&
         controller_.motion_last_clean_trend_ &&
         last_display_motion_support_) {
       const auto& previous = *last_display_motion_support_;
@@ -962,6 +964,32 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     last_display_motion_support_ = DetectorMotionSupport{
         timestamp_ms, result.output.tracking_bbox};
   }
+  // Multiple independent confirmations estimate translation without depending
+  // on display selection or a noisy two-frame finite difference. A search,
+  // tentative frame or explicit reinitialization breaks this observation chain.
+  if (!result.output.accepted || result.output.reacquired ||
+      result.output.tracking_phase != TrackingPhase::kTracking ||
+      result.output.selected_template != TemplateKind::kRecent ||
+      result.output.quality != QualityLevel::kReliable) {
+    corroborated_motion_history_.clear();
+  } else if (controller_.config().corroborated_motion_history_enabled &&
+             result.detector_tracking_size_confirmed) {
+    const auto velocity = corroborated_motion_history_.observe(
+        timestamp_ms, result.output.tracking_bbox, controller_.config());
+    if (velocity && controller_.motion_freeze_since_ms_ &&
+        controller_.motion_last_clean_trend_) {
+      auto trend = *controller_.motion_last_clean_trend_;
+      trend.velocity_x = velocity->first;
+      trend.velocity_y = velocity->second;
+      controller_.motion_.reanchor_preserving_velocity(
+          result.output.tracking_bbox, trend, timestamp_ms);
+      controller_.motion_last_clean_trend_ = controller_.motion_.snapshot(timestamp_ms);
+      controller_.search_motion_reference_ = *controller_.motion_last_clean_trend_;
+      controller_.search_motion_reference_held_ = true;
+      result.output.motion_update_valid = true;
+      result.output.motion_gate_reason = "DETECTOR_CORROBORATED_HISTORY";
+    }
+  }
   // Fresh, unique detector agreement with an already accepted Recent box
   // establishes position even when a pair of observations cannot establish a
   // velocity. Use the tracker center, retain the frozen velocity and keep its
@@ -973,7 +1001,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.output.tracking_phase == TrackingPhase::kTracking &&
       result.output.quality == QualityLevel::kReliable &&
       result.output.selected_template == TemplateKind::kRecent &&
-      std::string_view(result.output.motion_gate_reason) != "DETECTOR_CORROBORATED_TREND") {
+      std::string_view(result.output.motion_gate_reason) != "DETECTOR_CORROBORATED_TREND" &&
+      std::string_view(result.output.motion_gate_reason) != "DETECTOR_CORROBORATED_HISTORY") {
     const auto trend = *controller_.motion_last_clean_trend_;
     controller_.motion_.reanchor_preserving_velocity(
         result.output.tracking_bbox, trend, timestamp_ms);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "adaptive_display_box.hpp"
+#include "corroborated_motion.hpp"
 #include "detector_adapter.hpp"
 #include "detector_track_identity.hpp"
 #include "long_term_controller.hpp"
@@ -198,6 +199,7 @@ class LongTermRuntime {
     BBox tracking_bbox{};
   };
   std::optional<DetectorMotionSupport> last_display_motion_support_;
+  CorroboratedMotionHistory corroborated_motion_history_;
   int guard_hits_ = 0;
   bool guard_stream_active_ = false;
   bool guard_protection_active_ = false;
