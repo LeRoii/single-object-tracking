@@ -1,5 +1,15 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T05:24:42+08:00 边缘响应参考保护三轮完成：背景接受改善，仍有漏恢复
+
+- 源码686ef0500feee986e4d32d038ce70843a8f9f947，同`codex/rk3588-ten-car-trajectory`分支/工作树。板端`/home/neardi/Project/SOT/nt-ten-car-edge-reference-686ef05`，程序SHA e9453c44e3c8ed9640213d944efc9b7caf90d8754cedf3362c1f6bf3e9a4799a；source archive两端SHA 37bd4af5aa88df4df463b631635c8322097679b457203f122ad8ea45823ce893。profile沿用上批关闭入口的9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46，没有在本轮混入profile变更。运行`nohup bash /tmp/build-run-edge-reference.sh`，原进程47294已正常结束；原生build/CTest24/24、模型输入核验通过。
+- 三轮十车均exit0/271帧、固定known car2、官方模型、首帧GT、30FPS、`--output-video ""`。输出`runs/edge-reference-20261122/on-{1,2,3}/car_*/`；结果archive两端SHA e1286819aad4c2b0c8e588a27b774a2a1b46ab1071bfa9fbb680f5bcc3638150。主机`artifacts/board-validation/ten-car-edge-reference-20261122`，150文本SHA通过、30次完整行数/exit/class检查、视频文件0。保存源码标识、build/CTest、runtime身份、输入核验、analysis、repeat-comparison、edge-pause-execution、静态JPG及分析脚本。主机build/CTest日志也归档。共享detector局部覆盖0，显式让出40。
+- 三轮重捕001193/187/192，002230/233/234，003155/150/153，004152/152/148，005均187，006最后224/225/218，007246/无正式reacquired/243，008259/未恢复/259，010179/178/177（第三轮另142）。007第二轮不是漏恢复：225已连续正确接受、JPG确认随后一直正确，此轮没有正式SEARCH重捕事件。008第二轮252～270持续不接受，是真实漏恢复。001两轮恢复仍晚于既有190帧期限。
+- 三十次均无accepted_far（中心超过0.5真值对角线且被接受）或画面外接受；这只是诊断统计，不等于整体PASS。003/005此前在消失后接受道路的尾段问题本三轮未再出现。新边缘暂停实际只触发003/004/005：005第一轮253～259保护参考，260起拒绝；第二轮253～260、第三轮252～260保护，尾段263～270三轮均无接受。003三轮217～230也无接受。已查看静态JPG支持这些观测；没有把010三轮正确归因于本修改（该目标未触发新路径）。
+- 遮挡边界仍有失败：005三轮172被接受；006第一轮199～204、第二轮199被接受，第三轮没有。保留GT全遮挡语义及实际图像边界，不擅自改标签。可见中心均误差范围约1.07～7.12px，但不能用整体均值掩盖恢复延迟/不接受。
+- 008第二轮trace：260/261双模板Reliable且triad_focused，hits到2仍未授权；262/263已进入MOTION局部1.5裁剪（本次证明过期后连续尺度路径生效），263候选计数回1、264换probe3且大尺度恢复，直至270仍不接受。不能再将这次全部失败解释为262裁剪立即变大。原始235～270全部字段保留`car_008-missed-recovery-trace.json`，下一步按候选几何/确认与授权原因定位；本条不放宽门限。
+- 结论：边缘参考保护有正向重复证据，但十目标稳定且及时正确恢复目标仍未完成。未合main/Debug、未push、未替换用户手动程序，g5000本候选未测，未发布生产handoff。用户手动脚本已核实不录视频，继续保留CSV/session/log。
+
 ## 2026-11-22T05:14:56+08:00 单因素入口对照三轮完成；边缘响应参考保护主机通过，待板测
 
 - 分支`codex/rk3588-ten-car-trajectory`，工作树`/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，本次修改基线3cfff4c4f2672f98de4409a8c95bbe183916be48。未覆盖主工作树旧分支、main/Debug或手动部署。
