@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T06:30:15+08:00 支持戳修正三轮完成，010两轮误捕，不能作为新基线
+
+- 板测源码31ddabf14bdce8c3fd19fad1d588e5d29cebef59，原生目录`/home/neardi/Project/SOT/nt-ten-car-support-binding-31ddabf`，程序SHA `fdfc729a515b38e15ae3802aad3bdd41af3fc419a0ce6c5d2bf7a3bd18461ccc`、source archive06b79017…、profile9c1d6c…，原生24/24及输入哈希已记录前条。PID57110已terminal Done。三轮官方/首GT/known car2/30FPS/无视频全部30次exit0/271帧，结果`runs/support-binding-20261122/on-{1,2,3}/car_*`。
+- 两端结果archive SHA `d612fad3beab2a86664ece27a70cdf6099a26e59b4feabe756ec39d2b4d6641b`，主机`artifacts/board-validation/ten-car-support-binding-20261122`。150文本SHA、30份初始化协议通过，首框最大误差0.000038px，init detector请求0，无视频。异步覆盖0/让出52；保留三轮报告、完整失败trace、JPG和分析脚本。
+- 三轮重捕001190/189/185；002228/233/230（228是允许的正确提前恢复）；003154/146/146；004152/155/151；005188/189/187；006220/226/225；007238/第二轮没有正式reacquired事件/242；008264/264/262。005三轮172、006三轮199～204标注全遮挡仍接受。**010第一轮247和第三轮239误捕邻近白车，距离GT1.31/1.27对角线，并持续到270；第二轮172恢复原黄色车，但框偏大向上，179～183中心越过0.5对角线诊断线，之后200贴回目标。**已看JPG确认；不能把本修正作为稳定基线或称全部PASS。
+- 010第一轮的早期阻断发生在新支持戳逻辑之前：169消费source166时84个位置拒绝、172消费source170时81个位置拒绝，均0个位置通过；170～175 Recent/Safe均Reliable，命中数1/2/3/3/3/3却无detector支持，triad_focused=0。运动仍vx=-15.212719/vy=+22.526772；172原始运动框(965.919,471.308,30.040,29.920)，与重现目标位置明显分离。源码ingest_detector_batch在confident motion门先过滤，不能把这段缺少detector支持归因于本次几何戳修正。晚期238～247候选4已是邻近白车，多次新鲜三框相合最终247通过；这些相合并不证明原目标身份。第三轮同类失败，当前仍需处理旧速度先验与正确早期候选被过滤的问题。
+- 对既有独立逐帧detector表做辅助检查：010在169～175目标附近均为class2、conf约0.72～0.82，说明不是简单类别切换假说；该表属于独立检测回放，不冒充当前异步批次的逐候选原始输出。实际批次过滤计数以上述CSV为准。
+- 下一步重点核对冻结前可信速度/搜索置信年龄与当前图像运动的关系，并验证候选确认窗口内整体位移/尺寸变化是否被逐帧局部关联掩盖；不直接放宽位置/身份阈值，不重启已失败的off-motion入口。尚无新改动或新板端任务。目标active，无外部阻塞；保留实验分支和证据，不合main/Debug、不push、不替换手动部署，不发布handoff。
+
 ## 2026-11-22T06:22:56+08:00 同efa9059官方/g5000各三轮完成；31ddabf原生测试通过，回归进行中
 
 - g5000实测仍绑定efa90594df433e0cefa391c92a1299cc122816a1及程序986bfffb…、profile9c1d6c…，只通过`--model-dir /home/neardi/Project/SOT/nt-gt-weight-compare-b693910/g5000`换权重。PID56441已terminal Done，30次exit0/271帧、150文本哈希、首GT初始化/known car2/init detector请求0/30FPS/无视频全部核验。两端archive SHA `8508289a6e3350e80572cc27f7789ebb6438d09f4b1d720921244cb9f60bdcf1`，主机`artifacts/board-validation/ten-car-guard-continuation-g5000-20261122`，板端原目录`runs/guard-continuation-g5000-20261122/on-{1,2,3}/car_*`。异步覆盖0/让出45，guard接续事件仍0。完整模型SHA、原始日志、三轮分析、权重对照、静态JPG、失败trace与分析脚本保留。
