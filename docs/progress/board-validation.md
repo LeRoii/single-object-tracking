@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:22:32+08:00 调度修正三轮十车：阻断归零，005背景接受与恢复时延仍未解决
+
+- 源码 `6ac537d49c7a9228338d7a741e313a5d3d2db919`，板端 `/home/neardi/Project/SOT/nt-ten-car-yield-6ac537d`；source archive SHA `d9552431eeb39bd4011a60d3711bf0bcbe19f655f771d844d9042fa1a9a6a2d2`，程序SHA `137c33181c9b8fc74a739e332362b6f334bea003ed318a4117197d8e76de15e7`，profile仍 `93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24`。执行 `nohup bash /tmp/build-run-yield.sh`，原生build/CTest24/24与输入SHA核验通过，三轮完整十车全部exit0/271帧，官方/GT首帧/car2/30FPS/无录像。
+- 两端 `/tmp/nt-yield-results.tar.gz` SHA `29014e6e1bf3d4e8105a9b59e1e1cf7b9c0d3137a14e2b5be5719db5d6bad96d`；主机 `artifacts/board-validation/ten-car-yield-20261122/`，60+100件文本SHA一致、视频数0，analysis/summary.json、brief.json、repeat-comparison.json保留。pipeline均值25.62～30.35ms，不宣称实时性已验收。
+- `analyze-probe-preemption.py`按异步request source/purpose到matching poll再到VISUAL_OCCLUSION的顺序检查，scale30次有26次未消费异步结果遇到阻塞调用，本批为0；显式 `VISUAL_PROBE_DEFERRED_PENDING_DETECTOR`38帧。脚本、原始事件、方法限制保留。证明此次调度路径修复生效，不等于所有跟踪失败均由它造成。
+- 三轮恢复001187/194/188，002均232，003150/158/146，004155/151/148，005184/187/187，006最终223/218/218，007239/240/251，008266/258/258，010181/182/183；009无重现事件。30次可见accepted_far、标注rival匹配、出画接受为空，scale此前008/010误捕和004出画漂移本批未复现；不能由有限随机时序重复推断已永久消除。
+- 仍有失败：car005首批263～266、两次重复263～270全遮挡接受（重复另有172）；此前逐帧已确认同一末尾场景会落到道路背景，需在下一学习保护批重点复核。car006首批199全遮挡仍接受；可见120附近三轮分别137/148/139恢复，第三轮随后160～179再次不接受。car007第三轮251恢复，较正式可见223晚28帧；001重复194仍超过旧合同<190。不能只以可见accepted_far为空宣布稳定/及时通过。
+- 已另启边缘学习保护源码 `ef1249ec46a40ec3bfdea60adb9cf2ae185f6457` 的进程37956于 `/home/neardi/Project/SOT/nt-ten-car-edge-ef1249e`，source archive SHA `ea942db3f8091c623bf7032684ddc6dee2ba8e0d0983631c0d8d1d25ce007e66`；上述yield结果不包含它。main/Debug、手动程序和handoff不变，目标仍active。
+
 ## 2026-11-22T04:16:57+08:00 画面边缘裁剪时暂停普通模板学习，待板测
 
 - 起点 `6ac537d49c7a9228338d7a741e313a5d3d2db919`，工作树/分支不变。调度修正版板测仍在进程35886执行；本条学习保护未包含在该批源码内。
