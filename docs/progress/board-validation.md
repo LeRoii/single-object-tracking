@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T03:44:16+08:00 间断观测时间修复三轮十车：仍有误捕与漏恢复；确认手动脚本不录视频
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，分支 `codex/rk3588-ten-car-trajectory`，干净源码 `379d1a5b28f213d8de16bac3cbe24bc287b77df6`。板端 `/home/neardi/Project/SOT/nt-ten-car-sparse-379d1a5`，源码包SHA `6a8a27ef22a3281b43142c94b1bb700f42ac95e2fb4112552b23641b3bc0aaa5`，程序SHA `ac734098e7eb44c4571dab5c48eef80acf6c916aa61849dc32befb43d725bae3`，沿用growth profile SHA `a5f4d1aa9543f2e58317c8459dd5565d2781dc95f5eb4212bb39e28ab28c8dc5`。执行 `nohup bash /tmp/build-run-sparse.sh`，原生build/CTest24/24通过，模型视频按既有清单核验。官方权重、首帧GT、固定car2、30FPS、271帧，三轮十车30次全部exit0，显式 `--output-video ""`。
+- 两端归档 `/tmp/nt-sparse-results.tar.gz` SHA `98065408fbd6b7d556e5b1657a9a9492e2afa2ce4201c6bdc2e0ef7afbf85702`；主机 `artifacts/board-validation/ten-car-sparse-20261122/`，60+100件原始文本SHA核验一致，没有AVI/MP4。分别运行保存的 `summarize-trajectory-batch.py` 于 `runs/sparse-20261122/fps-30`、`runs/sparse-repeat-20261122/on-1`、`on-2`；逐目标报告与原标准结果保留，汇总 `repeat-comparison.json`。
+- 001三轮188/191/187恢复，002均232，003146/155/161，004154/153/146，005189/194/185，006最后220/216/222，007238/238/242，008263/263/未恢复，010172/**233错误**/178。009没有遮挡后重现片段。008本轮没有复现此前63帧持续丢失，但第三轮252～270持续不接受，不能据此宣布修复完成。005三轮恢复后未复现210附近长期丢失；仍有第一轮172和第三轮263～265/270全遮挡接受记录。
+- 关键失败：重复1 car010169～232没有接受，233错误重捕，233～263已接受中心偏离>0.5真值对角线且匹配其他标注目标，可见中心均误差44.26px。重复1 car004出画后241～247、250、254～270仍接受。已查看 `failure-review.jpg`：car010233/240绿框跟到另一辆灰车，真目标仍为上方黄色车；car004241/250/267转到白色邻车；car008第三轮265/270 raw框贴近真值但仍不接受。图由保存的原视频解码生成JPG，不生成视频；脚本保存在同目录。car010完整关键字段保留 `car010-failure-trace.json`。
+- 独立候选表探针 `artifacts/board-validation/detector-support-drift-probe-20261122/` 复现：同一detector框后，Recent/Safe逐帧偏移0/20/35px，第三帧已与检测几何不一致却仍更新detector_supported_hit_frame并confirmed。仅主机候选表证明，不是新运行时修复或对本次car010误捕的归因；未新增更严格门。下一步需区分新鲜检测矛盾、合法时间位移及subtarget语义，避免一刀切增加恢复门槛。
+- 手动脚本 `/home/neardi/Project/SOT/nt-debug-b693910-interactive/run-interactive.sh` 已实机读取并通过 `bash -n`、`--help`；默认official，可传g5000，显式关闭视频，只记录frames/session/log/exit_code。保持现有手动二进制不变，没有把未通过的379d1a5实验替换进去。未合main/Debug、未推送、未更新生产handoff；十目标稳定跟踪目标尚未完成。
+
 ## 2026-11-22T03:32:48+08:00 增长距离门三轮十车：004提早恢复，005/008持续性仍失败；修复间断观测运动时间
 
 - 板测源码 `ccf426a74eb1ec12f489629da15f2b6e340104ba`，板端 `/home/neardi/Project/SOT/nt-ten-car-growth-ccf426a`；源码包SHA `dfaa897ed657f8e8323e9932608900c2bc8598a03cf09c4a275d99e966e7b3a3`，程序SHA `a2a7711457cb329652fd299ea4b388d4b22689f00411c954be62041fffdf4ecc`，profile SHA `a5f4d1aa9543f2e58317c8459dd5565d2781dc95f5eb4212bb39e28ab28c8dc5`。实际 `nohup bash /tmp/build-run-growth.sh` 完成原生build、CTest24/24、输入清单核验与三轮完整十车，30次全部exit0/271帧，官方模型/首帧GT/car2/30FPS/无录像。
