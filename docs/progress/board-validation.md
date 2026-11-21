@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:42:27+08:00 目标身份歧义阻断邻车负证据：离线探针已复现，尚未改算法
+
+- 基线d358f9f（算法50e436b），同分支/工作树；新增工件`artifacts/board-validation/identity-separated-probe-20261122`，源码、运行器、30次原始结果及SHA256SUMS已留存。`g++ -std=c++17 -O2`编译当前DetectorTrackIdentity的只读内部诊断；根据entry三轮已消费source frame/time喂既有全图检测，跳过VISUAL_OCCLUSION局部批，并用公布accepted框近似内部框。故不是精确运行时重放，也不改变板端已完成轨迹。
+- 首批010的目标最近track68早已identity_consistent=false；110到158附近votes持续0，`begin_search`的两张全局目标票前提直接返回，即使87条其他一致轨迹存在也没有foreign IDs。137/143/149/155的tracks/consistent/votes计数与实测一致。后面误捕的邻车track232仍保持一致；另外两轮010有有效目标票并分别冻结47/41个foreign IDs，最终正确恢复。
+- 临时shadow不恢复歧义ID，也不授权控制：每条一致邻车需最近1s至少3次在accepted目标对应源帧明确分离，中心距离大于两框对角线和的一半；任何曾靠近accepted目标的ID均保护。这样不必让一个目标ID歧义关闭所有已知邻车证据。对30条固定轨迹产生12次额外Recent排除，均在失败首批010且均非accepted帧，中心误差最小0.662对角线；含240的错误灰车候选，可能阻止原242确认链。未改变后续轨迹，不能宣称已修复或没有误排；运行器和README明确边界。下一步应先检查图像与单测，再决定集成和独立板测，不能直接替换手动程序。
+- 目标仍active，main/Debug和手动部署不变；无视频生成。
+
 ## 2026-11-22T04:38:19+08:00 边缘学习与入怀疑当帧复用两版各三轮十目标，目标仍未达成
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、分支 `codex/rk3588-ten-car-trajectory`；本次结果文档起点50e436be7bbf0fb400c6ba92f14a62b5d73a67be，修改前干净。两批均官方权重、精确GT首帧、known car2、30FPS、270 max-frames，30次各271行/exit0，显式 `--output-video ""`。未重测g5000。
