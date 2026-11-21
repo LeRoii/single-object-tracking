@@ -2499,7 +2499,12 @@ LongTermController::ingest_detector_batch(
            center_distance <= confident_motion_limit + kPositionGateEpsilon)
         : center_ratio <=
               config_.detector_candidate_max_center_ratio + kPositionGateEpsilon;
-    if (position_allowed) {
+    const bool tracker_supported = !position_allowed && unified &&
+        config_.recovery_tracker_supported_detector_enabled &&
+        config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+        recovery_candidates_.tracker_agreement(projected).has_value();
+    if (position_allowed || tracker_supported) {
+      if (tracker_supported) ++result.tracker_supported_admissions;
       diagnostic.position_gate_pass = true;
       positioned.push_back(PositionedCandidate{index, center_ratio});
     } else {
@@ -2757,6 +2762,7 @@ ControllerOutput LongTermController::finish_frame(
   output.detector_position_rejected_count =
       ingest_result.position_rejected_count;
   output.detector_candidate_diagnostics = ingest_result.diagnostics;
+  output.detector_tracker_supported_admissions = ingest_result.tracker_supported_admissions;
 
   const bool ordinary_recent =
       (!legacy_anchor_observations_ || recovery_probation_) && !loss_start_ms_ &&

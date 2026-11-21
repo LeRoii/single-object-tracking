@@ -3532,6 +3532,70 @@ void test_confident_motion_gate_expires_without_authorizing_detector() {
   }
 }
 
+void test_tracker_pair_can_admit_off_motion_detector() {
+  using namespace nanotrack;
+  for (const bool enabled : {false, true}) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.search_reacquisition_min_age_ms = 0;
+    config.recovery_confident_motion_gate_enabled = true;
+    config.recovery_tracker_supported_detector_enabled = enabled;
+    config.recovery_requires_detector_support = true;
+    config.recovery_confirmation_required = 3;
+    config.detector_interval_ms = 40;
+    config.detector_target_mode = DetectorTargetMode::kFullObject;
+    ResolvedControllerFixture controller(config);
+    controller.initialize({100,80,20,20},0,0,{400,300},make_fixed_target_class(2,true));
+    reject_frame(controller,1,40);
+    const BBox visual{135,80,20,20};
+    const auto visual_plan = controller.begin_frame(2,80,false);
+    const auto visual_output = controller.finish_frame(visual_plan,
+        {reliable_observation(visual_plan,TemplateKind::kRecent,visual,2),
+         reliable_observation(visual_plan,TemplateKind::kSafe,visual,2)},std::nullopt);
+    expect_true(!visual_output.accepted && visual_output.recovery_confirmation_hits == 1,
+                "paired visual proposal awaits detector and temporal verification");
+    const auto plan = controller.begin_frame(3,120,true);
+    expect_true(plan.detector_request.has_value(), "paired visual fixture requests detection");
+    if (!plan.detector_request) {controller.abort_frame();continue;}
+    DetectorBatch batch;
+    batch.source_frame_id=3;
+    batch.source_timestamp_ms=120;
+    batch.generation=plan.detector_request->generation;
+    batch.candidates={{visual,.9F,2},{{135,80,20,20},.99F,1},{{170,80,20,20},.9F,2}};
+    const auto output=controller.finish_frame(plan,{},batch);
+    expect_true(output.detector_position_valid_count==static_cast<std::size_t>(enabled) &&
+                    output.detector_tracker_supported_admissions==static_cast<std::size_t>(enabled),
+                "paired tracker admits only matching detection when enabled");
+    expect_true(output.detector_candidate_diagnostics[1].rejection ==
+                    DetectorCandidateRejection::kClassMismatch &&
+                output.detector_candidate_diagnostics[2].rejection ==
+                    DetectorCandidateRejection::kPositionRejected,
+                "tracker admission preserves class and unrelated motion rejection");
+    expect_true(!output.accepted && !output.reacquired && !output.observation_valid,
+                "tracker-supported detector admission alone never authorizes control");
+    if (enabled) {
+      ControllerOutput recovered;
+      for (std::uint64_t frame=4;frame<=6;++frame) {
+        const auto next=controller.begin_frame(frame,frame*40,true);
+        std::optional<DetectorBatch> refresh;
+        if (next.detector_request) {
+          refresh = DetectorBatch{};
+          refresh->source_frame_id = frame;
+          refresh->source_timestamp_ms = frame*40;
+          refresh->generation = next.detector_request->generation;
+          refresh->candidates = {{visual,.9F,2}};
+        }
+        recovered=controller.finish_frame(next,
+            {reliable_observation(next,TemplateKind::kRecent,visual,frame),
+             reliable_observation(next,TemplateKind::kSafe,visual,frame)},refresh);
+        if (recovered.reacquired) break;
+      }
+      expect_true(recovered.reacquired && recovered.accepted,
+                  "fresh tracker verification can complete off-motion recovery");
+    }
+  }
+}
+
 void test_motion_gate_grows_without_authorizing_recovery() {
   using namespace nanotrack;
   const auto check = [](bool enabled, std::int64_t age, float distance,
@@ -4725,6 +4789,7 @@ int main() {
   test_fresh_detector_anchor_survives_unconfirmed_tracker_offset();
   test_frozen_motion_single_near_detector_probe();
   test_confident_motion_gate_expires_without_authorizing_detector();
+  test_tracker_pair_can_admit_off_motion_detector();
   test_motion_gate_grows_without_authorizing_recovery();
   test_verified_recovery_blends_fresh_detector_center();
   test_subtarget_probe_abort_does_not_advance_cursor();

@@ -384,6 +384,15 @@ int main() {
                   controller_config_identity(growing_motion_gate) !=
                       controller_config_identity(current_texture_config),
               "growing motion gate is opt-in and affects config identity");
+  write_file(config_path, "recovery_tracker_supported_detector_enabled=true\n");
+  const auto tracker_admission = load_controller_config(config_path);
+  expect_true(tracker_admission.recovery_tracker_supported_detector_enabled &&
+                  !current_texture_config.recovery_tracker_supported_detector_enabled &&
+                  controller_config_identity(tracker_admission) !=
+                      controller_config_identity(current_texture_config),
+              "tracker-supported detector admission is opt-in and fingerprinted");
+  write_file(config_path, "recovery_tracker_supported_detector_enabled=invalid\n");
+  expect_config_error(config_path, "recovery_tracker_supported_detector_enabled");
   write_file(config_path, "recovery_motion_gate_growth_enabled=invalid\n");
   expect_config_error(config_path, "recovery_motion_gate_growth_enabled");
   expect_true(controller_config_identity(legacy_texture_config) ==

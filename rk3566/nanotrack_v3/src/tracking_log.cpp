@@ -1119,6 +1119,11 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_MOTION_AUDIT";
   }
+  if (output.detector_tracker_supported_admissions > 0) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "TRACKER_SUPPORTED_DETECTOR_ADMISSION(count=" +
+        std::to_string(output.detector_tracker_supported_admissions) + ")";
+  }
   if (output.unknown_response_vote_enabled) {
     if (!row.note.empty()) row.note += ";";
     row.note += "UNKNOWN_RESPONSE_VOTE(abs=" +

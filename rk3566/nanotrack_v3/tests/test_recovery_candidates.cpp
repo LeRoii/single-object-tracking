@@ -25,6 +25,38 @@ int main() {
   const BBox other{66, 30, 20, 20};
   const BBox third{92, 30, 20, 20};
 
+  {
+    RecoveryCandidateTable paired(config);
+    paired.expire(1, 40, 1);
+    const auto k = paired.observe(Source::kRecent, first);
+    expect(!paired.tracker_agreement(first), "one template cannot propose off-motion detection");
+    paired.observe(Source::kSafe, moved);
+    expect(paired.tracker_agreement(first) == k, "matching fresh heads propose a detection");
+    expect(!paired.tracker_agreement(other), "unrelated detection has no tracker support");
+    expect(!paired.confirmed(*k), "admission proposal is not confirmation");
+    paired.expire(2, 80, 1);
+    expect(paired.tracker_agreement(first) == k, "previous-frame pair supports async detection");
+    paired.expire(3, 120, 1);
+    expect(!paired.tracker_agreement(first), "two-frame-old pair cannot expand motion gate");
+  }
+  {
+    RecoveryCandidateTable seeded(config);
+    seeded.expire(1, 40, 1);
+    seeded.observe(Source::kDetector, first, .9F);
+    seeded.observe(Source::kRecent, first);
+    seeded.observe(Source::kSafe, first);
+    expect(!seeded.tracker_agreement(first), "detector seed cannot justify its own admission");
+  }
+  {
+    RecoveryCandidateTable disagreement(config);
+    disagreement.expire(1, 40, 1);
+    disagreement.observe(Source::kRecent, first);
+    disagreement.observe(Source::kSafe, other);
+    expect(!disagreement.tracker_agreement(first), "head disagreement cannot propose admission");
+    disagreement.mark_identity_conflict();
+    expect(!disagreement.tracker_agreement(first), "identity conflict cannot propose admission");
+  }
+
   table.expire(1, 40, 1);
   const auto key = table.observe(Source::kRecent, first);
   expect(key.has_value(), "reliable recent seeds a candidate");

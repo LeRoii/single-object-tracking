@@ -396,6 +396,30 @@ const RecoveryCandidate* RecoveryCandidateTable::select_probe() const noexcept {
   return best;
 }
 
+std::optional<RecoveryCandidateKey> RecoveryCandidateTable::tracker_agreement(
+    const BBox& detector) const noexcept {
+  if (!frame_ || unrepresented_conflict_) return std::nullopt;
+  std::optional<RecoveryCandidateKey> matched;
+  for (const auto& candidate : entries_) {
+    // A detector-seeded crop cannot justify relaxing its own motion gate.
+    if (candidate.key.source == RecoveryCandidateSource::kDetector ||
+        candidate.subtarget_carrier || candidate.hits() == 0) continue;
+    const auto& recent = candidate.from(RecoveryCandidateSource::kRecent);
+    const auto& safe = candidate.from(RecoveryCandidateSource::kSafe);
+    if (!recent || !safe || recent->frame_id != safe->frame_id ||
+        expired({recent->frame_id, recent->timestamp_ms}, gap_ms_, 2) ||
+        expired({safe->frame_id, safe->timestamp_ms}, gap_ms_, 2)) continue;
+    const bool matches_recent = geometry_consistent(detector, recent->bbox);
+    const bool matches_safe = geometry_consistent(detector, safe->bbox);
+    if (matches_recent != matches_safe) return std::nullopt;
+    if (!matches_recent) continue;
+    if (!geometry_consistent(recent->bbox, safe->bbox) || matched)
+      return std::nullopt;
+    matched = candidate.key;
+  }
+  return matched;
+}
+
 bool RecoveryCandidateTable::focus_detector(RecoveryCandidateKey key) noexcept {
   const auto* candidate = find(key);
   if (!frame_ || unrepresented_conflict_ || !overflow_detectors_.empty() || !candidate ||

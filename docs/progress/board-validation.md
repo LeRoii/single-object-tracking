@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T03:50:31+08:00 允许新鲜双模板轨迹提出运动门外的检测候选，待板测
+
+- 基线 `7bcf9277af7784dbd112d1509084efae92b46d4d`，工作树/分支仍 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`，编辑前干净。上一sparse重复1 car010170～175 Recent/Safe连续可靠、172起3hits，但171/174检测批全部POSITION_REJECTED，直到233在预测附近误捕邻车；全帧检测诊断源167/172分别有贴真目标的class2框，和此处预测中心相距较大。car008重复2后段并非同一阻挡，存在head分歧、低score与裁剪变化，先保留其失败证据。
+- 新增默认false `recovery_tracker_supported_detector_enabled`，独立profile `rk3588-tracker-supported-detector-candidate.conf` 从growth派生。仅统一full_object路径：新鲜同类检测被运动门拒绝时，若唯一tracker-origin候选拥有当前/上一帧同帧Recent/Safe、已有验证hit、两个框互相及分别与检测框几何匹配，则允许该检测进入既有候选表。检测来源候选、subtarget、过期/单模板/有冲突证据不能反向为自己扩门；不改确认次数、类别、身份负证据或控制授权。记录 `TRACKER_SUPPORTED_DETECTOR_ADMISSION(count=N)`，用于区分实际触发与时序差异。
+- 主机build和完整CTest24/24通过，日志 `/tmp/nt-tracker-admission-host-{build,ctest}.log`。新增配置默认/解析/非法值/fingerprint，候选新鲜性/单模板/不一致/检测种子负例，以及控制器实际观测提出远处候选、检测入队不授权、后续新鲜检测与tracker验证才恢复测试。首次fixture仅给一次检测且等待到元数据超期，正确未恢复；现正例提供真实连续新鲜检测，保留原过期规则，没有为测试放宽门。
+- 本条仅实现与主机证据。下一步同协议完整三轮十车，官方权重、首帧GT、固定car2、30FPS、无录像。main/Debug与手动程序不变，不推送、不发布生产handoff；目标仍未完成。
+
 ## 2026-11-22T03:44:16+08:00 间断观测时间修复三轮十车：仍有误捕与漏恢复；确认手动脚本不录视频
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，分支 `codex/rk3588-ten-car-trajectory`，干净源码 `379d1a5b28f213d8de16bac3cbe24bc287b77df6`。板端 `/home/neardi/Project/SOT/nt-ten-car-sparse-379d1a5`，源码包SHA `6a8a27ef22a3281b43142c94b1bb700f42ac95e2fb4112552b23641b3bc0aaa5`，程序SHA `ac734098e7eb44c4571dab5c48eef80acf6c916aa61849dc32befb43d725bae3`，沿用growth profile SHA `a5f4d1aa9543f2e58317c8459dd5565d2781dc95f5eb4212bb39e28ab28c8dc5`。执行 `nohup bash /tmp/build-run-sparse.sh`，原生build/CTest24/24通过，模型视频按既有清单核验。官方权重、首帧GT、固定car2、30FPS、271帧，三轮十车30次全部exit0，显式 `--output-video ""`。

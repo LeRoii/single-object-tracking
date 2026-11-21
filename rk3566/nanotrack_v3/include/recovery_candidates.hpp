@@ -64,6 +64,9 @@ class RecoveryCandidateTable {
   const RecoveryCandidate* find(RecoveryCandidateKey key) const noexcept;
   const RecoveryCandidate* select_probe() const noexcept;
   bool focus_detector(RecoveryCandidateKey key) noexcept;
+  // A fresh paired tracker hypothesis may propose a detector outside the
+  // motion gate. This is association only, never recovery authorization.
+  std::optional<RecoveryCandidateKey> tracker_agreement(const BBox& detector) const noexcept;
   // A full-object detector candidate supported by both tracker templates may
   // be confirmed after two consecutive frames, even with distant detections.
   std::optional<RecoveryCandidateKey> unique_detector_agreement(

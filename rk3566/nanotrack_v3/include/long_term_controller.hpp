@@ -165,6 +165,7 @@ struct ControllerOutput {
   DetectorBatchStatus detector_status = DetectorBatchStatus::kNone;
   std::size_t detector_candidates_queued = 0;
   std::size_t detector_position_valid_count = 0;
+  std::size_t detector_tracker_supported_admissions = 0;
   std::size_t detector_position_rejected_count = 0;
   std::optional<std::uint64_t> detector_candidate_id;
   std::size_t detector_same_class_candidates = 0;
@@ -317,6 +318,7 @@ class LongTermController {
   struct DetectorIngestResult {
     DetectorBatchStatus status = DetectorBatchStatus::kNone;
     std::size_t position_valid_count = 0;
+    std::size_t tracker_supported_admissions = 0;
     std::size_t position_rejected_count = 0;
     std::vector<DetectorCandidateDiagnostic> diagnostics;
   };
