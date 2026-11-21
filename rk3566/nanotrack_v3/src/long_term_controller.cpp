@@ -490,7 +490,15 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       motion_snapshot.scale_velocity_height;
   plan.motion_predicted_bbox = motion_predicted;
   plan.predicted_bbox = predicted;
-  plan.search_scale = source == HypothesisSource::kDetector
+  // A detector-supported tracker hit remains a local verification hypothesis
+  // for its existing confirmation window. Aging out detector metadata must
+  // not enlarge the next crop while that same live tracklet is being checked.
+  // This retains no detector metadata and grants no observation authorization.
+  const bool verified_local_probe = probe &&
+      config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+      !plan.recovery_motion_audit && !recovery_candidates_.conflicted() &&
+      probe->has_detector_supported_hit();
+  plan.search_scale = source == HypothesisSource::kDetector || verified_local_probe
                           ? config_.detector_search_scale
                           : search_scale_for(mode_, timestamp_ms);
   plan.hypothesis_source = source;

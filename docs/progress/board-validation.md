@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:51:46+08:00 检测元数据过期后保留已有验证候选的局部裁剪，待板测
+
+- 基线88ef6b5，同分支/工作树。邻车负证据版正在板端进程42364独立执行，不含本条裁剪调整；其source archive SHA `5139ee42273a1430369e7cbb544897f45099392f716ee7a51d7139d6dad27534`（本次归档范围rk3566/nanotrack_v3），程序SHA `76e75f1326afa5a84369a0e8b3314a71e685a553435855400feb2344a260afb0`，native build/CTest24/24已通过。
+- 精确旧entry重复2 car008：260消费source257 age100ms，261 age133ms有Recent/Safe可靠hit与triad focused，262 age166ms超过150ms，仍有活跃候选但detector metadata过期，hypothesis_source从DETECTOR变MOTION、搜索尺度回到大运动搜索；262/263响应拒绝，264才有新批，266又有UNREPRESENTED_MATCH。trace保留`ten-car-entry-20261122/car_008-late-recovery-trace.json`。这说明验证窗口内裁剪受检测元数据生命周期扰动，不据此宣称全部冲突均由该问题造成。
+- 修改plan尺度：full_object、无冲突、非显式motion audit、且候选仍持有原确认窗口内的detector-supported tracker hit时，继续使用局部detector_search_scale；真实detector元数据照常过期、hypothesis_source仍如实为MOTION，不延长检测授权、不改候选接受/确认门。支持hit过期或未命中后回原运动搜索；subtarget与显式motion audit保持原尺度。
+- 新单测覆盖metadata过期但hit仍活跃、有/无detector支持、支持窗口过期、subtarget及motion audit、计划不授权且空观测不恢复；既有来源顺序一致性测试继续通过。主机build/完整CTest24/24，日志`/tmp/nt-local-window-host-{build,ctest}.log`，diff检查通过。下一步在邻车版完成后独立跑本源码三轮十目标；继续官方/GT首帧/car2/30FPS/不保存视频。目标active，未合并/替换手动程序。
+
 ## 2026-11-22T04:45:12+08:00 邻车独立分离证据实现，主机通过，待三轮板测
 
 - 基线9354a48a490026f3fee7a9676c8d3162ea9efe3d，同分支/工作树。已查看离线exclusion-review.jpg：010201/202/205/206/208 raw为右下邻车，209/231/240为下方灰车，非原黄色目标；图在`identity-separated-probe-20261122`。据此实现通用负身份证据，不使用目标编号/真值或颜色条件。

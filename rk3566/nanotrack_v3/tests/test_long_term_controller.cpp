@@ -3603,6 +3603,54 @@ void test_corroborated_probe_scale_is_independent_of_candidate_origin() {
   }
 }
 
+void test_supported_probe_keeps_local_crop_after_detector_expiry() {
+  using namespace nanotrack;
+  for (int variant=0;variant<4;++variant) {
+    const bool supported=variant!=0;
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.search_reacquisition_min_age_ms = 0;
+    config.detector_target_mode = variant==2 ? DetectorTargetMode::kSubtarget
+                                           : DetectorTargetMode::kFullObject;
+    config.recovery_motion_audit_enabled = variant==3;
+    config.detector_search_scale = 1.5F;
+    config.search_uncertain = config.search_local_initial = 2.0F;
+    ResolvedControllerFixture controller(config);
+    controller.initialize({100,80,20,20},0,0,{400,300},make_fixed_target_class(2,true));
+    reject_frame(controller,1,40);
+    auto plan=controller.begin_frame(2,80,false);
+    const BBox candidate{variant==3?130.0F:105.0F,80,20,20};
+    const auto key=controller.recovery_candidates_.observe(
+        RecoveryCandidateSource::kRecent,candidate);
+    if (supported) controller.recovery_candidates_.observe(
+        RecoveryCandidateSource::kDetector,candidate,.9F,0,2,false);
+    controller.recovery_candidates_.observe(RecoveryCandidateSource::kSafe,candidate);
+    controller.finish_frame(plan,{},std::nullopt);
+
+    plan=controller.begin_frame(3,160,false);
+    const auto* retained=key?controller.recovery_candidates_.find(*key):nullptr;
+    expect_true(retained && !retained->from(RecoveryCandidateSource::kDetector),
+                "expired detector metadata is removed even while tracker hit is live");
+    expect_true(plan.recovery_probe==key && plan.hypothesis_source==HypothesisSource::kMotion,
+                "candidate identity survives without claiming a fresh detector hypothesis");
+    expect_near(plan.search_scale,variant==1?1.5F:2.0F,1e-6F,
+                "only supported full-object verification stays local; subtarget and motion audit retain their scale");
+    expect_true(plan.recovery_motion_audit==(variant==3),
+                "explicit motion audit still inspects the motion hypothesis");
+    expect_true(!plan.observation_valid && plan.control_source!=ControlSource::kObservation,
+                "keeping the crop never authorizes an observation");
+    const auto result=controller.finish_frame(plan,{},std::nullopt);
+    expect_true(!result.accepted && !result.reacquired,
+                "local crop cannot confirm a missing tracker observation");
+    plan=controller.begin_frame(4,200,false);
+    controller.finish_frame(plan,{},std::nullopt);
+    plan=controller.begin_frame(5,240,false);
+    expect_true(!plan.recovery_probe && plan.search_scale==2.0F,
+                "expired tracker evidence restores ordinary motion search");
+    controller.abort_frame();
+  }
+}
+
 void test_tracker_pair_can_admit_off_motion_detector() {
   using namespace nanotrack;
   for (const bool enabled : {false, true}) {
@@ -4862,6 +4910,7 @@ int main() {
   test_confident_motion_gate_expires_without_authorizing_detector();
   test_clipped_boxes_pause_ordinary_template_learning();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
+  test_supported_probe_keeps_local_crop_after_detector_expiry();
   test_tracker_pair_can_admit_off_motion_detector();
   test_motion_gate_grows_without_authorizing_recovery();
   test_verified_recovery_blends_fresh_detector_center();
