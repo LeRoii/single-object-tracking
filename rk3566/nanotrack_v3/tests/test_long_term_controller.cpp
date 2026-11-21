@@ -2252,6 +2252,46 @@ void test_off_center_recovery_motion_audit() {
   }
 }
 
+void test_motion_audit_survives_detector_metadata_expiry() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.detector_target_mode = DetectorTargetMode::kFullObject;
+  config.recovery_motion_audit_enabled = true;
+  config.recovery_conflict_requires_detector = true;
+  config.recovery_confirmation_required = 3;
+  config.max_center_distance = 10.0F;
+  ResolvedControllerFixture controller(config);
+  const BBox initial{40, 30, 20, 20};
+  const BBox candidate{75, 50, 20, 20};
+  controller.initialize(initial, 0, 0, {240, 160});
+  reject_frame(controller, 1, 40);
+  for (std::uint64_t frame : {2U, 3U, 4U}) {
+    const auto plan = controller.begin_frame(frame, frame * 40, false);
+    if (frame == 2) {
+      controller.recovery_candidates_.observe(RecoveryCandidateSource::kDetector,
+          candidate, 0.9F, plan.timestamp_ms, 2, false, 0.0F);
+    }
+    std::vector<TrackerObservation> observations;
+    if (frame == 4) {
+      observations = {reliable_observation(plan, TemplateKind::kRecent, candidate, frame),
+                      reliable_observation(plan, TemplateKind::kSafe, candidate, frame)};
+    }
+    const auto output = controller.finish_frame(plan, observations, std::nullopt);
+    expect_true(!output.accepted, "late first tracker hit cannot commit recovery");
+  }
+  const auto plan = controller.begin_frame(5, 200, false);
+  const auto* probe = plan.recovery_probe
+      ? controller.recovery_candidates_.find(*plan.recovery_probe) : nullptr;
+  expect_true(probe && !probe->from(RecoveryCandidateSource::kDetector) &&
+                  probe->has_detector_supported_hit(),
+              "expired detector metadata preserves its tracker-supported handoff");
+  expect_true(plan.recovery_motion_audit &&
+                  plan.hypothesis_source == HypothesisSource::kMotion,
+              "detector metadata expiry must not bypass the independent audit");
+  controller.abort_frame();
+}
+
 void test_far_recovery_needs_verified_detector_triad() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -4536,6 +4576,7 @@ int main() {
   test_subtarget_probe_abort_does_not_advance_cursor();
   test_atomic_search_reacquisition_and_template_probation();
   test_off_center_recovery_motion_audit();
+  test_motion_audit_survives_detector_metadata_expiry();
   test_far_recovery_needs_verified_detector_triad();
   test_near_detector_triad_recovers_changed_target_aspect();
   test_conflicted_recovery_needs_matching_detector_evidence();

@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T02:20:00+08:00 独立运动复核十车和car001重复对照；修复检测元数据过期绕过
+
+- 源码 `8576f06ca87de1825a29c391197a5efafd2b14c5` 板端隔离根 `/home/neardi/Project/SOT/nt-ten-car-motion-audit-8576f06`，源码归档SHA `c23fbe004f62fe8fcefc6235bce850e53b98bbc58a9e474aeebe91eb26768576`，原生程序SHA `331493746cbf793ad77ebf86bc03044f3ff6a6e45af58b3f25c0e9d8012ec976`，实验profile SHA `9dbd24e7f0efc72b248f12b4bf62bbf33aead48e1ea2f27cddc347f2b7214df2`。原生CTest24/24、模型输入SHA核验全部通过；`bash /tmp/build-run-motion-audit.sh` 的十车首帧GT/固定car2/官方模型/30FPS/无录像全部exit0/271帧。
+- 十车原始归档两端 `/tmp/nt-ten-car-motion-audit-results.tar.gz` SHA `65f105283cfe3c0366bd891b141592bfa7bca6937ad840dca3120cf7fd57bf43`，主机 `artifacts/board-validation/ten-car-motion-audit-20261122/`，60件原始文本SHA一致。统计在 `runs/motion-audit-20261122/fps-30/analysis/summary.json` 与 `comparison.json`。本轮可见已接受框未出现>0.5真值对角线的中心偏移，但**car003在243～261出画后误接受、car004222帧才恢复（晚85帧）、car005172帧全遮挡仍接受**。001/002/003/005/006/007/008/010正常返回时分别193/230/147/188/221/228/262/172帧正确恢复。各路平均pipeline26.37～29.49ms，不是稳定30FPS或十车通过。复核实际执行于003228、004218、005188、008255；car001此轮没有触发，不能归因于此改动。
+- 为验证一致性，同一程序交替关闭/开启复核各3次car001，其他输入不变：`bash /tmp/run-motion-audit-paired.sh`，6次exit0/271帧。off三次为184误捕、185误捕、204正确；on三次为200正确、185误捕、187正确；六次都没有触发audit。归档 `/tmp/nt-motion-audit-paired-results.tar.gz` SHA `5f923eaa369785658f222b77e41cda7ef60bba31257b1491928dd3e9c1c9d117`，同主机根下 `runs/motion-audit-paired-20261122/`，24件原始文本SHA一致；不能称此功能已修复car001。
+- 已定位绕过：on-2在183帧得到第一次detector支持的NanoTrack命中，184帧detector元数据跨过3帧缓存窗口过期，但有效的tracker支持/handoff仍保留。触发条件误用 `from(kDetector)` 导致没复核，185帧第三次命中后误接受。当前改为检查 `has_detector_supported_hit()`，与真正仍可恢复的证据生命周期一致，沿用时效/候选清理边界。增加元数据已过期但有效支持命中仍存续时必须复核的回归，主机24/24通过（`/tmp/nt-motion-audit-handoff-host-{build,ctest}.log`）；**该补丁待新板测**。
+- 保留全部失败证据、默认功能关闭、手动部署未替换、不合main/Debug、不录视频。下一步用修正后的同协议十车及car001重复验证，再处理car003边界误捕与car004大幅延迟。
+
 ## 2026-11-22T02:12:00+08:00 car001 身份撤销因果重放与独立运动裁剪复核实验
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、分支 `codex/rk3588-ten-car-trajectory`，干净起点 `167d7cf4bb3a65880133b691a7e97e26aefadd87`。用该版本真实 `detector_track_identity.cpp`，按 `09a26a0` 板测 car001 CSV 中实际完整检测的源帧/返回时刻，复用已保存板端全帧 detections.csv 重放。接受框取CSV发布框而非内部框，故不是整个运行时位级复现；关键171帧 tracks/consistent/votes/foreign 为199/81/6/34，与板测完全一致。未使用真值作为算法输入。

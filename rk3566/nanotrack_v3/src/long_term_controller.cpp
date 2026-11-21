@@ -436,7 +436,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
   // observation, not detector authorization or a permanent distance veto.
   if (probe && config_.recovery_motion_audit_enabled && probe->hits() > 0 &&
       config_.detector_target_mode == DetectorTargetMode::kFullObject &&
-      probe->from(RecoveryCandidateSource::kDetector) &&
+      probe->has_detector_supported_hit() &&
       recovery_motion_audited_candidate_ != probe->key) {
     const auto& box = probe->preferred_evidence().bbox;
     const float distance = std::hypot(
