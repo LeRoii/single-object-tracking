@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T02:51:00+08:00 短时运动门保住car001但漏恢复005/007；保留趋势选择实验待板测
+
+- 源码 `cbcb61191f9fe7e622cf784537198bd3d406f623` 板端根 `/home/neardi/Project/SOT/nt-ten-car-confident-cbcb611`，源码包SHA `a7178155bc125d15f0ed9bcc1a88fc0550a214e187314f767bd67dd99e19d692`，程序SHA `f2c47c59718b54929782cd0298fddfa37a4a6effdc1156d9cb33ddbfae413bd7`，profile SHA `35db4488ebef5362901ccf60992ab8afe61acce8f2f8dff466b8e1d8e6b4ffc4`。`bash /tmp/build-run-confident.sh` 原生CTest24/24、既有输入SHA核验、十车+car001三次，全部exit0/271帧，官方模型/首帧GT/car2/30FPS/无录像。
+- 归档两端 `/tmp/nt-confident-results.tar.gz` SHA `2de6b6080c4ae37a860047ad02a75dd57719b6d7e22c7ed3d0c0089ad1c6a671`，主机 `artifacts/board-validation/ten-car-confident-20261122/`，60+15件原始文本SHA一致，评测brief在 `runs/confident-20261122/fps-30/analysis/` 与 `runs/confident-repeat-20261122/on-{1,2,3}/analysis/`。
+- car001四次分别185/198/186/193帧正确恢复（晚3/16/4/11），没有接受旁车；但**car005和car007均未恢复**，car006晚14帧。002232正确（晚2）、003146（晚7）、004146（晚9）、008257（晚5）、010177（晚8）；本轮004无末段漂移、003/004无出画后接受，但不能据此断言已修复所有调度下普通跟踪的边界漂移。005172帧全遮挡仍接受。十车平均pipeline27.03～30.47ms；不能以car001四次正确宣称十车通过。
+- 005在175帧进入SEARCH，速度(-1.53,+15.97)px/s；187帧真目标离预测0.71对角线，190帧0.81，固定0.5门阻挡它。007在216帧SEARCH，速度(+12.54,+16.85)，228帧真目标偏0.54、231帧0.57。001在171帧SEARCH，速度(+7.84,+23.95)，183帧真目标只偏0.24，因此能排除较远邻车。这说明不能继续无条件扩大/收紧同一个距离阈值，需改善搜索初始运动。
+- 源码核实 `search_motion_reference_held_` 已记录响应下降时保留的旧趋势，但入SEARCH只在当前速度与该趋势二维点积<0时才采用它。单分量翻转或速度衰减而二维点积仍正时，旧趋势被忽略。新增默认false的 `search_preserve_held_trend_enabled`；实验profile `rk3588-held-trend-candidate.conf` 在短时运动门profile上启用：有保留趋势且held=true时采用其速度，即使整体点积未反向；保持最新位置、清零加速度，未held仍用当前速度，旧整体反向保护保持。新增 `SEARCH_TREND(current_vx/current_vy/reference_vx/reference_vy/held/used_reference)` 搜索入口note，以板端实测说明究竟用了哪条速度，而不是凭猜测归因。
+- 配置默认/解析/非法值/fingerprint、二维点积为正但单轴反向、未held/开关关闭不替换、搜索不外推加速度均覆盖；主机完整CTest24/24（`/tmp/nt-held-host-{build,ctest}.log`）。**此趋势实验待板测**。目标仍未达到，不合并、不替换手动部署、不录像；下一步完整十车和car001重复，优先核验005/007正确恢复及001身份。
+
 ## 2026-11-22T02:41:00+08:00 位置重锚板测显著缩短car004恢复；短时运动候选门待板测
 
 - 源码 `823c8fa86fa0508fc8d9eafe11e562a31bc3b4ee` 板端 `/home/neardi/Project/SOT/nt-ten-car-position-823c8fa`，源码包SHA `71cca6ea9fe081578b5583582df4d32be78e4a1f2c2d4798894e9f2656d66864`，程序SHA `47022885f8354b98971a67f746b894c3b8fb1e4e4e3e433a61f98481ab765ba8`，profile SHA `437ce9502cbfa3c5f266c2e0dc72a92f6b32277f0f80ca150ae496b46e81c58c`。实际 `bash /tmp/build-run-position.sh` 原生构建/CTest24/24/模型输入SHA核验后跑十车+car001三次；全部exit0/271帧，固定官方模型/首帧GT/car2/30FPS/无录像。

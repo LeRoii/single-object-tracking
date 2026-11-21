@@ -151,6 +151,7 @@ void set_value(ControllerConfig& config,
   else if (key == "visual_suspect_max_center_px") config.visual_suspect_max_center_px = parse_float(key, value);
   else if (key == "visual_suspect_consecutive_frames") config.visual_suspect_consecutive_frames = parse_int(key, value);
   else if (key == "suspected_detector_guard_enabled") config.suspected_detector_guard_enabled = parse_bool(key, value);
+  else if (key == "search_preserve_held_trend_enabled") config.search_preserve_held_trend_enabled = parse_bool(key, value);
   else if (key == "recovery_confident_motion_gate_enabled") config.recovery_confident_motion_gate_enabled = parse_bool(key, value);
   else if (key == "frozen_motion_position_reanchor_enabled") config.frozen_motion_position_reanchor_enabled = parse_bool(key, value);
   else if (key == "recovery_motion_audit_enabled") config.recovery_motion_audit_enabled = parse_bool(key, value);
@@ -729,6 +730,7 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.recovery_motion_audit_enabled << '|'
          << config.frozen_motion_position_reanchor_enabled << '|'
          << config.recovery_confident_motion_gate_enabled << '|'
+         << config.search_preserve_held_trend_enabled << '|'
          << config.suspected_detector_guard_min_confidence << '|'
          << config.suspected_detector_guard_min_iou << '|'
          << config.suspected_detector_guard_required_hits << '|'

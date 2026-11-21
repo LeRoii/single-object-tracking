@@ -3088,6 +3088,36 @@ void test_search_rejects_unverified_velocity_reversal() {
               "search clears residual acceleration even without a velocity reversal");
 }
 
+void test_search_preserves_held_trend_without_full_vector_reversal() {
+  using namespace nanotrack;
+  for (int variant : {0,1,2}) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.search_preserve_held_trend_enabled = variant!=0;
+    ResolvedControllerFixture controller(config);
+    controller.initialize({100,80,20,20},0,0,{400,300});
+    controller.motion_.velocity_x_ = 10.0F;
+    controller.motion_.velocity_y_ = 20.0F;
+    MotionSnapshot reference;
+    reference.velocity_x = -10.0F;
+    reference.velocity_y = 30.0F;
+    controller.search_motion_reference_ = reference;
+    controller.search_motion_reference_held_ = variant!=2;
+    const auto output=reject_frame(controller,1,40);
+    const bool use_reference=variant==1;
+    expect_true(output.search_entry_motion && output.search_entry_reference &&
+                    output.search_entry_uses_reference==use_reference &&
+                    output.search_entry_reference_held==(variant!=2),
+                "search records whether the protected reference was actually used");
+    expect_near(output.motion_velocity_x,use_reference ? -10.0F : 10.0F,1e-5F,
+                "held trend can protect one velocity component despite a positive 2D dot product");
+    expect_near(output.motion_velocity_y,use_reference ? 30.0F : 20.0F,1e-5F,
+                "unheld or disabled reference does not replace the current trend");
+    expect_true(output.motion_acceleration_x==0 && output.motion_acceleration_y==0,
+                "search never extrapolates last-frame acceleration");
+  }
+}
+
 void test_motion_input_freeze_and_reanchor() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -4620,6 +4650,7 @@ int main() {
   test_car_partial_visibility_needs_shrink_and_motion();
   test_search_uses_last_clean_response_motion_trend();
   test_search_rejects_unverified_velocity_reversal();
+  test_search_preserves_held_trend_without_full_vector_reversal();
   test_motion_input_freeze_and_reanchor();
   test_recent_safe_transient_and_probation();
   test_recent_safe_rolling_scale();

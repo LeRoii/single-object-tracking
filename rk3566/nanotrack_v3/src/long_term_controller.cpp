@@ -3236,7 +3236,16 @@ ControllerOutput LongTermController::finish_frame(
       // A noisy final acceleration can reverse the open-loop velocity before
       // search begins. The last accepted trend is safer than extrapolating
       // that reversal, even if no separate motion freeze was triggered.
-      if (search_motion_reference_ && trend_dot < 0.0F) {
+      const bool use_reference = search_motion_reference_ &&
+          (trend_dot < 0.0F ||
+           (config_.search_preserve_held_trend_enabled && search_motion_reference_held_));
+      output.search_entry_motion = current_motion;
+      output.search_entry_reference = search_motion_reference_;
+      output.search_entry_reference_held = search_motion_reference_held_;
+      output.search_entry_uses_reference = use_reference;
+      // A held reference also protects against one corrupted component or a
+      // collapse in speed; neither necessarily reverses the 2D dot product.
+      if (use_reference) {
         motion_.begin_search(plan.timestamp_ms, *search_motion_reference_);
       } else {
         motion_.begin_search(plan.timestamp_ms);

@@ -1104,6 +1104,17 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
         ";excluded_observations=" + std::to_string(result.identity_excluded_observations) +
         ";excluded_detections=" + std::to_string(result.identity_excluded_detections) + ")";
   }
+  if (output.search_entry_motion) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "SEARCH_TREND(current_vx=" + number(output.search_entry_motion->velocity_x) +
+        ";current_vy=" + number(output.search_entry_motion->velocity_y);
+    if (output.search_entry_reference) {
+      row.note += ";reference_vx=" + number(output.search_entry_reference->velocity_x) +
+          ";reference_vy=" + number(output.search_entry_reference->velocity_y);
+    }
+    row.note += ";held=" + std::to_string(output.search_entry_reference_held ? 1 : 0) +
+        ";used_reference=" + std::to_string(output.search_entry_uses_reference ? 1 : 0) + ")";
+  }
   if (result.plan.recovery_motion_audit) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_MOTION_AUDIT";

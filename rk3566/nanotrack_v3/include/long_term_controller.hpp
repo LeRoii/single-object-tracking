@@ -113,6 +113,10 @@ struct ControllerOutput {
   bool motion_freeze_cleared = false;
   std::int64_t motion_freeze_age_ms = 0;
   const char* motion_gate_reason = "NONE";
+  std::optional<MotionSnapshot> search_entry_motion;
+  std::optional<MotionSnapshot> search_entry_reference;
+  bool search_entry_reference_held = false;
+  bool search_entry_uses_reference = false;
   AcceptedObservationPath accepted_observation_path =
       AcceptedObservationPath::kDirect;
   TemplateKind selected_template = TemplateKind::kAnchor;
