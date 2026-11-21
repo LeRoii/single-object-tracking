@@ -1676,6 +1676,7 @@ LongTermController::confirm_recovery_candidate(
   if (triad_key && recent_key == triad_key && safe_key == triad_key) {
     recovery_candidates_.observe_triad(*triad_key);
   }
+  output.recovery_triad_rejoined_sources = recovery_candidates_.triad_rejoined_sources();
   output.recovery_conflict = probe_conflict || recovery_candidates_.conflicted();
   output.recovery_conflict_cause = probe_conflict ? "PROBE_DISAGREEMENT" :
       recovery_candidates_.conflict_cause();

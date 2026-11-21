@@ -57,6 +57,46 @@ int main() {
     expect(!disagreement.tracker_agreement(first), "identity conflict cannot propose admission");
   }
 
+  {
+    ControllerConfig paired_config = config;
+    paired_config.recovery_confirmation_required = 3;
+    RecoveryCandidateTable paired(paired_config);
+    const BBox previous{115, 100, 40, 40};
+    const BBox drifting_safe{125, 100, 40, 40};
+    const BBox detected{100, 100, 50, 50};
+    paired.expire(1, 40, 1);
+    const auto original = paired.observe(Source::kRecent, previous);
+    paired.observe(Source::kSafe, previous);
+    paired.expire(2, 80, 1);
+    expect(paired.observe(Source::kSafe, drifting_safe) == original,
+           "one head can move farther during a missing Recent observation");
+    paired.expire(3, 120, 1);
+    const auto detection = paired.observe(Source::kDetector, detected, .9F);
+    expect(detection == original && paired.focus_detector(*detection),
+           "a fresh detector associates with the more recent matching head");
+    for (unsigned frame : {3U, 4U}) {
+      paired.expire(frame, frame * 40, 1);
+      const auto triad = paired.focus_triad(detected, detected);
+      expect(triad == detection, "current heads uniquely agree on the detector");
+      const auto recent = paired.observe(Source::kRecent, detected, 0.F,
+          std::nullopt, std::nullopt, true, 0.F, std::nullopt, triad);
+      const auto safe = paired.observe(Source::kSafe, detected, 0.F,
+          std::nullopt, std::nullopt, true, 0.F, std::nullopt, triad);
+      expect(recent == detection && safe == detection && paired.size() == 1,
+             "current unique agreement reunites a historically displaced head");
+      if (triad && recent == triad && safe == triad) paired.observe_triad(*triad);
+      expect(paired.triad_rejoined_sources() == (frame == 3 ? 2U : 0U),
+             "diagnostic marks the displaced Safe source only on its rejoin frame");
+      expect(paired.find(*detection)->hits() == frame - 2,
+             "the old displaced hit is discarded and two heads count once per frame");
+      expect(paired.triad_confirmed(*detection) == (frame == 4),
+             "reunited heads still require two fresh jointly verified frames");
+    }
+    paired.expire(5, 200, 1);
+    expect(!paired.focus_triad(detected, {170, 100, 50, 50}),
+           "current head disagreement cannot use the historical-head override");
+  }
+
   table.expire(1, 40, 1);
   const auto key = table.observe(Source::kRecent, first);
   expect(key.has_value(), "reliable recent seeds a candidate");

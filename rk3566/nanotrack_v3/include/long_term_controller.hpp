@@ -127,6 +127,7 @@ struct ControllerOutput {
   bool template_probation_active = false;
   bool template_learning_paused_clipped = false;
   bool response_baseline_paused_clipped = false;
+  std::uint8_t recovery_triad_rejoined_sources = 0;
   const char* template_transition_reason = "NONE";
   const char* state_change_reason = "NONE";
   // Diagnostic masks: score=1, PSR=2, APCE=4, peak margin=8.

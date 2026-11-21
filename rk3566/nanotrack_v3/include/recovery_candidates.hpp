@@ -77,6 +77,7 @@ class RecoveryCandidateTable {
   bool triad_confirmed(RecoveryCandidateKey key) const noexcept;
   void advance_subtarget_probe(RecoveryCandidateKey key, const BBox& bbox,
                                std::size_t index, bool final_probe) noexcept;
+  std::uint8_t triad_rejoined_sources() const noexcept { return triad_rejoined_sources_; }
   bool conflicted() const noexcept;
   const char* conflict_cause() const noexcept;
   bool confirmed(RecoveryCandidateKey key) const noexcept;
@@ -117,6 +118,7 @@ class RecoveryCandidateTable {
   std::optional<RecoveryCandidateKey> triad_candidate_;
   std::optional<std::uint64_t> triad_last_frame_;
   std::size_t triad_streak_ = 0;
+  std::uint8_t triad_rejoined_sources_ = 0;
   std::uint64_t generation_ = 0;
   std::uint64_t next_id_ = 1;
 };

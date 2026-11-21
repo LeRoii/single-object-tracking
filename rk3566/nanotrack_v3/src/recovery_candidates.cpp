@@ -126,6 +126,7 @@ void RecoveryCandidateTable::expire(std::uint64_t frame_id,
   generation_ = generation;
   frame_ = FrameStamp{frame_id, timestamp_ms};
   triad_overflow_override_ = false;
+  triad_rejoined_sources_ = 0;
   overflow_detectors_.erase(std::remove_if(overflow_detectors_.begin(),
       overflow_detectors_.end(), [&](const auto& item) {
         return expired({item.frame_id, item.timestamp_ms}, detector_stale_ms_,
@@ -179,6 +180,7 @@ void RecoveryCandidateTable::clear() noexcept {
   unrepresented_conflict_.reset();
   overflow_detectors_.clear();
   triad_overflow_override_ = false;
+  triad_rejoined_sources_ = 0;
   focused_detector_.reset();
   triad_candidate_.reset();
   triad_last_frame_.reset();
@@ -253,12 +255,17 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     const auto* focused = find(*triad_key);
     if (focused && focused->from(RecoveryCandidateSource::kDetector) &&
         geometry_consistent(
-            focused->from(RecoveryCandidateSource::kDetector)->bbox, bbox) &&
-        (!focused->from(source) ||
-         temporally_consistent(focused->from(source)->bbox, bbox))) {
+            focused->from(RecoveryCandidateSource::kDetector)->bbox, bbox)) {
       // The current frame's Recent/Safe pair uniquely selected this detector.
-      // A second tracker-only hypothesis covering the same car is duplicate
-      // bookkeeping, not a second detected identity.
+      // A head that drifted on the preceding crop must rejoin that current
+      // agreement, rather than create a duplicate from its older position.
+      // The controller supplies this override only for a motion-near triad.
+      // The verification window below still resets on a temporal jump and
+      // counts at most one fresh hit per frame; association is not acceptance.
+      if (focused->from(source) &&
+          !temporally_consistent(focused->from(source)->bbox, bbox)) {
+        triad_rejoined_sources_ |= static_cast<std::uint8_t>(1U << source_index(source));
+      }
       matched = triad_key;
     }
   }

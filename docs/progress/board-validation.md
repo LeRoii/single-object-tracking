@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T05:29:48+08:00 复现并修复当前三框一致但历史Safe位置导致候选分裂，主机通过待板测
+
+- 基线45d34f8985fe8f74ddb030c41cec1015f6681311，继续同实验分支/工作树。上一轮为真实进展（686ef05代码、30次完整板测及45d34f8证据提交），目标仍未完成，无外部阻塞。板端已确认无旧nanotrack/build-run活跃进程。
+- 取上一批on-2/car008的256～261帧：257/259 Recent弱而Safe可靠，Safe259向右偏；260/261两个当前原始解码框同时与同一个新检测框几何一致。候选表旧triad override仍要求各头与各自旧框时间连续，Safe无法回到Recent候选，变成Recent key1、Safe key2、triad key1；两个头每帧都Reliable/triad_focused却不是共同确认。独立C++候选表重放保存坐标复现了260/261上述分裂，不仅凭CSV推测。
+- 修改只在已有当前unique triad、controller已验证detector靠近运动中心的关联override中去掉旧单头框的时间连续约束；当前头/检测几何仍必须通过。普通关联不变、Detector不授权控制，候选verification仍按时间跳变清零并每帧最多1hit，仍需后续新帧联合确认。新增`RECOVERY_TRIAD_REJOINED(sources=<mask>)`，Recent位1/Safe位2，便于板端证实实际触发。
+- 保存`artifacts/board-validation/triad-head-rejoin-probe-20261122`：旧源码/头、replay.cpp、before.txt/after.txt、初始失败和最终主机日志、边界说明。旧260/261为1/2且confirmed0；修后两头均key1，260confirmed0、261confirmed1。该重放是候选表行为证据，不冒充完整RKNN验收。通用平移框单测先在旧逻辑失败3项，修后通过；覆盖历史偏移头重新合流、旧hit清除、每帧单计数、两帧确认、当前头分歧不覆盖、事件mask复位。最终主机build/CTest24/24、diff check通过。
+- 下一步使用相同关闭入口profile9c1d6c…、官方/首帧GT/car2/30FPS/无视频运行原生build/CTest及三轮十车。未合main/Debug、不替换手动程序、不宣称整体PASS；g5000新候选仍待验证。
+
 ## 2026-11-22T05:24:42+08:00 边缘响应参考保护三轮完成：背景接受改善，仍有漏恢复
 
 - 源码686ef0500feee986e4d32d038ce70843a8f9f947，同`codex/rk3588-ten-car-trajectory`分支/工作树。板端`/home/neardi/Project/SOT/nt-ten-car-edge-reference-686ef05`，程序SHA e9453c44e3c8ed9640213d944efc9b7caf90d8754cedf3362c1f6bf3e9a4799a；source archive两端SHA 37bd4af5aa88df4df463b631635c8322097679b457203f122ad8ea45823ce893。profile沿用上批关闭入口的9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46，没有在本轮混入profile变更。运行`nohup bash /tmp/build-run-edge-reference.sh`，原进程47294已正常结束；原生build/CTest24/24、模型输入核验通过。
