@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:58:04+08:00 邻车独立负证据三轮十目标完成，仍有误捕；局部裁剪版正在板测
+
+- 板测源码88ef6b5（完整commit以Git为准），板端`/home/neardi/Project/SOT/nt-ten-car-separated-88ef6b5`，程序SHA `76e75f1326afa5a84369a0e8b3314a71e685a553435855400feb2344a260afb0`。source archive SHA `5139ee42273a1430369e7cbb544897f45099392f716ee7a51d7139d6dad27534`，profile仍93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24。native build/CTest24/24，输入SHA核验通过；原进程42364已正常结束，30次exit0/271帧，官方/首帧GT/car2/30FPS/无视频。
+- 结果archive两端SHA `47903ec944b3b16b86c5e3d41e071b7aae93aaf467b5bfb981cac4f493b395fb`，主机`artifacts/board-validation/ten-car-separated-20261122/`，60+100文本SHA核验通过。三轮analysis、repeat-comparison、静态failure-review.jpg、010原始trace与分析脚本均保留。局部探针覆盖未消费异步结果仍0，显式让出36帧。
+- 三轮恢复001189/187/191，002均230，003150/146/146，004148/154/146，005194/187/186，006最后242/219/216，007247/239/无，008260/263/257，010错误254/正确179/错误243。010首批254～270跟到白车，第三轮243～264跟到灰车，已查看逐帧图确认；005首批263～265与270、第三轮263～265仍全遮挡接受，图中框落道路。可见accepted_far之外不能忽略背景接受；本版不通过稳定性目标。
+- 本批010首批158的foreign=42，正票3；因此该轮错误不能继续归因为零票关闭全部排除，邻车修正并不覆盖所有身份失败。172 source169/175 source173检测准确框分别仍被position gate拒绝，Recent/Safe虽可靠且3hits，但171的Raw/检测IoU约0.336、中心0.486 sqrt-area、area log0.635；其前169帧还在SEARCH_MIN_AGE，未积候选。保持这是多个条件共同作用的诊断，未盲目放宽几何或取消400ms等待（历史早捕实验已有错误负例）。
+- 另已启动局部验证裁剪源码7db2ea247aee523702f9a26a7ec52f9f6b903323，板端`/home/neardi/Project/SOT/nt-ten-car-local-window-7db2ea2`，进程44437。source archive两端SHA `8a35017220fb205f2887e0246d8d0bf41403bb7482f3d1f2e7d89dd3209e834b`，程序SHA `f25bfcfe175c5f387b308ac0c7ee85fa6e03d79841783a86230831d4a130806a`，native build/CTest已通过，三轮正在运行。不能以此未汇总批次宣称通过。目标active，main/Debug、手动程序及handoff未改。
+
 ## 2026-11-22T04:51:46+08:00 检测元数据过期后保留已有验证候选的局部裁剪，待板测
 
 - 基线88ef6b5，同分支/工作树。邻车负证据版正在板端进程42364独立执行，不含本条裁剪调整；其source archive SHA `5139ee42273a1430369e7cbb544897f45099392f716ee7a51d7139d6dad27534`（本次归档范围rk3566/nanotrack_v3），程序SHA `76e75f1326afa5a84369a0e8b3314a71e685a553435855400feb2344a260afb0`，native build/CTest24/24已通过。
