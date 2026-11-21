@@ -1,5 +1,15 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T03:32:48+08:00 增长距离门三轮十车：004提早恢复，005/008持续性仍失败；修复间断观测运动时间
+
+- 板测源码 `ccf426a74eb1ec12f489629da15f2b6e340104ba`，板端 `/home/neardi/Project/SOT/nt-ten-car-growth-ccf426a`；源码包SHA `dfaa897ed657f8e8323e9932608900c2bc8598a03cf09c4a275d99e966e7b3a3`，程序SHA `a2a7711457cb329652fd299ea4b388d4b22689f00411c954be62041fffdf4ecc`，profile SHA `a5f4d1aa9543f2e58317c8459dd5565d2781dc95f5eb4212bb39e28ab28c8dc5`。实际 `nohup bash /tmp/build-run-growth.sh` 完成原生build、CTest24/24、输入清单核验与三轮完整十车，30次全部exit0/271帧，官方模型/首帧GT/car2/30FPS/无录像。
+- 两端归档 `/tmp/nt-growth-results.tar.gz` SHA `9715527050522f741bec6f94212060743fa67394bba1ba23f5d483cc3e290494`，主机 `artifacts/board-validation/ten-car-growth-20261122/`，60+100件原始文本SHA全部一致。各轮 `analysis/summary.json` / `brief.json`，总表 `repeat-comparison.json`；已查看 `failure-review.jpg`，保留生成脚本与005/008逐帧原始字段JSON。
+- 三轮car004146/149/152正确恢复（晚9/12/15），不再出现前一history批81帧等待；001187/194/192正确（晚5/12/10），002232/236/231，003146/145/145，006218/218/222，007229/233/232，010184/177/172。主批008263、第三轮260正确，但**第二轮008在63帧误进SEARCH后始终没有恢复**，可见中心均误差589.53px。005三轮187/190/189恢复，但后二轮210变SUSPECTED、211/213因RECOVERY_PROBATION_REJECTED进入SEARCH后直到片尾未恢复；中心均误差17.70/17.97px。30次没有accepted中心>0.5真值对角线、标注rival匹配或出画接受，仍不能据此称稳定通过；005片尾和桥段仍有全遮挡接受记录（主批172/263，重复各172）。
+- 008失败图确认49～62 Recent大部分贴合真目标，独立预测先滞后再超前，63宽搜索才落到邻车区域（未接受）。45～64真值显示相机运动阶段有较大的真实瞬时位移，不能把所有大速度视为污染；问题是间断观测下的修正和继续外推。记录：49～54 SUSPECTED仍持续积分ax=-143.73/ay182.42，速度从(-41.51,67.76)增至(-65.51,98.22)；55检测支持恢复触发位置校正后，56预测速度(-168.10,152.85)，57再SUSPECTED，63(-218.09,166.62)。
+- 源码定位两处通用时间问题：`publish_tentative`的shadow predictor未清除旧校正加速度；`MotionEstimator::correct`把多个未校正帧累计残差除以最后一个predict步长，而非累计预测时长。现在shadow进入/保持tentative时只清零加速度和尺度速度，保留平移、可信checkpoint不变；新增累计未校正dt，以每次实际被上限约束后的predict dt累加，速度增益和加速度差分都用该总时长，correct/reanchor/initialize后清零。连续逐帧校正保留原增益，不改控制/身份/确认门或真值。
+- 新测试验证100ms首次校正vx10，三次预测累计300ms后校正vx14（而非按最后100ms放大）、加速度13.333、reanchor/reinitialize清空时长；既有tentative测试同时验证可信状态不变、shadow加速度/尺度率为0。主机build与CTest24/24通过，日志 `/tmp/nt-sparse-host-{build,ctest}.log`。**本时间修复待板测**，需完整三轮十车验证，不能把主机测试视为008已修复。
+- 005失败图也显示恢复后staged输出持续在目标上方，而Recent原始框更贴真值，最后probation拒绝。此路径尚未修改；下一步在运动时间修复板测之外追踪staged初始化框和确认期间的独立检测几何。保持main/Debug、手动部署和handoff不变，目标未完成。
+
 ## 2026-11-22T03:18:14+08:00 随搜索时长增长的运动候选门，待板测
 
 - 起点 `8bfd0f27cb5b277ecf11deee9786437ffde6ee35`，工作树/分支仍 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`，编辑前干净。新增默认false `recovery_motion_gate_growth_enabled`，实验profile `rk3588-growing-motion-gate-candidate.conf` 从corroborated-history派生。

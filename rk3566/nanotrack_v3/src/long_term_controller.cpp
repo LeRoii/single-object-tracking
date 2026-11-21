@@ -1394,6 +1394,10 @@ void LongTermController::publish_tentative(
     shadow_motion_.emplace(std::move(motion_));
     motion_ = prediction_checkpoint_.value().motion;
   }
+  // No new accepted measurement supports continued acceleration or scale
+  // growth. Keep the trusted checkpoint untouched while the provisional
+  // predictor coasts at constant translation velocity.
+  shadow_motion_->freeze_open_loop_dynamics();
   response_baseline_.freeze();
 
   const auto& bbox = recent.observation.bbox;

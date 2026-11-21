@@ -1010,6 +1010,40 @@ int main() {
   bounded_motion_config.motion_max_speed_diagonals_per_s = 0.20F;
   bounded_motion_config.motion_max_acceleration_diagonals_per_s2 = 0.40F;
   bounded_motion_config.motion_scale_rate_limit_per_s = 0.25F;
+  // Three prediction steps without measurements must share one correction
+  // interval, while a normal consecutive correction keeps its original gain.
+  ControllerConfig sparse_config;
+  sparse_config.motion_alpha = .5F;
+  sparse_config.motion_beta = .1F;
+  MotionEstimator sparse(sparse_config);
+  sparse.initialize({40,30,20,20},0,400,300);
+  sparse.predict(100);
+  sparse.correct({50,30,20,20},100);
+  expect_near(sparse.snapshot(100).velocity_x,10.0F,.001F,
+              "consecutive correction retains configured beta gain");
+  sparse.predict(200);
+  sparse.predict(300);
+  sparse.predict(400);
+  sparse.correct({60,30,20,20},400);
+  expect_near(sparse.snapshot(400).velocity_x,14.0F,.001F,
+              "residual over three unobserved steps uses their full interval");
+  expect_near(sparse.snapshot(400).acceleration_x,40.0F/3.0F,.001F,
+              "acceleration uses the same observation interval");
+  sparse.predict(500);
+  sparse.reanchor_preserving_velocity({60,30,20,20},sparse.snapshot(500),500);
+  sparse.predict(600);
+  const auto before_reset_correction=sparse.snapshot(600);
+  auto shifted_after_reanchor=before_reset_correction.bbox;
+  shifted_after_reanchor.x+=1.0F;
+  sparse.correct(shifted_after_reanchor,600);
+  expect_near(sparse.snapshot(600).velocity_x-before_reset_correction.velocity_x,
+              1.0F,.001F,"reanchor starts a new measurement interval");
+  sparse.initialize({40,30,20,20},1000,400,300);
+  sparse.predict(1100);
+  sparse.correct({50,30,20,20},1100);
+  expect_near(sparse.snapshot(1100).velocity_x,10.0F,.001F,
+              "reinitialization discards any prior correction interval");
+
   MotionEstimator bounded_motion(bounded_motion_config);
   bounded_motion.initialize(BBox{100, 80, 40, 30}, 0, 1000, 600);
   std::int64_t sample_time = 0;

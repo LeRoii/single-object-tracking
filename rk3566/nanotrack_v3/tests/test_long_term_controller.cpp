@@ -2780,6 +2780,13 @@ void test_recent_safe_tentative_tracking() {
                       controller->stable_frames_ == 0 &&
                       controller->response_baseline_.evaluate(healthy).reference->psr == 20,
                   "tentative frames preserve trusted motion and response history but reset template stability");
+      expect_true(controller->shadow_motion_.has_value() &&
+                      controller->shadow_motion_->snapshot(id*40).acceleration_x==0.0F &&
+                      controller->shadow_motion_->snapshot(id*40).acceleration_y==0.0F &&
+                      controller->shadow_motion_->snapshot(id*40).scale_velocity_width==0.0F &&
+                      controller->shadow_motion_->snapshot(id*40).scale_velocity_height==0.0F,
+                  "unaccepted shadow predictions do not integrate old correction acceleration or scale rates");
+
     }
   }
 
