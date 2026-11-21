@@ -2774,7 +2774,46 @@ void test_camera_history_transaction_and_reset() {
   expect_true(!reset.plan.camera_motion_applied, "reinitialization clears camera-derived target history");
 }
 
+void test_camera_history_ignores_censored_centers() {
+  using namespace nanotrack;
+  const std::array<BBox,4> edge_boxes{{{0,100,20,20},{100,0,20,20},
+                                      {620,100,20,20},{100,460,20,20}}};
+  for (int variant=0;variant<8;++variant) {
+    ControllerConfig config;
+    config.motion_search_enabled=true;
+    config.recent_update_interval_ms=10000;
+    FakeTracker tracker; tracker.emit_recent_safe_roles=true;
+    FakeDetector detector;
+    LongTermRuntime runtime(config,tracker,detector);
+    std::vector<std::uint8_t> data(640*480*3,0);
+    const ImageView image{data.data(),640,480,640*3,3};
+    BBox box=edge_boxes[variant%4], raw=box;
+    if (variant>=4) {
+      if (variant==4) {box.x=2;raw.width=22;}
+      if (variant==5) {box.y=2;raw.height=22;}
+      if (variant==6) {box.x=raw.x=618;raw.width=22;}
+      if (variant==7) {box.y=raw.y=458;raw.height=22;}
+    }
+    runtime.initialize(image,box,0,0);
+    for (std::uint64_t i=1;i<=12;++i) {
+      tracker.observation_override=std::vector<TrackerObservation>{
+          {i,static_cast<std::int64_t>(i*40),box,{.92F,.90F,10,12,.20F},TemplateKind::kRecent,i,raw}};
+      const auto result=runtime.process_frame(image,i,i*40,false,CameraTranslation{1,0,0,true});
+      expect_true(result.output.accepted && result.output.motion_update_valid,
+                  "clipped history fixture retains otherwise accepted motion observations");
+      expect_true(result.camera_history_clipped,
+                  "camera history records the rejected clipped sample");
+    }
+    tracker.observation_override=std::vector<TrackerObservation>{};
+    runtime.process_frame(image,13,520,false,CameraTranslation{1,0,0,true});
+    const auto result=runtime.process_frame(image,14,560,false,CameraTranslation{1,0,0,true});
+    expect_true(!result.plan.camera_motion_applied,
+                "clipped committed or raw boxes cannot establish camera-relative target velocity");
+  }
+}
+
 int main() {
+  test_camera_history_ignores_censored_centers();
   test_camera_history_transaction_and_reset();
   using namespace nanotrack;
   test_tentative_recent_does_not_commit();

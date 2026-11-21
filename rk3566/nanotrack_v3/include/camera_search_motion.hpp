@@ -29,7 +29,7 @@ struct SearchMotionHint {
 };
 
 // Estimates target translation relative to the scene from accepted, reliable,
-// motion-update-valid observations only. Search predictions never train it.
+// motion-update-valid, uncensored observations only. Search predictions never train it.
 // No image/GT/target-class dependency and no observation/control authorization.
 class CameraSearchMotion {
  public:

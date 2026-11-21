@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T07:14:35+08:00 相机速度历史拒绝边缘裁剪中心，主机验证
+
+- 继续干净87197c17a98c46c30d1807da89e982ac3d9732c3的同一实验分支/工作树；上一轮已接入可关闭相机补偿并完成30次真实测试，是实质进展。开发板确认没有旧推理/build-run进程，本轮没有外部阻塞。
+- 先添加八个运行时fixture：四边的已接受框被裁剪，以及四边原始解码框被裁剪但约束后框仍在图内。所有fixture都保留accepted/motion_update_valid，旧实现八项“不得建立相机速度历史”断言实际失败；失败build/test日志保留`artifacts/board-validation/camera-edge-host-20261122`。
+- runtime现在仅对相机相对目标速度历史跳过此类中心；检查内部已接受框和被选中模板原始解码框，复用现有学习保护的1px边界定义。跳过不清除此前未裁剪历史，不更新其速度来源时间，不改变跟踪接受、detector支持、普通MotionEstimator或恢复门限。新增CAMERA_HISTORY_CLIPPED事件供板端确认实际执行。图像内投影/候选门如何处理出画位置仍未改，不能认为已充分解决出画误捕。
+- 主机重新构建/CTest25项通过，八个旧失败fixture通过；普通相机历史、异常重试、缺失/epoch/重置和默认关闭路径仍由既有测试覆盖。下一步固定本源码，原生build/CTest及官方/首GT/known car2/30FPS、相同profile、camera开关true三轮十车。全部不保存视频，保留文本及静态诊断证据。不合main/Debug、不push、不替换手动程序，不发布handoff。
+
+
 ## 2026-11-22T07:12:12+08:00 相机补偿三轮实测：001/010及时正确恢复，004出画后仍误捕，不能升级基线
 
 - 实测源码1830e97130ff8b3c903649da7e7d8db3d258db53，板端`/home/neardi/Project/SOT/nt-ten-car-camera-motion-1830e97`。源码archive两端SHA c0a44f1e07cba7ba15559e65d7cb3086b59f6db53d5ce9a43cc7f65d031859b8，程序SHA c5147d797115485c66445d231f056469f2f62afae4d91edef5b335648e83ee96，控制profile仍9c1d6c…。实际`nohup bash /tmp/build-run-camera-motion.sh`，原生build/CTest26/26（13.28s）；模型/输入SHA验证通过。PID61439已terminal Done并收集，无旧任务残留。

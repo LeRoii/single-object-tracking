@@ -1353,7 +1353,25 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.output.quality == QualityLevel::kReliable &&
       result.output.motion_update_valid &&
       result.output.tracking_phase == TrackingPhase::kTracking) {
-    next_camera_motion.observe(controller_.current_bbox());
+    // A box clipped by the image edge moves/shrinks independently of the
+    // full target center. Detector corroboration can validate its visible
+    // portion, but cannot turn that censored center into velocity evidence.
+    const auto clipped = [&](const BBox& box) {
+      return box.x <= 1.0F || box.y <= 1.0F ||
+          box.x + box.width >= image.width - 1.0F ||
+          box.y + box.height >= image.height - 1.0F;
+    };
+    const bool raw_clipped = std::any_of(
+        result.observations.begin(), result.observations.end(),
+        [&](const TrackerObservation& observation) {
+          return observation.template_kind == result.output.selected_template &&
+              clipped(observation.decoded_bbox.value_or(observation.bbox));
+        });
+    result.camera_history_clipped = camera && camera->valid &&
+        (clipped(controller_.current_bbox()) || raw_clipped);
+    if (!result.camera_history_clipped) {
+      next_camera_motion.observe(controller_.current_bbox());
+    }
   }
   camera_search_motion_ = std::move(next_camera_motion);
   detector_identity_ = std::move(next_identity);
