@@ -3811,7 +3811,7 @@ void test_tracker_pair_can_admit_off_motion_detector() {
 void test_motion_gate_grows_without_authorizing_recovery() {
   using namespace nanotrack;
   const auto check = [](bool enabled, std::int64_t age, float distance,
-                        bool admitted) {
+                        bool admitted, std::int64_t search_start = 40) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.recovery_confident_motion_gate_enabled = true;
@@ -3821,14 +3821,14 @@ void test_motion_gate_grows_without_authorizing_recovery() {
     config.detector_target_mode = DetectorTargetMode::kFullObject;
     ResolvedControllerFixture controller(config);
     controller.initialize({100,80,20,20},0,0,{400,300},make_fixed_target_class(2,true));
-    reject_frame(controller,1,40);
-    const auto plan=controller.begin_frame(2,40+age,true);
+    reject_frame(controller,1,search_start);
+    const auto plan=controller.begin_frame(2,search_start+age,true);
     expect_true(plan.detector_request.has_value() && plan.motion_search_age_ms==age,
                 "growing-gate fixture retains actual elapsed search time");
     if (!plan.detector_request) {controller.abort_frame();return;}
     DetectorBatch batch;
     batch.source_frame_id=2;
-    batch.source_timestamp_ms=40+age;
+    batch.source_timestamp_ms=search_start+age;
     batch.generation=plan.detector_request->generation;
     batch.candidates={{{100+distance*std::hypot(20.0F,20.0F),80,20,20},.9F,2}};
     const auto output=controller.finish_frame(plan,{},batch);
@@ -3847,6 +3847,9 @@ void test_motion_gate_grows_without_authorizing_recovery() {
   check(true,2400,.95F,true);
   check(true,2400,1.01F,false);
   check(true,2600,1.01F,true);
+  check(false,40,.62F,false,800);
+  check(true,40,.62F,true,800);
+  check(true,40,1.01F,true,2600);
 }
 
 void test_verified_recovery_blends_fresh_detector_center() {

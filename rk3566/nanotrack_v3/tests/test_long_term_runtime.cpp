@@ -2636,6 +2636,8 @@ void test_corroborated_position_preserves_frozen_velocity(const nanotrack::Image
       expect_true(std::fabs(next.plan.motion_velocity_x-8.0F)<.05F &&
                       std::fabs(next.plan.motion_velocity_y-4.0F)<.05F,
                   "next prediction uses the corroborated multi-point translation");
+      expect_true(next.plan.motion_velocity_age_ms == 50,
+                  "a new corroborated velocity records the current observation time");
     }
     if (variant==0) {
       expect_true(result.output.motion_input_frozen && result.output.motion_update_valid &&
@@ -2646,6 +2648,8 @@ void test_corroborated_position_preserves_frozen_velocity(const nanotrack::Image
       const auto next=runtime.process_frame(image,12,600);
       expect_true(std::fabs(next.plan.motion_velocity_x-trusted_vx)<1e-4F,
                   "position evidence cannot overwrite frozen velocity");
+      expect_true(next.plan.motion_velocity_age_ms == result.plan.motion_velocity_age_ms + 50,
+                  "position-only detector support cannot renew velocity evidence");
       const float predicted_center=next.plan.motion_predicted_bbox.x+
           .5F*next.plan.motion_predicted_bbox.width;
       expect_true(std::fabs(predicted_center-(current.x+.5F*current.width+trusted_vx*.05F))<.02F,

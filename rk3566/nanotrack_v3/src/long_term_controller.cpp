@@ -340,6 +340,8 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     const MotionSnapshot snapshot = motion_.snapshot(timestamp_ms);
     plan.motion_search_age_ms = loss_start_ms_
         ? timestamp_ms - *loss_start_ms_ : 0;
+    plan.motion_velocity_age_ms = snapshot.velocity_evidence_timestamp_ms
+        ? timestamp_ms - *snapshot.velocity_evidence_timestamp_ms : -1;
     plan.motion_prediction_confident = true;
     plan.motion_velocity_x = snapshot.velocity_x;
     plan.motion_velocity_y = snapshot.velocity_y;
@@ -484,6 +486,8 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
                             : ControlSource::kNone;
   const MotionSnapshot motion_snapshot = predictor.snapshot(timestamp_ms);
   plan.motion_search_age_ms = motion_snapshot.search_age_ms;
+  plan.motion_velocity_age_ms = motion_snapshot.velocity_evidence_timestamp_ms
+      ? timestamp_ms - *motion_snapshot.velocity_evidence_timestamp_ms : -1;
   plan.motion_prediction_confident =
       motion_snapshot.prediction_confident;
   plan.motion_velocity_x = motion_snapshot.velocity_x;
@@ -2540,12 +2544,14 @@ LongTermController::ingest_detector_batch(
     const float center_distance = std::hypot(
         projected.x + 0.5F * projected.width - current_center_x,
         projected.y + 0.5F * projected.height - current_center_y);
-    // Translation uncertainty grows while the target is unobserved. Retain
+    // Translation uncertainty grows since the velocity was observed, including
+    // time spent frozen before search began. Retain
     // the narrow initial identity gate, then expand it smoothly to one box
     // diagonal over the existing prediction-confidence horizon. Candidate
     // admission still requires independent tracker confirmation below.
     const float elapsed_fraction = config_.recovery_motion_gate_growth_enabled
-        ? std::clamp(static_cast<float>(plan.motion_search_age_ms) /
+        ? std::clamp(static_cast<float>(std::max(
+                         plan.motion_search_age_ms, plan.motion_velocity_age_ms)) /
                          static_cast<float>(std::max<std::int64_t>(
                              1, config_.motion_search_confidence_ms)), 0.0F, 1.0F)
         : 0.0F;

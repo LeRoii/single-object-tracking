@@ -980,6 +980,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           MotionSnapshot trend = prior_trend;
           trend.velocity_x += config.motion_alpha * (vx - trend.velocity_x);
           trend.velocity_y += config.motion_alpha * (vy - trend.velocity_y);
+          trend.velocity_evidence_timestamp_ms = timestamp_ms;
           controller_.motion_.reanchor_preserving_velocity(current, trend,
                                                            timestamp_ms);
           controller_.motion_last_clean_trend_ =
@@ -1012,6 +1013,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       auto trend = *controller_.motion_last_clean_trend_;
       trend.velocity_x = velocity->first;
       trend.velocity_y = velocity->second;
+      trend.velocity_evidence_timestamp_ms = timestamp_ms;
       controller_.motion_.reanchor_preserving_velocity(
           result.output.tracking_bbox, trend, timestamp_ms);
       controller_.motion_last_clean_trend_ = controller_.motion_.snapshot(timestamp_ms);

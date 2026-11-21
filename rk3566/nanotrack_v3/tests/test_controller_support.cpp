@@ -1138,6 +1138,64 @@ int main() {
   expect_near(after_freeze.scale_velocity_height, 0.0F, 1e-6F,
               "freezing updates clears height velocity");
 
+  {
+    ControllerConfig aging_config = motion_config;
+    aging_config.motion_search_confidence_ms = 200;
+    MotionEstimator aging(aging_config);
+    aging.initialize({100, 100, 30, 30}, 0, 1000, 800);
+    aging.predict(100);
+    aging.correct({105, 100, 30, 30}, 100);
+    const auto old_trend = aging.snapshot(100);
+    aging.predict(200);
+    aging.correct({110, 100, 30, 30}, 200);
+    aging.predict(300);
+    aging.hold_trusted_trend(old_trend);
+    aging.begin_search(300);
+    expect_true(aging.prediction_confident(300) &&
+                    !aging.prediction_confident(301),
+                "restoring an old velocity preserves its original confidence deadline");
+    aging.end_search();
+    aging.predict(350);
+    aging.reanchor_preserving_velocity({115, 100, 30, 30}, old_trend, 350);
+    aging.begin_search(350);
+    expect_true(!aging.prediction_confident(350),
+                "fresh position and search restart cannot renew old velocity evidence");
+    aging.end_search();
+    aging.predict(400);
+    aging.correct({120, 100, 30, 30}, 400);
+    aging.begin_search(400);
+    expect_true(aging.prediction_confident(600) &&
+                    !aging.prediction_confident(601),
+                "a genuinely new correction establishes a fresh velocity deadline");
+    expect_true(aging.snapshot(600).velocity_evidence_timestamp_ms == 400,
+                "querying a later snapshot does not rewrite velocity provenance");
+    aging.end_search();
+    auto unproven = aging.snapshot(400);
+    unproven.velocity_evidence_timestamp_ms.reset();
+    aging.predict(500);
+    aging.reanchor_preserving_velocity({125, 100, 30, 30}, unproven, 500);
+    aging.begin_search(500);
+    expect_true(!aging.prediction_confident(601),
+                "a caller without velocity provenance cannot renew confidence");
+    aging.end_search();
+    aging.predict(550);
+    auto future = aging.snapshot(550);
+    future.velocity_evidence_timestamp_ms = 551;
+    const auto before_invalid = aging.snapshot(550);
+    expect_throws([&] { aging.reanchor_preserving_velocity(
+                          {200, 100, 30, 30}, future, 550); },
+                  "future velocity evidence is rejected before a position change");
+    expect_near(aging.current_bbox().x, before_invalid.bbox.x, 1e-6F,
+                "invalid provenance leaves the motion position unchanged");
+    auto measured = before_invalid;
+    measured.velocity_evidence_timestamp_ms = 550;
+    aging.reanchor_preserving_velocity({125, 100, 30, 30}, measured, 550);
+    aging.begin_search(550);
+    expect_true(aging.prediction_confident(750) &&
+                    !aging.prediction_confident(751),
+                "an explicit fresh velocity measurement carries its own deadline");
+  }
+
   MotionEstimator uninitialized_motion(bounded_motion_config);
   expect_throws([&] { uninitialized_motion.snapshot(0); },
                 "uninitialized motion snapshots fail closed");

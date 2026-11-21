@@ -51,6 +51,7 @@ struct SearchPlan {
   bool visual_probe_target_corrob = false;
   std::optional<SearchHint> search_hint;
   std::int64_t motion_search_age_ms = -1;
+  std::int64_t motion_velocity_age_ms = -1;
   bool motion_prediction_confident = false;
   float motion_velocity_x = 0.0F;
   float motion_velocity_y = 0.0F;

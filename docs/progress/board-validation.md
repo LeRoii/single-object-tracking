@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T06:36:20+08:00 冻结速度保留原始观测时间，避免进入搜索时重新获得置信期；待板测
+
+- 本轮从干净eb80389f5099599832fcd206f43c66c9a8f55db9继续相同实验分支/工作树，板端确认无旧推理任务。上一轮完成通用支持戳修正、90次真实无视频对照及失败定位，属于实质进展；本轮没有外部阻塞。
+- 查明MotionEstimator此前只以search_start_ms计置信期，hold_trusted_trend和reanchor_preserving_velocity保留旧速度却不保留速度来源时间。旧速度在冻结阶段已经变老，begin_search仍给完整的新置信窗口；增长位置门也只用search_age。新增真实估计器流程fixture：100ms有速度观测，200ms有更晚校正，300ms恢复旧100ms趋势进入搜索；原实现将301ms仍判confident，350ms只重定位再搜索也重新续期。两项原实现实际失败。
+- MotionSnapshot现带velocity_evidence_timestamp_ms，initialize/correct记录新观测，恢复旧趋势和只更新位置原样保留来源时间；没有来源时间的调用者不能续期，未来来源时间被拒绝且不改变位置。预测置信同时受搜索年龄与速度证据年龄限制，既有recovery_motion_gate_growth使用两者较大值；未改配置阈值、类别、身份确认或detector直接授权边界。runtime实际推导新速度的两个corroboration路径显式标记当前观测时间，单纯位置支持不标记。
+- 新计划诊断motion_velocity_age_ms及日志`MOTION_VELOCITY_AGE(ms=…;search_ms=…;confident=…)`区分速度年龄和搜索年龄；CSV schema不变。正常新鲜速度继续原期限，显式短暂coast授权策略保持既有边界。位置门在速度已陈旧时可能更早接纳候选，仍须真实板测排查误捕，不能凭语义修正声称稳定性改善。
+- 单测覆盖旧快照恢复、位置重定位、搜索重启、查询未来快照、新校正、无provenance调用、非法未来provenance无副作用、新外部速度测量；controller验证冻结前年龄进入增长门但detector-only仍不授权；runtime验证position-only年龄连续增长、multi-point新速度年龄50ms。主机构建/CTest24/24（8.00s）、diff check通过，日志`artifacts/board-validation/motion-age-host-20261122`。下一步本提交原生构建及官方/首GT/known car2/30FPS/相同profile三轮十车，全部`--output-video ""`。
+- 本条尚无新版板测效果。目标active，不合main/Debug、不push、不替换手动程序，不发布handoff。
+
 ## 2026-11-22T06:30:15+08:00 支持戳修正三轮完成，010两轮误捕，不能作为新基线
 
 - 板测源码31ddabf14bdce8c3fd19fad1d588e5d29cebef59，原生目录`/home/neardi/Project/SOT/nt-ten-car-support-binding-31ddabf`，程序SHA `fdfc729a515b38e15ae3802aad3bdd41af3fc419a0ce6c5d2bf7a3bd18461ccc`、source archive06b79017…、profile9c1d6c…，原生24/24及输入哈希已记录前条。PID57110已terminal Done。三轮官方/首GT/known car2/30FPS/无视频全部30次exit0/271帧，结果`runs/support-binding-20261122/on-{1,2,3}/car_*`。
