@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:16:57+08:00 画面边缘裁剪时暂停普通模板学习，待板测
+
+- 起点 `6ac537d49c7a9228338d7a741e313a5d3d2db919`，工作树/分支不变。调度修正版板测仍在进程35886执行；本条学习保护未包含在该批源码内。
+- 历史paired重复2 car003222帧仍STAGE_RECENT并225提交，其时GT全遮挡、JPG已显示道路；重复1 car005253框抵达底边时STAGE_RECENT、256提交，后续道路接受。scale三轮另有5次普通stage的Recent raw触边，详情 `ten-car-scale-20261122/edge-learning-diagnostic.json`。公布框与内部模板框可能存在尺寸输出差别，因此不据公布框单独推断每一次内部裁剪；本修正以controller内部输出及已选观测decoded/raw实际几何判定。
+- 新保护：内部目标框或已选观测触及任一图像边界1px内时，保留已接受跟踪，但清零普通稳定学习计数；普通probation若遇裁剪验证帧则rollback，未开始更新时不stage。已确认的重捕和recovery probation仍沿用既有流程。记录 `TEMPLATE_LEARNING_PAUSED_CLIPPED`；不增加目标类别、车顶/亮度、场景线或真值特例。
+- 主机build和CTest24/24通过，日志 `/tmp/nt-edge-learning-host-{build,ctest}.log`。四个边界分别验证跟踪继续且不stage、离边2px正常stage、普通验证期间接触边缘rollback但仍accepted；既有重捕事务与runtime回归通过。此为学习输入保护，不能据此宣称背景跟踪已解决。
+- 下一步收齐调度版30次结果后，使用同profile再跑三轮十车验证此保护；官方/首帧GT/car2/30FPS/无视频。目标未完成，main/Debug、手动程序、生产handoff均不变。
+
 ## 2026-11-22T04:12:47+08:00 局部遮挡探针让出已有异步检测，待板测
 
 - 基线 `03f7f9067f14b0c102df33002d96d0c7cebc0072`，工作树/分支仍 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`，编辑前干净。精确对照scale重复1 car008：64提交SUSPECTED_VALIDATION，66执行VISUAL_OCCLUSION；67再次提交，68再次执行局部阻塞探针；66～70没有全图guard批，71转SEARCH。YoloDetectorAdapter::detect_blocking会清pending，等待in-flight后清completed；runtime同时在visual_blocking_used时跳过poll，故局部调用确实可丢弃旧异步结果。66/68的局部检测也命中目标附近但未通过其更强corrob门，本改动不放宽这些门。

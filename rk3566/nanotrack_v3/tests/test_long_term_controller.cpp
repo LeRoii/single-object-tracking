@@ -3532,6 +3532,42 @@ void test_confident_motion_gate_expires_without_authorizing_detector() {
   }
 }
 
+void test_clipped_boxes_pause_ordinary_template_learning() {
+  using namespace nanotrack;
+  const BBox edges[] = {{0,30,20,20},{40,0,20,20},{180,30,20,20},{40,100,20,20}};
+  const BBox interiors[] = {{2,30,20,20},{40,2,20,20},{178,30,20,20},{40,98,20,20}};
+  for (int side=0;side<4;++side) {
+    ControllerConfig config;
+    config.stable_frames_for_update = 1;
+    config.recent_update_interval_ms = 1;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(edges[side],0,0,{200,120},make_fixed_target_class(2,true));
+    auto plan=controller.begin_frame(1,40,false);
+    const auto clipped=controller.finish_frame(plan,
+        {reliable_observation(plan,TemplateKind::kRecent,edges[side],1)},std::nullopt);
+    expect_true(clipped.accepted && clipped.observation_valid &&
+                    clipped.template_learning_paused_clipped &&
+                    clipped.template_action==TemplateAction::kNone,
+                "each image edge pauses learning without withdrawing valid tracking");
+
+    ResolvedControllerFixture pending(config);
+    pending.initialize(interiors[side],0,0,{200,120},make_fixed_target_class(2,true));
+    plan=pending.begin_frame(1,40,false);
+    const auto staged=pending.finish_frame(plan,
+        {reliable_observation(plan,TemplateKind::kRecent,interiors[side],1)},std::nullopt);
+    expect_true(staged.accepted && staged.template_action==TemplateAction::kStageRecent &&
+                    !staged.template_learning_paused_clipped,
+                "fully visible near-edge object can still stage an ordinary update");
+    plan=pending.begin_frame(2,80,false);
+    const auto boundary=pending.finish_frame(plan,
+        {reliable_observation(plan,TemplateKind::kRecent,edges[side],2),
+         reliable_observation(plan,TemplateKind::kStaged,edges[side],2)},std::nullopt);
+    expect_true(boundary.accepted && boundary.template_learning_paused_clipped &&
+                    boundary.template_action==TemplateAction::kRollbackRecent,
+                "clipped validation rolls back ordinary probation while keeping tracking");
+  }
+}
+
 void test_corroborated_probe_scale_is_independent_of_candidate_origin() {
   using namespace nanotrack;
   for (int variant=0;variant<3;++variant) {
@@ -4824,6 +4860,7 @@ int main() {
   test_fresh_detector_anchor_survives_unconfirmed_tracker_offset();
   test_frozen_motion_single_near_detector_probe();
   test_confident_motion_gate_expires_without_authorizing_detector();
+  test_clipped_boxes_pause_ordinary_template_learning();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
   test_tracker_pair_can_admit_off_motion_detector();
   test_motion_gate_grows_without_authorizing_recovery();

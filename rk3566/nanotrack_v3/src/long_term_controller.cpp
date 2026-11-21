@@ -3298,6 +3298,16 @@ ControllerOutput LongTermController::finish_frame(
     confirmations_.clear();
   }
 
+  const auto touches_image_boundary = [&](const BBox& box) {
+    return box.x <= 1.0F || box.y <= 1.0F ||
+        box.x + box.width >= frame_size_.width - 1.0F ||
+        box.y + box.height >= frame_size_.height - 1.0F;
+  };
+  const bool clipped_learning_sample = accepted &&
+      (touches_image_boundary(output.tracking_bbox) ||
+       (selected && touches_image_boundary(selected->observation.decoded_bbox.value_or(
+           selected->observation.bbox))));
+
   if (accepted && acceptance_path ==
                       AcceptedObservationPath::kSearchReacquisition) {
     // The commit frame stages the confirmed target. Probation evidence starts
@@ -3305,6 +3315,13 @@ ControllerOutput LongTermController::finish_frame(
   } else if (rollback_pending_) {
     // The committed heads ran this frame. Retire the abandoned staged slot
     // before a subsequent frame can request a new stage.
+  } else if (clipped_learning_sample && !recovery_probation_) {
+    // A boundary crop contains only part of the object. Continue tracking it,
+    // but do not learn a new ordinary template from that incomplete sample or
+    // promote a pending ordinary update using clipped validation frames.
+    output.template_learning_paused_clipped = true;
+    stable_frames_ = 0;
+    if (recent_probation_) output.template_action = TemplateAction::kRollbackRecent;
   } else if (output.unknown_learning_paused) {
     stable_frames_ = 0;
     if (recent_probation_) output.template_action = TemplateAction::kRollbackRecent;
