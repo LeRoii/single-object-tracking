@@ -75,7 +75,10 @@ void DetectorTrackIdentity::observe_accepted(std::uint64_t frame,
   while (accepted_.size()>32) accepted_.pop_front();
   // A fast detector can return before this same frame has been accepted.
   if (source_frame_ == frame && source_time_ == timestamp) {
-    if (const auto id=match(box,timestamp)) votes_.push_back({timestamp,*id});
+    if (const auto id=match(box,timestamp)) {
+      votes_.push_back({timestamp,*id});
+      protected_target_ids_.insert(*id);
+    }
   }
 }
 
@@ -93,7 +96,7 @@ bool DetectorTrackIdentity::ingest(const DetectorBatch& batch, std::int64_t now)
   // An incomplete association would invent ownership. Discard identity
   // evidence on resource overflow, preserving the ordinary recovery path.
   if (detections.size()>kMaximumTracks) {
-    tracks_.clear(); votes_.clear(); foreign_ids_.clear();
+    tracks_.clear(); votes_.clear(); foreign_ids_.clear(); protected_target_ids_.clear();
     source_frame_=batch.source_frame_id; source_time_=batch.source_timestamp_ms;
     return false;
   }
@@ -101,6 +104,12 @@ bool DetectorTrackIdentity::ingest(const DetectorBatch& batch, std::int64_t now)
   tracks_.erase(std::remove_if(tracks_.begin(),tracks_.end(),[&](const Track& t) {
     return time-t.seen>1000;
   }),tracks_.end());
+  for (auto it=protected_target_ids_.begin();it!=protected_target_ids_.end();) {
+    const auto id=*it;
+    if (std::none_of(tracks_.begin(),tracks_.end(),[&](const Track& t) {return t.id==id;})) {
+      it=protected_target_ids_.erase(it);
+    } else ++it;
+  }
   for (auto& t:tracks_) {
     const double dt=(time-t.timestamp)*0.03;
     t.x+=dt*t.vx; t.y+=dt*t.vy;
@@ -152,7 +161,7 @@ bool DetectorTrackIdentity::ingest(const DetectorBatch& batch, std::int64_t now)
   }
   for (std::size_t j=0;j<detections.size();++j) if(!used[j]) {
     if (tracks_.size()>=kMaximumTracks) {
-      tracks_.clear(); votes_.clear(); foreign_ids_.clear(); break;
+      tracks_.clear(); votes_.clear(); foreign_ids_.clear(); protected_target_ids_.clear(); break;
     }
     const auto& b=detections[j];
     Track t{};t.id=next_id_++;t.x=b.x+b.width/2;t.y=b.y+b.height/2;
@@ -163,7 +172,10 @@ bool DetectorTrackIdentity::ingest(const DetectorBatch& batch, std::int64_t now)
   const auto observed=std::find_if(accepted_.begin(),accepted_.end(),[&](const Accepted& a) {
     return a.frame==batch.source_frame_id;
   });
-  if (observed!=accepted_.end()) if(const auto id=match(observed->box,time)) votes_.push_back({time,*id});
+  if (observed!=accepted_.end()) if(const auto id=match(observed->box,time)) {
+    votes_.push_back({time,*id});
+    protected_target_ids_.insert(*id);
+  }
   while(!votes_.empty() && time-votes_.front().timestamp>kHistoryMs) votes_.pop_front();
   return true;
 }
@@ -204,7 +216,8 @@ void DetectorTrackIdentity::begin_search(std::int64_t timestamp) {
     // Local blocking probes can cancel an in-flight full-frame refresh just
     // before loss; that gap must not erase established neighbor identities.
     if(t.identity_consistent && recent>=3 && timestamp>=t.seen &&
-        timestamp-t.seen<=kHistoryMs && !target_ids.count(t.id)) {
+        timestamp-t.seen<=kHistoryMs && !target_ids.count(t.id) &&
+        !protected_target_ids_.count(t.id)) {
       foreign_ids_.insert(t.id);
     }
   }

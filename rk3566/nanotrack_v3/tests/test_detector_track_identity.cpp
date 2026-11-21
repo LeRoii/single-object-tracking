@@ -70,6 +70,17 @@ int main() {
     check(!identity.foreign_track({180,80,20,20},430),"newly appearing object has no pre-loss identity");
     identity.end_search();
     check(!identity.foreign_track(other(13),430),"search exit clears exclusions");
+    // A previous false recovery must not turn the original target into a
+    // blacklisted neighbor once its votes age out of the short history.
+    auto switched=established();
+    switched.end_search();
+    for(int f=9;f<=48;f+=3) {
+      switched.observe_accepted(f,f*100/3,other(f));
+      switched.ingest(batch(f),f*100/3+10);
+    }
+    switched.begin_search(1640);
+    check(!switched.foreign_track(target(49),1640),
+          "a previously associated target identity can never be reclassified as a neighbor");
     identity=established();
     auto crossing=batch(9);
     crossing.candidates.push_back({{100,30,20,20},.9F,2});

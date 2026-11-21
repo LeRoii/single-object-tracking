@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T02:00:59+08:00 历史身份间断修复板测仍失败；防止错误恢复反向排除原目标
+
+- 源码 `09a26a02178a6114fc42f1336fac6cdf27c36c8c` 板端根 `/home/neardi/Project/SOT/nt-ten-car-identity-gap-09a26a0`，源码包 SHA `f4d566d5c48470810eb901608edbe54be4e1429f403088ff786d8cd37ea7a75f`，原生程序 SHA `37f0f06f08e6f5916f202026a90a4aeb7c4b1549435e13722d8c552a21536fff`。实际 `bash /tmp/build-run-identity-gap.sh` 先原生构建/CTest24/24和既有模型输入SHA核验，再执行 `run-batch.sh`；与前批同官方模型、identity candidate配置、首帧GT、固定car2、30 FPS、不录像，十路exit0/271帧。归档两端 `/tmp/nt-ten-car-identity-gap-results.tar.gz` SHA `9a4e1a37776e979dfabdd547324dcd30dd4f38b7d12b2b9ccc0cca52ee001be7`，主机 `artifacts/board-validation/ten-car-identity-gap-20261122/`，60件原始文本SHA一致，完整summary和identity-diagnostics保存在 `runs/identity-gap-20261122/fps-30/analysis/`。
+- car001现在171帧确有34个冻结旁车身份，175帧过滤29个detector候选，但184帧仍误捕到旁车，说明冻结间断并非全部原因；尚不能判定该错误候选究竟因编号不一致、关联歧义、500ms断档或匹配门未被排除，后续必须补充具体ID/撤销原因诊断，不能直接再调阈值。car003在250帧出画后仍错误恢复；car004221帧才恢复（晚84）；car008先误SEARCH，82帧恢复正确目标，真正遮挡后260帧恢复（晚8）。car002228帧中心正确（部分重现，早于正式可见2帧并非错误）；005/006/007/010分别188/220/229/178，延迟12/6/6/9。可见中心均误差car001～010为34.16/1.60/4.59/30.26/3.56/2.87/2.46/7.44/3.19/2.96px。平均pipeline26.05～30.30ms；这不是稳定跟踪通过。
+- 对上一 `cdd8d09` 结果进一步核验发现严重反向作用：car001先184帧误跟旁车后，在269帧Recent/Safe原始框对原真值中心误差仅0.139/0.087对角线，却被同时排除。短历史中的目标关联已被错误恢复污染，原目标被重新归类为旁车。当前加入存续轨迹的历史目标保护：一旦某ID曾与可靠接受目标关联，在其仍活跃时不允许列为foreign；过期轨迹删除时清理集合，显式重新初始化时重置，内存仍受512活跃轨迹上限约束。它不把未知候选直接接受，只阻止把原目标错误黑名单化。
+- 新增回归模拟先关联A、后错误接受B直到短历史中A投票过期，验证A仍不会被列为旁车；主机完整CTest24/24。**此保护修复尚未板测**。本轮三次完整十车板测均未达到目标，所有候选仍在实验分支，默认配置的identity开关为false，不合main/Debug，不替换用户手动部署。下一步先为car001184帧补足候选ID、关联是否撤销及原因诊断，并验证保护修复；再处理car008正常可见段反复SUSPECTED/SEARCH的连续复核问题。不能以仅减少候选或仅让部分目标通过代替十目标稳定且正确恢复。
+
 ## 2026-11-22T01:53:43+08:00 身份独立调度板测及进入搜索前刷新间断修复
 
 - 源码 `cdd8d09bdaacbe2cb01cf510edd4b638656bfb47` 在 `/home/neardi/Project/SOT/nt-ten-car-identity-cadence-cdd8d09` 原生构建/CTest24/24。源码包SHA `81da5a1749b1685fd411b022b9ad52372f7ddca598e769ad8e1f5a892b572049`，程序SHA `b246127bb95ad640086326097175f5d8b5abf9b0d43bc21530ee7240e99bc7bc`，实验controller SHA `dc56e710427f244b10ac923644f42549a70f6e224b92e669de20842c0e76c94d`。实际 `bash /tmp/build-run-identity-cadence.sh` 依次构建、CTest、输入哈希核验，再 `bash run-batch.sh`：十目标、30 FPS、首帧GT、固定car2、官方模型、不录像，全部exit0/271帧。归档两端 `/tmp/nt-ten-car-identity-cadence-results.tar.gz` SHA `6a70ff6d1292227e80c77ae22aa11a2abda556edf6f7ef4a88519bdeb205c9d1`，主机 `artifacts/board-validation/ten-car-identity-cadence-20261122/`，60件原始文本核验一致。

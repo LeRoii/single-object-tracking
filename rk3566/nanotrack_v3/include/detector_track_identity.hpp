@@ -54,6 +54,7 @@ class DetectorTrackIdentity {
   std::vector<Track> tracks_;
   std::deque<Accepted> accepted_;
   std::deque<Vote> votes_;
+  std::set<std::uint64_t> protected_target_ids_;
   std::set<std::uint64_t> foreign_ids_;
 };
 
