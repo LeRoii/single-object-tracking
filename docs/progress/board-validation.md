@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T06:22:56+08:00 同efa9059官方/g5000各三轮完成；31ddabf原生测试通过，回归进行中
+
+- g5000实测仍绑定efa90594df433e0cefa391c92a1299cc122816a1及程序986bfffb…、profile9c1d6c…，只通过`--model-dir /home/neardi/Project/SOT/nt-gt-weight-compare-b693910/g5000`换权重。PID56441已terminal Done，30次exit0/271帧、150文本哈希、首GT初始化/known car2/init detector请求0/30FPS/无视频全部核验。两端archive SHA `8508289a6e3350e80572cc27f7789ebb6438d09f4b1d720921244cb9f60bdcf1`，主机`artifacts/board-validation/ten-car-guard-continuation-g5000-20261122`，板端原目录`runs/guard-continuation-g5000-20261122/on-{1,2,3}/car_*`。异步覆盖0/让出45，guard接续事件仍0。完整模型SHA、原始日志、三轮分析、权重对照、静态JPG、失败trace与分析脚本保留。
+- g5000重捕001均187；002最后232/232/234（前两轮另143/139提前恢复）；003第一/三轮从139可见一直未恢复，第二轮227在全遮挡期间误捕；004三轮213/213/215误捕，距GT2.73/2.74/2.84对角线，持续至240且241～270出画后仍接受。005均189，006230/240/227，007227/227/234，008257/260/259，010244/180/246（第二轮另142提前恢复）。005三轮172、006三轮200和202仍标注全遮挡接受。已看JPG证实004跟错白车、003第二轮跟错红车，010第一轮虽244找回原黄色车但过晚；g5000仍不适合作替代。原目标003没有GT框时的误捕不能计算中心距离，分析打印脚本已修复None处理，不将其漏成无错误。
+- 官方同源码三轮在前条已完整记录。新补查007第一轮：239/240/241的raw框从54×56长到61×61再到73×64，中心约974.81→971.01→952.59；三个连续NanoTrack命中计数1/2/3，241接受后框过大并向左邻车偏。保存`car_007-recovery-drift-trace.json`和已查看JPG。逐帧关联允许小步移动，不等于确认窗口整体位置稳定；这是后续候选轨迹检查线索，尚未另加门或把0.5对角线诊断当PASS。
+- 支持戳修正已提交`31ddabf14bdce8c3fd19fad1d588e5d29cebef59`；source archive两端SHA `06b79017eb10cf3cf8d6ef9ae48f6a772d47872fbdd8e0679c753b230fe294df`。在g5000旧批结束且确认无旧推理进程后，启动`nohup bash /tmp/build-run-support-binding.sh`，PID57110，独立`/home/neardi/Project/SOT/nt-ten-car-support-binding-31ddabf`。原生build/CTest24/24（13.20s）、输入SHA已通过，程序SHA `fdfc729a515b38e15ae3802aad3bdd41af3fc419a0ce6c5d2bf7a3bd18461ccc`，profile仍9c1d6c…。官方三轮十车`runs/support-binding-20261122`正在执行，不能据构建通过称修正效果已验证。下一步收齐30次、核验并与efa9059比较。
+- 本轮有新的完成实验、通用缺陷修正和真实板端进展，无外部阻塞。目标未完成；main/Debug、手动部署及生产handoff均保持原状态，无push，无录像。
+
 ## 2026-11-22T06:17:01+08:00 guard接续版官方三轮完成；修正detector支持戳续期，主机通过待板测
 
 - 起点efa90594df433e0cefa391c92a1299cc122816a1，分支`codex/rk3588-ten-car-trajectory`，工作树`/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，本轮开始干净。读取STATUS、契约及两个模型上游文件；继续独立实验，未将过时协调基线当作当前源码或正式handoff。
