@@ -1823,6 +1823,66 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   run(12.0F, 0.15F, 0.45F, false);
 }
 
+void test_display_refresh_counts_on_suspicion_entry() {
+  using namespace nanotrack;
+  for (int variant=0;variant<3;++variant) {
+    const bool enabled = variant!=0;
+    const bool initially_normal = variant==2;
+    ControllerConfig config;
+    config.suspected_detector_guard_enabled = enabled;
+    config.suspected_detector_guard_required_hits = 2;
+    config.reliable_psr = 5.0F;
+    config.reliable_peak_margin = .04F;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 1000;
+    config.local_recovery_ms = 2000;
+    config.assisted_recovery_ms = 3000;
+    config.detector_interval_ms = 40;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    LongTermRuntime runtime(config,tracker,detector,{2,9,{}});
+    std::vector<std::uint8_t> pixels(200*120*3,200);
+    const ImageView image{pixels.data(),200,120,200*3,3};
+    runtime.initialize(image,{40,30,20,20},0,0);
+    for (std::uint64_t f=1;f<=4;++f) runtime.process_frame(image,f,f*40);
+    tracker.on_infer = [&] {
+      const auto& plan=tracker.inferred_plans.back();
+      tracker.observation_override = std::vector<TrackerObservation>{
+          TrackerObservation{plan.frame_id,plan.timestamp_ms,{40,30,20,20},
+              (initially_normal && plan.frame_id==5
+                  ? ResponseMetrics{.92F,.90F,10.0F,12.0F,.20F}
+                  : ResponseMetrics{.92F,.90F,6.0F,12.0F,.05F}),
+              TemplateKind::kRecent,tracker.search_token+1}};
+    };
+    DetectorBatch first;
+    first.source_frame_id=4;
+    first.source_timestamp_ms=160;
+    first.purpose=DetectorRequestPurpose::kDisplayRefresh;
+    first.candidates={{{40,30,20,20},.9F,2}};
+    detector.ready=false;
+    detector.next_batch=first;
+    const auto entry=runtime.process_frame(image,5,200);
+    expect_true(entry.output.tracking_phase==(initially_normal?TrackingPhase::kTracking:TrackingPhase::kSuspected) &&
+                    !entry.suspected_detector_guard_applied && entry.output.accepted==initially_normal,
+                "one refresh on entry cannot rescue a suspected observation");
+    expect_true(entry.guard_reused_display==enabled &&
+                    entry.suspected_detector_guard_hits==static_cast<int>(enabled),
+                "entry-frame refresh contributes exactly one hit only when enabled");
+    auto second=first;
+    second.source_frame_id=5;
+    second.source_timestamp_ms=200;
+    second.purpose=DetectorRequestPurpose::kSuspectedValidation;
+    detector.ready=false;
+    detector.next_batch=second;
+    const auto confirmed=runtime.process_frame(image,6,240);
+    expect_true(confirmed.suspected_detector_guard_applied==(enabled && !initially_normal) &&
+                    confirmed.output.accepted==(enabled && !initially_normal),
+                "two fresh hits confirm on suspicion; normal-frame counts cannot carry into a new suspicion");
+  }
+}
+
 void test_visual_probe_preserves_pending_guard_detection() {
   using namespace nanotrack;
   for (int variant=0;variant<3;++variant) {
@@ -2621,6 +2681,7 @@ int main() {
   test_identity_refresh_without_display(image);
   test_visual_suspect_gate();
   test_visual_probe_corrob_requires_reliable_tracker_response();
+  test_display_refresh_counts_on_suspicion_entry();
   test_visual_probe_preserves_pending_guard_detection();
   test_guarded_visual_miss_revocation();
   test_lower_band_visibility_veto();

@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:27:21+08:00 首次进入怀疑状态的当帧复用全图检测，待板测
+
+- 起点 `028087e`（代码为ef1249e+文档），同工作树/分支。yield重复1 car006120～148 Recent中心在真值附近，119/120/124/132/140/148偏差约0.03/0.04/0.07/0.05/0.07/0.08对角线，raw score多数>0.97。120首次变SUSPECTED时收到source117 DISPLAY_REFRESH，但guard_stream尚为false，旧分流不复用它；126收到source122只积一次支持，129已经SEARCH，130 source127第二份匹配到达却计数已因阶段切换重置。详见 `ten-car-yield-20261122/delayed-recovery-diagnostic.json`。
+- 修改显示全图批的guard复用条件：配置启用、目标属于原guard支持类别且有display batch时先执行相同新鲜性/源帧/连续轨迹/唯一类别与IoU校验，不要求本帧开始前已在guard_stream。原帧末规则若output保持TRACKING会清零计数；若当帧实际SUSPECTED则保留第一份支持。仍需后续第二个不同源帧的新鲜检测，并保留Recent Reliable要求后才应用guard；不是单检测直接授权。
+- 主机build与完整CTest24/24通过，日志 `/tmp/nt-entry-guard-host-{build,ctest}.log`。新runtime测试覆盖启用/关闭、入怀疑当帧只计1且不接受、第二份才接受、正常帧支持不带入下一次怀疑。首次测试fixture误用了默认Reliable峰差0.10与0.04观测，正确未解除怀疑；修正fixture为既有实验profile相容的绝对可靠且相对退化响应，未改变生产质量门。
+- 边缘学习保护版进程37956尚待最后结果汇总；本条首帧复用修正不在该批内。下一步独立三轮十目标验证，继续官方权重/GT首帧/car2/30FPS/无视频。目标未完成，main/Debug、手动程序和handoff不变。
+
 ## 2026-11-22T04:22:32+08:00 调度修正三轮十车：阻断归零，005背景接受与恢复时延仍未解决
 
 - 源码 `6ac537d49c7a9228338d7a741e313a5d3d2db919`，板端 `/home/neardi/Project/SOT/nt-ten-car-yield-6ac537d`；source archive SHA `d9552431eeb39bd4011a60d3711bf0bcbe19f655f771d844d9042fa1a9a6a2d2`，程序SHA `137c33181c9b8fc74a739e332362b6f334bea003ed318a4117197d8e76de15e7`，profile仍 `93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24`。执行 `nohup bash /tmp/build-run-yield.sh`，原生build/CTest24/24与输入SHA核验通过，三轮完整十车全部exit0/271帧，官方/GT首帧/car2/30FPS/无录像。

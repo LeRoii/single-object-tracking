@@ -692,7 +692,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // Display refresh uses the same full-frame, all-class detector output.
   // An already completed batch can corroborate a SUSPECTED track without
   // waiting for two more inference requests. It still passes every guard gate.
-  if (guard_stream && !guard_batch && display_batch) {
+  // Also inspect a refresh on the frame that first becomes SUSPECTED. The
+  // output-phase reset below discards its count if tracking remains normal;
+  // otherwise it is the first independent hit, not lost to request timing.
+  if (guard_config.suspected_detector_guard_enabled && guard_class &&
+      !guard_batch && display_batch) {
     guard_batch = display_batch;
     result.guard_reused_display = true;
   }
