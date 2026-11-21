@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:12:47+08:00 局部遮挡探针让出已有异步检测，待板测
+
+- 基线 `03f7f9067f14b0c102df33002d96d0c7cebc0072`，工作树/分支仍 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`，编辑前干净。精确对照scale重复1 car008：64提交SUSPECTED_VALIDATION，66执行VISUAL_OCCLUSION；67再次提交，68再次执行局部阻塞探针；66～70没有全图guard批，71转SEARCH。YoloDetectorAdapter::detect_blocking会清pending，等待in-flight后清completed；runtime同时在visual_blocking_used时跳过poll，故局部调用确实可丢弃旧异步结果。66/68的局部检测也命中目标附近但未通过其更强corrob门，本改动不放宽这些门。
+- 修改runtime局部视觉探针：仅共享detector.can_submit时执行；否则记录 `VISUAL_PROBE_DEFERRED_PENDING_DETECTOR`，继续原异步poll与guard/identity处理。这里不调用阻塞接口取消任务。初始化的显式detect_blocking行为保留；空闲后局部视觉探针恢复，检测门、确认次数、身份和控制授权不改。
+- 主机build和CTest24/24通过，日志 `/tmp/nt-probe-yield-host-{build,ctest}.log`。新真实runtime fixture由runtime提交guard请求，分别覆盖in-flight、completed-unconsumed、pending-error；验证局部调用次数为0、旧source6结果被消费且贡献一次确认、错误进入正常处理、消费后恢复局部探针。既有视觉遮挡/两次miss撤销保护/初始化阻塞测试仍通过。
+- 尚无此调度修正板端效果证据；下一步使用相同tracker-supported-detector profile执行三轮十车，官方/首帧GT/car2/30FPS/无视频。保持main/Debug、手动程序和handoff不变，目标未完成。
+
 ## 2026-11-22T04:09:09+08:00 当前证据裁剪尺度三轮十车：路径实际执行，稳定性目标仍失败
 
 - 板测源码 `8f95dd1fe54baa3737d6f047ea43627f14411eab`，板端 `/home/neardi/Project/SOT/nt-ten-car-scale-8f95dd1`；source archive SHA `97c773cc9b80c07fc354c5dc41d6d3f409abcfc84799509edcb9206717a48f33`，程序SHA `4e810a00a76e75dc3804d06755fdaac5f8eea4cbb91429bf0833ba7b45751d22`，profile仍 `93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24`。实际 `nohup bash /tmp/build-run-scale.sh` 完成原生build/CTest24/24、输入SHA核验及三轮十车；30次exit0/271帧，官方模型/首帧GT/car2/30FPS/无视频。板runtime文件SHA和uname保留board-identity.txt。

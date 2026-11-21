@@ -1173,6 +1173,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_DETECTOR_CENTER_FUSED";
   }
+  if (result.visual_probe_deferred_pending_detector) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "VISUAL_PROBE_DEFERRED_PENDING_DETECTOR";
+  }
   if (result.visual_probe_ran) {
     if (!row.note.empty()) row.note += ";";
     row.note += "VISUAL_PROBE(hit=";

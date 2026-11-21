@@ -1823,6 +1823,78 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   run(12.0F, 0.15F, 0.45F, false);
 }
 
+void test_visual_probe_preserves_pending_guard_detection() {
+  using namespace nanotrack;
+  for (int variant=0;variant<3;++variant) {
+    ControllerConfig config;
+    config.suspected_detector_guard_enabled = true;
+    config.detector_interval_ms = 40;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 1000;
+    config.local_recovery_ms = 2000;
+    config.assisted_recovery_ms = 3000;
+    config.visual_suspect_bright_ratio = .9F;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.blocking_batch = DetectorBatch{};
+    LongTermRuntime runtime(config,tracker,detector,{2,9,{}});
+    std::vector<std::uint8_t> pixels(200*120*3,200);
+    const ImageView image{pixels.data(),200,120,200*3,3};
+    runtime.initialize(image,BBox{40,30,20,20},0,0);
+    for (std::uint64_t f=1;f<=4;++f) runtime.process_frame(image,f,f*40);
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      tracker.observation_override = std::vector<TrackerObservation>{
+          TrackerObservation{plan.frame_id,plan.timestamp_ms,BBox{40,30,20,20},
+              ResponseMetrics{.92F,.90F,10.0F,12.0F,.04F},
+              TemplateKind::kRecent,tracker.search_token+1}};
+    };
+    const auto suspect = runtime.process_frame(image,5,200);
+    expect_true(suspect.output.tracking_phase == TrackingPhase::kSuspected,
+                "pending-probe fixture enters suspicion with trusted bright history");
+    const auto submitted = runtime.process_frame(image,6,240);
+    expect_true(submitted.detector.request_submitted && !detector.ready &&
+                    detector.last_request.purpose == DetectorRequestPurpose::kSuspectedValidation,
+                "runtime itself submits an asynchronous guard request");
+    DetectorBatch completed;
+    completed.source_frame_id = detector.last_request.frame_id;
+    completed.source_timestamp_ms = detector.last_request.timestamp_ms;
+    completed.generation = detector.last_request.generation;
+    completed.purpose = detector.last_request.purpose;
+    completed.candidates = {{BBox{40,30,20,20},.9F,2}};
+    std::fill(pixels.begin(),pixels.end(),0);
+    if (variant==1) detector.next_batch = completed;
+    if (variant==2) detector.fail_next_poll = true;
+    const auto deferred = runtime.process_frame(image,7,280);
+    expect_true(deferred.visual_probe_deferred_pending_detector &&
+                    !deferred.visual_probe_ran && detector.blocking_calls==0,
+                "visual probe cannot discard an in-flight, completed, or failed async result");
+    if (variant==2) {
+      expect_true(!deferred.detector.error.empty() && !detector.enabled,
+                  "pending detector failure reaches normal runtime error handling");
+      continue;
+    }
+    RuntimeFrameResult received = deferred;
+    std::uint64_t next=8;
+    if (variant==0) {
+      expect_true(!deferred.detector.batch_received && !detector.ready,
+                  "in-flight result remains pending after a deferred local probe");
+      detector.next_batch = completed;
+      received = runtime.process_frame(image,8,320);
+      next=9;
+    }
+    expect_true(received.detector.batch_frame_id==6 &&
+                    received.detector.batch_purpose==DetectorRequestPurpose::kSuspectedValidation &&
+                    received.suspected_detector_guard_hits==1 && detector.blocking_calls==0,
+                "the original guard result is consumed and contributes one confirmation");
+    const auto local=runtime.process_frame(image,next,next*40);
+    expect_true(local.visual_probe_ran && detector.blocking_calls==1,
+                "local visual probing resumes after the async result is consumed");
+  }
+}
+
 void test_guarded_visual_miss_revocation() {
   using namespace nanotrack;
   const auto run = [](bool guard_enabled) {
@@ -2549,6 +2621,7 @@ int main() {
   test_identity_refresh_without_display(image);
   test_visual_suspect_gate();
   test_visual_probe_corrob_requires_reliable_tracker_response();
+  test_visual_probe_preserves_pending_guard_detection();
   test_guarded_visual_miss_revocation();
   test_lower_band_visibility_veto();
   test_suspected_detector_guard(image);

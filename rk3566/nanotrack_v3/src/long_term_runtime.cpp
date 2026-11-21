@@ -463,83 +463,90 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       if (brightness_reference > 0.0F) {
         result.visual_probe_brightness_ratio = observed_brightness / brightness_reference;
       }
-      result.visual_probe_ran = true;
-      const auto crop = make_visual_crop(image, result.plan.motion_predicted_bbox);
-      const ImageView canvas{crop.pixels.data(), 640, 640, 640U * 3U, 3};
-      const DetectorRequest request{frame_id, timestamp_ms,
-          BBox{0.0F, 0.0F, 640.0F, 640.0F}, 100, 0,
-          DetectorRequestPurpose::kVisualOcclusion};
-      visual_blocking_used = true;
-      result.detector.request_frame_id = frame_id;
-      result.detector.request_purpose = request.purpose;
-      try {
-        const auto detected = detector_.detect_blocking(canvas, request);
-        if (detected) {
-          visual_batch_valid = detected->batch.source_frame_id == frame_id &&
-              detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion;
-          result.detector.request_submitted = true;
-          result.detector.batch_received = true;
-          result.detector.batch_frame_id = detected->batch.source_frame_id;
-          result.detector.batch_purpose = detected->batch.purpose;
-          result.detector.batch_age_ms = timestamp_ms - detected->batch.source_timestamp_ms;
-          result.detector.raw_candidate_count = detected->batch.raw_candidate_count;
-          result.detector.filtered_candidate_count = detected->batch.filtered_candidate_count;
-          result.detector.timing = detected->batch.timing;
-          float nearest_distance = std::numeric_limits<float>::infinity();
-          float nearest_confidence = 0.0F;
-          int nearby_candidates = 0;
-          for (const auto& candidate : detected->batch.candidates) {
-            if (candidate.class_id != 2) continue;
-            const float factor = static_cast<float>(crop.side) / 320.0F;
-            const float center_x = crop.left +
-                (candidate.bbox.x + 0.5F * candidate.bbox.width - 160.0F) * factor;
-            const float center_y = crop.top +
-                (candidate.bbox.y + 0.5F * candidate.bbox.height - 160.0F) * factor;
-            const auto& predicted = result.plan.motion_predicted_bbox;
-            const float distance = std::hypot(
-                center_x - predicted.x - 0.5F * predicted.width,
-                center_y - predicted.y - 0.5F * predicted.height);
-            if (distance < nearest_distance) {
-              nearest_distance = distance;
-              nearest_confidence = candidate.confidence;
-              result.visual_probe_nearest_bbox.reset();
-              result.visual_probe_nearest_confidence.reset();
-              result.visual_probe_nearest_iou_recent.reset();
-              const BBox mapped{
-                  crop.left + (candidate.bbox.x - 160.0F) * factor,
-                  crop.top + (candidate.bbox.y - 160.0F) * factor,
-                  candidate.bbox.width * factor,
-                  candidate.bbox.height * factor};
-              if (std::isfinite(mapped.x) && std::isfinite(mapped.y) &&
-                  std::isfinite(mapped.width) && std::isfinite(mapped.height) &&
-                  mapped.width > 0.0F && mapped.height > 0.0F) {
-                const BBox clipped = clip_bbox(mapped, image.width, image.height);
-                if (clipped.width > 0.0F && clipped.height > 0.0F) {
-                  result.visual_probe_nearest_bbox = clipped;
-                  result.visual_probe_nearest_confidence = candidate.confidence;
-                  result.visual_probe_nearest_iou_recent =
-                      bbox_iou(clipped, recent->bbox);
+      // Blocking inference quiesces the worker and discards pending/completed
+      // async results. Preserve those results for the poll below; a local
+      // occlusion probe may run once the shared detector is idle again.
+      if (!detector_.can_submit()) {
+        result.visual_probe_deferred_pending_detector = true;
+      } else {
+        result.visual_probe_ran = true;
+        const auto crop = make_visual_crop(image, result.plan.motion_predicted_bbox);
+        const ImageView canvas{crop.pixels.data(), 640, 640, 640U * 3U, 3};
+        const DetectorRequest request{frame_id, timestamp_ms,
+            BBox{0.0F, 0.0F, 640.0F, 640.0F}, 100, 0,
+            DetectorRequestPurpose::kVisualOcclusion};
+        visual_blocking_used = true;
+        result.detector.request_frame_id = frame_id;
+        result.detector.request_purpose = request.purpose;
+        try {
+          const auto detected = detector_.detect_blocking(canvas, request);
+          if (detected) {
+            visual_batch_valid = detected->batch.source_frame_id == frame_id &&
+                detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion;
+            result.detector.request_submitted = true;
+            result.detector.batch_received = true;
+            result.detector.batch_frame_id = detected->batch.source_frame_id;
+            result.detector.batch_purpose = detected->batch.purpose;
+            result.detector.batch_age_ms = timestamp_ms - detected->batch.source_timestamp_ms;
+            result.detector.raw_candidate_count = detected->batch.raw_candidate_count;
+            result.detector.filtered_candidate_count = detected->batch.filtered_candidate_count;
+            result.detector.timing = detected->batch.timing;
+            float nearest_distance = std::numeric_limits<float>::infinity();
+            float nearest_confidence = 0.0F;
+            int nearby_candidates = 0;
+            for (const auto& candidate : detected->batch.candidates) {
+              if (candidate.class_id != 2) continue;
+              const float factor = static_cast<float>(crop.side) / 320.0F;
+              const float center_x = crop.left +
+                  (candidate.bbox.x + 0.5F * candidate.bbox.width - 160.0F) * factor;
+              const float center_y = crop.top +
+                  (candidate.bbox.y + 0.5F * candidate.bbox.height - 160.0F) * factor;
+              const auto& predicted = result.plan.motion_predicted_bbox;
+              const float distance = std::hypot(
+                  center_x - predicted.x - 0.5F * predicted.width,
+                  center_y - predicted.y - 0.5F * predicted.height);
+              if (distance < nearest_distance) {
+                nearest_distance = distance;
+                nearest_confidence = candidate.confidence;
+                result.visual_probe_nearest_bbox.reset();
+                result.visual_probe_nearest_confidence.reset();
+                result.visual_probe_nearest_iou_recent.reset();
+                const BBox mapped{
+                    crop.left + (candidate.bbox.x - 160.0F) * factor,
+                    crop.top + (candidate.bbox.y - 160.0F) * factor,
+                    candidate.bbox.width * factor,
+                    candidate.bbox.height * factor};
+                if (std::isfinite(mapped.x) && std::isfinite(mapped.y) &&
+                    std::isfinite(mapped.width) && std::isfinite(mapped.height) &&
+                    mapped.width > 0.0F && mapped.height > 0.0F) {
+                  const BBox clipped = clip_bbox(mapped, image.width, image.height);
+                  if (clipped.width > 0.0F && clipped.height > 0.0F) {
+                    result.visual_probe_nearest_bbox = clipped;
+                    result.visual_probe_nearest_confidence = candidate.confidence;
+                    result.visual_probe_nearest_iou_recent =
+                        bbox_iou(clipped, recent->bbox);
+                  }
                 }
               }
+              if (distance <= visual_suspect_max_center_px_ &&
+                  candidate.confidence >= visual_suspect_min_confidence_) {
+                ++nearby_candidates;
+              }
             }
-            if (distance <= visual_suspect_max_center_px_ &&
-                candidate.confidence >= visual_suspect_min_confidence_) {
-              ++nearby_candidates;
+            visual_hit = detected->batch.source_frame_id == frame_id &&
+                detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion &&
+                nearest_distance <= visual_suspect_max_center_px_ &&
+                nearest_confidence >= visual_suspect_min_confidence_;
+            visual_ambiguous = nearby_candidates > 1;
+            result.visual_probe_hit = visual_hit;
+            result.visual_probe_nearby_candidates = nearby_candidates;
+            if (std::isfinite(nearest_distance)) {
+              result.visual_probe_nearest_distance_px = nearest_distance;
             }
           }
-          visual_hit = detected->batch.source_frame_id == frame_id &&
-              detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion &&
-              nearest_distance <= visual_suspect_max_center_px_ &&
-              nearest_confidence >= visual_suspect_min_confidence_;
-          visual_ambiguous = nearby_candidates > 1;
-          result.visual_probe_hit = visual_hit;
-          result.visual_probe_nearby_candidates = nearby_candidates;
-          if (std::isfinite(nearest_distance)) {
-            result.visual_probe_nearest_distance_px = nearest_distance;
-          }
+        } catch (const std::exception& error) {
+          result.detector.error = error.what();
         }
-      } catch (const std::exception& error) {
-        result.detector.error = error.what();
       }
     }
   }

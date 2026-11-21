@@ -98,6 +98,7 @@ struct RuntimeFrameResult {
   bool search_output_smoothed = false;
   bool detector_tracking_size_confirmed = false;
   bool visual_probe_ran = false;
+  bool visual_probe_deferred_pending_detector = false;
   bool visual_probe_hit = false;
   bool visual_probe_target_corrob = false;
   int visual_probe_nearby_candidates = 0;
