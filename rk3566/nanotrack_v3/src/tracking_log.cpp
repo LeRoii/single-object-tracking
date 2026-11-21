@@ -1077,6 +1077,8 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += "SUSPECTED_GUARD(stream=" + std::to_string(result.guard_stream_active) +
         ";batch=" + std::to_string(result.guard_batch_received) +
         ";fresh=" + std::to_string(result.guard_batch_fresh) +
+        ";display_reused=" + std::to_string(result.guard_reused_display) +
+        ";trace_continuous=" + std::to_string(result.guard_trace_continuous) +
         ";source_found=" + std::to_string(result.guard_source_observation_found) +
         ";matches=" + std::to_string(result.guard_matching_candidates) +
         ";hits=" + std::to_string(result.suspected_detector_guard_hits) +
@@ -1085,6 +1087,9 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
       row.note += ";source_iou=" + number(*result.guard_best_source_iou) +
           ";current_iou=" + number(*result.guard_best_current_iou) +
           ";confidence=" + number(*result.guard_best_confidence);
+    }
+    if (result.guard_best_aligned_iou) {
+      row.note += ";aligned_iou=" + number(*result.guard_best_aligned_iou);
     }
     row.note += ")";
   }

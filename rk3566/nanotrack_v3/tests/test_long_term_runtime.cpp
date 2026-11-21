@@ -1949,6 +1949,71 @@ void test_lower_band_visibility_veto() {
               "improved PSR prevents a scene line from forcing SEARCHING");
 }
 
+void test_delayed_display_guard_on_moving_target(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](bool broken_trace, bool missing_trace, bool wrong_class) {
+    ControllerConfig config;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_detector_guard_required_hits = 2;
+    config.stable_frames_for_update = 99;
+    config.reliable_psr = 5.0F;
+    config.reliable_peak_margin = 0.04F;
+    config.response_psr_drop_ratio = 0.20F;
+    config.occlusion_peak_margin_drop = 0.05F;
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = true;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    const auto box = [](std::uint64_t f) {
+      return BBox{40.0F + 4.0F * static_cast<float>(f), 30, 20, 20};
+    };
+    runtime.initialize(image, box(0), 0, 0);
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      auto observed = box(plan.frame_id);
+      if (broken_trace && plan.frame_id == 7) observed.x = 130.0F;
+      const ResponseMetrics metrics = plan.frame_id >= 5
+          ? ResponseMetrics{0.92F, 0.90F, 6.0F, 12.0F, 0.05F}
+          : ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, observed, metrics,
+           TemplateKind::kRecent, tracker.search_token + 1}};
+      if (missing_trace && plan.frame_id == 7) tracker.observation_override->clear();
+    };
+    RuntimeFrameResult last;
+    for (std::uint64_t f = 1; f <= 9; ++f) {
+      // Two distinct periodic detections finish three frames after capture.
+      // Each is correct on its source frame; total motion exceeds the old
+      // current-frame overlap gate, but adjacent observations remain coherent.
+      detector.ready = false;
+      if (f == 8 || f == 9) {
+        DetectorBatch batch;
+        batch.source_frame_id = f - 3;
+        batch.source_timestamp_ms = (f - 3) * 40;
+        batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+        batch.candidates = {{box(f - 3), 0.80F, wrong_class ? 0 : 2}};
+        detector.next_batch = batch;
+      }
+      last = runtime.process_frame(image, f, f * 40);
+    }
+    return last;
+  };
+  const auto moving = run(false, false, false);
+  if (!moving.suspected_detector_guard_applied) {
+    std::cerr << "delayed guard fixture: " << make_tracking_log_row(moving).note
+              << " phase=" << to_string(moving.output.tracking_phase)
+              << " quality=" << to_string(moving.output.quality) << '\n';
+  }
+  expect_true(moving.suspected_detector_guard_hits == 2 &&
+                  moving.suspected_detector_guard_applied && moving.output.accepted,
+              "fresh display detections corroborate a continuous moving tracker trace");
+  for (const auto rejected : {run(true, false, false), run(false, true, false),
+                              run(false, false, true)}) {
+    expect_true(!rejected.suspected_detector_guard_applied,
+                "jumped, missing or wrong-class evidence cannot bridge a delayed guard");
+  }
+}
+
 void test_suspected_detector_guard(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const auto run = [&](bool enabled, BBox detection, int class_id,
@@ -2269,6 +2334,7 @@ int main() {
   test_guarded_visual_miss_revocation();
   test_lower_band_visibility_veto();
   test_suspected_detector_guard(image);
+  test_delayed_display_guard_on_moving_target(image);
   test_tracking_size_detector_evidence(image);
   test_target_class_initialization(image);
   test_click_initialization_class_modes(image);

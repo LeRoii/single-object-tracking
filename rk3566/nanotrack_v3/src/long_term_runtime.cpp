@@ -667,6 +667,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       guard_batch = detector_batch;
     }
   }
+  // Display refresh uses the same full-frame, all-class detector output.
+  // An already completed batch can corroborate a SUSPECTED track without
+  // waiting for two more inference requests. It still passes every guard gate.
+  if (guard_stream && !guard_batch && display_batch) {
+    guard_batch = display_batch;
+    result.guard_reused_display = true;
+  }
   auto next_guard_hits = guard_hits_;
   auto next_guard_batch_frame_id = last_guard_batch_frame_id_;
   auto next_guard_source_ms = last_guard_source_ms_;
@@ -676,6 +683,32 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.observations.end(), [](const TrackerObservation& observation) {
         return observation.template_kind == TemplateKind::kRecent;
       });
+  const auto align_guard_box = [&](const BBox& detection, std::uint64_t source_frame)
+      -> std::optional<BBox> {
+    if (recent == result.observations.end() || source_frame > frame_id) return std::nullopt;
+    if (source_frame == frame_id) return detection;
+    auto source = std::find_if(guard_observations_.begin(), guard_observations_.end(),
+        [&](const GuardObservation& observation) { return observation.frame_id == source_frame; });
+    if (source == guard_observations_.end()) return std::nullopt;
+    const BBox source_box = source->recent_bbox;
+    auto previous = source++;
+    const float minimum_overlap = guard_config.suspected_detector_guard_min_iou * 0.6F;
+    for (; source != guard_observations_.end(); ++source) {
+      if (source->frame_id != previous->frame_id + 1 ||
+          bbox_iou(source->recent_bbox, previous->recent_bbox) < minimum_overlap) {
+        return std::nullopt;
+      }
+      previous = source;
+    }
+    if (previous->frame_id + 1 != frame_id ||
+        bbox_iou(previous->recent_bbox, recent->bbox) < minimum_overlap) return std::nullopt;
+    BBox aligned = detection;
+    aligned.x += recent->bbox.x + 0.5F * recent->bbox.width -
+                 source_box.x - 0.5F * source_box.width;
+    aligned.y += recent->bbox.y + 0.5F * recent->bbox.height -
+                 source_box.y - 0.5F * source_box.height;
+    return clip_bbox(aligned, image.width, image.height);
+  };
   if (guard_batch) {
     result.guard_batch_received = true;
     std::optional<BBox> source_recent;
@@ -700,13 +733,18 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.guard_batch_fresh = fresh;
     result.guard_source_observation_found = source_recent.has_value();
     if (fresh && source_recent && recent != result.observations.end()) {
+      result.guard_trace_continuous =
+          align_guard_box(*source_recent, guard_batch->source_frame_id).has_value();
       for (const auto& candidate : guard_batch->candidates) {
+        const auto aligned = align_guard_box(candidate.bbox, guard_batch->source_frame_id);
         if (candidate.class_id == *result.target_class.target_class_id &&
             std::isfinite(candidate.confidence)) {
           const float source_iou = bbox_iou(candidate.bbox, *source_recent);
           if (!result.guard_best_source_iou || source_iou > *result.guard_best_source_iou) {
             result.guard_best_source_iou = source_iou;
             result.guard_best_current_iou = bbox_iou(candidate.bbox, recent->bbox);
+            result.guard_best_aligned_iou = aligned
+                ? std::optional<float>(bbox_iou(*aligned, recent->bbox)) : std::nullopt;
             result.guard_best_confidence = candidate.confidence;
           }
         }
@@ -715,7 +753,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             candidate.confidence < guard_config.suspected_detector_guard_min_confidence ||
             bbox_iou(candidate.bbox, *source_recent) <
                 guard_config.suspected_detector_guard_min_iou ||
-            bbox_iou(candidate.bbox, recent->bbox) <
+            !aligned || bbox_iou(*aligned, recent->bbox) <
                 guard_config.suspected_detector_guard_min_iou * 0.6F) continue;
         match = &candidate;
         ++matches;
@@ -736,12 +774,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       next_guard_confidence.reset();
     }
   }
+  const auto current_guard_box = next_guard_candidate_bbox && next_guard_batch_frame_id
+      ? align_guard_box(*next_guard_candidate_bbox, *next_guard_batch_frame_id) : std::nullopt;
   if (guard_stream && recent != result.observations.end() &&
       next_guard_hits >= guard_config.suspected_detector_guard_required_hits &&
       next_guard_source_ms && next_guard_candidate_bbox &&
       timestamp_ms >= *next_guard_source_ms &&
       timestamp_ms - *next_guard_source_ms <= guard_config.detector_stale_ms &&
-      bbox_iou(*next_guard_candidate_bbox, recent->bbox) >=
+      current_guard_box && bbox_iou(*current_guard_box, recent->bbox) >=
           guard_config.suspected_detector_guard_min_iou * 0.6F) {
     result.plan.suspected_detector_guard = true;
   }

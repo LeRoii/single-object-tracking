@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T00:52:55+08:00 延迟 detector 复核的观测轨迹对齐
+
+- 诊断源码 `e785d05642d2ec04964511366ebc78f368a27dc5` 在 RK3588 原生 Release 构建、CTest 23/23；`/home/neardi/Project/SOT/nt-ten-car-guard-e785d05/build/nanotrack_v3` SHA-256 `ce5605e9d98a95fd4ee7c21a96f4d992540ca04f7d697646c8296678de4e72e0`，源码包 `baf7a13e89fe6132aec08c6aa071b1b5843dc07b36e8f966d33c2c0f5674a5ce`。实际执行 `bash run-diagnostic.sh` 对 car008/car010 各 271 帧、固定车类/首帧GT、30 FPS、不录像；脚本、日志及记录归档板端 `/tmp/nt-ten-car-guard-diagnostic.tar.gz`，本机 `artifacts/board-validation/ten-car-guard-20261122/`，归档 SHA-256 `6da526c7d9a942ff8c017b686f588b74de029005b913dc71705375ad8b1fa72a`。
+- car008 第 53 帧接收源帧 50：fresh=1、source_iou=0.776515、confidence=0.833496，但 current_iou=0.220138、matches=0；58 帧接收源帧 54 同样 source_iou=0.834841、confidence=0.778809、current_iou=0.198969、matches=0。两次正确源帧检测都因直接与移动后的当前框比较、低于 0.30 被拒。car010 在 122 帧收到但未利用源帧 119 的显示检测，126 帧才获得第一份 guard hit，第二份到 131 帧，而 129 帧已经进入 SEARCH。
+- 当前修改沿完整连续的 Recent 观测链平移源帧检测框后做当前几何核验；逐帧链路均需满足既有重叠门，缺帧、跳变或源帧不在历史中拒绝。保留年龄、同类、置信度、源帧 IoU、唯一匹配和两份不同源帧命中门；不让 detector 独立授权。SUSPECTED 时复用已返回的全帧 DISPLAY_REFRESH batch，同时仍交给显示路径处理；不增加 detector 请求。note 补充 display_reused、trace_continuous、aligned_iou。
+- 新增三帧检测延迟/持续平移的运行时测试，以及轨迹跳变、缺观测、错类负例，原有歧义/过期/无 tracker 负例保留。主机构建与 CTest 23/23。下一步以原配置完整复测十目标，尚未声称板端修复通过；不修改恢复阈值、真值或模型。
+
 ## 2026-11-22T00:46:32+08:00 SUSPECTED detector 守护诊断
 
 - 同一任务分支/工作树，起点 `5c5d693c564d192b3bc015da12ae5731997277b1`，工作区干净后开始。本轮新增 `SUSPECTED_GUARD` CSV note：stream、batch/fresh、source_found、matches、hits/applied，以及同类最佳源帧 IoU 候选的 source_iou/current_iou/confidence。沿用 schema 17 的 note 字段，不更改复核判定和算法阈值。

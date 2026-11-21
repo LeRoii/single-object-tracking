@@ -76,10 +76,13 @@ struct RuntimeFrameResult {
   bool guard_stream_active = false;
   bool guard_batch_received = false;
   bool guard_batch_fresh = false;
+  bool guard_reused_display = false;
+  bool guard_trace_continuous = false;
   bool guard_source_observation_found = false;
   int guard_matching_candidates = 0;
   std::optional<float> guard_best_source_iou;
   std::optional<float> guard_best_current_iou;
+  std::optional<float> guard_best_aligned_iou;
   std::optional<float> guard_best_confidence;
   bool detector_size_output_applied = false;
   bool detector_size_output_retained = false;
