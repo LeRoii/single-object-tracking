@@ -341,6 +341,15 @@ int main() {
               "motion audit is opt-in and included in config identity");
   write_file(config_path, "recovery_motion_audit_enabled=invalid\n");
   expect_config_error(config_path, "recovery_motion_audit_enabled");
+  write_file(config_path, "frozen_motion_position_reanchor_enabled=true\n");
+  const auto position_reanchor = load_controller_config(config_path);
+  expect_true(position_reanchor.frozen_motion_position_reanchor_enabled &&
+                  !current_texture_config.frozen_motion_position_reanchor_enabled &&
+                  controller_config_identity(position_reanchor) !=
+                      controller_config_identity(current_texture_config),
+              "frozen position reanchor is opt-in and affects config identity");
+  write_file(config_path, "frozen_motion_position_reanchor_enabled=invalid\n");
+  expect_config_error(config_path, "frozen_motion_position_reanchor_enabled");
   expect_true(controller_config_identity(legacy_texture_config) ==
                   controller_config_identity(current_texture_config),
               "historical texture setting has no effect on the controller");

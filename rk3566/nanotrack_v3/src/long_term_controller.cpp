@@ -1686,10 +1686,15 @@ LongTermController::confirm_recovery_candidate(
     const auto at_bottom = [&](const BBox& box) {
       return box.y + box.height >= frame_size_.height - 1.0F;
     };
-    return (at_left(old) && at_left(predicted) && new_x - old_x > limit) ||
-           (at_right(old) && at_right(predicted) && old_x - new_x > limit) ||
-           (at_top(old) && at_top(predicted) && new_y - old_y > limit) ||
-           (at_bottom(old) && at_bottom(predicted) && old_y - new_y > limit);
+    // Include displacement along the edge: a neighboring object can be far
+    // sideways while only slightly farther inside the image. A per-axis
+    // distance limit would incorrectly accept that large identity jump.
+    const bool large_jump = std::hypot(new_x - old_x, new_y - old_y) > limit;
+    return large_jump &&
+        ((at_left(old) && at_left(predicted) && new_x > old_x) ||
+         (at_right(old) && at_right(predicted) && new_x < old_x) ||
+         (at_top(old) && at_top(predicted) && new_y > old_y) ||
+         (at_bottom(old) && at_bottom(predicted) && new_y < old_y));
   };
   // UNKNOWN sessions cannot schedule class-matched detector recovery. Requiring
   // detector evidence here would deadlock an otherwise verified tracker-only

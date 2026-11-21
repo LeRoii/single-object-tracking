@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T02:34:00+08:00 冻结位置独立校正与出画横向跳转修复待板测
+
+- 工作树/分支仍为 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`，干净起点 `e37cab89dbc9339f784776d832e6f2214ebfb80a`。上一轮的主机/板测证据已明确独立运动裁剪不足以解决身份混淆，新的实验profile `rk3588-position-reanchor-candidate.conf` 从identity profile派生，**不启用motion audit**。
+- 新增默认false的 `frozen_motion_position_reanchor_enabled`，在实验profile启用。仅当当前NanoTrack Recent已可靠接受，且原跟踪框校正通路得到连续、新鲜、唯一、同类检测确认时，将运动位置重锚到NanoTrack接受框；保留冻结的速度与响应输入门，清零加速度沿用既有reanchor语义，不取detector框作为控制。该通路不依赖 `adaptive_display` 是否启用/本帧是否采用detector显示框。既有两个检测位置导出的速度修正若成功仍优先，无新增检测或tracker推理。日志 `DETECTOR_CORROBORATED_POSITION` 区分仅位置和既有trend修正。
+- `reverses_clipped_exit` 原先只按垂直于边界的单轴距离拒绝回跳；改为目标和预测同贴边、候选向画面内移动时，使用整体中心位移判断大跳。涵盖沿边横向大移、向内位移很小的邻车情况；原半对角线尺度未调整，没有目标名/帧号特例。
+- 主机实际编译 `/tmp/nt-ten-car-pacing-build`；新增运行时真实响应/innovation序列触发freeze，再验证关闭显示仍可重锚、冻结速度不变、下一帧预测从新位置出发，以及错误类/过期/重复候选/未接受tracker/开关关闭均无位置授权；四边大跳拒绝和近距离返回仍可恢复。配置解析、非法值、默认关闭和fingerprint覆盖。完整最终 `ctest --test-dir /tmp/nt-ten-car-pacing-build --output-on-failure -j2` **24/24通过**，日志 `/tmp/nt-position-host-ctest-final.log`。早期用例误取触发冻结前plan速度作预期，已改为下一帧真正冻结速度；中间重叠CTest写同名日志的输出不作为最终证据，最终无重叠完整复跑。
+- 此项尚未板测；下一步原生完整十车和三次car001重复，同官方模型、GT首帧、固定car2、30FPS、不录像。手动部署、main/Debug、生产handoff不变，不能称算法目标已达成。
+
 ## 2026-11-22T02:28:00+08:00 复核过期修复板测仍失败；冻结位置与出画判定后续诊断
 
 - 源码 `44177a7c1e2a8729c3a09736b673a9c5193d2ba8` 板端根 `/home/neardi/Project/SOT/nt-ten-car-motion-audit-handoff-44177a7`，源码归档SHA `4f1e44a1079db2f09e7dd12391b25dec387e07947a55d9f81de2a6be4b09b135`，程序SHA `c59724bec99771bdd3ccac2c41f3ca6039688e25b842265b8c1723e831fc6ec3`，实验profile仍为 `9dbd24e7f0efc72b248f12b4bf62bbf33aead48e1ea2f27cddc347f2b7214df2`。实际 `bash /tmp/build-run-motion-audit-handoff.sh`：原生CTest24/24，既有模型/视频SHA再核验，十目标官方模型、首帧GT、固定car2、30FPS、无录像回归后再执行三次car001。全部13次exit0/271帧。

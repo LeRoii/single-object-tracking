@@ -2353,6 +2353,41 @@ void test_far_recovery_needs_verified_detector_triad() {
               "interior object cannot replace a target that coasted at the image edge");
 }
 
+void test_exit_recovery_accounts_for_displacement_along_boundary() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.detector_target_mode = DetectorTargetMode::kFullObject;
+  config.recovery_requires_detector_support = true;
+  config.recovery_confirmation_required = 3;
+  config.max_center_distance = 10.0F;
+  const std::vector<std::pair<BBox, BBox>> jumps{
+      {{40,140,20,20}, {150,137,20,20}},
+      {{40,0,20,20}, {150,3,20,20}},
+      {{0,40,20,20}, {3,120,20,20}},
+      {{220,40,20,20}, {217,120,20,20}},
+      {{40,140,20,20}, {44,138,20,20}}};
+  for (std::size_t index=0; index<jumps.size(); ++index) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(jumps[index].first,0,0,{240,160});
+    reject_frame(controller,1,40);
+    bool accepted=false;
+    for (std::uint64_t frame : {2U,3U,4U}) {
+      const auto plan=controller.begin_frame(frame,frame*40,false);
+      if (frame==2) controller.recovery_candidates_.observe(
+          RecoveryCandidateSource::kDetector,jumps[index].second,.9F,
+          plan.timestamp_ms,2,false,0.0F);
+      const auto output=controller.finish_frame(plan,
+          {reliable_observation(plan,TemplateKind::kRecent,jumps[index].second,frame),
+           reliable_observation(plan,TemplateKind::kSafe,jumps[index].second,frame)},
+          std::nullopt);
+      accepted=accepted || output.reacquired;
+    }
+    expect_true(accepted==(index==4),
+                "large inward boundary jump is rejected on every edge; nearby return remains eligible");
+  }
+}
+
 void test_near_detector_triad_recovers_changed_target_aspect() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -4578,6 +4613,7 @@ int main() {
   test_off_center_recovery_motion_audit();
   test_motion_audit_survives_detector_metadata_expiry();
   test_far_recovery_needs_verified_detector_triad();
+  test_exit_recovery_accounts_for_displacement_along_boundary();
   test_near_detector_triad_recovers_changed_target_aspect();
   test_conflicted_recovery_needs_matching_detector_evidence();
   test_unknown_class_tracker_only_recovery();

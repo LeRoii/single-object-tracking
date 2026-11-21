@@ -2322,6 +2322,72 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
   }
 }
 
+void test_corroborated_position_preserves_frozen_velocity(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  for (int variant=0; variant<6; ++variant) {
+    ControllerConfig config;
+    config.frozen_motion_position_reanchor_enabled = variant!=5;
+    config.adaptive_display_enabled = false;
+    config.display_detector_refresh_enabled = false;
+    config.occlusion_min_reference_samples = 3;
+    config.stable_frames_for_update = 50;
+    config.suspicion_clear_ms = 80;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    LongTermRuntime runtime(config,tracker,detector,{2,9,{}});
+    runtime.initialize(image,{40,30,20,20},0,0);
+    tracker.on_infer = [&] {
+      const auto& plan=tracker.inferred_plans.back();
+      const auto f=plan.frame_id;
+      BBox box=plan.predicted_bbox;
+      box.x += f<=4 ? .25F : f==5 ? 2.0F : f==6 ? -2.0F :
+               f==7 ? 1.5F : f==8 ? 2.0F : f==9 ? 2.5F : .5F;
+      const float margin=f<=4 || f==6 ? .60F : .55F;
+      tracker.observation_override=std::vector<TrackerObservation>{
+          {f,plan.timestamp_ms,box,{.98F,.96F,20.0F,30.0F,margin},TemplateKind::kRecent,f}};
+      if (variant==4 && f>=10) tracker.observation_override->clear();
+    };
+    RuntimeFrameResult result;
+    for (std::uint64_t f=1;f<=9;++f) result=runtime.process_frame(image,f,f*50);
+    expect_true(result.output.motion_freeze_started && result.output.accepted,
+                "runtime fixture reaches frozen motion through actual response and innovation evidence");
+    float trusted_vx=0.0F;
+    detector.enabled=true;
+    bool position_updated=false;
+    for (std::uint64_t f=10;f<=11;++f) {
+      DetectorBatch batch;
+      batch.source_frame_id=f-1;
+      batch.source_timestamp_ms=(f-1)*50-(variant==2 ? 300 : 0);
+      batch.purpose=DetectorRequestPurpose::kDisplayRefresh;
+      batch.candidates={{result.output.tracking_bbox,.9F,variant==1 ? 0 : 2}};
+      if (variant==3) batch.candidates.push_back(batch.candidates.front());
+      detector.next_batch=batch;
+      detector.ready=false;
+      result=runtime.process_frame(image,f,f*50);
+      if (f==10) trusted_vx=result.plan.motion_velocity_x;
+      position_updated=position_updated ||
+          std::string(result.output.motion_gate_reason)=="DETECTOR_CORROBORATED_POSITION";
+    }
+    expect_true(position_updated==(variant==0),
+                "position requires enabled experiment, accepted tracker, fresh unique same-class detection support");
+    if (variant==0) {
+      expect_true(result.output.motion_input_frozen && result.output.motion_update_valid &&
+                      !result.output.motion_correction_applied &&
+                      result.adaptive_display.source!=DisplayBoxSource::kDetectorConfirmed,
+                  "position reanchor keeps derivative protection and does not depend on display confirmation");
+      const auto current=result.output.tracking_bbox;
+      const auto next=runtime.process_frame(image,12,600);
+      expect_true(std::fabs(next.plan.motion_velocity_x-trusted_vx)<1e-4F,
+                  "position evidence cannot overwrite frozen velocity");
+      const float predicted_center=next.plan.motion_predicted_bbox.x+
+          .5F*next.plan.motion_predicted_bbox.width;
+      expect_true(std::fabs(predicted_center-(current.x+.5F*current.width+trusted_vx*.05F))<.02F,
+                  "next motion prediction starts at corroborated tracker position");
+    }
+  }
+}
+
 void test_known_neighbor_cannot_recover(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   ControllerConfig config;
@@ -2409,6 +2475,7 @@ int main() {
 
   std::vector<std::uint8_t> pixels(200 * 120 * 3, 0);
   const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+  test_corroborated_position_preserves_frozen_velocity(image);
   test_known_neighbor_cannot_recover(image);
   test_identity_refresh_without_display(image);
   test_visual_suspect_gate();

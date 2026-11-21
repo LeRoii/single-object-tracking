@@ -10,6 +10,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace nanotrack {
@@ -960,6 +961,27 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
     last_display_motion_support_ = DetectorMotionSupport{
         timestamp_ms, result.output.tracking_bbox};
+  }
+  // Fresh, unique detector agreement with an already accepted Recent box
+  // establishes position even when a pair of observations cannot establish a
+  // velocity. Use the tracker center, retain the frozen velocity and keep its
+  // response gate frozen. This evidence is independent of display selection.
+  if (controller_.config().frozen_motion_position_reanchor_enabled &&
+      result.detector_tracking_size_confirmed &&
+      controller_.motion_freeze_since_ms_ && controller_.motion_last_clean_trend_ &&
+      result.output.accepted && !result.output.reacquired &&
+      result.output.tracking_phase == TrackingPhase::kTracking &&
+      result.output.quality == QualityLevel::kReliable &&
+      result.output.selected_template == TemplateKind::kRecent &&
+      std::string_view(result.output.motion_gate_reason) != "DETECTOR_CORROBORATED_TREND") {
+    const auto trend = *controller_.motion_last_clean_trend_;
+    controller_.motion_.reanchor_preserving_velocity(
+        result.output.tracking_bbox, trend, timestamp_ms);
+    controller_.motion_last_clean_trend_ = controller_.motion_.snapshot(timestamp_ms);
+    controller_.search_motion_reference_ = *controller_.motion_last_clean_trend_;
+    controller_.search_motion_reference_held_ = true;
+    result.output.motion_update_valid = true;
+    result.output.motion_gate_reason = "DETECTOR_CORROBORATED_POSITION";
   }
   result.runtime_ms = std::chrono::duration<float, std::milli>(
                           std::chrono::steady_clock::now() - total_start)
