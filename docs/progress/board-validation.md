@@ -1,5 +1,11 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T00:31:00+08:00 文件回放限速诊断工具
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、分支 `codex/rk3588-ten-car-trajectory`，起点 `16c1a7af42ea4b59ee8af94569de9b39ebf87958`。复查 `main.cpp` 文件读取不等待视频帧周期，`YoloDetectorAdapter` 使用真实线程时间完成推理，而 runtime 以视频时间计算 batch age；前述编码与无编码差异需要独立控制回放速率后测量。
+- 增加仅 CLI 的 headless `--replay-fps`（默认 0 不限速，非零范围 0.1～1000），按 steady clock 限制相邻帧开始时间，不跳帧、不改变视频时间戳、慢帧后不突发追赶。session JSON 及启动日志记录所用速率；pipeline_ms 不包含等待。交互模式拒绝非零限速，保留现有 GUI 播放控制。
+- 主机 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-ten-car-pacing-build -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、build `-j8` 成功，CTest 23/23 通过，含非法速率与默认兼容验证。算法、模型与阈值未改；下一步板端原生编译并进行 0/30/10 FPS 的无视频对照。本条不是算法通过或板端验收声明。
+
 ## 2026-11-22T00:24:04+08:00 交互启动脚本关闭录像
 
 - 按用户“视频不用保存了”，在 `codex/rk3588-ten-car-trajectory`、工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、基线 `4ae6005` 修改 `rk3566/nanotrack_v3/scripts/run_rk3588_interactive.sh`，将录像参数设为 `--output-video ""`；保留每次独立目录的 `frames.csv`、`session.json`、`run.log` 和程序返回码。同步帮助和启动提示。

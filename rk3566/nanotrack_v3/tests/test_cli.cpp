@@ -50,6 +50,23 @@ int main() {
       "--end-frame",       "340",            "--output-size",
       "1920x1080"};
   const Options options = parse_options(valid);
+  expect_true(options.replay_fps == 0.0, "replay pacing is opt-in");
+  for (const std::string fps : {"0", "0.1", "10", "29.97", "30", "1000"}) {
+    auto command = valid;
+    command.insert(command.end(), {"--replay-fps", fps});
+    expect_true(parse_options(command).replay_fps == std::stod(fps),
+                "accept valid replay frame rate " + fps);
+  }
+  for (const std::string fps : {"-1", "0.01", "1001", "nan", "inf", "30junk", ""}) {
+    auto command = valid;
+    command.insert(command.end(), {"--replay-fps", fps});
+    expect_throws([&] { parse_options(command); }, "reject invalid replay fps " + fps);
+  }
+  {
+    auto command = valid;
+    command.insert(command.end(), {"--interactive", "--replay-fps", "30"});
+    expect_throws([&] { parse_options(command); }, "GUI playback has its own pacing");
+  }
   expect_true(options.video == "/tmp/input.mp4", "video argument");
   expect_true(options.bbox.x == 244.0F && options.bbox.height == 70.0F,
               "bbox argument");

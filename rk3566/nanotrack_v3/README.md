@@ -211,6 +211,18 @@ file for one-off experiments, for example:
 
 Unknown or duplicate config keys, malformed values, and partial detector file
 sets fail before model startup. Existing CLI-only commands remain supported.
+
+For headless file-replay diagnostics, `--replay-fps 30` caps frame admission to
+30 FPS without changing source video timestamps or skipping frames. Slow frames
+do not trigger catch-up bursts. The default, `--replay-fps 0`, remains unpaced;
+positive rates from 0.1 to 1000 are accepted, only in headless mode. This CLI-only
+option is recorded in session JSON and the startup log. Pipeline latency excludes
+the pacing wait. With asynchronous detection, processing faster than the source
+frame rate can make detector results arrive several video frames later; compare
+rates explicitly rather than using video encoding to slow down a test. Use
+`--output-video ""` to disable video recording. A paced replay is diagnostic
+evidence, not proof of behavior at other input rates or on a live camera.
+
 The shipped profile omits `bbox`, pauses on its first frame, and waits for a
 mouse selection.
 

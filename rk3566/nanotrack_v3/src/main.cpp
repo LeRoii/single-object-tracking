@@ -31,6 +31,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #include <utility>
 
@@ -435,6 +436,7 @@ void write_session_metadata(const std::string& path,
   metadata.rknn_api_version = tracker.api_version();
   metadata.rknn_driver_version = tracker.driver_version();
   metadata.source_fps = finite_source_fps;
+  metadata.replay_fps = options.replay_fps;
   metadata.fps_fallback = clock.fps_fallback();
   metadata.frame_step_ms = clock.frame_step_ms();
   metadata.reliable_score = config.reliable_score;
@@ -719,6 +721,9 @@ int main(int argc, char** argv) {
     }
 
     std::string shutdown_reason = "completed";
+    auto previous_frame_start = std::chrono::steady_clock::now();
+    std::cout << "REPLAY fps_cap=" << options.replay_fps
+              << " timestamp_source=video catch_up=false\n";
     while (true) {
       const bool frame_limit_reached =
           options.max_frames && tracked_count >= options.max_frames;
@@ -835,7 +840,14 @@ int main(int argc, char** argv) {
         shutdown_reason = "end_frame_reached";
         break;
       }
-      const auto pipeline_start = std::chrono::steady_clock::now();
+      if (options.replay_fps > 0.0) {
+        // Cap admission of source frames, without changing video timestamps or
+        // letting an earlier slow frame trigger a burst of catch-up frames.
+        std::this_thread::sleep_until(previous_frame_start +
+            std::chrono::duration<double>(1.0 / options.replay_fps));
+      }
+      previous_frame_start = std::chrono::steady_clock::now();
+      const auto pipeline_start = previous_frame_start;
       if (!capture.read(frame)) {
         shutdown_reason = "video_exhausted";
         break;

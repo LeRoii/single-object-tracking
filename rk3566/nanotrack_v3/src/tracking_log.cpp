@@ -1271,6 +1271,7 @@ std::string tracking_session_metadata_json(
     const TrackingSessionMetadata& metadata) {
   const double numeric_values[] = {
       metadata.source_fps,
+      metadata.replay_fps,
       metadata.reliable_score,
       metadata.reliable_psr,
       metadata.reliable_apce,
@@ -1411,6 +1412,7 @@ std::string tracking_session_metadata_json(
          << "  \"rknn_driver_version\": \""
          << json_escape(metadata.rknn_driver_version) << "\",\n"
          << "  \"source_fps\": " << metadata.source_fps << ",\n"
+         << "  \"replay_fps\": " << metadata.replay_fps << ",\n"
          << "  \"fps_fallback\": "
          << (metadata.fps_fallback ? "true" : "false") << ",\n"
          << "  \"frame_step_ms\": " << metadata.frame_step_ms << ",\n"
