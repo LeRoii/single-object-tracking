@@ -275,4 +275,9 @@ if(ENABLE_RKNN_RUNTIME)
     PRIVATE nanotrack_yolo_detector ${OpenCV_LIBS}
   )
   target_compile_options(yolo_roi_replay PRIVATE -Wall -Wextra -Wpedantic)
+
+  # Offline diagnostic only: this does not participate in recovery decisions.
+  add_executable(nanotrack_reverse_probe tools/nanotrack_reverse_probe.cpp)
+  target_link_libraries(nanotrack_reverse_probe PRIVATE nanotrack_runtime ${OpenCV_LIBS})
+  target_compile_options(nanotrack_reverse_probe PRIVATE -Wall -Wextra -Wpedantic)
 endif()

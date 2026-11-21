@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T01:15:00+08:00 十车对齐候选与取消最短等待的板端结果；反向匹配离线诊断
+
+- 本工作树 `codex/rk3588-ten-car-trajectory` 起点 `644ad86accbeb7a9f7b88c315a170139ea4755bd` 干净。该源码在板端 `/home/neardi/Project/SOT/nt-ten-car-aligned-644ad86` 原生构建、CTest 23/23；二进制 SHA-256 `5854775e81a3c5fe94187d5343fa95537590db8c42bac271197cd5763eba5870`，源码归档 `d1c1858023bc162338eb544fda185d878e5a0a00e4fb5d6525ff290e8f490fa8`。板型、RKNN API/driver、官方模型/VisDrone9/视频身份沿用并核对上方恒速候选清单，`input-verification.txt` 全部 OK。实际执行 `bash run-batch.sh`，首帧 GT、固定 class 2、无视频、fps30/0 各十路均 exit0/271行。文本归档 `/tmp/nt-ten-car-aligned-results.tar.gz` 与本机 `artifacts/board-validation/ten-car-aligned-20261122/` 副本 SHA-256 `fb05789772037b24526debf3257264936d457279786a55cfd57c4bd89e22ca0c`，120 件原始文本哈希一致。
+- 30 FPS 的 car008 正常可见段不再于58帧误 SEARCH，可见中心均误差2.81px，但252帧重现后没有恢复；car001 于185帧跟到旁车、car003 在227帧完全遮挡期间错误接受，car004/005 到220/208帧才恢复。无速度限制时仍存在大幅偏离和漏恢复。守护对齐有效但不足以完成十车目标，不能以可见中心或旧 IoU 门判定整体 PASS。
+- 单因素实验只把 `search_reacquisition_min_age_ms=400` 改为0，板端 `config/early-confirmation.conf` SHA-256 `2df4e53ef2b2d0c7d871252b81c4e71d3b1501c57ae558da4c05fad08a19c2ee`；同二进制、`bash run-early.sh`、30 FPS、其余配置和输入不变。十路均 exit0/271行，输出 `runs/early-confirmation-20261122/fps-30/car_*/`。归档板端及主机 `/tmp/nt-ten-car-early-results.tar.gz` SHA-256 `457a5e64adf7b46d48989bc87917b82329b9f896a6bdf21aac7f3b8cad2843a5`，本机 `artifacts/board-validation/ten-car-early-20261122/`，60 件文本哈希核验通过。分析器沿用 `c610f3c279ee4c01ca76f33a61eff6c4b13c8fd2f5369c367ddba8402c6c94df`。
+- 取消等待后 car008 在259帧恢复（晚7帧），car004/005 在161/190帧恢复（晚24/14帧）；但 car001 在176帧完全遮挡期间、222帧可见期间错误重捕，car006 在205帧完全遮挡期间、232帧可见期间错误重捕，car003 在247帧出画后错误重捕。car002/007/010 对应231/231/181帧，延迟1/8/12。**本实验否决为默认配置**，没有修改正式 controller 配置。单次异步批次存在时序变化，不能将全部差异断言为该阈值的唯一因果。
+- 新增仅离线的 `nanotrack_reverse_probe` 工具，输入源视频和显式任务表，将重捕候选作为模板、在历史已接受框附近反向搜索；分别记录1/2倍裁剪的中心偏差与响应指标。复用现有 NanoTrack 推理，没有加入 controller 判定，没有加载真值或修改跟踪状态。任务表从 coast/aligned/early 的实际重捕和此前可靠接受帧构造，真值仅在外部分析中标记候选/参考身份。后续板端编译、测量它能否区分正确和错误候选；若不能区分，不引入新门槛。当前十车目标未完成，未合 main/Debug、未替换手动部署。
+
 ## 2026-11-22T00:52:55+08:00 延迟 detector 复核的观测轨迹对齐
 
 - 诊断源码 `e785d05642d2ec04964511366ebc78f368a27dc5` 在 RK3588 原生 Release 构建、CTest 23/23；`/home/neardi/Project/SOT/nt-ten-car-guard-e785d05/build/nanotrack_v3` SHA-256 `ce5605e9d98a95fd4ee7c21a96f4d992540ca04f7d697646c8296678de4e72e0`，源码包 `baf7a13e89fe6132aec08c6aa071b1b5843dc07b36e8f966d33c2c0f5674a5ce`。实际执行 `bash run-diagnostic.sh` 对 car008/car010 各 271 帧、固定车类/首帧GT、30 FPS、不录像；脚本、日志及记录归档板端 `/tmp/nt-ten-car-guard-diagnostic.tar.gz`，本机 `artifacts/board-validation/ten-car-guard-20261122/`，归档 SHA-256 `6da526c7d9a942ff8c017b686f588b74de029005b913dc71705375ad8b1fa72a`。
