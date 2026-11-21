@@ -1,5 +1,10 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T00:46:32+08:00 SUSPECTED detector 守护诊断
+
+- 同一任务分支/工作树，起点 `5c5d693c564d192b3bc015da12ae5731997277b1`，工作区干净后开始。本轮新增 `SUSPECTED_GUARD` CSV note：stream、batch/fresh、source_found、matches、hits/applied，以及同类最佳源帧 IoU 候选的 source_iou/current_iou/confidence。沿用 schema 17 的 note 字段，不更改复核判定和算法阈值。
+- 在已有运行时 guard 正例/歧义/过期负例中验证诊断语义；主机 `/tmp/nt-ten-car-pacing-build` build 成功、CTest 23/23。下一步板端对 car008/car010 复核误 SEARCH 的完整路径；本条尚无该诊断版的板端证据。
+
 ## 2026-11-22T00:42:35+08:00 三速基线与搜索恒速候选：40 次板端运行完成，整体目标未通过
 
 - 工作分支 `codex/rk3588-ten-car-trajectory`、工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`。上一轮关闭录像脚本是实际部署进展；本轮继续算法目标，完成 30 次三速基线和 10 次恒速搜索候选运行。没有录像、没有更改真值初始框，全部显式 `--detector-class-id 2`，检查首行 `FIXED/class_id=2`，各 271 数据帧、exit 0。全部使用官方权重，未把 g5000 历史结论混入本次。

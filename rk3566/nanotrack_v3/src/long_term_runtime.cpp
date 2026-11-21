@@ -372,6 +372,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   const bool guard_stream = guard_config.suspected_detector_guard_enabled &&
       guard_class && (result.plan.tracking_phase == TrackingPhase::kSuspected ||
                       guard_stream_active_);
+  result.guard_stream_active = guard_stream;
 
   std::optional<DetectorRequest> display_request;
   if (result.plan.request_detector && result.plan.detector_request) {
@@ -676,6 +677,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         return observation.template_kind == TemplateKind::kRecent;
       });
   if (guard_batch) {
+    result.guard_batch_received = true;
     std::optional<BBox> source_recent;
     if (guard_batch->source_frame_id == frame_id &&
         recent != result.observations.end()) {
@@ -695,8 +697,19 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
          guard_batch->source_frame_id > *next_guard_batch_frame_id);
     const DetectorCandidate* match = nullptr;
     int matches = 0;
+    result.guard_batch_fresh = fresh;
+    result.guard_source_observation_found = source_recent.has_value();
     if (fresh && source_recent && recent != result.observations.end()) {
       for (const auto& candidate : guard_batch->candidates) {
+        if (candidate.class_id == *result.target_class.target_class_id &&
+            std::isfinite(candidate.confidence)) {
+          const float source_iou = bbox_iou(candidate.bbox, *source_recent);
+          if (!result.guard_best_source_iou || source_iou > *result.guard_best_source_iou) {
+            result.guard_best_source_iou = source_iou;
+            result.guard_best_current_iou = bbox_iou(candidate.bbox, recent->bbox);
+            result.guard_best_confidence = candidate.confidence;
+          }
+        }
         if (candidate.class_id != *result.target_class.target_class_id ||
             !std::isfinite(candidate.confidence) ||
             candidate.confidence < guard_config.suspected_detector_guard_min_confidence ||
@@ -709,6 +722,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       }
     }
     next_guard_batch_frame_id = guard_batch->source_frame_id;
+    result.guard_matching_candidates = matches;
     if (matches == 1) {
       next_guard_hits = std::min(next_guard_hits + 1,
           guard_config.suspected_detector_guard_required_hits);

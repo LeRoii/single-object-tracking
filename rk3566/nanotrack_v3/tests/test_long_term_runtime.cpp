@@ -2011,6 +2011,14 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
   const auto stale = run(true, target, 2, 200);
   const auto ambiguous = run(true, target, 2, 0, true);
   const auto no_tracker = run(true, target, 2, 0, false, true);
+  expect_true(supported[5].guard_batch_received && supported[5].guard_batch_fresh &&
+                  supported[5].guard_source_observation_found &&
+                  supported[5].guard_matching_candidates == 1 &&
+                  supported[5].guard_best_source_iou == 1.0F &&
+                  supported[5].guard_best_current_iou == 1.0F &&
+                  ambiguous[5].guard_matching_candidates == 2 &&
+                  stale[5].guard_batch_received && !stale[5].guard_batch_fresh,
+              "guard diagnostics distinguish agreement, ambiguity and stale evidence");
   float internal_width = 0.0F;
   float committed_width = 0.0F;
   const auto wider = run(true, BBox{38, 28, 24, 24}, 2, 0,
