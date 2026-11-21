@@ -1,5 +1,10 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T01:23:36+08:00 全帧车辆关联诊断准备
+
+- 同工作分支，干净起点 `cd1dc80fe3a0955606f841762d535da2390c5859`。新增独立离线 `yolo_frame_replay`，复用 RKNN detector 的全帧预处理/后处理，固定与现部署相同 confidence0.25/NMS0.45，保留全部类别及原始排序，候选上限1000。每帧 CSV 含类别、置信度、框及候选数，零候选显式记录；不调用 tracker、不加载真值、不写视频。用于验证连续观测能否区分目标与已知旁车，尚未接入恢复算法。
+- 上轮反向匹配已有否定证据，属于实际推进；本轮先验证 detector 轨迹的连续性、漏检和错关联，再决定是否实现身份约束。仍未满足十车目标，不替换手动部署或合并分支。
+
 ## 2026-11-22T01:22:18+08:00 反向匹配与相机补偿诊断未形成可采用的身份门
 
 - 继续工作分支，源码 `5c66ef528b7df12c635cb2c84a423684b8544717`。主机原有 CTest 23/23；工具仅在 RKNN runtime 开启时构建，主机 RKNN-off 测试不覆盖其模型推理。板端隔离根 `/home/neardi/Project/SOT/nt-ten-car-reverse-5c66ef5`，源码包 `/tmp/nt-ten-car-reverse-source.tar.gz` SHA-256 `17ad9350b2f32b6900d028affa0dacd2e7bd2265dd01ab49d7f08b8c830844bc`，原生 `cmake --build build --target nanotrack_reverse_probe -j4` 成功，工具 SHA-256 `d944a1fc7b8520946a72028550a4418535917b572da2c5a009f49c945df47300`。

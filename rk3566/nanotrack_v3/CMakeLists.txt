@@ -280,4 +280,8 @@ if(ENABLE_RKNN_RUNTIME)
   add_executable(nanotrack_reverse_probe tools/nanotrack_reverse_probe.cpp)
   target_link_libraries(nanotrack_reverse_probe PRIVATE nanotrack_runtime ${OpenCV_LIBS})
   target_compile_options(nanotrack_reverse_probe PRIVATE -Wall -Wextra -Wpedantic)
+
+  add_executable(yolo_frame_replay tools/yolo_frame_replay.cpp)
+  target_link_libraries(yolo_frame_replay PRIVATE nanotrack_yolo_detector ${OpenCV_LIBS})
+  target_compile_options(yolo_frame_replay PRIVATE -Wall -Wextra -Wpedantic)
 endif()
