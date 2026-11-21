@@ -350,6 +350,15 @@ int main() {
               "frozen position reanchor is opt-in and affects config identity");
   write_file(config_path, "frozen_motion_position_reanchor_enabled=invalid\n");
   expect_config_error(config_path, "frozen_motion_position_reanchor_enabled");
+  write_file(config_path, "recovery_confident_motion_gate_enabled=true\n");
+  const auto motion_gate = load_controller_config(config_path);
+  expect_true(motion_gate.recovery_confident_motion_gate_enabled &&
+                  !current_texture_config.recovery_confident_motion_gate_enabled &&
+                  controller_config_identity(motion_gate) !=
+                      controller_config_identity(current_texture_config),
+              "confident motion gate is opt-in and affects config identity");
+  write_file(config_path, "recovery_confident_motion_gate_enabled=invalid\n");
+  expect_config_error(config_path, "recovery_confident_motion_gate_enabled");
   expect_true(controller_config_identity(legacy_texture_config) ==
                   controller_config_identity(current_texture_config),
               "historical texture setting has no effect on the controller");

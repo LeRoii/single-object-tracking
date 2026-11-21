@@ -3457,6 +3457,44 @@ void test_frozen_motion_single_near_detector_probe() {
   inspect(false);
 }
 
+void test_confident_motion_gate_expires_without_authorizing_detector() {
+  using namespace nanotrack;
+  for (const int variant : {0,1,2}) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.recovery_confident_motion_gate_enabled = variant!=0;
+    config.detector_interval_ms = 40;
+    config.detector_target_mode = DetectorTargetMode::kFullObject;
+    ResolvedControllerFixture controller(config);
+    controller.initialize({100,80,20,20},0,0,{400,300},make_fixed_target_class(2,true));
+    reject_frame(controller,1,40);
+    const std::uint64_t request_frame = variant==2 ? 28 : 2;
+    for (std::uint64_t f=2;f<request_frame;++f) reject_frame(controller,f,f*40);
+    const auto plan=controller.begin_frame(request_frame,request_frame*40,true);
+    expect_true(plan.detector_request && plan.motion_prediction_confident==(variant!=2),
+                "fixture spans confident and expired motion search");
+    if (!plan.detector_request) {controller.abort_frame();continue;}
+    DetectorBatch batch;
+    batch.source_frame_id=plan.detector_request->frame_id;
+    batch.source_timestamp_ms=plan.detector_request->timestamp_ms;
+    batch.generation=plan.detector_request->generation;
+    batch.candidates={{{105,80,20,20},.8F,2},{{150,80,20,20},.95F,2}};
+    const auto output=controller.finish_frame(plan,{},batch);
+    const auto& distant=output.detector_candidate_diagnostics[1];
+    expect_true((distant.rejection==DetectorCandidateRejection::kPositionRejected)==(variant==1),
+                "far detector is held only while the opt-in motion prediction is confident");
+    expect_true(!output.accepted && !output.reacquired && !output.observation_valid,
+                "near detector never directly authorizes recovery");
+    if (variant==1) {
+      const auto next=controller.begin_frame(request_frame+1,(request_frame+1)*40,false);
+      expect_true(next.recovery_probe && next.detector_candidate_region &&
+                      next.detector_candidate_region->x==105,
+                  "near candidate receives the next independent tracker verification");
+      controller.abort_frame();
+    }
+  }
+}
+
 void test_verified_recovery_blends_fresh_detector_center() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -4607,6 +4645,7 @@ int main() {
   test_unified_recovery_candidate_cleanup();
   test_fresh_detector_anchor_survives_unconfirmed_tracker_offset();
   test_frozen_motion_single_near_detector_probe();
+  test_confident_motion_gate_expires_without_authorizing_detector();
   test_verified_recovery_blends_fresh_detector_center();
   test_subtarget_probe_abort_does_not_advance_cursor();
   test_atomic_search_reacquisition_and_template_probation();

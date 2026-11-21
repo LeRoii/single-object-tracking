@@ -114,6 +114,7 @@ struct ControllerConfig {
   bool detector_identity_enabled = false;
   bool recovery_motion_audit_enabled = false;
   bool frozen_motion_position_reanchor_enabled = false;
+  bool recovery_confident_motion_gate_enabled = false;
   float suspected_detector_guard_min_confidence = 0.35F;
   float suspected_detector_guard_min_iou = 0.50F;
   int suspected_detector_guard_required_hits = 2;

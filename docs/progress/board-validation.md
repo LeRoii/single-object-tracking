@@ -1,5 +1,15 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T02:41:00+08:00 位置重锚板测显著缩短car004恢复；短时运动候选门待板测
+
+- 源码 `823c8fa86fa0508fc8d9eafe11e562a31bc3b4ee` 板端 `/home/neardi/Project/SOT/nt-ten-car-position-823c8fa`，源码包SHA `71cca6ea9fe081578b5583582df4d32be78e4a1f2c2d4798894e9f2656d66864`，程序SHA `47022885f8354b98971a67f746b894c3b8fb1e4e4e3e433a61f98481ab765ba8`，profile SHA `437ce9502cbfa3c5f266c2e0dc72a92f6b32277f0f80ca150ae496b46e81c58c`。实际 `bash /tmp/build-run-position.sh` 原生构建/CTest24/24/模型输入SHA核验后跑十车+car001三次；全部exit0/271帧，固定官方模型/首帧GT/car2/30FPS/无录像。
+- 归档两端 `/tmp/nt-position-results.tar.gz` SHA `ccd62435603a32c8d2bc261ac1a9ba22feab190033edbb5a0ec66c04bab8743e`；主机 `artifacts/board-validation/ten-car-position-20261122/`，60+15件原始文本SHA一致。评测与brief保存于 `runs/position-20261122/fps-30/analysis/` 以及 `runs/position-repeat-20261122/on-{1,2,3}/analysis/`；生成脚本已复制到artifact根。
+- car004实际21次位置重锚，**152帧正确恢复**（中心误差0.102对角线，晚15帧；前两轮晚85帧或223帧误捕），可见中心均误差降为8.10px。但234～240已接受框偏离，241帧出画后仍持续跟踪，故不通过。car003153正确，本轮无出画后重捕；001202、002240、005191、006218、007236、008257、010181正常返回后正确恢复；005172帧全遮挡仍接受。car001三次重复204正确、190正确、**184误捕邻车**，仍无一致性保证。平均pipeline27.16～29.39ms，不宣称30FPS稳定。
+- car004后续漂移并非一次reacquisition：227帧仍被新鲜检测支持并重锚，233短暂SUSPECTED后234重新直接接受，237跟踪中心已向左偏离原目标约60px；源帧匹配失败（source_iou0.0237）时也继续以绝对响应接受，最终跟到其他区域。需要单独处理冻结中偏离最近已验证位置的普通跟踪结果，不能只修搜索恢复分支；本条仅诊断，未改此路径。
+- 为定位car001另一核心问题，新增默认false的 `recovery_confident_motion_gate_enabled`，实验profile `rk3588-confident-motion-candidate.conf` 在位置重锚profile上启用。原有半预测框对角线的detector候选门只在motion freeze时作用；实验扩大到整个 `motion_prediction_confident` 短时窗口（既有1000ms），超时恢复宽搜索。门内唯一候选可获得NanoTrack探针，但不直接授权；不用增大确认次数或目标特例。默认关闭/非法值/fingerprint、开关关闭与窗口过期放开、近候选需tracker确认测试覆盖，主机完整CTest24/24，日志 `/tmp/nt-confident-host-{build,ctest}.log`。**该新门待板测**，后续核验它是否误挡其他车辆正确恢复。
+- 另做全目标外观离线探针，artifact `full-object-appearance-probe-20261122/`：四轮43次reacquisition中38次有完整前史/当前detector对应框，34正/4负（含重复事件）；GT只用于标记结果。RGB直方图、Lab4×4布局和归一化灰度整框相关性的正负分布都重叠，car001错误邻车与正确车尤其相近，未选择或接入阈值。该诊断使用保存的完整逐帧检测，不代表异步运行时或新板测通过；不使用车顶特定区域。
+- 当前目标仍未达到，不合main/Debug，不替换手动部署，不录视频；下一轮保持同协议十车+car001重复，继续解决普通跟踪漂移与及时恢复。
+
 ## 2026-11-22T02:34:00+08:00 冻结位置独立校正与出画横向跳转修复待板测
 
 - 工作树/分支仍为 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`，干净起点 `e37cab89dbc9339f784776d832e6f2214ebfb80a`。上一轮的主机/板测证据已明确独立运动裁剪不足以解决身份混淆，新的实验profile `rk3588-position-reanchor-candidate.conf` 从identity profile派生，**不启用motion audit**。

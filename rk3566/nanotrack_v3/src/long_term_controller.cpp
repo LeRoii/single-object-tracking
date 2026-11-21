@@ -2481,7 +2481,8 @@ LongTermController::ingest_detector_batch(
     const float confident_motion_limit = 0.5F * std::hypot(
         plan.motion_predicted_bbox.width, plan.motion_predicted_bbox.height);
     const bool position_allowed = unified
-        ? (!plan.motion_prediction_confident || !motion_freeze_since_ms_ ||
+        ? (!plan.motion_prediction_confident ||
+           (!motion_freeze_since_ms_ && !config_.recovery_confident_motion_gate_enabled) ||
            center_distance <= confident_motion_limit + kPositionGateEpsilon)
         : center_ratio <=
               config_.detector_candidate_max_center_ratio + kPositionGateEpsilon;
@@ -2559,12 +2560,13 @@ LongTermController::ingest_detector_batch(
           batch->source_timestamp_ms, candidate.class_id, false, item.center_ratio,
           subtarget_region);
     }
-    // After a frozen-motion proximity gate leaves one detector hypothesis,
-    // give that hypothesis a tracker probe. It still needs fresh Recent/Safe
-    // verification; being the sole nearby detection cannot authorize control.
-    const bool sole_frozen_near_detector = motion_freeze_since_ms_ &&
+    // A confident motion gate may leave one detector hypothesis. It still
+    // needs fresh Recent/Safe verification; being nearest cannot authorize
+    // control. Once prediction confidence expires, ordinary wide search resumes.
+    const bool sole_motion_gated_detector =
+        (motion_freeze_since_ms_ || config_.recovery_confident_motion_gate_enabled) &&
         plan.motion_prediction_confident && positioned.size() == 1;
-    if ((dominant_near_detector || sole_frozen_near_detector) && keys.front()) {
+    if ((dominant_near_detector || sole_motion_gated_detector) && keys.front()) {
       recovery_candidates_.focus_detector(*keys.front());
     }
     for (std::size_t index = 0; index < positioned.size(); ++index) {
