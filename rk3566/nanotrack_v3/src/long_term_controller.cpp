@@ -2478,7 +2478,16 @@ LongTermController::ingest_detector_batch(
     const float center_distance = std::hypot(
         projected.x + 0.5F * projected.width - current_center_x,
         projected.y + 0.5F * projected.height - current_center_y);
-    const float confident_motion_limit = 0.5F * std::hypot(
+    // Translation uncertainty grows while the target is unobserved. Retain
+    // the narrow initial identity gate, then expand it smoothly to one box
+    // diagonal over the existing prediction-confidence horizon. Candidate
+    // admission still requires independent tracker confirmation below.
+    const float elapsed_fraction = config_.recovery_motion_gate_growth_enabled
+        ? std::clamp(static_cast<float>(plan.motion_search_age_ms) /
+                         static_cast<float>(std::max<std::int64_t>(
+                             1, config_.motion_search_confidence_ms)), 0.0F, 1.0F)
+        : 0.0F;
+    const float confident_motion_limit = 0.5F * (1.0F + elapsed_fraction) * std::hypot(
         plan.motion_predicted_bbox.width, plan.motion_predicted_bbox.height);
     const bool position_allowed = unified
         ? (!plan.motion_prediction_confident ||

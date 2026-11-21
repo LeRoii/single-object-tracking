@@ -154,6 +154,7 @@ void set_value(ControllerConfig& config,
   else if (key == "search_preserve_held_trend_enabled") config.search_preserve_held_trend_enabled = parse_bool(key, value);
   else if (key == "corroborated_motion_history_enabled") config.corroborated_motion_history_enabled = parse_bool(key, value);
   else if (key == "recovery_confident_motion_gate_enabled") config.recovery_confident_motion_gate_enabled = parse_bool(key, value);
+  else if (key == "recovery_motion_gate_growth_enabled") config.recovery_motion_gate_growth_enabled = parse_bool(key, value);
   else if (key == "frozen_motion_position_reanchor_enabled") config.frozen_motion_position_reanchor_enabled = parse_bool(key, value);
   else if (key == "recovery_motion_audit_enabled") config.recovery_motion_audit_enabled = parse_bool(key, value);
   else if (key == "detector_identity_enabled") config.detector_identity_enabled = parse_bool(key, value);
@@ -731,6 +732,7 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.recovery_motion_audit_enabled << '|'
          << config.frozen_motion_position_reanchor_enabled << '|'
          << config.recovery_confident_motion_gate_enabled << '|'
+         << config.recovery_motion_gate_growth_enabled << '|'
          << config.search_preserve_held_trend_enabled << '|'
          << config.corroborated_motion_history_enabled << '|'
          << config.suspected_detector_guard_min_confidence << '|'

@@ -115,6 +115,7 @@ struct ControllerConfig {
   bool recovery_motion_audit_enabled = false;
   bool frozen_motion_position_reanchor_enabled = false;
   bool recovery_confident_motion_gate_enabled = false;
+  bool recovery_motion_gate_growth_enabled = false;
   bool search_preserve_held_trend_enabled = false;
   bool corroborated_motion_history_enabled = false;
   float suspected_detector_guard_min_confidence = 0.35F;

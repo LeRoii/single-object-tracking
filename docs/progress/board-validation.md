@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T03:18:14+08:00 随搜索时长增长的运动候选门，待板测
+
+- 起点 `8bfd0f27cb5b277ecf11deee9786437ffde6ee35`，工作树/分支仍 `rk3588-official-g5000-gt` / `codex/rk3588-ten-car-trajectory`，编辑前干净。新增默认false `recovery_motion_gate_growth_enabled`，实验profile `rk3588-growing-motion-gate-candidate.conf` 从corroborated-history派生。
+- 在原已启用的置信运动候选门内，半径从0.5预测框对角线按 `clamp(search_age / motion_search_confidence_ms,0,1)` 线性增至1.0对角线；置信窗口过期沿用原宽搜索。实际profile窗口2500ms不变。只扩大待NanoTrack验证候选的纳入范围，独立确认次数、身份冲突、模板和控制授权不变；关闭开关保持固定半径。该线性规律是待验证的不确定性近似，不宣称统计置信区间已校准。
+- 主机build和CTest24/24通过（`/tmp/nt-growth-host-{build,ctest}.log`）。测试覆盖关闭开关、初期半径、433ms时0.75对角线候选拒绝/0.55允许、700ms时0.62允许、窗口末端1.01仍拒绝、过期恢复宽搜索，并逐项验证detector入队不能直接授权接受。配置默认/解析/非法值/fingerprint均覆盖，`git diff --check`通过。
+- 板端尚未执行该版本；下一步十个目标各跑三轮（30次），官方模型、GT首帧、固定car2、30FPS、不录像，完整核查误捕、中心和恢复时延。保持实验分支，不合main/Debug、不替换手动程序，goal未完成。
+
 ## 2026-11-22T03:16:09+08:00 多点冻结速度：十车与双目标重复无已接受误捕，但car004仍有81帧延迟
 
 - 源码 `2a8a0ef94fd3bd7a47995019f42230d9ba8a562c`，板端根 `/home/neardi/Project/SOT/nt-ten-car-history-2a8a0ef`；源码归档SHA `7c97d838c1de941d8f353e0b4c9d6c9650ade312e9d895eef756eecaabbe469a`，程序SHA `5a09b2db8b56a6141f4d39027f054fcd8cf9e4f66742b62309a09b703fdf6d24`，profile SHA `748271f3f8da4faf753442192993b86a8f0e4b6d9d406fbc86c763e547f2f974`。实际 `nohup bash /tmp/build-run-history.sh` 完成原生build/CTest24/24/既有模型视频SHA核验，然后十车与car001/car004各三次重复，共16次exit0/271帧。协议仍为官方模型、首帧GT、固定car2、30FPS、无录像。

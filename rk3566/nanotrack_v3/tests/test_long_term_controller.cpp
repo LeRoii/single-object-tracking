@@ -3525,6 +3525,47 @@ void test_confident_motion_gate_expires_without_authorizing_detector() {
   }
 }
 
+void test_motion_gate_grows_without_authorizing_recovery() {
+  using namespace nanotrack;
+  const auto check = [](bool enabled, std::int64_t age, float distance,
+                        bool admitted) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.recovery_confident_motion_gate_enabled = true;
+    config.recovery_motion_gate_growth_enabled = enabled;
+    config.motion_search_confidence_ms = 2500;
+    config.detector_interval_ms = 40;
+    config.detector_target_mode = DetectorTargetMode::kFullObject;
+    ResolvedControllerFixture controller(config);
+    controller.initialize({100,80,20,20},0,0,{400,300},make_fixed_target_class(2,true));
+    reject_frame(controller,1,40);
+    const auto plan=controller.begin_frame(2,40+age,true);
+    expect_true(plan.detector_request.has_value() && plan.motion_search_age_ms==age,
+                "growing-gate fixture retains actual elapsed search time");
+    if (!plan.detector_request) {controller.abort_frame();return;}
+    DetectorBatch batch;
+    batch.source_frame_id=2;
+    batch.source_timestamp_ms=40+age;
+    batch.generation=plan.detector_request->generation;
+    batch.candidates={{{100+distance*std::hypot(20.0F,20.0F),80,20,20},.9F,2}};
+    const auto output=controller.finish_frame(plan,{},batch);
+    expect_true(output.detector_position_valid_count==static_cast<std::size_t>(admitted),
+                "motion candidate radius follows elapsed confidence age, enable="+
+                std::to_string(enabled)+" age="+std::to_string(age)+
+                " distance="+std::to_string(distance));
+    expect_true(!output.accepted && !output.reacquired && !output.observation_valid,
+                "a growing search radius never grants detector-only acceptance");
+  };
+  check(false,700,.62F,false);
+  check(true,40,.62F,false);
+  check(true,433,.75F,false);
+  check(true,433,.55F,true);
+  check(true,700,.62F,true);
+  check(true,2400,.95F,true);
+  check(true,2400,1.01F,false);
+  check(true,2600,1.01F,true);
+}
+
 void test_verified_recovery_blends_fresh_detector_center() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -4677,6 +4718,7 @@ int main() {
   test_fresh_detector_anchor_survives_unconfirmed_tracker_offset();
   test_frozen_motion_single_near_detector_probe();
   test_confident_motion_gate_expires_without_authorizing_detector();
+  test_motion_gate_grows_without_authorizing_recovery();
   test_verified_recovery_blends_fresh_detector_center();
   test_subtarget_probe_abort_does_not_advance_cursor();
   test_atomic_search_reacquisition_and_template_probation();

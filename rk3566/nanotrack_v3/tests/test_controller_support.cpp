@@ -377,6 +377,15 @@ int main() {
               "corroborated history is opt-in and affects config identity");
   write_file(config_path, "corroborated_motion_history_enabled=invalid\n");
   expect_config_error(config_path, "corroborated_motion_history_enabled");
+  write_file(config_path, "recovery_motion_gate_growth_enabled=true\n");
+  const auto growing_motion_gate = load_controller_config(config_path);
+  expect_true(growing_motion_gate.recovery_motion_gate_growth_enabled &&
+                  !current_texture_config.recovery_motion_gate_growth_enabled &&
+                  controller_config_identity(growing_motion_gate) !=
+                      controller_config_identity(current_texture_config),
+              "growing motion gate is opt-in and affects config identity");
+  write_file(config_path, "recovery_motion_gate_growth_enabled=invalid\n");
+  expect_config_error(config_path, "recovery_motion_gate_growth_enabled");
   expect_true(controller_config_identity(legacy_texture_config) ==
                   controller_config_identity(current_texture_config),
               "historical texture setting has no effect on the controller");
