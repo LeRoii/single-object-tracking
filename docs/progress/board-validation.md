@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:38:19+08:00 边缘学习与入怀疑当帧复用两版各三轮十目标，目标仍未达成
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、分支 `codex/rk3588-ten-car-trajectory`；本次结果文档起点50e436be7bbf0fb400c6ba92f14a62b5d73a67be，修改前干净。两批均官方权重、精确GT首帧、known car2、30FPS、270 max-frames，30次各271行/exit0，显式 `--output-video ""`。未重测g5000。
+- 边缘学习源码ef1249ec46a40ec3bfdea60adb9cf2ae185f6457，板端`/home/neardi/Project/SOT/nt-ten-car-edge-ef1249e`，程序SHA `88f0c26a5109b918a49d795890fb326c01e2467683ce5b472dc31fbb3e52946c`；source archive SHA `ea942db3f8091c623bf7032684ddc6dee2ba8e0d0983631c0d8d1d25ce007e66`。完成build/原生CTest24/24、输入核验、三轮十车；结果archive两端SHA `3319322613f9963d797662ff804b5ef68c4ba707459027b6ee0051953746a23a`，主机`artifacts/board-validation/ten-car-edge-20261122`，60+100文本SHA通过、无视频。边缘学习暂停实际168帧，并未消除错误：首批004239～240可见偏离，242～245和248～270出画接受；005重复1末尾263～265和270、重复2末尾263～265全遮挡接受。已查看failure-review.jpg：004转到邻车，005末尾框落到道路。006199～204虽GT全遮挡但仍可见部分车体/栏杆区域，保留标注与画面差异，不仅凭GT状态断言全是背景误捕。010首批260和第三轮245才恢复，第二轮177；008首批76和第三轮78才从早期干净画面恢复。
+- 入怀疑当帧复用源码50e436be7bbf0fb400c6ba92f14a62b5d73a67be，板端`/home/neardi/Project/SOT/nt-ten-car-entry-50e436b`，程序SHA `1c4badd70e6645638ec6f485ac73b6d72cfd9c47cb0641b1c4f7fa5b2d458856`；source archive SHA `93623207b96001c98f25a7a4c119ee837ddc6049f5d88ee30534b1cbbd64c1b0`，profile仍 `93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24`。原进程40072正常结束，没有重启；build/原生CTest24/24、输入SHA通过。结果archive两端SHA `3d7f5e0522388298a6e480700b0ad34eb28bc5363c52ad2d0c297d74393236e2`，主机`artifacts/board-validation/ten-car-entry-20261122`，60+100文本SHA通过。三个analysis、repeat-comparison.json、原始trace、静态JPG和分析脚本保留。未消费异步结果被局部阻塞覆盖计数仍0，显式让出35帧。
+- 新版三轮恢复001189/189/187，002232/233/234，003150/146/155，004148/153/148，005189/189/188，006最终220/218/220（早期120后137/139/139才恢复，重复2另有160～190不接受），007246/254/246，008259/266/无，010错误242/175/180。首批010242～264接受错误目标，242中心偏2.48对角线；已查看JPG确认从黄色真目标转到下方灰色车。重复2的008252～270仍不接受。005首批和重复2的263～265框落道路且accepted。004本批没有复现出画接受，但不能据有限重复宣布已解决。
+- 精确追查010首批：144冻结旧速度(-15.21,+22.53)，149/155收到source145/151全图批时目标附近没有该目标的检测；离线全图原始检测与源帧GT核对确认缺检，不是此前猜测的size候选IoU过滤。158仍用旧向下趋势，169/172原始Recent在目标附近却未接受，242在预测附近误捕。`car_010-failure-trace.json`保留。检测身份辅助全程多次votes=0/foreign=0，后续检查为何稳定邻车不能形成负证据；尚未改身份规则，不把假设当结论。
+- 此为完成两批验证与诊断，不是全部PASS。main/Debug、手动程序、生产handoff保持不变；下一步处理上述误捕与漏恢复，目标继续active。
+
 ## 2026-11-22T04:27:21+08:00 首次进入怀疑状态的当帧复用全图检测，待板测
 
 - 起点 `028087e`（代码为ef1249e+文档），同工作树/分支。yield重复1 car006120～148 Recent中心在真值附近，119/120/124/132/140/148偏差约0.03/0.04/0.07/0.05/0.07/0.08对角线，raw score多数>0.97。120首次变SUSPECTED时收到source117 DISPLAY_REFRESH，但guard_stream尚为false，旧分流不复用它；126收到source122只积一次支持，129已经SEARCH，130 source127第二份匹配到达却计数已因阶段切换重置。详见 `ten-car-yield-20261122/delayed-recovery-diagnostic.json`。
