@@ -226,7 +226,7 @@ class OccVideoEvaluatorTest(unittest.TestCase):
         report = evaluator.evaluate(contract, rows, "full")
         self.assertEqual(report["verdict"], "PASS")
         self.assertEqual(report["strata"]["visible"]["frames"], 6)
-        for schema in (14, 15, 16):
+        for schema in (14, 15, 16, 17):
             for row in rows:
                 row["schema_version"] = schema
             contract["tracking_session_metadata"] = {"schema_version": schema}
