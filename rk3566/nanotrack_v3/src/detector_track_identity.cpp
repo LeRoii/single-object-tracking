@@ -131,6 +131,9 @@ bool DetectorTrackIdentity::ingest(const DetectorBatch& batch, std::int64_t now)
       const auto j=selected[i];
       if (j>=detections.size() || costs[i][j]>=kUnmatchedCost) continue;
       auto& t=tracks_[i]; const auto& b=detections[j];
+      // A long missing interval cannot prove continued identity even if a
+      // newly appearing object happens to fit the old position prediction.
+      if (time-t.seen>500) t.identity_consistent=false;
       // A crossing or near tie can exchange track IDs. Such an ID may keep
       // tracking geometry, but must never subsequently blacklist an object.
       for (std::size_t other=0;other<detections.size();++other) {
@@ -196,8 +199,12 @@ void DetectorTrackIdentity::begin_search(std::int64_t timestamp) {
     const auto recent=std::count_if(t.sightings.begin(),t.sightings.end(),[&](auto time) {
       return timestamp>=time && timestamp-time<=kHistoryMs;
     });
+    // This freezes historical identities, not current observations. The
+    // current-frame veto below still requires a fresh observed detection.
+    // Local blocking probes can cancel an in-flight full-frame refresh just
+    // before loss; that gap must not erase established neighbor identities.
     if(t.identity_consistent && recent>=3 && timestamp>=t.seen &&
-        timestamp-t.seen<=kRefreshMs+kFreshMs && !target_ids.count(t.id)) {
+        timestamp-t.seen<=kHistoryMs && !target_ids.count(t.id)) {
       foreign_ids_.insert(t.id);
     }
   }

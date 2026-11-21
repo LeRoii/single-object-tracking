@@ -52,6 +52,18 @@ int main() {
     check(identity.ingest(missing,330),"partial detection batch accepted");
     check(identity.foreign_track(other(10),330).has_value(),"target dropout does not transfer its identity to neighbor");
     check(!identity.foreign_track(target(10),330),"unobserved target is not a phantom neighbor");
+    auto interrupted=established();
+    interrupted.begin_search(560);
+    check(interrupted.foreign_count()==1 && !interrupted.foreign_track(other(17),560),
+          "a pre-loss refresh gap retains identity history but cannot veto stale geometry");
+    interrupted.ingest(batch(18),630);
+    check(interrupted.foreign_track(other(19),630).has_value(),
+          "fresh post-loss observation can corroborate the established neighbor");
+    interrupted=established();
+    interrupted.begin_search(560);
+    interrupted.ingest(batch(24),830);
+    check(!interrupted.foreign_track(other(25),830),
+          "long missing intervals revoke ownership even when geometry agrees");
     auto fresh=batch(12);
     fresh.candidates.push_back({{180,80,20,20},.9F,2});
     identity.ingest(fresh,430);

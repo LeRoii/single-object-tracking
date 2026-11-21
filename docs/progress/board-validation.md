@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T01:53:43+08:00 身份独立调度板测及进入搜索前刷新间断修复
+
+- 源码 `cdd8d09bdaacbe2cb01cf510edd4b638656bfb47` 在 `/home/neardi/Project/SOT/nt-ten-car-identity-cadence-cdd8d09` 原生构建/CTest24/24。源码包SHA `81da5a1749b1685fd411b022b9ad52372f7ddca598e769ad8e1f5a892b572049`，程序SHA `b246127bb95ad640086326097175f5d8b5abf9b0d43bc21530ee7240e99bc7bc`，实验controller SHA `dc56e710427f244b10ac923644f42549a70f6e224b92e669de20842c0e76c94d`。实际 `bash /tmp/build-run-identity-cadence.sh` 依次构建、CTest、输入哈希核验，再 `bash run-batch.sh`：十目标、30 FPS、首帧GT、固定car2、官方模型、不录像，全部exit0/271帧。归档两端 `/tmp/nt-ten-car-identity-cadence-results.tar.gz` SHA `6a70ff6d1292227e80c77ae22aa11a2abda556edf6f7ef4a88519bdeb205c9d1`，主机 `artifacts/board-validation/ten-car-identity-cadence-20261122/`，60件原始文本核验一致。
+- 结果仍失败：car001184帧跟到旁车；car004224帧才正确恢复（晚87）；car00863帧误SEARCH后未恢复。car002230（晚0）、003147（晚8）、005190（晚14）、006220（晚6）、007230（晚7）、010181（晚12）中心恢复；本批003末段未再误重捕。身份排除实际开始工作，003/004分别有72/125个冻结身份帧，但不能因此称身份错误已解决。各目标平均pipeline26.7～29.6ms，P95为37.4～52.5ms，不声称稳定30FPS。
+- car001日志明确：源帧160在162帧返回；168/170是局部阻塞探针而非全帧身份观测。171帧SEARCH时完整观测距当前367ms，超过当时冻结要求350ms，尽管已有6份目标关联，foreign仍为0。当前修正冻结历史身份使用既有1000ms历史窗口；**实际排除仍必须由150ms内完整检测重新匹配**，不凭过期预测框拒绝。另补上关联长断档保护：某ID超过500ms无观测后即使几何重新匹配，也不再有排除资格，避免把新车继承为旧身份。新增350ms前后刷新中断及600ms长断档测试，主机CTest24/24。下一步板端验证此修正，不合并或推广。
+- car008的另一个待解决问题已经定位：50帧第一份正确guard（源46，aligned_iou0.691）因hits1未接受；55帧第二份正确guard接受后，56帧源数据已超过150ms；57帧再次SUSPECTED，58帧局部视觉探针命中正确车，但不是guard证据；62帧NanoTrack位置跳向旁车，63帧SEARCH。后续需检查连续身份历史是否能支持一次新鲜且唯一的源帧复核，避免已知正常可见目标反复等待两个新batch；不能放宽为纯detector授权。此项尚未实现，不能忽略该回归。
+
 ## 2026-11-22T01:45:44+08:00 旁车排除首轮板测与身份检测调度解耦
 
 - 源码 `38534d3abf8582e421a8f326045203d1e8b32e45`，板端隔离根 `/home/neardi/Project/SOT/nt-ten-car-identity-38534d3`，源码包 SHA-256 `cb52d480ffcc9c82e62be4f634ba6a0711ca90c6e8d57df53e4fb98848759b73`，原生程序 `330b08dc51c65e982f27bfa6bb0bbd8d22c6d8368e202285283af7a09261dec3`。主机/板端 CTest均24/24。实际 `bash run-batch.sh`，30 FPS、官方模型、GT首帧、固定car2、无录像，十路exit0/271帧。模型/manifest/labels/视频通过板端既有 `model-inputs.sha256` 再核验，输出 `input-verification.txt`。归档两端 `/tmp/nt-ten-car-identity-results.tar.gz` SHA-256 `85543c7b6ce9d2d6449dca8b09aeb2b32722a003a4e41b5559ddcf087ef02073`；本机 `artifacts/board-validation/ten-car-identity-20261122/`，60件原始文本哈希一致。
