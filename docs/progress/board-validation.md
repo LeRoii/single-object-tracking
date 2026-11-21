@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T05:04:10+08:00 局部验证裁剪三轮完成：新路径有成功与误捕，启动单因素入口对照
+
+- 源码7db2ea247aee523702f9a26a7ec52f9f6b903323，板端`/home/neardi/Project/SOT/nt-ten-car-local-window-7db2ea2`，二进制SHA `f25bfcfe175c5f387b308ac0c7ee85fa6e03d79841783a86230831d4a130806a`，source archive SHA `8a35017220fb205f2887e0246d8d0bf41403bb7482f3d1f2e7d89dd3209e834b`，profile仍93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24。原进程44437正常结束，原生CTest24/24、输入核验通过，30次exit0/271行，官方/GT首帧/car2/30FPS/无视频。结果两端archive SHA `d0cc55ed0749e34fac5f5e41297f33166b02c81117f96335cb48ad77e236405f`，主机`artifacts/board-validation/ten-car-local-window-20261122`，60+100文本SHA通过；analysis、repeat-comparison、local-probe-execution、tracker-admission-events、001原始trace、静态JPG及生成脚本保留。异步覆盖0，显式让出31帧。
+- 三轮恢复001错误185/189/188，002233/231/230，003146/150/157，004148/152/146，005187/187/188，006最终226/217/226，007247/240/241，008258/261/259（首批另73早期恢复），010177/172/173（首批另143）。010这三次正确恢复；不能归因新crop，因其前未触发新增MOTION local probe路径。新增路径实际首批001184/185、重复1的008260/261、重复2的005187/188、007240/241、003156/157；既有SUSPECTED普通1.5尺度不算新路径。
+- 首批001185中心偏0.69对角线、185～265持续accepted_far、可见中心均误差34px，JPG确认跟到右下白色邻车。182先创建邻车tracker候选；183唯一一次实测`TRACKER_SUPPORTED_DETECTOR_ADMISSION(count=1)`允许运动门外检测，184/185继续局部验证并185确认错误目标。此前所有多轮该入口零触发，不能认为它已经正例验证。本次不是正确恢复变早。005重复1的264～265、重复2的263～265和269～270仍在道路上接受；006首批/第三轮199～204、重复1的199～200全遮挡标注时接受，保留图像/标注边界。整体目标未达成。
+- 为区分新crop与此前运动门外入口的相互作用，在同二进制/同模型/同输入上仅将`recovery_tracker_supported_detector_enabled=true`改false，原配置不覆盖；新`config/no-tracker-admission.conf` SHA `9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46`，脚本`/tmp/run-no-tracker-admission.sh`，输出`runs/no-tracker-admission-20261122/on-{1,2,3}/car_*/`、日志`/tmp/nt-no-tracker-admission-console.log`，独立三轮已启动。未换手动程序、未合并main/Debug；目标继续。
+- 本轮仅重新核对g5000文件身份，尚未用本候选跑g5000：manifest8bde79120af2be7366b0a829a52c9974a087e9c60d3cf13a97be77d969093206；template daa9609ca21c95292757faf023b4486446de821a62c57eb479187ae068a20931，search4ec265f417396d2bbafc8a9085b1b07be882b4fbc26f5fcd5b497e8849a7ec49，head abbb90b06b370f9fe8e0464751eec6be59da25a1f9ab402532613b1e9725aa3d。不能把官方模型新结果当作g5000证据。
+
 ## 2026-11-22T04:58:04+08:00 邻车独立负证据三轮十目标完成，仍有误捕；局部裁剪版正在板测
 
 - 板测源码88ef6b5（完整commit以Git为准），板端`/home/neardi/Project/SOT/nt-ten-car-separated-88ef6b5`，程序SHA `76e75f1326afa5a84369a0e8b3314a71e685a553435855400feb2344a260afb0`。source archive SHA `5139ee42273a1430369e7cbb544897f45099392f716ee7a51d7139d6dad27534`，profile仍93b706a9a0d805ab7bde0e0c6af00ff82508bb48b390bcacf5c26b76485a3f24。native build/CTest24/24，输入SHA核验通过；原进程42364已正常结束，30次exit0/271帧，官方/首帧GT/car2/30FPS/无视频。
