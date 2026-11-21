@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T04:45:12+08:00 邻车独立分离证据实现，主机通过，待三轮板测
+
+- 基线9354a48a490026f3fee7a9676c8d3162ea9efe3d，同分支/工作树。已查看离线exclusion-review.jpg：010201/202/205/206/208 raw为右下邻车，209/231/240为下方灰车，非原黄色目标；图在`identity-separated-probe-20261122`。据此实现通用负身份证据，不使用目标编号/真值或颜色条件。
+- DetectorTrackIdentity在accepted目标对应检测源帧记录逐track的明确分离：距离大于两框对角线和的一半，保持该track身份一致；最近1s至少3个不同检测源帧、3次sightings才允许成为foreign，即使目标本身没有稳定detector ID/两张正票。原有效正票路径保留。任何曾处在目标邻域的ID均保护，包括当时存在歧义的ID；不让歧义ID恢复一致、不为搜索中出现的新ID建立历史、不使用过期观测执行排除、不授权控制。每轨迹历史有32项与1s上界。
+- 新单测覆盖目标完全漏检但邻车稳定、只有1/2次不排除、第3次才成立、同步检测先于accepted与异步顺序一致、证据超时、目标两条歧义ID均保护而独立邻车可排除、错误源帧不能提供负证据。既有交叉/长缺失/错误类/未知类/溢出/历史目标保护测试继续通过。执行主机build与完整CTest24/24，日志`/tmp/nt-separated-host-{build,ctest}.log`；git diff --check通过。
+- 板端实查无nanotrack/build批次进程，LKD3588 Linux6.1.84；下一步该精确提交隔离native build/CTest及官方权重三轮十车、GT首帧/car2/30FPS/无视频。当前只证明主机实现与离线线索，不宣称误捕已消除；main/Debug和手动程序不变，目标active。
+
 ## 2026-11-22T04:42:27+08:00 目标身份歧义阻断邻车负证据：离线探针已复现，尚未改算法
 
 - 基线d358f9f（算法50e436b），同分支/工作树；新增工件`artifacts/board-validation/identity-separated-probe-20261122`，源码、运行器、30次原始结果及SHA256SUMS已留存。`g++ -std=c++17 -O2`编译当前DetectorTrackIdentity的只读内部诊断；根据entry三轮已消费source frame/time喂既有全图检测，跳过VISUAL_OCCLUSION局部批，并用公布accepted框近似内部框。故不是精确运行时重放，也不改变板端已完成轨迹。

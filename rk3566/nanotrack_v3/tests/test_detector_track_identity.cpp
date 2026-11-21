@@ -118,6 +118,52 @@ int main() {
     }
     identity.begin_search(240);
     check(identity.foreign_count()==0,"ambiguous source matches cannot establish exclusion identities");
+
+    // The accepted target may be undetected or have an ambiguous detector ID.
+    // Three source-aligned separations still establish a different vehicle.
+    for (bool detector_first:{false,true}) {
+      identity.reset({240,120},2);
+      for (int f:{0,3,6}) {
+        auto b=batch(f);b.candidates.erase(b.candidates.begin());
+        if (!detector_first) identity.observe_accepted(f,f*100/3,target(f));
+        identity.ingest(b,f*100/3);
+        if (detector_first) identity.observe_accepted(f,f*100/3,target(f));
+        identity.begin_search(f*100/3+10);
+        check(identity.vote_count()==0,"missing target cannot invent positive identity votes");
+        check(identity.foreign_count()==(f==6?1U:0U),
+              "independent negative identity requires three distinct accepted source frames");
+      }
+      check(identity.foreign_track(other(7),240).has_value(),
+            "known separate neighbor remains rejectable without positive target ID");
+      check(!identity.foreign_track(target(7),240),"undetected target is not excluded");
+      identity.begin_search(1400);
+      check(identity.foreign_count()==0,"old separations expire without fresh source evidence");
+    }
+    identity.reset({240,120},2);
+    for(int f:{0,3,6}) {
+      auto b=batch(f);
+      b.candidates={{target(f),.8F,2},{{float(50+f),30,20,20},.8F,2},
+                    {{float(160+f),30,20,20},.9F,2}};
+      identity.observe_accepted(f,f*100/3,{float(45+f),30,20,20});
+      identity.ingest(b,f*100/3+10);
+    }
+    identity.begin_search(240);
+    check(identity.vote_count()==0 && identity.foreign_count()==1,
+          "ambiguous target association cannot disable an independently separated neighbor");
+    check(!identity.foreign_track(target(7),240) &&
+          !identity.foreign_track({57,30,20,20},240),
+          "every plausible target ID stays protected");
+    check(identity.foreign_track({167,30,20,20},240).has_value(),
+          "only the clearly separated stable neighbor is excluded");
+    identity.reset({240,120},2);
+    for(int f:{0,3,6}) {
+      auto b=batch(f);b.candidates.erase(b.candidates.begin());
+      identity.observe_accepted(f+1,f*100/3+1,target(f));
+      identity.ingest(b,f*100/3+10);
+    }
+    identity.begin_search(240);
+    check(identity.foreign_count()==0,
+          "nearby timestamps without the matching source frame cannot create negative evidence");
   } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';return 1;
   }

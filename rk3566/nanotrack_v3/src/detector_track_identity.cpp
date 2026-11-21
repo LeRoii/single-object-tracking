@@ -75,9 +75,31 @@ void DetectorTrackIdentity::observe_accepted(std::uint64_t frame,
   while (accepted_.size()>32) accepted_.pop_front();
   // A fast detector can return before this same frame has been accepted.
   if (source_frame_ == frame && source_time_ == timestamp) {
-    if (const auto id=match(box,timestamp)) {
-      votes_.push_back({timestamp,*id});
-      protected_target_ids_.insert(*id);
+    associate_accepted_source(box,timestamp);
+  }
+}
+
+void DetectorTrackIdentity::associate_accepted_source(const BBox& box,
+                                                      std::int64_t timestamp) {
+  if (const auto id=match(box,timestamp)) {
+    votes_.push_back({timestamp,*id});
+    protected_target_ids_.insert(*id);
+  }
+  for (auto& track:tracks_) {
+    if (track.seen!=timestamp) continue;
+    const double distance=std::hypot(track.x-box.x-box.width/2,
+                                    track.y-box.y-box.height/2);
+    const double separation=0.5*(std::hypot(track.width,track.height)+
+                                 std::hypot(box.width,box.height));
+    if (distance<=separation) {
+      // Preserve every plausible target ID, including ambiguous associations.
+      // A later false recovery must not blacklist the previously seen target.
+      protected_target_ids_.insert(track.id);
+    } else if (track.identity_consistent) {
+      auto& history=track.separated_sightings;
+      if (history.empty() || history.back()!=timestamp) history.push_back(timestamp);
+      while(history.size()>32 ||
+            (!history.empty() && timestamp-history.front()>kHistoryMs)) history.pop_front();
     }
   }
 }
@@ -118,6 +140,8 @@ bool DetectorTrackIdentity::ingest(const DetectorBatch& batch, std::int64_t now)
     t.p11+=0.04*dt*dt;
     t.timestamp=time;
     while(!t.sightings.empty() && time-t.sightings.front()>kHistoryMs) t.sightings.pop_front();
+    while(!t.separated_sightings.empty() && time-t.separated_sightings.front()>kHistoryMs)
+      t.separated_sightings.pop_front();
   }
   std::vector<bool> used(detections.size(),false);
   if (!tracks_.empty() && !detections.empty()) {
@@ -172,10 +196,7 @@ bool DetectorTrackIdentity::ingest(const DetectorBatch& batch, std::int64_t now)
   const auto observed=std::find_if(accepted_.begin(),accepted_.end(),[&](const Accepted& a) {
     return a.frame==batch.source_frame_id;
   });
-  if (observed!=accepted_.end()) if(const auto id=match(observed->box,time)) {
-    votes_.push_back({time,*id});
-    protected_target_ids_.insert(*id);
-  }
+  if (observed!=accepted_.end()) associate_accepted_source(observed->box,time);
   while(!votes_.empty() && time-votes_.front().timestamp>kHistoryMs) votes_.pop_front();
   return true;
 }
@@ -206,7 +227,6 @@ void DetectorTrackIdentity::begin_search(std::int64_t timestamp) {
   for (const auto& vote:votes_) if(timestamp>=vote.timestamp && timestamp-vote.timestamp<=kHistoryMs) {
     target_ids.insert(vote.id);++votes;
   }
-  if(votes<2) return;
   for (const auto& t:tracks_) {
     const auto recent=std::count_if(t.sightings.begin(),t.sightings.end(),[&](auto time) {
       return timestamp>=time && timestamp-time<=kHistoryMs;
@@ -215,7 +235,13 @@ void DetectorTrackIdentity::begin_search(std::int64_t timestamp) {
     // current-frame veto below still requires a fresh observed detection.
     // Local blocking probes can cancel an in-flight full-frame refresh just
     // before loss; that gap must not erase established neighbor identities.
-    if(t.identity_consistent && recent>=3 && timestamp>=t.seen &&
+    const auto separated=std::count_if(t.separated_sightings.begin(),
+        t.separated_sightings.end(),[&](auto time) {
+          return timestamp>=time && timestamp-time<=kHistoryMs;
+        });
+    // An ambiguous target ID does not invalidate independent evidence that
+    // another continuously associated object was separate from that target.
+    if((votes>=2 || separated>=3) && t.identity_consistent && recent>=3 && timestamp>=t.seen &&
         timestamp-t.seen<=kHistoryMs && !target_ids.count(t.id) &&
         !protected_target_ids_.count(t.id)) {
       foreign_ids_.insert(t.id);

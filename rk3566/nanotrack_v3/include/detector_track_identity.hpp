@@ -36,6 +36,9 @@ class DetectorTrackIdentity {
     std::int64_t timestamp, seen;
     bool identity_consistent = true;
     std::deque<std::int64_t> sightings;
+    // Source-aligned observations of this track clearly separated from an
+    // accepted target, even when the target itself has no stable detector ID.
+    std::deque<std::int64_t> separated_sightings;
   };
   struct Accepted {
     std::uint64_t frame;
@@ -44,6 +47,7 @@ class DetectorTrackIdentity {
   };
   struct Vote { std::int64_t timestamp; std::uint64_t id; };
   std::optional<std::uint64_t> match(const BBox& box, std::int64_t timestamp) const;
+  void associate_accepted_source(const BBox& box, std::int64_t timestamp);
   bool valid(const BBox& box) const;
   FrameSize size_{};
   int class_id_ = -1;
