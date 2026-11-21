@@ -1,5 +1,15 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T07:02:00+08:00 可关闭的相机补偿搜索实验接入，主机验证通过，待板端重复验证
+
+- 从干净ab78da2da3e27bd24191e6374d056fc8e423013f继续`codex/rk3588-ten-car-trajectory`，工作树`/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`。上一轮失败仍有效，本轮未改门限、真值或模型；开发板确认无旧推理任务。相机估计只用当前/前一图像，不读GT、不按目标ID特判。
+- 新增默认关闭的`--camera-motion true|false`/运行配置`camera_motion`，session记录开关。原生程序以320×180灰度/Hanning相位相关估计原图累计平移，质量门response>=0.15、纹理标准差>=1、单步位移<=缩略图对角线15%；失效/异常/分辨率变化重新建立epoch，逐帧CAMERA记录epoch、位移、响应和耗时，OpenCV异常记录CAMERA_ERROR。临时副本避免相位相关原地加窗污染下一帧输入。这是实验平移模型，不声称适用于所有视差/旋转/前景主导场景。
+- 核心仅用accepted/Reliable/Tracking/motion_update_valid历史中心减去相机平移；最近1000ms至多64点、至少4点、点对间隔>=267ms，中位数斜率/锚点，残差中位数不超过框对角线0.25。进入SEARCH冻结目标历史，当前相机位移持续补偿；原始观测时间保留，不因新相机帧续期目标速度置信。缺失/坏相机、epoch或时间断点清空历史，重初始化/重捕清空目标模型。
+- 可选SearchMotionHint供搜索裁剪、候选运动位置门和未接受输出共用，保持NanoTrack确认与身份门；它不改变内部MotionEstimator快照、不自行产生accepted/reacquired。runtime使用局部历史副本，推理/提交异常不消费相机历史。默认路径现有调用不变；显式bounded coast未改。
+- 新增核心轨迹/反向相机位移/冻结/边缘/过快位移/缺失失效/epoch/时间断点/重置测试，controller检查裁剪与输出一致、hint不授权、abort后普通估计器未被改写、速度时间不续期；runtime注入推理失败后重试、缺失恢复和重新初始化测试；CLI/config开关与覆盖测试。主机25项CTest通过，OpenCV独立相位测试通过（连续平移、加窗缓存、纹理缺失、scene cut、异常及恢复）。初次新增fixture字段拼写编译失败已修正，失败日志保留，不把旧二进制CTest当最终通过。
+- 下一步隔离目录原生编译/CTest及官方首帧GT/known car2/30FPS三轮十车；全部显式`--output-video ""`，保存CSV/JSONL/session/log及源码/程序/输入哈希。当前只有主机证据，尚无新版板端效果；不合main/Debug、不push、不替换手动脚本、不发布生产handoff。
+
+
 ## 2026-11-22T06:51:12+08:00 速度年龄版三轮完成：旧速度实际提前过期，仍误捕；相机运动诊断提供下一步证据
 
 - 本轮实测源码ed3d9b8ca7f6b4c557996880f41154fbaf9ee947，板端`/home/neardi/Project/SOT/nt-ten-car-motion-age-ed3d9b8`，source archive两端SHA `24810788fb0885e54afcb4c070513184bee990fa3a295037ba741ee30d9f8c65`，程序SHA `5e82e1f20cfed6bae8dde4e8226bf0fabaf90ac3ae835b101da4c1b0a7f623ac`，profile仍9c1d6c…。实际`nohup bash /tmp/build-run-motion-age.sh`，原生build/CTest24/24（13.76s）、官方模型与输入哈希通过；PID59261已terminal Done，当前没有新板端任务。

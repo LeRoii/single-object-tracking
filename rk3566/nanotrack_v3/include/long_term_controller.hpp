@@ -1,6 +1,7 @@
 #pragma once
 
 #include "controller_config.hpp"
+#include "camera_search_motion.hpp"
 #include "long_term_types.hpp"
 #include "motion_estimator.hpp"
 #include "occlusion_evidence.hpp"
@@ -52,6 +53,7 @@ struct SearchPlan {
   std::optional<SearchHint> search_hint;
   std::int64_t motion_search_age_ms = -1;
   std::int64_t motion_velocity_age_ms = -1;
+  bool camera_motion_applied = false;
   bool motion_prediction_confident = false;
   float motion_velocity_x = 0.0F;
   float motion_velocity_y = 0.0F;
@@ -254,7 +256,8 @@ class LongTermController {
                   const TargetClassState& target_class = TargetClassState{});
   SearchPlan begin_frame(std::uint64_t frame_id,
                          std::int64_t timestamp_ms,
-                         bool detector_ready);
+                         bool detector_ready,
+                         const std::optional<SearchMotionHint>& camera_hint = std::nullopt);
   ControllerOutput finish_frame(
       const SearchPlan& plan,
       const std::vector<TrackerObservation>& observations,

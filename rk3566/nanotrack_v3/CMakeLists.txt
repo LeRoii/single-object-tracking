@@ -111,6 +111,9 @@ target_include_directories(nanotrack_sha256 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/i
 target_compile_options(nanotrack_sha256 PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BUILD_TESTING)
+  add_executable(test_camera_search_motion tests/test_camera_search_motion.cpp)
+  target_link_libraries(test_camera_search_motion PRIVATE nanotrack_controller_support)
+  add_test(NAME camera_search_motion COMMAND test_camera_search_motion)
   add_executable(test_detector_track_identity tests/test_detector_track_identity.cpp)
   target_link_libraries(test_detector_track_identity PRIVATE nanotrack_controller_support)
   add_test(NAME detector_track_identity COMMAND test_detector_track_identity)
@@ -256,6 +259,13 @@ if(ENABLE_RKNN_RUNTIME)
     target_link_libraries(nanotrack_yolo_detector PUBLIC stdc++fs)
   endif()
   target_compile_options(nanotrack_yolo_detector PRIVATE -Wall -Wextra -Wpedantic)
+
+  if(BUILD_TESTING)
+    add_executable(test_phase_camera_motion tests/test_phase_camera_motion.cpp)
+    target_include_directories(test_phase_camera_motion PRIVATE include ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(test_phase_camera_motion PRIVATE ${OpenCV_LIBS})
+    add_test(NAME phase_camera_motion COMMAND test_phase_camera_motion)
+  endif()
 
   add_executable(nanotrack_v3 src/main.cpp)
   target_link_libraries(nanotrack_v3

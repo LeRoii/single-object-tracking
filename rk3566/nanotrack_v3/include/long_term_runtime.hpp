@@ -134,7 +134,8 @@ class LongTermRuntime {
   RuntimeFrameResult process_frame(const ImageView& image,
                                    std::uint64_t frame_id,
                                    std::int64_t timestamp_ms,
-                                   bool lower_band_crossing = false);
+                                   bool lower_band_crossing = false,
+                                   const std::optional<CameraTranslation>& camera = std::nullopt);
 
   // After returning a revocation-bearing frame, processing and reinitialization
   // wait until the writer acknowledges that exact slot.
@@ -207,6 +208,7 @@ class LongTermRuntime {
   };
   std::optional<DetectorMotionSupport> last_display_motion_support_;
   CorroboratedMotionHistory corroborated_motion_history_;
+  CameraSearchMotion camera_search_motion_;
   int guard_hits_ = 0;
   bool guard_stream_active_ = false;
   bool guard_protection_active_ = false;

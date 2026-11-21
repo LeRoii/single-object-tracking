@@ -96,7 +96,7 @@ std::string usage() {
       "[--replay-fps FPS (0=unpaced; headless only)] "
       "[--click-fallback-bbox-size WIDTHxHEIGHT] "
       "[--click-detector-min-bbox-size WIDTHxHEIGHT] "
-      "[--interactive] "
+      "[--camera-motion true|false] [--interactive] "
       "[--sensor visible|infrared] [--controller-config FILE] "
       "[--session-metadata FILE] "
       "[--detector-model MODEL.rknn --detector-manifest MANIFEST.json "
@@ -132,6 +132,7 @@ Options parse_options(const std::vector<std::string>& arguments) {
     }
     if (option != "--config" && option != "--video" &&
         option != "--bbox" && option != "--model-dir" &&
+        option != "--camera-motion" &&
         option != "--output-video" && option != "--output-boxes" &&
         option != "--max-frames" && option != "--replay-fps" && option != "--start-frame" &&
         option != "--end-frame" && option != "--output-size" &&
@@ -189,6 +190,13 @@ Options parse_options(const std::vector<std::string>& arguments) {
     throw std::invalid_argument("missing required option: --output-boxes");
   }
   options.video = values.at("--video");
+  const auto camera_motion = values.find("--camera-motion");
+  if (camera_motion != values.end()) {
+    if (camera_motion->second != "true" && camera_motion->second != "false") {
+      throw std::invalid_argument("--camera-motion must be true or false");
+    }
+    options.camera_motion = camera_motion->second == "true";
+  }
   const auto replay_fps = values.find("--replay-fps");
   if (replay_fps != values.end()) {
     std::size_t consumed = 0;

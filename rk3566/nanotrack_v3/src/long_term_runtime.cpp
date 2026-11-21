@@ -314,6 +314,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_guard_confidence_.reset();
   last_display_motion_support_.reset();
   corroborated_motion_history_.clear();
+  camera_search_motion_.clear();
   guard_hits_ = 0;
   guard_stream_active_ = false;
   guard_protection_active_ = false;
@@ -327,13 +328,15 @@ TargetClassInitializationResult LongTermRuntime::initialize(
 RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                                   std::uint64_t frame_id,
                                                   std::int64_t timestamp_ms,
-                                                  bool lower_band_crossing) {
+                                                  bool lower_band_crossing,
+                                                  const std::optional<CameraTranslation>& camera) {
   if (!initialized_) throw std::logic_error("long-term runtime is not initialized");
   if (frame_open_) throw std::logic_error("previous runtime frame is unfinished");
   if (revocation_waiting_for_ack_) throw std::logic_error("template slot revocation has not been logged");
   const auto total_start = std::chrono::steady_clock::now();
   RuntimeFrameResult result;
   auto next_identity = detector_identity_;
+  auto next_camera_motion = camera_search_motion_;
   result.target_class = last_initialization_.target_class;
   result.detector.configured = detector_configured_;
   bool completed = false;
@@ -371,8 +374,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       [](int) noexcept {});
   validate_image(image);
   result.detector.ready = detector_.available() && detector_.can_submit();
+  next_camera_motion.advance(timestamp_ms, camera, controller_.config().motion_max_dt_ms);
+  if (previous_output_phase_ == TrackingPhase::kSearching) next_camera_motion.begin_search();
+  const auto camera_hint = next_camera_motion.prediction(image.width, image.height);
   result.plan = controller_.begin_frame(frame_id, timestamp_ms,
-                                        result.detector.ready);
+                                        result.detector.ready, camera_hint);
   const auto& guard_config = controller_.config();
   const bool guard_class = result.target_class.target_class_id &&
       (*result.target_class.target_class_id == 0 ||
@@ -882,7 +888,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       rollback_application(std::nullopt);
       // Evaluate an observation-free frame from the last trusted motion state.
       // This advances the timestamp once and rechecks search authorization.
-      const auto search = controller_.begin_frame(frame_id, timestamp_ms, false);
+      const auto search = controller_.begin_frame(frame_id, timestamp_ms, false, camera_hint);
       result.output = controller_.finish_frame(search, {}, std::nullopt);
       result.output.template_action = rejected.action;
       result.output.template_transition = rejected;
@@ -1338,6 +1344,18 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   result.identity_consistent_tracks = next_identity.consistent_count();
   result.identity_votes = next_identity.vote_count();
   result.identity_foreign_tracks = next_identity.foreign_count();
+  if (result.output.reacquired ||
+      (previous_output_phase_ == TrackingPhase::kSearching &&
+       result.output.tracking_phase != TrackingPhase::kSearching)) {
+    next_camera_motion.end_search();
+  }
+  if (result.output.accepted && !result.output.reacquired &&
+      result.output.quality == QualityLevel::kReliable &&
+      result.output.motion_update_valid &&
+      result.output.tracking_phase == TrackingPhase::kTracking) {
+    next_camera_motion.observe(controller_.current_bbox());
+  }
+  camera_search_motion_ = std::move(next_camera_motion);
   detector_identity_ = std::move(next_identity);
   previous_output_phase_ = result.output.tracking_phase;
   result.template_slot_revocation = pending_template_slot_revocation_;

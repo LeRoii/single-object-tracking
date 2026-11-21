@@ -230,7 +230,8 @@ float LongTermController::search_scale_for(TrackingMode mode,
 
 SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
                                            std::int64_t timestamp_ms,
-                                           bool detector_ready) {
+                                           bool detector_ready,
+                                           const std::optional<SearchMotionHint>& camera_hint) {
   if (!initialized_) throw std::logic_error("controller is not initialized");
   if (frame_open_) throw std::logic_error("previous controller frame is unfinished");
   if (pending_template_transition_) {
@@ -273,6 +274,12 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
   }
 
   const TrackingMode timestamp_mode = mode_for_timestamp(timestamp_ms);
+  const bool use_camera_hint = camera_hint && config_.motion_search_enabled &&
+      hold_remaining_frames_ == 0 &&
+      (timestamp_mode != TrackingMode::kTracking || motion_search_active_) &&
+      camera_hint->timestamp_ms == timestamp_ms &&
+      camera_hint->source_timestamp_ms <= timestamp_ms &&
+      std::isfinite(camera_hint->velocity_x) && std::isfinite(camera_hint->velocity_y);
   BBox motion_predicted;
   MotionEstimator& predictor = shadow_motion_ ? *shadow_motion_ : motion_;
   try {
@@ -289,6 +296,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     // MotionEstimator clips finite predictions while retaining the frozen size.
     // Internal prediction failures abort this frame; no output may authorize it.
     motion_predicted = predictor.predict(timestamp_ms);
+    if (use_camera_hint) motion_predicted = camera_hint->bbox;
     validate_bbox(motion_predicted, frame_size_.width, frame_size_.height);
   } catch (...) {
     restore_prediction_checkpoint();
@@ -498,6 +506,17 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       motion_snapshot.scale_velocity_width;
   plan.motion_scale_velocity_height =
       motion_snapshot.scale_velocity_height;
+  if (use_camera_hint) {
+    plan.camera_motion_applied = true;
+    plan.motion_velocity_age_ms = timestamp_ms - camera_hint->source_timestamp_ms;
+    plan.motion_prediction_confident =
+        plan.motion_velocity_age_ms <= config_.motion_search_confidence_ms &&
+        plan.motion_search_age_ms <= config_.motion_search_confidence_ms;
+    plan.motion_velocity_x = camera_hint->velocity_x;
+    plan.motion_velocity_y = camera_hint->velocity_y;
+    plan.motion_acceleration_x = plan.motion_acceleration_y = 0.0F;
+    plan.motion_scale_velocity_width = plan.motion_scale_velocity_height = 0.0F;
+  }
   plan.motion_predicted_bbox = motion_predicted;
   plan.predicted_bbox = predicted;
   // A detector-supported tracker hit remains a local verification hypothesis
@@ -3304,7 +3323,8 @@ ControllerOutput LongTermController::finish_frame(
           : "SEARCH_REANCHORED_LAST_TRUSTED";
     }
     motion_.freeze_scale(current_bbox_.width, current_bbox_.height);
-    output.tracking_bbox = motion_.current_bbox();
+    output.tracking_bbox = plan.camera_motion_applied
+        ? plan.motion_predicted_bbox : motion_.current_bbox();
     output.display_bbox = output.tracking_bbox;
     output.control_bbox = output.tracking_bbox;
     output.bbox = output.display_bbox;
@@ -3357,6 +3377,13 @@ ControllerOutput LongTermController::finish_frame(
       output.motion_acceleration_y = snapshot.acceleration_y;
       output.motion_scale_velocity_width = snapshot.scale_velocity_width;
       output.motion_scale_velocity_height = snapshot.scale_velocity_height;
+    }
+    if (plan.camera_motion_applied) {
+      output.motion_prediction_confident = plan.motion_prediction_confident;
+      output.motion_velocity_x = plan.motion_velocity_x;
+      output.motion_velocity_y = plan.motion_velocity_y;
+      output.motion_acceleration_x = output.motion_acceleration_y = 0.0F;
+      output.motion_scale_velocity_width = output.motion_scale_velocity_height = 0.0F;
     }
     output.motion_control_authorized = search_control_live(plan.timestamp_ms);
     output.control_valid = output.motion_control_authorized;

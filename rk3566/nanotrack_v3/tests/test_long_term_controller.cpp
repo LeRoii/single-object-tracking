@@ -4958,7 +4958,49 @@ void test_unknown_three_metric_entry_and_recovery() {
               "geometry remains a hard gate");
 }
 
+void test_camera_search_hint_is_provisional_and_consistent() {
+  using namespace nanotrack;
+  ControllerConfig cfg;
+  cfg.motion_search_enabled = true;
+  cfg.recovery_requires_detector_support = true;
+  cfg.recovery_confident_motion_gate_enabled = true;
+  cfg.recovery_motion_gate_growth_enabled = true;
+  ResolvedControllerFixture controller(cfg);
+  controller.initialize({40,40,20,20},0,0,{640,480},make_fixed_target_class(2,true));
+  SearchMotionHint hint{{140,90,20,20},0,40,10,-5};
+  auto plan=controller.begin_frame(1,40,false,hint);
+  expect_true(!plan.camera_motion_applied, "camera does not replace ordinary tracking prediction");
+  controller.finish_frame(plan,{},std::nullopt);
+  hint.timestamp_ms=80;
+  plan=controller.begin_frame(2,80,false,hint);
+  expect_true(plan.camera_motion_applied && plan.motion_velocity_age_ms==80 &&
+              plan.motion_prediction_confident && plan.predicted_bbox.x==140 &&
+              plan.motion_predicted_bbox.y==90,
+              "camera hint supplies search crop and motion reference with original age");
+  auto out=controller.finish_frame(plan,{},std::nullopt);
+  expect_true(!out.accepted && !out.observation_valid && !out.reacquired,
+              "camera hint never becomes a tracker observation");
+  expect_true(out.tracking_bbox.x==140 && out.control_bbox.y==90 &&
+              out.motion_velocity_x==10 && out.motion_velocity_y==-5,
+              "unaccepted output uses same camera motion geometry and velocity");
+  hint.timestamp_ms=120;
+  plan=controller.begin_frame(3,120,false,hint);
+  expect_true(plan.camera_motion_applied, "camera applies before aborted search");
+  controller.abort_frame();
+  plan=controller.begin_frame(3,120,false);
+  expect_true(!plan.camera_motion_applied && plan.motion_predicted_bbox.x<100,
+              "hint does not overwrite the ordinary motion estimator or rollback checkpoint");
+  controller.finish_frame(plan,{},std::nullopt);
+  hint.timestamp_ms=160;
+  hint.source_timestamp_ms=-cfg.motion_search_confidence_ms;
+  plan=controller.begin_frame(4,160,false,hint);
+  expect_true(plan.camera_motion_applied && !plan.motion_prediction_confident,
+              "old target velocity cannot gain new confidence from a current camera frame");
+  controller.abort_frame();
+}
+
 int main() {
+  test_camera_search_hint_is_provisional_and_consistent();
   test_recognized_response_entry_threshold();
   test_unknown_three_metric_entry_and_recovery();
   test_4768_response_events_search_location();

@@ -1127,6 +1127,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
         ";search_ms=" + std::to_string(result.plan.motion_search_age_ms) +
         ";confident=" + std::to_string(result.plan.motion_prediction_confident ? 1 : 0) + ")";
   }
+  if (result.plan.camera_motion_applied) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_SEARCH_MOTION";
+  }
   if (result.plan.recovery_motion_audit) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_MOTION_AUDIT";
@@ -1497,6 +1501,7 @@ std::string tracking_session_metadata_json(
          << "  \"rknn_driver_version\": \""
          << json_escape(metadata.rknn_driver_version) << "\",\n"
          << "  \"source_fps\": " << metadata.source_fps << ",\n"
+         << "  \"camera_motion\": " << (metadata.camera_motion ? "true" : "false") << ",\n"
          << "  \"replay_fps\": " << metadata.replay_fps << ",\n"
          << "  \"fps_fallback\": "
          << (metadata.fps_fallback ? "true" : "false") << ",\n"

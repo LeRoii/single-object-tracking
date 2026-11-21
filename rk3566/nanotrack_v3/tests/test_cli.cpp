@@ -51,6 +51,14 @@ int main() {
       "1920x1080"};
   const Options options = parse_options(valid);
   expect_true(options.replay_fps == 0.0, "replay pacing is opt-in");
+  expect_true(!options.camera_motion, "camera motion is opt-in");
+  for (const std::string setting : {"true", "false", "yes", "1", "", "TRUE"}) {
+    auto command=valid; command.insert(command.end(), {"--camera-motion", setting});
+    if (setting=="true" || setting=="false") {
+      expect_true(parse_options(command).camera_motion == (setting=="true"), "camera switch parsed");
+    } else expect_throws([&] {parse_options(command);}, "reject invalid camera switch");
+  }
+
   for (const std::string fps : {"0", "0.1", "10", "29.97", "30", "1000"}) {
     auto command = valid;
     command.insert(command.end(), {"--replay-fps", fps});
@@ -234,6 +242,7 @@ int main() {
       "end_frame=124\n"
       "output_size=428x240\n"
       "interactive=false\n"
+      "camera_motion=true\n"
       "sensor=visible\n"
       "controller_config=visible-default.conf\n"
       "session_metadata=../output/session.json\n"
@@ -248,6 +257,10 @@ int main() {
       "target_class_ambiguity_margin=0.2\n");
   const Options configured =
       parse_options({"nanotrack_v3", "--config", full_config.string()});
+  expect_true(configured.camera_motion, "runtime config enables camera motion");
+  expect_true(!parse_options({"nanotrack_v3", "--config", full_config.string(),
+                             "--camera-motion", "false"}).camera_motion,
+              "CLI can explicitly disable configured camera motion");
   expect_true(configured.target_class_min_roi_coverage == 0.7F &&
                   configured.target_class_max_center_ratio == 1.2F &&
                   configured.target_class_ambiguity_margin == 0.2F,

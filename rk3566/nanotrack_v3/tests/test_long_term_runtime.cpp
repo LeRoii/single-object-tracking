@@ -2738,7 +2738,44 @@ void test_identity_refresh_without_display(const nanotrack::ImageView& image) {
               "identity refresh runs at 200ms without display, including same-frame responses");
 }
 
+void test_camera_history_transaction_and_reset() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled=true;
+  config.recent_update_interval_ms=10000;
+  FakeTracker tracker;
+  tracker.emit_recent_safe_roles=true;
+  FakeDetector detector;
+  LongTermRuntime runtime(config,tracker,detector);
+  std::vector<std::uint8_t> data(640*480*3,0);
+  ImageView image{data.data(),640,480,640*3,3};
+  runtime.initialize(image,{100,100,20,20},0,0);
+  for (int i=1;i<=12;++i) {
+    tracker.reliable_bbox=BBox{100+float(i),100,20,20};
+    const auto r=runtime.process_frame(image,i,i*40,false,CameraTranslation{1,double(i),0,true});
+    expect_true(r.output.accepted && r.output.motion_update_valid, "camera fixture has accepted motion history");
+  }
+  tracker.emit_reliable=false;
+  runtime.process_frame(image,13,520,false,CameraTranslation{1,13,0,true});
+  tracker.on_infer=[] {throw std::runtime_error("injected tracker failure");};
+  try {runtime.process_frame(image,14,560,false,CameraTranslation{1,100,0,true});}
+  catch(const std::runtime_error&) {}
+  tracker.on_infer={};
+  const auto r=runtime.process_frame(image,14,560,false,CameraTranslation{1,14,0,true});
+  expect_true(r.plan.camera_motion_applied && std::abs(r.plan.motion_predicted_bbox.x-114)<.01F,
+              "aborted frame cannot consume camera history or offset");
+  expect_true(!r.output.accepted, "camera prediction cannot authorize an observation");
+  const auto missing=runtime.process_frame(image,15,600);
+  expect_true(!missing.plan.camera_motion_applied, "missing camera disables compensation");
+  const auto restored=runtime.process_frame(image,16,640,false,CameraTranslation{1,16,0,true});
+  expect_true(!restored.plan.camera_motion_applied, "camera continuity loss cannot reuse old target history");
+  runtime.initialize(image,{200,100,20,20},20,800);
+  const auto reset=runtime.process_frame(image,21,840,false,CameraTranslation{1,21,0,true});
+  expect_true(!reset.plan.camera_motion_applied, "reinitialization clears camera-derived target history");
+}
+
 int main() {
+  test_camera_history_transaction_and_reset();
   using namespace nanotrack;
   test_tentative_recent_does_not_commit();
   test_suspected_inference_retry_restores_prediction();
