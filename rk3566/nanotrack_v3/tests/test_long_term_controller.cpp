@@ -3341,6 +3341,57 @@ void test_production_observation_preserves_collapse() {
               "production-clamped high-response collapse cannot update bbox or stage");
 }
 
+void test_degraded_motion_conflict_stops_tentative_control() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.occlusion_min_reference_samples = 3;
+  config.stable_frames_for_update = 50;
+  config.suspicion_enter_ms = 80;
+  config.uncertain_ms = 200;
+  config.suspicion_clear_ms = 80;
+  config.max_center_distance = 1.5F;
+  config.occlusion_motion_residual_threshold = .75F;
+  const BBox trusted{140, 90, 100, 100};
+  const ResponseMetrics healthy{.98F, .96F, 20, 30, .28F};
+  const ResponseMetrics degraded{.98F, .96F, 11, 16, .15F};
+  for (int scenario = 0; scenario < 4; ++scenario) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(trusted, 0, 0, {640, 480}, make_fixed_target_class(2, true));
+    const auto track = [&](std::uint64_t id, BBox box, ResponseMetrics metrics) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto observation = reliable_observation(plan, TemplateKind::kRecent, box);
+      observation.metrics = metrics;
+      return controller.finish_frame(plan, {observation}, std::nullopt);
+    };
+    for (std::uint64_t id = 1; id <= 3; ++id)
+      expect_true(track(id, trusted, healthy).accepted, "motion conflict fixture is trusted");
+    const auto prior = track(4, trusted, scenario == 2 ? healthy : degraded);
+    expect_true(prior.accepted == (scenario == 2), "fixture establishes prior degradation only when requested");
+    BBox observed = trusted;
+    observed.x += scenario == 1 ? 10.0F : 90.0F;
+    const auto output = track(5, observed, scenario == 3 ? healthy : degraded);
+    if (scenario == 0) {
+      expect_true(!output.accepted && !output.observation_present &&
+                      output.tracking_phase == TrackingPhase::kSearching &&
+                      output.control_source == ControlSource::kMotionSearch &&
+                      output.tentative_motion_conflict,
+                  "continued response degradation plus motion conflict stops tentative observation control immediately");
+      expect_near(output.control_bbox.x, trusted.x, .001F,
+                  "conflicting tentative observation cannot move the trusted stationary control center");
+      expect_true(controller.current_bbox().x == trusted.x,
+                  "conflict does not commit a neighboring object as trusted geometry");
+    } else if (scenario == 3) {
+      expect_true(output.accepted && output.tracking_phase == TrackingPhase::kTracking,
+                  "clean response clears a dip that has not reached the suspicion enter time");
+    } else {
+      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                      output.observation_present && !output.accepted,
+                  "nearby degradation or a first dip retains ordinary hysteresis");
+    }
+  }
+}
+
 void test_tentative_control_envelopes() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5126,6 +5177,7 @@ int main() {
   test_recent_safe_transient_and_probation();
   test_recent_safe_rolling_scale();
   test_production_observation_preserves_collapse();
+  test_degraded_motion_conflict_stops_tentative_control();
   test_tentative_control_envelopes();
   using namespace nanotrack;
   test_external_observation_and_control_contract();

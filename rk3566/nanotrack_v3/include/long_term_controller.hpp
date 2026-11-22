@@ -110,6 +110,7 @@ struct ControllerOutput {
   bool accepted = false;
   bool reacquired = false;
   std::int64_t recovery_wait_credit_ms = 0;
+  bool tentative_motion_conflict = false;
   bool motion_update_valid = false;
   bool motion_correction_applied = false;
   bool motion_input_frozen = false;
@@ -352,7 +353,8 @@ class LongTermController {
   enum class RecentDisposition { kDirect, kTentative, kSearch };
   RecentDisposition assess_recent(const SearchPlan& plan,
                                   const EvaluatedObservation& recent,
-                                  const ResponseBaselineEvaluation& response);
+                                  const ResponseBaselineEvaluation& response,
+                                  ControllerOutput& output);
   RecentDisposition assess_unknown_grace(const SearchPlan& plan,
                                          const EvaluatedObservation& recent,
                                          const std::optional<EvaluatedObservation>& safe,

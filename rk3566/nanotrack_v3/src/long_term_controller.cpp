@@ -1073,7 +1073,7 @@ bool LongTermController::search_control_live(std::int64_t timestamp_ms) const {
 
 LongTermController::RecentDisposition LongTermController::assess_recent(
     const SearchPlan& plan, const EvaluatedObservation& recent,
-    const ResponseBaselineEvaluation& response) {
+    const ResponseBaselineEvaluation& response, ControllerOutput& output) {
   if (plan.visual_occlusion_search) return RecentDisposition::kSearch;
   const auto& observation = recent.observation;
   const auto& metrics = observation.metrics;
@@ -1139,6 +1139,17 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
       (!partial_visibility || plan.visual_probe_target_corrob)) {
     clear_suspicion();
     return RecentDisposition::kDirect;
+  }
+  // A response-only dip can use the normal hysteresis budget. Once that
+  // degradation is already present, a conflicting motion location is a
+  // second failure signal: continuing provisional observation control would
+  // let a sequence of individually bounded steps walk onto a neighboring
+  // object. Keep the trusted motion path and require ordinary reacquisition.
+  // A fresh detector guard above still requires its existing verified trace.
+  if (response_degraded_since_ms_ && motion_inconsistent &&
+      (drops > 0 || response_weak)) {
+    output.tentative_motion_conflict = true;
+    return RecentDisposition::kSearch;
   }
   const bool recognized_entry_failure = recognized &&
       config_.recognized_suspect_min_failed_metrics > 1 &&
@@ -1234,7 +1245,7 @@ LongTermController::RecentDisposition LongTermController::assess_unknown_grace(
       return RecentDisposition::kDirect;
     }
   }
-  const RecentDisposition ordinary = assess_recent(plan, recent, response);
+  const RecentDisposition ordinary = assess_recent(plan, recent, response, output);
   const bool strict_reliable = recent.quality == QualityLevel::kReliable &&
       !response.psr_drop && !response.apce_drop &&
       !response.peak_margin_drop &&
@@ -2930,7 +2941,7 @@ ControllerOutput LongTermController::finish_frame(
       // recovery immediately.
       if (staged) {
         selected = staged;
-        disposition = assess_recent(plan, *staged, response);
+        disposition = assess_recent(plan, *staged, response, output);
       }
     } else if (recent && (probation_geometry_allows_acceptance ||
                           ordinary_trial_quality_failure ||
@@ -2938,7 +2949,7 @@ ControllerOutput LongTermController::finish_frame(
       disposition = config_.unknown_response_grace_ms > 0 &&
                             target_class_.status == TargetClassStatus::kUnknown
           ? assess_unknown_grace(plan, *recent, safe, response, output)
-          : assess_recent(plan, *recent, response);
+          : assess_recent(plan, *recent, response, output);
       recognized_learning_paused =
           target_class_.status != TargetClassStatus::kUnknown &&
           disposition == RecentDisposition::kDirect &&

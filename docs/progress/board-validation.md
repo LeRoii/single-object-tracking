@@ -1,5 +1,12 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T14:54:14+08:00 已退化响应又出现运动冲突时退出临时控制，主机验证
+
+- 从干净a10c672继续同实验分支。先用真实controller流复现：前三帧正常学习，第四帧响应退化但位置正常，第五帧仍退化且位置跳离0.9个框尺度，原实现仍临时控制跟过去；两项断言实际失败（控制x从140走到230）。另覆盖位置仍近、首次响应下降、响应恢复后三类正常路径。fixture初次误认为未到suspicion_enter_ms的干净响应仍应SUSPECTED，按既有行为修正该测试预期后才记录旧实现的两项真实失败。
+- assess_recent复用既有运动残差阈值及响应退化判断：存在之前连续退化状态，当前位置明显冲突且响应仍有下降/弱项时，立即Search，不再等uncertain_ms期间逐帧跟随此观测。保留已有可信detector guard优先级、单帧下降容忍、正常干净响应和重捕确认；不读取目标ID/GT、不调整门限、不以detector直接授权。新增TENTATIVE_MOTION_CONFLICT事件；默认运行时通路外未改动。
+- 主机build、CTest25/25（7.45s）、diff check通过；日志`artifacts/board-validation/tentative-conflict-host-20261122`。旧失败两项已通过，三个正常分支及其余运行时/回滚测试通过。下一步隔离原生build/CTest，同官方首GT/class2/30FPS/camera true/profile、三轮十车，不保存视频；重点检查car004控制中心与出画误捕，同时检查其他目标提前Search是否导致恢复回归。
+- 当前只有主机证据，尚未声称板端效果；目标active，main/Debug/手动程序未改，无push，无handoff。
+
 ## 2026-11-22T14:51:05+08:00 连续等待版三轮板测完成，car004临时控制漂移仍需修复
 
 - 源码62df981a153f2207fc18c9c0a8417bf6d1e0b401；同实验分支/工作树。板端`/home/neardi/Project/SOT/nt-ten-car-search-wait-62df981`，source archive SHA 5c648a82872356258f041a641bb53dd7dd8b6388b7e71530777896989dae24bb，程序SHA 73aab727dd28d762cc9f9a2bacd05f10b1c629ef8da9907254ac1f32183a77c2。原生26/26（13.41s），官方/首GT/known car2/30FPS/camera true/profile9c1d6c…，三轮30次exit0/271帧，不保存视频。
