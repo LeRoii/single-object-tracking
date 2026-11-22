@@ -592,12 +592,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             recent->metrics.peak_margin >=
                 0.25F * response.reference->peak_margin;
         visual_target_corrob = !jointly_degraded && peak_distinct;
-      } else if (controller_.recovery_probation_) {
-        // Recovery deliberately resets the response baseline. Strong agreement
-        // with Recent cannot be classified as an occluder just because that
-        // new reference is absent. Staged-template probation still decides
-        // acceptance; this does not grant a detector guard or reanchor.
-        result.visual_probe_recovery_baseline_pending = true;
       }
     }
   }
@@ -627,7 +621,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         safe != result.observations.end() &&
         bbox_iou(recent->bbox, safe->bbox) >= 0.5F;
     result.plan.visual_occlusion_search = !visual_target_corrob &&
-        !result.visual_probe_recovery_baseline_pending &&
         (safe_crosscheck ||
          next_streak >= visual_suspect_consecutive_frames_ +
              (ambiguous_streak ? 1 : 0));
@@ -1065,7 +1058,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                           std::chrono::steady_clock::now() - total_start)
                           .count();
   adaptive_display_.observe_runtime(result.runtime_ms);
-  if (visual_hit && !result.visual_probe_recovery_baseline_pending) {
+  if (visual_hit) {
     const bool consecutive = last_visual_hit_frame_ &&
         *last_visual_hit_frame_ + 1 == frame_id;
     visual_hit_streak_ = consecutive ? visual_hit_streak_ + 1 : 1;

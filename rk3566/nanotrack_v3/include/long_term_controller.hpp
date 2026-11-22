@@ -63,6 +63,7 @@ struct SearchPlan {
   float motion_scale_velocity_height = 0.0F;
   std::optional<RecoveryCandidateKey> recovery_probe;
   bool recovery_motion_audit = false;
+  bool recovery_probe_shape_held = false;
   // Present only when this frame plans an unlocked subtarget offset.
   std::optional<bool> subtarget_probe_is_final;
   TemplateRunMode template_run_mode = TemplateRunMode::kRecentOnly;

@@ -439,6 +439,24 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     }
     detector_anchored_probe = anchor_detector;
     predicted = anchor_detector ? detector->bbox : probe->preferred_evidence().bbox;
+    if (!anchor_detector && !probe->subtarget_carrier &&
+        config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+        probe->has_detector_supported_hit()) {
+      const auto first_hit = std::find_if(probe->verifications.begin(),
+          probe->verifications.end(), [](const auto& hit) { return hit.has_value(); });
+      if (first_hit != probe->verifications.end() &&
+          (predicted.width != (*first_hit)->bbox.width ||
+           predicted.height != (*first_hit)->bbox.height)) {
+        // Keep the confirmation crop's extent independent of provisional
+        // decoded scale. Feeding each larger box back into the next crop can
+        // amplify scale without new identity evidence. The live hit window
+        // bounds this reference; current observations still set accepted size.
+        predicted = centered_box(predicted.x + 0.5F * predicted.width,
+                                 predicted.y + 0.5F * predicted.height,
+                                 (*first_hit)->bbox, frame_size_);
+        plan.recovery_probe_shape_held = true;
+      }
+    }
     if (detector && probe->subtarget_carrier &&
         !probe->from(RecoveryCandidateSource::kRecent) &&
         !probe->from(RecoveryCandidateSource::kSafe)) {
@@ -475,6 +493,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       source = HypothesisSource::kMotion;
       detector_anchored_probe = false;
       plan.recovery_motion_audit = true;
+      plan.recovery_probe_shape_held = false;
     }
   }
 

@@ -1823,10 +1823,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   run(12.0F, 0.15F, 0.45F, false);
 }
 
-void test_visual_probe_does_not_infer_occlusion_from_missing_recovery_baseline() {
+void test_recovery_probation_keeps_staged_head_during_suspicion() {
   using namespace nanotrack;
-  for (int scenario = 0; scenario < 3; ++scenario) {
-    const float confidence = scenario == 1 ? .45F : .8F;
+  for (int scenario = 0; scenario < 2; ++scenario) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -1836,16 +1835,10 @@ void test_visual_probe_does_not_infer_occlusion_from_missing_recovery_baseline()
     config.reliable_apce = 8.0F;
     config.reliable_peak_margin = 0.02F;
     config.weak_peak_margin = 0.02F;
-    config.visual_suspect_bright_ratio = 0.90F;
     config.recent_probation_frames = 2;
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
-    FakeDetector detector;
-    detector.enabled = true;
-    DetectorBatch batch;
-    batch.candidates.push_back(
-        DetectorCandidate{BBox{267.0F, 240.0F, 53.0F, 53.0F}, confidence, 2});
-    detector.blocking_batch = batch;
+    NullDetectorAdapter detector;
     LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
     std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
     const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
@@ -1859,7 +1852,7 @@ void test_visual_probe_does_not_infer_occlusion_from_missing_recovery_baseline()
     runtime.process_frame(image, 6, 240);
     const auto recovered = runtime.process_frame(image, 7, 280);
     expect_true(recovered.output.reacquired && runtime.controller().has_template_probation(),
-                "visual cold-baseline fixture reaches confirmed recovery probation");
+                "staged-head fixture reaches confirmed recovery probation");
     tracker.on_infer = [&] {
       const auto& plan = tracker.inferred_plans.back();
       expect_true(plan.template_run_mode == TemplateRunMode::kStagedAndRecent,
@@ -1872,24 +1865,13 @@ void test_visual_probe_does_not_infer_occlusion_from_missing_recovery_baseline()
           TrackerObservation{plan.frame_id, plan.timestamp_ms, roi, staged,
                              TemplateKind::kStaged, tracker.search_token + 1, roi}};
     };
-    std::fill(pixels.begin(), pixels.end(), 0);
     runtime.process_frame(image, 8, 320);
     for (std::uint64_t frame = 9; frame <= 10; ++frame) {
       const auto probed = runtime.process_frame(image, frame, frame * 40);
-      if (scenario == 1) {
-        if (frame == 10) expect_true(probed.plan.visual_occlusion_search &&
-            !probed.visual_probe_recovery_baseline_pending &&
-            probed.output.tracking_phase == TrackingPhase::kSearching,
-            "weak detector confidence does not defer the ordinary visual gate");
-        continue;
-      }
-      expect_true(probed.visual_probe_recovery_baseline_pending &&
-                      probed.visual_probe_hit && !probed.visual_probe_target_corrob &&
-                      !probed.plan.suspected_detector_guard &&
-                      !probed.plan.visual_occlusion_search && !probed.output.accepted &&
+      expect_true(!probed.output.accepted &&
                       probed.output.tracking_phase == TrackingPhase::kSuspected &&
                       runtime.controller().has_template_probation(),
-                  "missing response baseline cannot turn a strong overlapping target detection into occlusion or acceptance");
+                  "a temporary staged response dip keeps recovery probation pending");
     }
     if (scenario == 0) {
       tracker.on_infer = {};
@@ -1897,18 +1879,18 @@ void test_visual_probe_does_not_infer_occlusion_from_missing_recovery_baseline()
       bool committed = false;
       for (std::uint64_t frame = 11; frame <= 16; ++frame) {
         const auto resumed = runtime.process_frame(image, frame, frame * 40);
-      committed |= std::string(resumed.output.recovery_reason) == "RECOVERY_COMMITTED";
+        committed |= std::string(resumed.output.recovery_reason) == "RECOVERY_COMMITTED";
         expect_true(resumed.output.tracking_phase != TrackingPhase::kSearching,
                     "clean staged evidence completes probation without a visual restart");
       }
       expect_true(committed && !runtime.controller().has_template_probation(),
                   "staged confirmation remains responsible for committing recovery");
-    } else if (scenario == 2) {
+    } else if (scenario == 1) {
       bool searched = false;
       for (std::uint64_t frame = 11; frame <= 40; ++frame) {
         const auto pending = runtime.process_frame(image, frame, frame * 40);
         expect_true(!pending.output.accepted,
-                    "detector overlap cannot accept a persistently weak staged template");
+                    "a persistently weak staged template cannot be accepted");
         if (pending.output.tracking_phase == TrackingPhase::kSearching) {
           searched = true;
           break;
@@ -3039,7 +3021,7 @@ int main() {
   test_identity_refresh_without_display(image);
   test_visual_suspect_gate();
   test_visual_probe_corrob_requires_reliable_tracker_response();
-  test_visual_probe_does_not_infer_occlusion_from_missing_recovery_baseline();
+  test_recovery_probation_keeps_staged_head_during_suspicion();
   test_display_refresh_counts_on_suspicion_entry();
   test_visual_probe_preserves_pending_guard_detection();
   test_guarded_visual_miss_revocation();

@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T17:26:14+08:00 恢复基线例外完整回归后撤回；限制确认裁剪的尺寸反馈
+
+- 本轮干净起点970d9b9ebb99d4a5ee78294d82d6e441c991954b，同任务分支/工作树。a0012423c61c3ffaf98728aa70e356793137fd26官方三轮完整完成，真实PID94783已退出/REPEATS_COMPLETE，原生26/26（13.80s）。binary SHA 6b8ef7187b0378253b591b4186f65fd82d3f495832657a6ad136c373e94033d3，源码archive SHA a261af0668af05e5517fa8ad1f7b11b893fdebd59b6954b6fc31172ab4869188，结果包SHA 9ad1d593fbf0d2a9426bb11db7e82ee677043ac01c943f152fd8a35cd50e30f0。board-identity/input-verification/run.log仍绑定冻结官方模型和输入、Linux6.1.84/RKNN2.1.0/driver0.9.8。
+- 板端`/home/neardi/Project/SOT/nt-ten-car-visual-pending-a001242/runs/visual-pending-20261122`，主机artifacts/board-validation/ten-car-visual-pending-20261122。已执行collect/scp、verify-visual-pending.py、summarize-three-rounds.py visual-pending、初始化/可见范围/占位框/输出中心/异步诊断；150文本SHA、30次exit0/271帧、首GT/car2/initdet0/官方路径/30FPS协议通过，初框最大误差0.000038px。无视频。136可见交集、152出画占位全部契约通过，真值可见无控制关闭；异步覆盖0/让出35。
+- 全30无可见accepted_far、无出画accepted；control可见>0.5GT对角线点10（前批5），mean-of-run-means2.963px。正式canonical3/10、2/10、2/10，full_object5/10、3/10、5/10。重捕001188/190/187、002229/229/232、003145/154/149、004147/146/151、005186/186/187、006223/219/218（第一轮134/157，第二轮另133）、007230/未SEARCH/230、008257/258/263、009无、010169/169/170。005三轮172、006第二轮199和第三轮199～204仍遮挡accepted，整体未通过。
+- recovery_baseline_pending仅第一轮006实际触发15帧：136～138、142～153。138有一次普通Staged可靠观察，但之后始终弱，153仍因原不确定预算撤销，157才再次恢复、真遮挡后223恢复；可见均误差4.84px，未减少重复恢复。故**撤回缺基线时延缓视觉退出的例外及专用日志字段**，不把未触发该路径的其它轮次改善归功于它。保留独立复现的SUSPECTED确认期仍执行Staged/Recent计划修正；对应runtime测试改成无detector干预，覆盖暂时弱→干净提交和持续弱→按原预算退出。旧失败源码/日志保留，decision.json注明裁决，不晋级。
+- 另核查motion-window/on-3/car010的169～184延迟：search_scale固定1.5，但候选preferred_evidence尺寸从约40×45→47×51→53×58反馈到下一裁剪；新detector又将尺寸拉回35×39，随后172/179一个tracker框同时匹配多个旧候选，UNREPRESENTED_MATCH反复阻塞。这里是裁剪参考几何变化，未放宽冲突/确认门槛。
+- 新实现：全目标、已有live detector-supported hit、非detector重锚定/非subtarget时，确认裁剪的中心仍跟随当前候选，尺寸使用当前短确认窗口中最早有效hit。过期/清空hit自然撤销，motion audit仍覆盖为运动裁剪；不保留过期detector身份，不改变确认hits或输出尺寸。新增RECOVERY_PROBE_SHAPE_HELD事件。单测构造22→24的暂定尺寸，旧代码下一crop扩大为24，实际1断言失败；修正保持22但跟随新中心，第三个26像素观察确认后输出仍为26。既有过期、尺度突变、运动audit等反例保持通过。
+- 撤回例外后的最终源码主机`cmake --build /tmp/nt-ten-car-pacing-build -j4`及CTest25/25（7.53s）和diff check通过，日志artifacts/board-validation/probe-extent-host-20261122；当前新增裁剪行为尚无板端证据。下一步独立完整官方回归，重点010延迟/003尺度误捕及004出画误捕，之后再安排004额外重复。目标active；main/Debug/手动程序未改，未push，无生产handoff。
+
 ## 2026-11-22T17:17:17+08:00 恢复确认期候选开始官方三轮（运行中）
 
 - 源码a0012423c61c3ffaf98728aa70e356793137fd26已提交，工作树干净；source archive两端SHA a261af0668af05e5517fa8ad1f7b11b893fdebd59b6954b6fc31172ab4869188。板端独立目录`/home/neardi/Project/SOT/nt-ten-car-visual-pending-a001242`，未覆盖手动版本。

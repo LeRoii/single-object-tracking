@@ -3849,6 +3849,50 @@ void test_supported_probe_keeps_local_crop_after_detector_expiry() {
   }
 }
 
+void test_recovery_probe_does_not_amplify_provisional_scale() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.search_reacquisition_min_age_ms = 0;
+  config.detector_target_mode = DetectorTargetMode::kFullObject;
+  config.recovery_requires_detector_support = true;
+  config.recovery_confirmation_required = 3;
+  ResolvedControllerFixture controller(config);
+  const FrameSize frame{400, 300};
+  const BBox committed{100, 80, 20, 20};
+  controller.initialize(committed, 0, 0, frame, make_fixed_target_class(2, true));
+  reject_frame(controller, 1, 40);
+  auto plan = controller.begin_frame(2, 80, false);
+  controller.recovery_candidates_.observe(
+      RecoveryCandidateSource::kDetector, {105, 80, 20, 20}, .9F, 0, 2, false);
+  controller.finish_frame(plan, {}, std::nullopt);
+  ControllerOutput output;
+  for (std::uint64_t id = 3; id <= 5; ++id) {
+    plan = controller.begin_frame(id, id * 40, false);
+    if (id == 5) {
+      expect_near(plan.predicted_bbox.width, 22.0F, .001F,
+                  "unconfirmed scale growth cannot enlarge the next verification crop repeatedly");
+      expect_near(plan.predicted_bbox.x + .5F * plan.predicted_bbox.width, 117.0F, .001F,
+                  "fixed verification extent still follows the latest candidate center");
+      expect_true(!plan.observation_valid,
+                  "retaining a crop extent does not publish a target observation");
+    }
+    const float size = 22.0F + 2.0F * static_cast<float>(id - 3);
+    const float center_x = 115.0F + 2.0F * static_cast<float>(id - 3);
+    const BBox observed{center_x - size / 2, 90.0F - size / 2, size, size};
+    const auto recent = constrain_tracker_observation(
+        reliable_observation(plan, TemplateKind::kRecent, observed, id), committed, frame);
+    const auto safe = constrain_tracker_observation(
+        reliable_observation(plan, TemplateKind::kSafe, observed, id), committed, frame);
+    output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    if (id < 5) expect_true(!output.accepted, "crop extent cannot bypass confirmation hits");
+  }
+  expect_true(output.accepted && output.reacquired,
+              "three consistent fresh observations still authorize recovery");
+  expect_near(output.tracking_bbox.width, 26.0F, .001F,
+              "confirmed output can learn the observed size independently of the crop extent");
+}
+
 void test_supported_probe_keeps_verified_shape_after_detector_expiry() {
   using namespace nanotrack;
   for (int variant = 0; variant < 5; ++variant) {
@@ -5373,6 +5417,7 @@ int main() {
   test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
   test_supported_probe_keeps_local_crop_after_detector_expiry();
+  test_recovery_probe_does_not_amplify_provisional_scale();
   test_supported_probe_keeps_verified_shape_after_detector_expiry();
   test_tracker_pair_can_admit_off_motion_detector();
   test_motion_gate_grows_without_authorizing_recovery();
