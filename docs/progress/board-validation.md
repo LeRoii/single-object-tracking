@@ -2,6 +2,12 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T17:17:17+08:00 恢复确认期候选开始官方三轮（运行中）
+
+- 源码a0012423c61c3ffaf98728aa70e356793137fd26已提交，工作树干净；source archive两端SHA a261af0668af05e5517fa8ad1f7b11b893fdebd59b6954b6fc31172ab4869188。板端独立目录`/home/neardi/Project/SOT/nt-ten-car-visual-pending-a001242`，未覆盖手动版本。
+- 实际执行`setsid nohup bash /tmp/build-run-visual-pending.sh > /tmp/nt-visual-pending-build-run.log 2>&1 < /dev/null &`，最新ps确认真实后台PID94783存活18s，build.log44%；启动器94782的Done不是任务结束。后续按同官方首GT/car2/30FPS/camera true运行三轮10目标，仍无视频/g5000。
+- 下一轮先轮询同一PID/日志。完成后collect-visual-pending.sh、scp `/tmp/nt-visual-pending-results.tar.gz`、verify-visual-pending.py、summarize-three-rounds.py visual-pending以及初始化/几何/输出中心检查；主机目标目录artifacts/board-validation/ten-car-visual-pending-20261122，板端runs/visual-pending-20261122。核对recovery_baseline_pending实际触发、Staged确认能否完成、006重复恢复是否减少，并检查所有目标的错误接受及恢复延迟；004追加重复仍待完整回归通过后执行。本轮已完成上一候选全30结果并修复新的可复现状态机缺陷，目标active，无外部阻塞。
+
 ## 2026-11-22T17:16:00+08:00 短窗口官方三轮完成；修复恢复确认期的缺基线/缺模板路径
 
 - 本轮干净起点7f4000a36c627a8a185c8a212e32ae498fd93c73，分支/工作树不变。4195caae6db6b4e38c1a6e204be59af9f789958f原生26/26（13.41s），实际PID92659完成/REPEATS_COMPLETE。binary SHA f66042e51893cb2880a23e30f9a2fd50e64057df24dbf60b22b416880fa387e5，源码archive SHA 04b66c374525d39c0e4bc63966928a90581b36dd9c94a759c1e44a055cc961f9，结果包SHA 5e7f137c824b9ec34e1855c76833ecf227b1cf2439c8af4dabaea599455d98cf。仍同controller profile9c1d6c…、官方模型/输入已通过板端清单校验，Linux6.1.84/RKNN2.1.0/driver0.9.8绑定沿用冻结路径及本批日志。
