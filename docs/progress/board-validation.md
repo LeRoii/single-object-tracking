@@ -2,6 +2,19 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+
+## 2026-11-22T17:41:57+08:00 官方权重裁剪尺寸候选完成三轮；car004 额外十次未复现错跟，整体仍未通过
+
+- 本轮从干净 `codex/rk3588-ten-car-trajectory@04b0ebd1e2935052af9142a138d1d3d4f66e8071` 继续，工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`。本轮未改算法；实际实测源码 `eccdb466a742770b4dad53d7f969ad2428cea2b6`、算法提交 `53c79e985018eda9773d36a6cc41a5ac0ffe3ae5`。只用官方权重，不保存视频，不运行 g5000。
+- 板端 `/home/neardi/Project/SOT/nt-ten-car-probe-extent-eccdb46`：原生 CTest 26/26、13.24s；程序 SHA-256 `eb117f9b001dfecf24be36b4c697bf998e963d071fec73e0986e9d11686f6c8d`，源码 archive SHA `5e4226aa8972f753459b13afe85b7bd1fbf097444ffa8bdd3d529b2eda738e0c`。profile SHA `9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46`，smoke.conf SHA `cdbe8ff59216262bf9adb8cbe3a3b607c91ad1fbb0c648133fae85e8de0a7e7f`。冻结官方模型、detector/manifest/labels、视频哈希见既有 model-inputs.sha256 和本次 input-verification.txt；board-identity.txt/run.log 绑定 Linux6.1.84、RKNN2.1.0、driver0.9.8、librknnrt SHA `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。
+- 原任务真实 PID96912 已完成，REPEATS_COMPLETE。执行 collect-probe-extent.sh、scp、verify-probe-extent.py、summarize-three-rounds.py probe-extent，再核对首框协议、可见交集、出画占位、全可见输出中心、异步和摄像运动。结果 archive 两端 SHA `9e8e9baf06b4c832b98b775b3d2f9c01e5e6f4fc31455526fbdb67f37a2bcc5a`。板端 `runs/probe-extent-20261122`，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-probe-extent-20261122`。150 文本 SHA、30次 exit0/271帧、首GT/class2/init detector0/30FPS/官方路径通过，初框最大差0.000038px；132可见交集及150出画占位契约通过，真值可见无控制关闭。异步覆盖0、让出44。
+- 30次无可见 accepted_far（>0.5GT对角线），无出画 accepted；不能等同全程无偏差或整体 PASS。所有可见 control 超半对角线6点，30次均误差的等权平均2.878px，上一 a001242 批为10点/2.963px；异步时序波动存在，不将全部差异归功于新修正。正式 canonical 三轮3/10、2/10、3/10，full_object 4/10、3/10、5/10。005三轮172、006第二和第三轮199～204仍完全遮挡 accepted。
+- 重捕001189/189/186；002232/230/228；003145/154/149；004150/144/150；005187/187/186；006219/218/219（第一轮另134）；007第一轮未SEARCH而225恢复连续正确接受，后两轮230；008260/261/262；009无重现；010169/179/169。按“连续三帧已接受且中心符合真值”计，最晚003第二轮晚15帧、004第一/三轮晚13帧、005晚10～11帧，目标尚未完成。保留原评分与真值，没有把界面观察或重捕flag替代连续稳定恢复判定。
+- RECOVERY_PROBE_SHAPE_HELD 实际14帧，详见 probe-shape-held-events.json。006第一轮134实际执行后138/153均保持原车正确接受，没有旧批的第二次恢复；这是一次实际观察，尚非确定因果收益。010第二轮172～177仍 UNREPRESENTED_MATCH、179恢复，该段未触发 shape-held；保存完整167～179行，候选表没有逐项日志，不能唯一判定多重关联/聚焦竞争路径。静态 failure-review.jpg 已查看，003/010等待段原始头仍包含桥面，004底边原始头转向邻SUV但未被接受。
+- 随后实际执行 `setsid nohup bash /tmp/run-probe-extent-car004.sh > /tmp/nt-probe-extent-car004.log 2>&1 < /dev/null &`，真实PID99026已完成且确认无残留程序。仅 car004、同一首GT、官方/class2/30FPS/camera true，额外10次；不是8个扰动初框。板端 `runs/probe-extent-car004-repeat-20261122`，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-probe-extent-car004-repeat-20261122`。脚本 run-car004-repeat.sh、每次 inputs.sha256、配置、原生检查保留；archive 两端 SHA `ad60c8be5547faf4dae4a953ef16e17b8340545acb4daf7ceb0e50c135f7dbd3`。50文本SHA、10次exit0/271帧、首GT最大差0.000023px及官方协议通过；245可见交集和119无效占位通过，无真值可见控制关闭。第4次236帧控制中心仍偏15.15px，此为预测误差，几何投影契约通过不代表位置准确。异步覆盖0/让出15。
+- 额外十次重捕150/147/145/152/148/144/147/145/150/150，全无 accepted_far、完全遮挡接受或出画接受。TENTATIVE_MOTION_CONFLICT在第2/3次235、第7/9/10次234真实执行，其他次通过既有路径进入搜索；不把全部成功归因此门。正式 canonical 0/10，full_object 2/10，主要仍visible_boxes与canonical遮挡语义失败。额外重复未复现旧错车，但不能宣称所有场景稳定或全部验收通过。
+- **Handoff / 下一步**：本轮是官方40次实际验证和有限重复证据，未修改 main/Debug、未替换手动启动程序、未push或批准生产handoff。目标保持 active：仍需处理可见段误SEARCH、确认延迟及005/006遮挡接受；当前无后台测试作业。进一步身份冲突改动先补足候选关联证据，不能仅凭响应高或中心近放宽门槛。只用官方、不保存视频的限制持续有效。
+
 ## 2026-11-22T17:28:25+08:00 确认裁剪尺寸候选已开始官方完整回归（运行中）
 
 - 算法提交53c79e985018eda9773d36a6cc41a5ac0ffe3ae5，实际归档源码eccdb466a742770b4dad53d7f969ad2428cea2b6（后者仅澄清日志推断边界），工作树干净。archive两端SHA 5e4226aa8972f753459b13afe85b7bd1fbf097444ffa8bdd3d529b2eda738e0c。板端`/home/neardi/Project/SOT/nt-ten-car-probe-extent-eccdb46`。
