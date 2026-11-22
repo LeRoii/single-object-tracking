@@ -2391,7 +2391,7 @@ void test_exit_recovery_accounts_for_displacement_along_boundary() {
 void test_current_raw_triad_restarts_only_verified_alias() {
   using namespace nanotrack;
   using Source = RecoveryCandidateSource;
-  for (int scenario = 0; scenario < 6; ++scenario) {
+  for (int scenario = 0; scenario < 7; ++scenario) {
     ControllerConfig cfg;
     cfg.detector_max_candidates = 3;
     cfg.recovery_confirmation_required = 3;
@@ -2431,11 +2431,13 @@ void test_current_raw_triad_restarts_only_verified_alias() {
     const auto fresh = aliases.observe(Source::kDetector, detector, .8F, 7500, 2,
                                        true, 0.F, std::nullopt);
     expect_true(fresh && fresh != old, "new shape gets a distinct detector key");
-    aliases.observe(Source::kRecent, r228);
-    aliases.observe(Source::kSafe, s228);
-    expect_true(aliases.conflicted() && aliases.conflict_trace() &&
-           std::string(aliases.conflict_trace()->origin) == "MULTIPLE_ASSOCIATIONS",
-           "recorded raw geometry reproduces association conflict");
+    if (scenario != 6) {
+      aliases.observe(Source::kRecent, r228);
+      aliases.observe(Source::kSafe, s228);
+      expect_true(aliases.conflicted() && aliases.conflict_trace() &&
+             std::string(aliases.conflict_trace()->origin) == "MULTIPLE_ASSOCIATIONS",
+             "recorded raw geometry reproduces association conflict");
+    }
     aliases.expire(229, 7633, 1);
 
     SearchPlan plan;
@@ -2453,12 +2455,12 @@ void test_current_raw_triad_restarts_only_verified_alias() {
     ControllerOutput output;
     const auto recovered = controller.confirm_recovery_candidate(plan,
         controller.evaluate(r,plan),controller.evaluate(safe,plan),output);
-    expect_true(output.recovery_alias_restarted == (scenario == 0),
+    expect_true(output.recovery_alias_restarted == ((scenario == 0 || scenario == 6)),
                 "runtime restart needs two reliable raw heads, known class and nearby nonaudit probe");
     expect_true(!recovered && !output.accepted && !output.reacquired &&
                     controller.current_bbox_.x == trusted.x,
                 "alias restart cannot accept, stage or move trusted geometry by itself");
-    if (scenario == 0) {
+    if ((scenario == 0 || scenario == 6)) {
       expect_true(output.recovery_confirmation_hits == 1 && !output.recovery_conflict,
                   "runtime observes only one new verification after retirement");
       RuntimeFrameResult result;

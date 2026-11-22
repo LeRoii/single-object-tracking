@@ -27,7 +27,7 @@ int main() {
 
   // Recorded raw observations: a larger fresh detection splits from the
   // old tracker history, then both current heads agree with that detection.
-  for (int scenario = 0; scenario < 9; ++scenario) {
+  for (int scenario = 0; scenario < 12; ++scenario) {
     ControllerConfig cfg = config;
     cfg.detector_max_candidates = 3;
     cfg.recovery_confirmation_required = 3;
@@ -50,6 +50,10 @@ int main() {
     aliases.expire(225, 7500, 1);
     const auto old = aliases.observe(Source::kDetector, old_detector, .8F, 7433, 2);
     expect(old && aliases.focus_detector(*old), "alias fixture focuses old detection");
+    if (scenario == 10) {
+      aliases.observe(Source::kRecent,old_detector);
+      aliases.observe(Source::kSafe,old_detector);
+    }
     aliases.expire(226, 7533, 1);
     aliases.observe(Source::kRecent, r226);
     aliases.observe(Source::kSafe, s226);
@@ -57,9 +61,26 @@ int main() {
     aliases.observe(Source::kRecent, r227);
     aliases.observe(Source::kSafe, s227, 0.F, std::nullopt, std::nullopt, scenario != 3);
     aliases.expire(228, 7600, 1);
+    if (scenario == 10) {
+      aliases.observe(Source::kRecent,r227);
+      aliases.observe(Source::kSafe,s227);
+    }
     const auto fresh = aliases.observe(Source::kDetector, detector, .8F, 7500, 2,
                                        true, 0.F, scenario == 4 ? std::optional<BBox>(detector) : std::nullopt);
     expect(fresh && fresh != old, "new shape gets a distinct detector key");
+    if (scenario == 10) {
+      expect(aliases.find(*old)->hits() == 3 &&
+             !aliases.restart_aliased_triad(*fresh,r229,s229),
+             "a fully confirmed historical rival cannot be discarded as an alias");
+      continue;
+    }
+    if (scenario == 9) {
+      expect(!aliases.conflict_trace(), "preventive alias fixture has no past conflict");
+      expect(aliases.restart_aliased_triad(*fresh,r229,s229) &&
+             aliases.size() == 1 && !aliases.find(*old) && aliases.find(*fresh)->hits() == 0,
+             "current raw triad retires duplicate before detector expiry without old hit credit");
+      continue;
+    }
     aliases.observe(Source::kRecent, r228);
     aliases.observe(Source::kSafe, s228);
     expect(aliases.conflicted() && aliases.conflict_trace() &&
@@ -68,6 +89,7 @@ int main() {
     if (scenario == 8) aliases.mark_identity_conflict("PROBE_DISAGREEMENT");
     aliases.expire(229, 7633, 1);
     if (scenario == 2) aliases.mark_identity_conflict("PROBE_DISAGREEMENT");
+    if (scenario == 11) aliases.mark_identity_conflict("FOCUSED_RIVAL");
     if (scenario == 5) aliases.observe(Source::kDetector, {100,100,40,40}, .8F);
     if (scenario == 6) aliases.expire(231, 7700, 1);
     if (scenario == 7) aliases.observe(Source::kDetector, old_detector, .9F);

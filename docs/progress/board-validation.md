@@ -11,6 +11,19 @@
 
 
 
+
+## 2026-11-22T19:59:49+08:00 重复候选重启官方35次无触发，依据新时序将检查前移
+
+- f06e12719eab37d3a6d5042b29c2430747abd5f1在 `/home/neardi/Project/SOT/nt-ten-car-alias-restart-f06e127` 原生build/CTest26/26（13.59s），binary SHA5dcd67f02cfabb0e449c0d3294c24cd858bc5a3c2f80e41d99652d0964a62fa4。source archive两端SHA4319e10e11f49bdb1d4c4b9b8352b5f59360f5ae2976c27fbf4fa0825af2ff13；冻结profile9c1d6c…、官方模型/manifest/labels/video清单通过，board-identity.txt绑定Linux6.1.84/librknnrt，run.log绑定RKNN2.1.0/driver0.9.8。
+- 主批真实PID115057完成、REPEATS_COMPLETE且ps无残留；十目标三轮30次exit0/271帧/首GT/car2/initdet0/30FPS/官方模型通过，150文本SHA通过，初框最大差0.000038px。执行collect-alias-restart.sh、scp、verify-alias-restart.py、summarize-three-rounds.py alias-restart、初始化/三路中心/交集/占位/异步/alias事件检查。140可见交集、145出画占位通过，无真值可见control_invalid；异步覆盖0/让出29。
+- 主批archive两端SHA31a718ce8869626f0b136a13ee4497dae89a690799861da91175ad1592e6d378，板端runs/alias-restart-20261122；主机artifacts/board-validation/ten-car-alias-restart-20261122。RECOVERY_ALIAS_RESTART实际0次，不能把结果波动归因新门。无早期<100 Search、无可见accepted_far/出画accepted；control超半GT对角线8点、等权均误差2.985px；canonical4/3/3，full_object5/5/4。重捕001185/189/185、002228/232/231、003152/148/147、004147/152/147、005182/185/182、006219三次、007228/228/229、008261/257/260、009无、010170/169/170。
+- failure-review.jpg已查看：第三轮003147和010170恢复中心分别偏0.31/0.36GT对角线，框偏高/偏大、包含桥面，虽之后继续跟原车，不能因未超过accepted_far门就称精度达标。010168～170双头共同膨胀且偏高，170按旧支持连续性三次确认；新的168源detector到171才返回，172视觉detector框准确但Recent重叠0.481。car010-offset-recovery.json保留165～201原行；此处未触发alias重启，原因独立于本补丁。006三轮199～204、005第三轮263按正式标签仍遮挡accepted，保留此前可见车体语义边界，不修改真值。
+- 主批结束后独立执行start-alias-restart-car007.sh：复用同binary、仅profile066d5601…的局部倍率1.0，car007首GT五次。真实PID117141完成且ps已无残留；25文本SHA、5次exit0/271帧/官方初始化协议通过，无视频/g5000。archive两端SHAab98a942f3b647b051b8123084ff48cfcf2850f48f789605c2f253fa7f391463；板端runs/alias-restart-car007-scale1-20261122、主机artifacts/board-validation/ten-car-alias-restart-car007-scale1-20261122。verify-alias-restart-car007.py、五轮analyze-ten-car、输出中心及异步检查完成；无accepted_far或control超半对角线，mean2.846px，异步0/0。formal两种口径均2/5，恢复228/226/238/228/228；事件仍0。
+- **新时序证据**：定向第三轮228原始Recent/Safe与detector已真实一致并focus到key2，旧tracker-only key1仍保留；229新检测metadata先过期，Recent同时匹配两项才触发MULTIPLE_ASSOCIATIONS。当前补丁要求冲突后仍有fresh detector，因此错过其生效时间。car007-unresolved-alias.json及failure-review.jpg已保留/查看；此case与此前scale1第三轮“228冲突/229新三方一致”的异步时序不同，不能混称同一逐位回放。
+- 候选进一步修正：在当前原始三方通过原门、detector仍fresh的当帧，也可按完全相同的两项/无其他竞争、旧项无detector或handoff、历史双头已验证且几何一致条件，提前丢弃重复历史。所有历史确认次数仍清零，本帧最多一个新hit。若有历史冲突仍要求整个窗口仅alias且快照精确匹配；PROBE_DISAGREEMENT/FOCUSED_RIVAL不豁免，当前仍有完整确认次数的独立旧候选不清除。不改变1.5默认倍率/接受门/GT。
+- 新增预防路径及控制器接线、当前完整旧确认、历史FOCUSED_RIVAL负例。扩充测试时修正了过期帧fixture导致实际只有两hit的问题，并撤销错误把同一输入触发alias前的第三hit也当作独立竞争者的检查；竞争性质仍以独立FOCUSED_RIVAL事件、当前竞争项和原几何证据判断。最终主机25/25（7.69s）及diff check通过，日志artifacts/board-validation/alias-prevention-host-20261122；之后仅调整注释。下一步新候选独立原生构建/三轮十目标回归，必要时同条件car007定向取证；尚无前移候选板端结果。
+- 本轮是35次真实验证、精确时序诊断与候选修正，目标active，无外部阻塞。f06e127不晋级，main/Debug/手动启动器未改，无push/生产handoff；所有脚本/原始记录/decision.json保留。仍只官方、不保存视频。
+
 ## 2026-11-22T19:43:53+08:00 当前原始三方一致时重启重复候选确认，主机检查通过
 
 - 基于干净d8672ec0560fd9f49f813f2638795760167edcab，同codex/rk3588-ten-car-trajectory工作树。上一轮官方30次为实质进展，已现场确认PID114300结束且无旧nanotrack后台任务；本轮继续官方/首GT/car2/无视频。

@@ -87,8 +87,8 @@ class RecoveryCandidateTable {
       const BBox& recent, const BBox& safe) noexcept;
   void observe_triad(RecoveryCandidateKey key) noexcept;
   bool triad_confirmed(RecoveryCandidateKey key) const noexcept;
-  // Resolve only an observed two-entry alias conflict using a fresh current
-  // raw pair. Retire the detector-less history; never transfer its hits.
+  // Retire a two-entry duplicate history using a fresh current raw triad,
+  // before detector expiry or after a pure alias conflict. Transfer no hits.
   bool restart_aliased_triad(RecoveryCandidateKey key, const BBox& recent,
                             const BBox& safe) noexcept;
   void advance_subtarget_probe(RecoveryCandidateKey key, const BBox& bbox,

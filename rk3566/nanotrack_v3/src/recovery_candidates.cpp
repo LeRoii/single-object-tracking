@@ -584,11 +584,11 @@ bool RecoveryCandidateTable::triad_confirmed(RecoveryCandidateKey key) const noe
 bool RecoveryCandidateTable::restart_aliased_triad(
     RecoveryCandidateKey key, const BBox& recent, const BBox& safe) noexcept {
   if (!frame_ || entries_.size() != 2 || !overflow_detectors_.empty() ||
-      !unrepresented_conflict_ || !alias_conflict_only_ || !conflict_trace_ ||
+      !geometry_consistent(recent, safe)) return false;
+  if (unrepresented_conflict_ && (!alias_conflict_only_ || !conflict_trace_ ||
       std::strcmp(conflict_trace_->origin, "MULTIPLE_ASSOCIATIONS") != 0 ||
       !conflict_trace_->source ||
-      *conflict_trace_->source == RecoveryCandidateSource::kDetector ||
-      !geometry_consistent(recent, safe)) return false;
+      *conflict_trace_->source == RecoveryCandidateSource::kDetector)) return false;
   const auto* fresh = find(key);
   if (!fresh || fresh->subtarget_carrier) return false;
   const auto& detector = fresh->from(RecoveryCandidateSource::kDetector);
@@ -596,14 +596,16 @@ bool RecoveryCandidateTable::restart_aliased_triad(
       !geometry_consistent(detector->bbox, safe)) return false;
   const auto& old = entries_[entries_[0].key == key ? 1 : 0];
   if (old.subtarget_carrier || old.from(RecoveryCandidateSource::kDetector) ||
-      old.detector_handoff) return false;
-  // The recorded ambiguity must be exactly these two entries, with no
-  // unrepresented rival or external template disagreement to forgive.
-  const auto& trace = *conflict_trace_;
-  if (!trace.candidates[0] || !trace.candidates[1] ||
-      !((trace.candidates[0]->key == key && trace.candidates[1]->key == old.key) ||
-        (trace.candidates[1]->key == key && trace.candidates[0]->key == old.key)))
-    return false;
+      old.detector_handoff || old.hits() >= required_hits_) return false;
+  // Prevent a duplicate before the detector expires, or resolve only the
+  // exact recorded two-entry ambiguity. A confirmed rival is never retired.
+  if (unrepresented_conflict_) {
+    const auto& trace = *conflict_trace_;
+    if (!trace.candidates[0] || !trace.candidates[1] ||
+        !((trace.candidates[0]->key == key && trace.candidates[1]->key == old.key) ||
+          (trace.candidates[1]->key == key && trace.candidates[0]->key == old.key)))
+      return false;
+  }
   const auto& old_recent = old.from(RecoveryCandidateSource::kRecent);
   const auto& old_safe = old.from(RecoveryCandidateSource::kSafe);
   if (!old_recent || !old_safe || !old_recent->tracker_verified || !old_safe->tracker_verified ||
