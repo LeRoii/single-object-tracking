@@ -2930,6 +2930,70 @@ void test_joint_response_recovery_needs_both_metrics() {
               "one recovered response measure avoids extending a transient dip");
 }
 
+void test_tentative_response_recovery_counts_all_shape_metrics() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.suspicion_enter_ms = 100;
+  config.uncertain_ms = 200;
+  config.stable_frames_for_update = 99;
+  const BBox bbox{70, 50, 30, 30};
+  const ResponseMetrics healthy{0.98F, 0.96F, 20, 30, 0.28F};
+  const ResponseMetrics drop{0.98F, 0.96F, 14, 20, 0.10F};
+  const auto observe = [&](LongTermController& controller, std::uint64_t id,
+                           const ResponseMetrics& metrics) {
+    const auto plan = controller.begin_frame(id, id * 40, false);
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, bbox);
+    recent.metrics = metrics;
+    return controller.finish_frame(plan, {recent}, std::nullopt);
+  };
+  // All metrics remain above their absolute reliable floors. Each pair is
+  // still below its recovery midpoint, although only one entry threshold
+  // remains crossed. Do not let a rebound of the third metric clear the dip.
+  for (const auto& partial : {
+           ResponseMetrics{0.98F, 0.96F, 16, 28, 0.12F},
+           ResponseMetrics{0.98F, 0.96F, 19, 24, 0.12F}}) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(bbox, 0, 0, {320, 240}, make_fixed_target_class(2, false));
+    for (std::uint64_t id = 1; id <= 3; ++id) observe(controller, id, healthy);
+    expect_true(!observe(controller, 4, drop).accepted,
+                "a joint response loss starts the tentative episode");
+    const auto waiting = observe(controller, 5, partial);
+    expect_true(!waiting.accepted && !waiting.trusted_for_state_update &&
+                    waiting.template_action == TemplateAction::kNone &&
+                    waiting.tracking_phase == TrackingPhase::kSuspected,
+                "two unrecovered metrics including peak margin cannot clear the episode");
+    expect_true(observe(controller, 6, healthy).accepted,
+                "clean response still clears a short tentative episode immediately");
+  }
+  // An isolated remaining metric does not acquire a persistent veto.
+  for (const auto& isolated : {
+           ResponseMetrics{0.98F, 0.96F, 16, 30, 0.28F},
+           ResponseMetrics{0.98F, 0.96F, 20, 24, 0.28F},
+           ResponseMetrics{0.98F, 0.96F, 20, 30, 0.12F}}) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(bbox, 0, 0, {320, 240}, make_fixed_target_class(2, false));
+    for (std::uint64_t id = 1; id <= 3; ++id) observe(controller, id, healthy);
+    observe(controller, 4, drop);
+    expect_true(observe(controller, 5, isolated).accepted,
+                "one remaining relative metric decline may clear the transient episode");
+  }
+  ResolvedControllerFixture continuous(config);
+  continuous.initialize(bbox, 0, 0, {320, 240}, make_fixed_target_class(2, false));
+  for (std::uint64_t id = 1; id <= 3; ++id) observe(continuous, id, healthy);
+  const ResponseMetrics partial{0.98F, 0.96F, 16, 28, 0.12F};
+  expect_true(observe(continuous, 4, partial).accepted,
+              "recovery hysteresis cannot introduce a new entry condition while tracking");
+  observe(continuous, 5, drop);
+  ControllerOutput output;
+  for (std::uint64_t id = 6; id <= 13; ++id) {
+    output = observe(continuous, id, partial);
+    expect_true(!output.accepted, "persistent incomplete recovery cannot learn trusted state");
+  }
+  expect_true(output.tracking_phase == TrackingPhase::kSearching,
+              "persistent incomplete recovery uses the existing bounded search budget");
+}
+
 void test_sustained_dual_response_loss_stops_trusted_observations() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5477,6 +5541,7 @@ int main() {
   test_recent_safe_tentative_tracking();
   test_recent_safe_single_metric_dip_is_tentative();
   test_joint_response_recovery_needs_both_metrics();
+  test_tentative_response_recovery_counts_all_shape_metrics();
   test_sustained_dual_response_loss_stops_trusted_observations();
   test_car_partial_visibility_needs_shrink_and_motion();
   test_search_uses_last_clean_response_motion_trend();

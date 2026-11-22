@@ -4,6 +4,14 @@
 
 
 
+
+## 2026-11-22T18:37:44+08:00 暂定响应恢复统一三指标两票，主机验证通过，待板端效果
+
+- 从fa8aae7（e0f1bd2已完成官方三轮并留存）继续同一实验任务。010第三轮158的PSR-24.3%、APCE-13.7%、margin-0.217，原恢复迟滞仅数PSR/APCE，APCE跨过半阈值15%便回到accepted，尽管PSR和margin仍明显下降。进入暂定本来就按PSR/APCE/margin中两项退化计票，退出却遗漏margin。
+- 将仅现有response_degraded_since_ms_且有reference的恢复判定统一为三项各自半阈值中至少两项未恢复则继续暂定。普通Tracking入口、原100/200ms等待预算、detector guard、单项残留退化的清除路径、基线更新机制均未改；未增加GT/车型/帧号特例，也未恢复已否决的全局基线冻结。
+- 新测试覆盖PSR+margin与APCE+margin未恢复、单项残留可清除、健康帧立即清除短暂疑似、普通Tracking不能因新半阈值新增入口、持续未恢复按既有预算Search且不学习可信状态。旧实现实际11断言失败；修正后主机25/25（7.59s）及diff check通过，日志artifacts/board-validation/response-recovery-pair-host-20261122。
+- 下一步新独立目录原生构建/CTest及官方10目标三轮，重点010遮挡接受是否消失，以及005/006/008等是否出现可见误Search。当前仅主机证据，目标active，不晋级main/Debug/手动程序。
+
 ## 2026-11-22T18:36:00+08:00 当前双头几何门官方三轮完成，实际拦住003偏高恢复，整体仍未通过
 
 - 实测e0f1bd225ac0454f090bda96c8d580acb8487146，板端 `/home/neardi/Project/SOT/nt-ten-car-recovery-head-agreement-e0f1bd2`；source archive两端SHA45560333421af81651b218978497708d9125b08ffde1261cf75ad77c08939449，binary SHA7b3b2a4c759168dd063072fe2d4c1e5785fd6a59a67c24d834d57b31a35717cb。原生26/26（13.30s），主机25/25（7.31s）。同一冻结profile9c1d6c…、smoke/官方模型/manifest/labels/输入再次input-verification通过，board-identity/run.log记录Linux6.1.84/RKNN2.1.0/driver0.9.8。

@@ -1137,16 +1137,22 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
   const bool response_weak = metrics.psr < config_.reliable_psr ||
                              metrics.apce < config_.reliable_apce ||
                              metrics.peak_margin < config_.reliable_peak_margin;
-  // Once a response dip has made a frame tentative, two response-shape
-  // measures must recover together before clearing it. Half of each configured
-  // drop is the hysteresis boundary; an isolated metric dip may still clear on
-  // the next clean frame. This does not change when search becomes eligible.
-  const bool joint_response_not_recovered = response_degraded_since_ms_ &&
-      response.reference &&
-      metrics.psr < response.reference->psr *
-          (1.0F - 0.5F * config_.response_psr_drop_ratio) &&
-      metrics.apce < response.reference->apce *
-          (1.0F - 0.5F * config_.response_apce_drop_ratio);
+  // Entry already counts PSR, APCE and peak margin. During an existing
+  // tentative episode, use those same three measures for recovery: two still
+  // below their midpoints cannot clear it just because the third rebounds.
+  // One remaining dip may clear; ordinary tracking and search timing retain
+  // their entry rules and budgets.
+  int unrecovered_response_metrics = 0;
+  if (response_degraded_since_ms_ && response.reference) {
+    unrecovered_response_metrics =
+        static_cast<int>(metrics.psr < response.reference->psr *
+            (1.0F - 0.5F * config_.response_psr_drop_ratio)) +
+        static_cast<int>(metrics.apce < response.reference->apce *
+            (1.0F - 0.5F * config_.response_apce_drop_ratio)) +
+        static_cast<int>(metrics.peak_margin < response.reference->peak_margin -
+            0.5F * config_.occlusion_peak_margin_drop);
+  }
+  const bool joint_response_not_recovered = unrecovered_response_metrics >= 2;
   // The newly staged recovery template defines a fresh size reference.
   // Applying the old tracking-height cue during its probation can turn normal
   // post-recovery aspect settling into a false occlusion signal.
