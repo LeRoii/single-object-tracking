@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:00:31+08:00 仅官方三轮完成；等待期累计确认未获净改善，撤回实验
+
+- 实测候选提交20b33806309527578506f4133a3071df114dcda1，原生目录`/home/neardi/Project/SOT/nt-ten-car-warm-confirmation-20b3380`。源码archive两端SHA 41fc8e54aaf4fa88d349fdf87ae31dcf76f2a0e7c4195cc57512213337ffa6e9，程序SHA 42c8b17c0d83651e1df6cc2954f7f1084f9ffe3c1c677ad4208b436665b6f783。原生CTest26/26（13.78s），主机25/25（8.25s）；固定profile SHA 9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46。官方模型/manifest/label/输入SHA沿用前条冻结身份并通过model-inputs.sha256校验，板端身份保存在board-identity.txt、run.log（Linux6.1.84/RKNN2.1.0/driver0.9.8）。
+- 实际命令为`setsid nohup bash /tmp/build-run-warm-confirmation.sh`，真实PID78809，已完成无残留。run-batch.sh沿用smoke.conf和no-tracker-admission.conf、首GT/class2/30FPS/camera true、`--output-video ""`，仅官方30次exit0/271帧；没有运行g5000。板端`runs/warm-confirmation-20261122/on-{1,2,3}/car_*`无avi/mp4。结果archive两端SHA 43fd408a3c590a4093c383671510f09569b97768f95c19f6715f2add735b8099，主机`artifacts/board-validation/ten-car-warm-confirmation-20261122`。
+- 150文本SHA、30首GT初始化/known car2/init detector0/官方路径/30FPS协议通过，最大初框差0.000038px。实际186帧出现SEARCH_MIN_AGE且已有hit，均未接受；所有重捕仍满足连续未接受至少400ms。异步覆盖0/让出46，摄像运动日志及输入校验保留。单测语义在真实板端确实执行，但不等于性能改善。
+- 重捕001185/189/187；002230/230/229；003均145；004145/157/150；005188/185/185；006224/220/219（另134/137/132）；007229/231/231；008257/263/259；010168/168/174；009无。所有30次无可见accepted_far或出画接受。005仍三轮172遮挡accepted；010前两轮168按现有真值属于full_occlusion，静态图显示同一黄车已在杆件下露出、接受框偏高，**不能把此真值边界差异直接宣称错车**；未改真值或评分。正式canonical分别2/10、3/10、3/10，full_object3/10、5/10、6/10，仍不是全PASS。
+- 与此前ee8a93c官方三轮相比，005两次早于原187/191/187，但004从145/144/146变145/157/150，006从220/219/217变224/220/219。全部可见控制中心>0.5GT对角线点由21增至32，30次均误差的等权平均2.858→3.137px。004第二轮148～155 UNREPRESENTED_MATCH，156/157新triad才通过；006首轮214～220原始头包含桥面、控制中心仍偏高。已查看两张静态逐帧图，保留regression-frame-traces.json和baseline-comparison.json。异步时序有波动，三轮不足以证明每一项差异由改动单独造成，但没有足够净收益支持采用。
+- **决策：不采用20b3380作为算法基线。** 保留该提交、独立板端目录、源码和实验记录；只撤回本轮controller源码和对应测试，恢复为e578370/ee8a93c算法，`git diff e578370 -- rk3566/nanotrack_v3`为空。没有覆盖手动测试程序、main或Debug，没有push或生产handoff。恢复后主机CTest25/25通过（7.78s），结果保存在同artifact的restored-ctest.log。
+- 目标仍active。本轮完成官方真实验证和负向实验裁决，无外部阻塞。下一步从恢复的基线检查有效候选因新detector焦点/关联冲突重新计数的问题，尤其005188～191；不直接缩短400ms，不再次启动g5000。需精确候选记录时补诊断，不能从CSV缺失的候选表推断具体身份。
+
 ## 2026-11-22T15:51:00+08:00 最短等待期间累计可过期确认，官方权重候选
 
 - 同一实验分支`codex/rk3588-ten-car-trajectory`、工作树`.worktrees/rk3588-official-g5000-gt`，基线e5783702952f4e17b3ffbeb1bf233bec40a307d3；未改模型/profile/400ms最短等待。当前仅官方、首GT/car2/30FPS/camera true，后续不再运行g5000，不保存视频。

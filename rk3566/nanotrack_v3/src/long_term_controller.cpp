@@ -1577,13 +1577,7 @@ LongTermController::confirm_recovery_candidate(
     const std::optional<EvaluatedObservation>& recent,
     const std::optional<EvaluatedObservation>& safe,
     ControllerOutput& output) {
-  const bool age_eligible = search_reacquisition_eligible(plan.timestamp_ms);
-  // Full-object search already probes candidates during the waiting period.
-  // Keep those verifications in the ordinary expiring window, but never
-  // publish recovery before the minimum age. Subtarget probe scheduling and
-  // rollback transactions retain their existing eligibility boundary.
-  if (!age_eligible && (!loss_start_ms_ || rollback_pending_ ||
-      config_.detector_target_mode != DetectorTargetMode::kFullObject)) {
+  if (!search_reacquisition_eligible(plan.timestamp_ms)) {
     output.recovery_reason = "SEARCH_MIN_AGE";
     return std::nullopt;
   }
@@ -1878,10 +1872,6 @@ LongTermController::confirm_recovery_candidate(
       output.detector_candidate_locked = candidate->hits() > 0;
       output.detector_confirmation_hits = candidate->hits();
     }
-  }
-  if (!age_eligible) {
-    output.recovery_reason = "SEARCH_MIN_AGE";
-    return std::nullopt;
   }
   if (output.recovery_conflict) {
     output.recovery_reason = "IDENTITY_CONFLICT";
