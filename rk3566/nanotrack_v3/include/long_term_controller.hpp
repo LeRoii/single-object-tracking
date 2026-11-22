@@ -1,6 +1,7 @@
 #pragma once
 
 #include "controller_config.hpp"
+#include "camera_search_motion.hpp"
 #include "long_term_types.hpp"
 #include "motion_estimator.hpp"
 #include "occlusion_evidence.hpp"
@@ -25,6 +26,9 @@ struct SearchPlan {
   ControlSource control_source = ControlSource::kNone;
   BBox motion_predicted_bbox{};
   BBox predicted_bbox{};
+  // Provisional visual crop only; predicted_bbox remains the geometry-gate
+  // reference and motion_predicted_bbox remains the independent coast.
+  std::optional<BBox> tentative_visual_crop;
   float search_scale = 1.0F;
   HypothesisSource hypothesis_source = HypothesisSource::kMotion;
   DetectorTargetMode detector_target_mode = DetectorTargetMode::kFullObject;
@@ -51,6 +55,8 @@ struct SearchPlan {
   bool visual_probe_target_corrob = false;
   std::optional<SearchHint> search_hint;
   std::int64_t motion_search_age_ms = -1;
+  std::int64_t motion_velocity_age_ms = -1;
+  bool camera_motion_applied = false;
   bool motion_prediction_confident = false;
   float motion_velocity_x = 0.0F;
   float motion_velocity_y = 0.0F;
@@ -59,6 +65,9 @@ struct SearchPlan {
   float motion_scale_velocity_width = 0.0F;
   float motion_scale_velocity_height = 0.0F;
   std::optional<RecoveryCandidateKey> recovery_probe;
+  bool recovery_motion_audit = false;
+  bool recovery_probe_shape_held = false;
+  bool recovery_paired_tracker_probe = false;
   // Present only when this frame plans an unlocked subtarget offset.
   std::optional<bool> subtarget_probe_is_final;
   TemplateRunMode template_run_mode = TemplateRunMode::kRecentOnly;
@@ -105,6 +114,13 @@ struct ControllerOutput {
   bool control_valid = false;
   bool accepted = false;
   bool reacquired = false;
+  std::int64_t recovery_wait_credit_ms = 0;
+  bool tentative_motion_conflict = false;
+  bool recovery_shape_window_reset = false;
+  std::size_t recovery_focus_retained_hits = 0;
+  bool recovery_alias_restarted = false;
+  std::optional<BBox> recovery_support_reference;
+  std::optional<std::uint64_t> recovery_support_frame;
   bool motion_update_valid = false;
   bool motion_correction_applied = false;
   bool motion_input_frozen = false;
@@ -112,6 +128,10 @@ struct ControllerOutput {
   bool motion_freeze_cleared = false;
   std::int64_t motion_freeze_age_ms = 0;
   const char* motion_gate_reason = "NONE";
+  std::optional<MotionSnapshot> search_entry_motion;
+  std::optional<MotionSnapshot> search_entry_reference;
+  bool search_entry_reference_held = false;
+  bool search_entry_uses_reference = false;
   AcceptedObservationPath accepted_observation_path =
       AcceptedObservationPath::kDirect;
   TemplateKind selected_template = TemplateKind::kAnchor;
@@ -120,6 +140,11 @@ struct ControllerOutput {
   TemplateTransitionResult template_transition_result = TemplateTransitionResult::kNone;
   bool template_transition_applied = false;
   bool template_probation_active = false;
+  bool recovery_probation_geometry_conflict = false;
+  bool template_learning_paused_clipped = false;
+  bool response_baseline_paused_clipped = false;
+  std::uint8_t recovery_triad_rejoined_sources = 0;
+  bool recovery_supported_shape_continuity = false;
   const char* template_transition_reason = "NONE";
   const char* state_change_reason = "NONE";
   // Diagnostic masks: score=1, PSR=2, APCE=4, peak margin=8.
@@ -140,6 +165,7 @@ struct ControllerOutput {
   bool recovery_triad_eligible = false;
   bool recovery_triad_focused = false;
   const char* recovery_conflict_cause = "NONE";
+  std::optional<RecoveryConflictTrace> recovery_conflict_trace;
   std::optional<ResponseReference> trusted_response_reference;
   std::optional<float> response_psr_relative_delta;
   std::optional<float> response_apce_relative_delta;
@@ -160,6 +186,7 @@ struct ControllerOutput {
   DetectorBatchStatus detector_status = DetectorBatchStatus::kNone;
   std::size_t detector_candidates_queued = 0;
   std::size_t detector_position_valid_count = 0;
+  std::size_t detector_tracker_supported_admissions = 0;
   std::size_t detector_position_rejected_count = 0;
   std::optional<std::uint64_t> detector_candidate_id;
   std::size_t detector_same_class_candidates = 0;
@@ -227,6 +254,7 @@ struct ControllerOutput {
   std::optional<RecoveryCandidateKey> recovery_candidate_key;
   std::size_t recovery_confirmation_hits = 0;
   bool recovery_detector_center_fused = false;
+  bool recovery_supported_center_fused = false;
   bool recovery_conflict = false;
   std::vector<DetectorCandidateDiagnostic> detector_candidate_diagnostics;
   TargetClassState target_class{};
@@ -243,7 +271,8 @@ class LongTermController {
                   const TargetClassState& target_class = TargetClassState{});
   SearchPlan begin_frame(std::uint64_t frame_id,
                          std::int64_t timestamp_ms,
-                         bool detector_ready);
+                         bool detector_ready,
+                         const std::optional<SearchMotionHint>& camera_hint = std::nullopt);
   ControllerOutput finish_frame(
       const SearchPlan& plan,
       const std::vector<TrackerObservation>& observations,
@@ -312,6 +341,7 @@ class LongTermController {
   struct DetectorIngestResult {
     DetectorBatchStatus status = DetectorBatchStatus::kNone;
     std::size_t position_valid_count = 0;
+    std::size_t tracker_supported_admissions = 0;
     std::size_t position_rejected_count = 0;
     std::vector<DetectorCandidateDiagnostic> diagnostics;
   };
@@ -336,7 +366,8 @@ class LongTermController {
   enum class RecentDisposition { kDirect, kTentative, kSearch };
   RecentDisposition assess_recent(const SearchPlan& plan,
                                   const EvaluatedObservation& recent,
-                                  const ResponseBaselineEvaluation& response);
+                                  const ResponseBaselineEvaluation& response,
+                                  ControllerOutput& output);
   RecentDisposition assess_unknown_grace(const SearchPlan& plan,
                                          const EvaluatedObservation& recent,
                                          const std::optional<EvaluatedObservation>& safe,
@@ -404,9 +435,19 @@ class LongTermController {
   static void validate_output_semantics(const ControllerOutput& output);
   static void finalize_output_semantics(ControllerOutput& output);
 
+  struct TentativeMotionSample {
+    BBox observation_bbox;
+    BBox motion_bbox;
+    std::int64_t timestamp_ms;
+  };
+
   struct TentativeControl {
     BBox bbox;
     std::int64_t timestamp_ms;
+    BBox observation_bbox{};
+    std::uint64_t frame_id = 0;
+    std::vector<TentativeMotionSample> motion_trace{};
+    bool crop_eligible = false;
   };
 
   struct UnknownGraceTrace {
@@ -440,6 +481,38 @@ class LongTermController {
     std::optional<std::int64_t> motion_response_drop_since_ms;
     TrackingMode mode;
   };
+
+  // Trusted state retained across a recovery template trial. Frame IDs,
+  // detector generations and template transaction IDs deliberately stay live.
+  struct RecoveryRollback {
+    PredictionCheckpoint prediction;
+    ResponseBaseline response_baseline;
+    OcclusionEvidenceTracker occlusion_evidence;
+    OcclusionEvidenceDecision occlusion_decision;
+    DimensionScaleState width_scale;
+    DimensionScaleState height_scale;
+    BBox bbox;
+    BBox display_bbox;
+    std::int64_t trusted_ms;
+    std::int64_t prediction_ms;
+    std::optional<std::int64_t> loss_start_ms;
+    std::optional<std::int64_t> unaccepted_since_ms;
+    std::optional<MotionSnapshot> search_reference;
+    bool search_reference_held;
+    std::optional<std::int64_t> search_clean_since_ms;
+    bool motion_search_active;
+    bool recovery_conflict_seen;
+    bool hold_used;
+    std::size_t hold_remaining;
+    std::size_t coast_age;
+    std::size_t suspicion_frames;
+    std::optional<ScaleReference> frozen_scale;
+  };
+  PredictionCheckpoint capture_prediction_checkpoint() const;
+  void restore_recovery_state() noexcept;
+  // At most one entry; vector keeps controller move-assignment noexcept
+  // while frame checkpoints deep-copy the trial state.
+  std::vector<RecoveryRollback> recovery_rollback_;
 
   struct RecoveryAcceptance {
     explicit RecoveryAcceptance(const ControllerConfig& config)
@@ -483,6 +556,7 @@ class LongTermController {
   bool legacy_anchor_observations_ = false;
   bool recent_safe_observations_ = false;
   RecoveryCandidateTable recovery_candidates_;
+  std::optional<RecoveryCandidateKey> recovery_motion_audited_candidate_;
   OcclusionEvidenceTracker occlusion_evidence_;
   OcclusionEvidenceDecision occlusion_decision_{};
   FrameSize frame_size_{};
@@ -496,6 +570,9 @@ class LongTermController {
   TrackingMode last_output_mode_ = TrackingMode::kTracking;
   TrackingPhase last_output_phase_ = TrackingPhase::kTracking;
   std::optional<std::int64_t> loss_start_ms_;
+  // Continuous completed frames without an accepted observation, including
+  // tentative/SUSPECTED frames before the formal search transition.
+  std::optional<std::int64_t> unaccepted_since_ms_;
   std::optional<std::int64_t> last_detector_request_ms_;
   std::optional<std::uint64_t> last_detector_request_frame_;
   std::optional<BBox> last_detector_request_motion_bbox_;

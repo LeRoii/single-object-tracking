@@ -31,6 +31,7 @@ bool parse_bool(const std::string& key, const std::string& text) {
 const std::unordered_map<std::string, std::string>& option_names() {
   static const std::unordered_map<std::string, std::string> names{
       {"video", "--video"},
+      {"camera_motion", "--camera-motion"},
       {"bbox", "--bbox"},
       {"model_dir", "--model-dir"},
       {"output_video", "--output-video"},

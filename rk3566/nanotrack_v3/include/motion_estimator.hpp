@@ -18,6 +18,8 @@ struct MotionSnapshot {
   float scale_velocity_height = 0.0F;
   std::int64_t search_age_ms = -1;
   bool prediction_confident = false;
+  // Time of the observation that established this velocity, not snapshot time.
+  std::optional<std::int64_t> velocity_evidence_timestamp_ms;
 };
 
 class MotionEstimator {
@@ -65,7 +67,9 @@ class MotionEstimator {
   float acceleration_x_ = 0.0F;
   float acceleration_y_ = 0.0F;
   std::int64_t last_timestamp_ms_ = 0;
+  std::int64_t velocity_evidence_timestamp_ms_ = 0;
   float last_dt_seconds_ = 0.0F;
+  float uncorrected_dt_seconds_ = 0.0F;
   int frame_width_ = 0;
   int frame_height_ = 0;
   bool initialized_ = false;

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
@@ -944,8 +945,12 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   row.normalized_center_residual = output.normalized_center_residual;
   row.area_log_change = output.area_log_change;
   row.aspect_log_change = output.aspect_log_change;
-  row.search_scale = output.search_scale;
-  row.hypothesis_source = output.hypothesis_source;
+  // A failed recovery republishes restored motion without another inference.
+  // Keep the crop metadata paired with the raw heads that actually ran.
+  row.search_scale = result.recovery_state_restored
+      ? result.plan.search_scale : output.search_scale;
+  row.hypothesis_source = result.recovery_state_restored
+      ? result.plan.hypothesis_source : output.hypothesis_source;
   row.motion_predicted_bbox = result.plan.motion_predicted_bbox;
   row.detector_configured = result.detector.configured;
   row.detector_ready = result.detector.ready;
@@ -1072,6 +1077,178 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   row.tracker_ms = result.tracker_ms;
   row.runtime_ms = result.runtime_ms;
   row.note = note;
+  if (result.guard_stream_active || result.guard_batch_received) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "SUSPECTED_GUARD(stream=" + std::to_string(result.guard_stream_active) +
+        ";batch=" + std::to_string(result.guard_batch_received) +
+        ";fresh=" + std::to_string(result.guard_batch_fresh) +
+        ";display_reused=" + std::to_string(result.guard_reused_display) +
+        ";trace_continuous=" + std::to_string(result.guard_trace_continuous) +
+        ";source_found=" + std::to_string(result.guard_source_observation_found) +
+        ";matches=" + std::to_string(result.guard_matching_candidates) +
+        ";hits=" + std::to_string(result.suspected_detector_guard_hits) +
+        ";applied=" + std::to_string(result.suspected_detector_guard_applied);
+    if (result.guard_best_source_iou) {
+      row.note += ";source_iou=" + number(*result.guard_best_source_iou) +
+          ";current_iou=" + number(*result.guard_best_current_iou) +
+          ";confidence=" + number(*result.guard_best_confidence);
+    }
+    if (result.guard_best_aligned_iou) {
+      row.note += ";aligned_iou=" + number(*result.guard_best_aligned_iou);
+    }
+    row.note += ")";
+  }
+  if (result.guard_confirmation_continued) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "GUARD_CONFIRMATION_CONTINUED";
+  }
+  if (result.identity_foreign_tracks || result.identity_excluded_observations ||
+      result.identity_excluded_detections ||
+      (result.identity_tracks && result.detector.batch_received)) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "DETECTOR_IDENTITY(tracks=" + std::to_string(result.identity_tracks) +
+        ";consistent=" + std::to_string(result.identity_consistent_tracks) +
+        ";votes=" + std::to_string(result.identity_votes) +
+        ";foreign=" + std::to_string(result.identity_foreign_tracks) +
+        ";excluded_observations=" + std::to_string(result.identity_excluded_observations) +
+        ";excluded_detections=" + std::to_string(result.identity_excluded_detections) + ")";
+  }
+  if (output.search_entry_motion) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "SEARCH_TREND(current_vx=" + number(output.search_entry_motion->velocity_x) +
+        ";current_vy=" + number(output.search_entry_motion->velocity_y);
+    if (output.search_entry_reference) {
+      row.note += ";reference_vx=" + number(output.search_entry_reference->velocity_x) +
+          ";reference_vy=" + number(output.search_entry_reference->velocity_y);
+    }
+    row.note += ";held=" + std::to_string(output.search_entry_reference_held ? 1 : 0) +
+        ";used_reference=" + std::to_string(output.search_entry_uses_reference ? 1 : 0) + ")";
+  }
+  if (result.plan.tracking_phase == TrackingPhase::kSearching &&
+      result.plan.motion_velocity_age_ms >= 0) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "MOTION_VELOCITY_AGE(ms=" +
+        std::to_string(result.plan.motion_velocity_age_ms) +
+        ";search_ms=" + std::to_string(result.plan.motion_search_age_ms) +
+        ";confident=" + std::to_string(result.plan.motion_prediction_confident ? 1 : 0) + ")";
+  }
+  if (output.recovery_shape_window_reset) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_SHAPE_WINDOW_RESET";
+  }
+  if (output.recovery_support_reference) {
+    if (!row.note.empty()) row.note += ";";
+    const auto& box = *output.recovery_support_reference;
+    row.note += "RECOVERY_SUPPORT_REFERENCE(frame=" +
+        std::to_string(output.recovery_support_frame.value_or(0)) + ";bbox=" +
+        std::to_string(box.x) + "," + std::to_string(box.y) + "," +
+        std::to_string(box.width) + "," + std::to_string(box.height) + ")";
+  }
+  if (output.recovery_alias_restarted) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_ALIAS_RESTART";
+  }
+  if (output.recovery_focus_retained_hits > 0) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_FOCUS_CONTINUITY(hits=" +
+        std::to_string(output.recovery_focus_retained_hits) + ")";
+  }
+  if (output.tentative_motion_conflict) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "TENTATIVE_MOTION_CONFLICT";
+  }
+  if (output.recovery_wait_credit_ms > 0) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_WAIT_CREDIT(ms=" +
+        std::to_string(output.recovery_wait_credit_ms) + ")";
+  }
+  if (result.camera_translation) {
+    const auto& camera = *result.camera_translation;
+    std::ostringstream trace;
+    trace << std::setprecision(std::numeric_limits<double>::max_digits10)
+          << "CAMERA_INPUT(epoch=" << camera.epoch << ";x=" << camera.x
+          << ";y=" << camera.y << ";valid=" << (camera.valid ? 1 : 0) << ")";
+    if (!row.note.empty()) row.note += ";";
+    row.note += trace.str();
+  }
+  if (result.recovery_state_restored) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_STATE_RESTORED";
+    if (result.recovery_rollback_camera_applied) row.note += ";RECOVERY_CAMERA_RESTORED";
+  }
+  if (result.camera_history_sample_bbox) {
+    const auto& box = *result.camera_history_sample_bbox;
+    std::ostringstream trace;
+    trace << std::setprecision(std::numeric_limits<float>::max_digits10)
+          << "CAMERA_SAMPLE(bbox=" << box.x << "," << box.y << ","
+          << box.width << "," << box.height << ")";
+    if (!row.note.empty()) row.note += ";";
+    row.note += trace.str();
+  }
+  if (result.camera_history_response_held) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_HISTORY_RESPONSE_HELD";
+    if (result.camera_history_response_held_bbox) {
+      const auto& box = *result.camera_history_response_held_bbox;
+      std::ostringstream trace;
+      trace << std::setprecision(std::numeric_limits<float>::max_digits10)
+            << "(bbox=" << box.x << "," << box.y << ","
+            << box.width << "," << box.height << ")";
+      row.note += trace.str();
+    }
+  }
+  if (result.camera_history_clipped) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_HISTORY_CLIPPED";
+  }
+  if (result.plan.camera_motion_applied) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_SEARCH_MOTION";
+  }
+  if (result.camera_unclipped_bbox) {
+    const auto& raw = *result.camera_unclipped_bbox;
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_SEARCH_EXTENT(raw=" + number(raw.x) + "," +
+        number(raw.y) + "," + number(raw.width) + "," + number(raw.height) + ")";
+  }
+  if (result.camera_visible_extent_applied) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_VISIBLE_EXTENT";
+  }
+  if (result.camera_prediction_outside_view) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_PREDICTION_OUTSIDE_VIEW";
+  }
+  if (result.plan.recovery_motion_audit) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_MOTION_AUDIT";
+  }
+  if (output.recovery_probation_geometry_conflict) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PROBATION_GEOMETRY_CONFLICT";
+  }
+  if (output.template_learning_paused_clipped) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "TEMPLATE_LEARNING_PAUSED_CLIPPED";
+  }
+  if (output.response_baseline_paused_clipped) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RESPONSE_BASELINE_PAUSED_CLIPPED";
+  }
+  if (output.recovery_supported_shape_continuity) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_SUPPORTED_SHAPE_CONTINUITY";
+  }
+  if (output.recovery_triad_rejoined_sources != 0) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_TRIAD_REJOINED(sources=" +
+        std::to_string(output.recovery_triad_rejoined_sources) + ")";
+  }
+  if (output.detector_tracker_supported_admissions > 0) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "TRACKER_SUPPORTED_DETECTOR_ADMISSION(count=" +
+        std::to_string(output.detector_tracker_supported_admissions) + ")";
+  }
   if (output.unknown_response_vote_enabled) {
     if (!row.note.empty()) row.note += ";";
     row.note += "UNKNOWN_RESPONSE_VOTE(abs=" +
@@ -1083,7 +1260,8 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
 
   if (std::string_view(output.recovery_reason) == "IDENTITY_CONFLICT" ||
       std::string_view(output.recovery_reason) == "AWAITING_CONFIRMATION" ||
-      std::string_view(output.recovery_reason) == "RECOVERY_STAGED") {
+      std::string_view(output.recovery_reason) == "RECOVERY_STAGED" ||
+      std::string_view(output.recovery_reason) == "RECOVERY_HEAD_GEOMETRY_DISAGREEMENT") {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_EVIDENCE(recent=";
     row.note += output.recovery_recent_quality;
@@ -1095,6 +1273,35 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += (output.recovery_triad_focused ? "1" : "0");
     row.note += ";conflict=";
     row.note += output.recovery_conflict_cause;
+    row.note += ")";
+  }
+  if (output.recovery_conflict_trace) {
+    const auto& trace = *output.recovery_conflict_trace;
+    const auto box_text = [](const BBox& box) {
+      return number(box.x) + "," + number(box.y) + "," +
+             number(box.width) + "," + number(box.height);
+    };
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_CONFLICT_TRACE(origin=" + std::string(trace.origin) +
+        ";frame=" + std::to_string(trace.frame_id);
+    if (trace.source) row.note += ";source=" + std::string(candidate_source(*trace.source));
+    if (trace.observation) row.note += ";observed=" + box_text(trace.observation->bbox);
+    for (std::size_t i = 0; i < trace.candidates.size(); ++i) {
+      if (!trace.candidates[i]) continue;
+      const auto& candidate = *trace.candidates[i];
+      const std::string prefix = ";c" + std::to_string(i);
+      row.note += prefix + "=" + candidate_source(candidate.key.source) + "," +
+          std::to_string(candidate.key.id) + "," + std::to_string(candidate.key.generation);
+      row.note += prefix + "_hits=" + std::to_string(candidate.hits());
+      for (const auto source : {RecoveryCandidateSource::kRecent,
+                               RecoveryCandidateSource::kSafe,
+                               RecoveryCandidateSource::kDetector}) {
+        const auto& evidence = candidate.from(source);
+        if (!evidence) continue;
+        row.note += prefix + "_" + candidate_source(source) + "=" +
+            std::to_string(evidence->frame_id) + "," + box_text(evidence->bbox);
+      }
+    }
     row.note += ")";
   }
   if (result.detector_size_output_applied) {
@@ -1117,9 +1324,31 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "DETECTOR_TRACKING_SIZE_CONFIRMED";
   }
+  if (output.recovery_supported_center_fused) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_SUPPORTED_CENTER_FUSED";
+  }
   if (output.recovery_detector_center_fused) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_DETECTOR_CENTER_FUSED";
+  }
+  if (result.visual_probe_deferred_pending_detector) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "VISUAL_PROBE_DEFERRED_PENDING_DETECTOR";
+  }
+  if (result.plan.recovery_paired_tracker_probe) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PAIRED_TRACKER_PROBE";
+  }
+  if (result.plan.recovery_probe_shape_held) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PROBE_SHAPE_HELD";
+  }
+  if (result.plan.tentative_visual_crop) {
+    if (!row.note.empty()) row.note += ";";
+    const auto& crop = *result.plan.tentative_visual_crop;
+    row.note += "TENTATIVE_VISUAL_CROP(bbox=" + number(crop.x) + "," +
+        number(crop.y) + "," + number(crop.width) + "," + number(crop.height) + ")";
   }
   if (result.visual_probe_ran) {
     if (!row.note.empty()) row.note += ";";
@@ -1271,6 +1500,7 @@ std::string tracking_session_metadata_json(
     const TrackingSessionMetadata& metadata) {
   const double numeric_values[] = {
       metadata.source_fps,
+      metadata.replay_fps,
       metadata.reliable_score,
       metadata.reliable_psr,
       metadata.reliable_apce,
@@ -1411,6 +1641,8 @@ std::string tracking_session_metadata_json(
          << "  \"rknn_driver_version\": \""
          << json_escape(metadata.rknn_driver_version) << "\",\n"
          << "  \"source_fps\": " << metadata.source_fps << ",\n"
+         << "  \"camera_motion\": " << (metadata.camera_motion ? "true" : "false") << ",\n"
+         << "  \"replay_fps\": " << metadata.replay_fps << ",\n"
          << "  \"fps_fallback\": "
          << (metadata.fps_fallback ? "true" : "false") << ",\n"
          << "  \"frame_step_ms\": " << metadata.frame_step_ms << ",\n"

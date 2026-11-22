@@ -10,6 +10,7 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace nanotrack {
@@ -282,6 +283,10 @@ TargetClassInitializationResult LongTermRuntime::initialize(
                                FrameSize{image.width, image.height}, &image);
   result.display_bbox = adaptive_display_.current();
   tracker_.initialize(image, initial_bbox);
+  detector_identity_.reset(FrameSize{image.width, image.height},
+      controller_.config().detector_identity_enabled
+          ? result.target_class.target_class_id.value_or(-1) : -1);
+  detector_identity_.observe_accepted(frame_id, timestamp_ms, initial_bbox);
   trusted_brightness_.clear();
   if (visual_suspect_bright_ratio_ > 0.0F || lower_band_visibility_veto_)
     trusted_brightness_.push_back(bright_fraction(image, initial_bbox));
@@ -292,6 +297,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_guard_request_ms_.reset();
   last_guard_batch_frame_id_.reset();
   last_guard_source_ms_.reset();
+  pending_guard_confirmation_.reset();
   last_guard_candidate_bbox_.reset();
   published_tracking_bbox_.reset();
   last_published_output_bbox_.reset();
@@ -307,6 +313,9 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_tracking_size_batch_frame_id_.reset();
   last_guard_confidence_.reset();
   last_display_motion_support_.reset();
+  corroborated_motion_history_.clear();
+  camera_search_motion_.clear();
+  recovery_camera_rollback_.reset();
   guard_hits_ = 0;
   guard_stream_active_ = false;
   guard_protection_active_ = false;
@@ -320,12 +329,16 @@ TargetClassInitializationResult LongTermRuntime::initialize(
 RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                                   std::uint64_t frame_id,
                                                   std::int64_t timestamp_ms,
-                                                  bool lower_band_crossing) {
+                                                  bool lower_band_crossing,
+                                                  const std::optional<CameraTranslation>& camera) {
   if (!initialized_) throw std::logic_error("long-term runtime is not initialized");
   if (frame_open_) throw std::logic_error("previous runtime frame is unfinished");
   if (revocation_waiting_for_ack_) throw std::logic_error("template slot revocation has not been logged");
   const auto total_start = std::chrono::steady_clock::now();
   RuntimeFrameResult result;
+  auto next_identity = detector_identity_;
+  auto next_camera_motion = camera_search_motion_;
+  auto next_recovery_camera = recovery_camera_rollback_;
   result.target_class = last_initialization_.target_class;
   result.detector.configured = detector_configured_;
   bool completed = false;
@@ -348,6 +361,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       controller_.abort_frame();
       controller_.discard_template_probation();
     }
+    if (recovery_camera_rollback_ && controller_.recovery_rollback_.empty()) {
+      camera_search_motion_ = std::move(*recovery_camera_rollback_);
+      recovery_camera_rollback_.reset();
+      tracker_.restore_bbox(controller_.current_bbox());
+    }
   };
   frame_open_ = true;
   ScopedCleanup frame_cleanup(
@@ -363,8 +381,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       [](int) noexcept {});
   validate_image(image);
   result.detector.ready = detector_.available() && detector_.can_submit();
+  result.camera_translation = camera;
+  next_camera_motion.advance(timestamp_ms, camera, controller_.config().motion_max_dt_ms);
+  if (next_recovery_camera)
+    next_recovery_camera->advance(timestamp_ms, camera, controller_.config().motion_max_dt_ms);
+  if (previous_output_phase_ == TrackingPhase::kSearching) next_camera_motion.begin_search();
+  const auto camera_hint = next_camera_motion.prediction(image.width, image.height);
   result.plan = controller_.begin_frame(frame_id, timestamp_ms,
-                                        result.detector.ready);
+                                        result.detector.ready, camera_hint);
+  if (result.plan.camera_motion_applied && camera_hint) {
+    result.camera_unclipped_bbox = camera_hint->unclipped_bbox;
+  }
   const auto& guard_config = controller_.config();
   const bool guard_class = result.target_class.target_class_id &&
       (*result.target_class.target_class_id == 0 ||
@@ -372,6 +399,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   const bool guard_stream = guard_config.suspected_detector_guard_enabled &&
       guard_class && (result.plan.tracking_phase == TrackingPhase::kSuspected ||
                       guard_stream_active_);
+  result.guard_stream_active = guard_stream;
 
   std::optional<DetectorRequest> display_request;
   if (result.plan.request_detector && result.plan.detector_request) {
@@ -381,6 +409,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.detector.request_purpose = result.plan.detector_request->purpose;
     try {
       detector_.submit(image, *result.plan.detector_request);
+      next_identity.mark_requested(timestamp_ms);
       result.detector.request_submitted = true;
     } catch (const std::exception& error) {
       result.detector.error = error.what();
@@ -388,14 +417,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   } else if (!guard_stream &&
              !(visual_suspect_bright_ratio_ > 0.0F &&
                previous_output_phase_ == TrackingPhase::kSuspected) &&
-             adaptive_display_.should_request(result.plan.tracking_phase,
+             (adaptive_display_.should_request(result.plan.tracking_phase,
                                               timestamp_ms,
-                                              result.detector.ready)) {
+                                              result.detector.ready) ||
+              (result.plan.tracking_phase == TrackingPhase::kTracking &&
+               result.detector.ready && next_identity.should_request(timestamp_ms)))) {
     display_request = adaptive_display_.make_request(frame_id, timestamp_ms);
     result.detector.request_frame_id = frame_id;
     result.detector.request_purpose = display_request->purpose;
     try {
       detector_.submit(image, *display_request);
+      next_identity.mark_requested(timestamp_ms);
       adaptive_display_.mark_request_submitted(timestamp_ms);
       result.detector.request_submitted = true;
     } catch (const std::exception& error) {
@@ -451,83 +483,90 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       if (brightness_reference > 0.0F) {
         result.visual_probe_brightness_ratio = observed_brightness / brightness_reference;
       }
-      result.visual_probe_ran = true;
-      const auto crop = make_visual_crop(image, result.plan.motion_predicted_bbox);
-      const ImageView canvas{crop.pixels.data(), 640, 640, 640U * 3U, 3};
-      const DetectorRequest request{frame_id, timestamp_ms,
-          BBox{0.0F, 0.0F, 640.0F, 640.0F}, 100, 0,
-          DetectorRequestPurpose::kVisualOcclusion};
-      visual_blocking_used = true;
-      result.detector.request_frame_id = frame_id;
-      result.detector.request_purpose = request.purpose;
-      try {
-        const auto detected = detector_.detect_blocking(canvas, request);
-        if (detected) {
-          visual_batch_valid = detected->batch.source_frame_id == frame_id &&
-              detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion;
-          result.detector.request_submitted = true;
-          result.detector.batch_received = true;
-          result.detector.batch_frame_id = detected->batch.source_frame_id;
-          result.detector.batch_purpose = detected->batch.purpose;
-          result.detector.batch_age_ms = timestamp_ms - detected->batch.source_timestamp_ms;
-          result.detector.raw_candidate_count = detected->batch.raw_candidate_count;
-          result.detector.filtered_candidate_count = detected->batch.filtered_candidate_count;
-          result.detector.timing = detected->batch.timing;
-          float nearest_distance = std::numeric_limits<float>::infinity();
-          float nearest_confidence = 0.0F;
-          int nearby_candidates = 0;
-          for (const auto& candidate : detected->batch.candidates) {
-            if (candidate.class_id != 2) continue;
-            const float factor = static_cast<float>(crop.side) / 320.0F;
-            const float center_x = crop.left +
-                (candidate.bbox.x + 0.5F * candidate.bbox.width - 160.0F) * factor;
-            const float center_y = crop.top +
-                (candidate.bbox.y + 0.5F * candidate.bbox.height - 160.0F) * factor;
-            const auto& predicted = result.plan.motion_predicted_bbox;
-            const float distance = std::hypot(
-                center_x - predicted.x - 0.5F * predicted.width,
-                center_y - predicted.y - 0.5F * predicted.height);
-            if (distance < nearest_distance) {
-              nearest_distance = distance;
-              nearest_confidence = candidate.confidence;
-              result.visual_probe_nearest_bbox.reset();
-              result.visual_probe_nearest_confidence.reset();
-              result.visual_probe_nearest_iou_recent.reset();
-              const BBox mapped{
-                  crop.left + (candidate.bbox.x - 160.0F) * factor,
-                  crop.top + (candidate.bbox.y - 160.0F) * factor,
-                  candidate.bbox.width * factor,
-                  candidate.bbox.height * factor};
-              if (std::isfinite(mapped.x) && std::isfinite(mapped.y) &&
-                  std::isfinite(mapped.width) && std::isfinite(mapped.height) &&
-                  mapped.width > 0.0F && mapped.height > 0.0F) {
-                const BBox clipped = clip_bbox(mapped, image.width, image.height);
-                if (clipped.width > 0.0F && clipped.height > 0.0F) {
-                  result.visual_probe_nearest_bbox = clipped;
-                  result.visual_probe_nearest_confidence = candidate.confidence;
-                  result.visual_probe_nearest_iou_recent =
-                      bbox_iou(clipped, recent->bbox);
+      // Blocking inference quiesces the worker and discards pending/completed
+      // async results. Preserve those results for the poll below; a local
+      // occlusion probe may run once the shared detector is idle again.
+      if (!detector_.can_submit()) {
+        result.visual_probe_deferred_pending_detector = true;
+      } else {
+        result.visual_probe_ran = true;
+        const auto crop = make_visual_crop(image, result.plan.motion_predicted_bbox);
+        const ImageView canvas{crop.pixels.data(), 640, 640, 640U * 3U, 3};
+        const DetectorRequest request{frame_id, timestamp_ms,
+            BBox{0.0F, 0.0F, 640.0F, 640.0F}, 100, 0,
+            DetectorRequestPurpose::kVisualOcclusion};
+        visual_blocking_used = true;
+        result.detector.request_frame_id = frame_id;
+        result.detector.request_purpose = request.purpose;
+        try {
+          const auto detected = detector_.detect_blocking(canvas, request);
+          if (detected) {
+            visual_batch_valid = detected->batch.source_frame_id == frame_id &&
+                detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion;
+            result.detector.request_submitted = true;
+            result.detector.batch_received = true;
+            result.detector.batch_frame_id = detected->batch.source_frame_id;
+            result.detector.batch_purpose = detected->batch.purpose;
+            result.detector.batch_age_ms = timestamp_ms - detected->batch.source_timestamp_ms;
+            result.detector.raw_candidate_count = detected->batch.raw_candidate_count;
+            result.detector.filtered_candidate_count = detected->batch.filtered_candidate_count;
+            result.detector.timing = detected->batch.timing;
+            float nearest_distance = std::numeric_limits<float>::infinity();
+            float nearest_confidence = 0.0F;
+            int nearby_candidates = 0;
+            for (const auto& candidate : detected->batch.candidates) {
+              if (candidate.class_id != 2) continue;
+              const float factor = static_cast<float>(crop.side) / 320.0F;
+              const float center_x = crop.left +
+                  (candidate.bbox.x + 0.5F * candidate.bbox.width - 160.0F) * factor;
+              const float center_y = crop.top +
+                  (candidate.bbox.y + 0.5F * candidate.bbox.height - 160.0F) * factor;
+              const auto& predicted = result.plan.motion_predicted_bbox;
+              const float distance = std::hypot(
+                  center_x - predicted.x - 0.5F * predicted.width,
+                  center_y - predicted.y - 0.5F * predicted.height);
+              if (distance < nearest_distance) {
+                nearest_distance = distance;
+                nearest_confidence = candidate.confidence;
+                result.visual_probe_nearest_bbox.reset();
+                result.visual_probe_nearest_confidence.reset();
+                result.visual_probe_nearest_iou_recent.reset();
+                const BBox mapped{
+                    crop.left + (candidate.bbox.x - 160.0F) * factor,
+                    crop.top + (candidate.bbox.y - 160.0F) * factor,
+                    candidate.bbox.width * factor,
+                    candidate.bbox.height * factor};
+                if (std::isfinite(mapped.x) && std::isfinite(mapped.y) &&
+                    std::isfinite(mapped.width) && std::isfinite(mapped.height) &&
+                    mapped.width > 0.0F && mapped.height > 0.0F) {
+                  const BBox clipped = clip_bbox(mapped, image.width, image.height);
+                  if (clipped.width > 0.0F && clipped.height > 0.0F) {
+                    result.visual_probe_nearest_bbox = clipped;
+                    result.visual_probe_nearest_confidence = candidate.confidence;
+                    result.visual_probe_nearest_iou_recent =
+                        bbox_iou(clipped, recent->bbox);
+                  }
                 }
               }
+              if (distance <= visual_suspect_max_center_px_ &&
+                  candidate.confidence >= visual_suspect_min_confidence_) {
+                ++nearby_candidates;
+              }
             }
-            if (distance <= visual_suspect_max_center_px_ &&
-                candidate.confidence >= visual_suspect_min_confidence_) {
-              ++nearby_candidates;
+            visual_hit = detected->batch.source_frame_id == frame_id &&
+                detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion &&
+                nearest_distance <= visual_suspect_max_center_px_ &&
+                nearest_confidence >= visual_suspect_min_confidence_;
+            visual_ambiguous = nearby_candidates > 1;
+            result.visual_probe_hit = visual_hit;
+            result.visual_probe_nearby_candidates = nearby_candidates;
+            if (std::isfinite(nearest_distance)) {
+              result.visual_probe_nearest_distance_px = nearest_distance;
             }
           }
-          visual_hit = detected->batch.source_frame_id == frame_id &&
-              detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion &&
-              nearest_distance <= visual_suspect_max_center_px_ &&
-              nearest_confidence >= visual_suspect_min_confidence_;
-          visual_ambiguous = nearby_candidates > 1;
-          result.visual_probe_hit = visual_hit;
-          result.visual_probe_nearby_candidates = nearby_candidates;
-          if (std::isfinite(nearest_distance)) {
-            result.visual_probe_nearest_distance_px = nearest_distance;
-          }
+        } catch (const std::exception& error) {
+          result.detector.error = error.what();
         }
-      } catch (const std::exception& error) {
-        result.detector.error = error.what();
       }
     }
   }
@@ -625,6 +664,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.detector.request_purpose = request.purpose;
     try {
       detector_.submit(image, request);
+      next_identity.mark_requested(timestamp_ms);
       result.detector.request_submitted = true;
       last_guard_request_ms_ = timestamp_ms;
     } catch (const std::exception& error) {
@@ -658,6 +698,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   std::optional<DetectorBatch> display_batch;
   std::optional<DetectorBatch> guard_batch;
   if (detector_batch) {
+    if (detector_batch->source_frame_id <= frame_id) {
+      next_identity.ingest(*detector_batch, timestamp_ms);
+    }
     if (detector_batch->purpose == DetectorRequestPurpose::kDisplayRefresh) {
       display_batch = detector_batch;
     } else if (detector_batch->purpose == DetectorRequestPurpose::kSearchRecovery) {
@@ -666,16 +709,55 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       guard_batch = detector_batch;
     }
   }
+  // Display refresh uses the same full-frame, all-class detector output.
+  // An already completed batch can corroborate a SUSPECTED track without
+  // waiting for two more inference requests. It still passes every guard gate.
+  // Also inspect a refresh on the frame that first becomes SUSPECTED. The
+  // output-phase reset below discards its count if tracking remains normal;
+  // otherwise it is the first independent hit, not lost to request timing.
+  if (guard_config.suspected_detector_guard_enabled && guard_class &&
+      !guard_batch && display_batch) {
+    guard_batch = display_batch;
+    result.guard_reused_display = true;
+  }
   auto next_guard_hits = guard_hits_;
   auto next_guard_batch_frame_id = last_guard_batch_frame_id_;
   auto next_guard_source_ms = last_guard_source_ms_;
+  auto next_guard_confirmation = pending_guard_confirmation_;
   auto next_guard_candidate_bbox = last_guard_candidate_bbox_;
   auto next_guard_confidence = last_guard_confidence_;
   const auto recent = std::find_if(result.observations.begin(),
       result.observations.end(), [](const TrackerObservation& observation) {
         return observation.template_kind == TemplateKind::kRecent;
       });
+  const auto align_guard_box = [&](const BBox& detection, std::uint64_t source_frame)
+      -> std::optional<BBox> {
+    if (recent == result.observations.end() || source_frame > frame_id) return std::nullopt;
+    if (source_frame == frame_id) return detection;
+    auto source = std::find_if(guard_observations_.begin(), guard_observations_.end(),
+        [&](const GuardObservation& observation) { return observation.frame_id == source_frame; });
+    if (source == guard_observations_.end()) return std::nullopt;
+    const BBox source_box = source->recent_bbox;
+    auto previous = source++;
+    const float minimum_overlap = guard_config.suspected_detector_guard_min_iou * 0.6F;
+    for (; source != guard_observations_.end(); ++source) {
+      if (source->frame_id != previous->frame_id + 1 ||
+          bbox_iou(source->recent_bbox, previous->recent_bbox) < minimum_overlap) {
+        return std::nullopt;
+      }
+      previous = source;
+    }
+    if (previous->frame_id + 1 != frame_id ||
+        bbox_iou(previous->recent_bbox, recent->bbox) < minimum_overlap) return std::nullopt;
+    BBox aligned = detection;
+    aligned.x += recent->bbox.x + 0.5F * recent->bbox.width -
+                 source_box.x - 0.5F * source_box.width;
+    aligned.y += recent->bbox.y + 0.5F * recent->bbox.height -
+                 source_box.y - 0.5F * source_box.height;
+    return clip_bbox(aligned, image.width, image.height);
+  };
   if (guard_batch) {
+    result.guard_batch_received = true;
     std::optional<BBox> source_recent;
     if (guard_batch->source_frame_id == frame_id &&
         recent != result.observations.end()) {
@@ -695,41 +777,78 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
          guard_batch->source_frame_id > *next_guard_batch_frame_id);
     const DetectorCandidate* match = nullptr;
     int matches = 0;
+    result.guard_batch_fresh = fresh;
+    result.guard_source_observation_found = source_recent.has_value();
     if (fresh && source_recent && recent != result.observations.end()) {
+      result.guard_trace_continuous =
+          align_guard_box(*source_recent, guard_batch->source_frame_id).has_value();
       for (const auto& candidate : guard_batch->candidates) {
+        const auto aligned = align_guard_box(candidate.bbox, guard_batch->source_frame_id);
+        if (candidate.class_id == *result.target_class.target_class_id &&
+            std::isfinite(candidate.confidence)) {
+          const float source_iou = bbox_iou(candidate.bbox, *source_recent);
+          if (!result.guard_best_source_iou || source_iou > *result.guard_best_source_iou) {
+            result.guard_best_source_iou = source_iou;
+            result.guard_best_current_iou = bbox_iou(candidate.bbox, recent->bbox);
+            result.guard_best_aligned_iou = aligned
+                ? std::optional<float>(bbox_iou(*aligned, recent->bbox)) : std::nullopt;
+            result.guard_best_confidence = candidate.confidence;
+          }
+        }
         if (candidate.class_id != *result.target_class.target_class_id ||
             !std::isfinite(candidate.confidence) ||
             candidate.confidence < guard_config.suspected_detector_guard_min_confidence ||
             bbox_iou(candidate.bbox, *source_recent) <
                 guard_config.suspected_detector_guard_min_iou ||
-            bbox_iou(candidate.bbox, recent->bbox) <
+            !aligned || bbox_iou(*aligned, recent->bbox) <
                 guard_config.suspected_detector_guard_min_iou * 0.6F) continue;
         match = &candidate;
         ++matches;
       }
     }
     next_guard_batch_frame_id = guard_batch->source_frame_id;
+    result.guard_matching_candidates = matches;
     if (matches == 1) {
       next_guard_hits = std::min(next_guard_hits + 1,
           guard_config.suspected_detector_guard_required_hits);
       next_guard_source_ms = guard_batch->source_timestamp_ms;
       next_guard_candidate_bbox = match->bbox;
       next_guard_confidence = match->confidence;
+      if (guard_stream && next_guard_hits >= guard_config.suspected_detector_guard_required_hits) {
+        next_guard_confirmation = GuardConfirmation{frame_id, timestamp_ms};
+      } else {
+        next_guard_confirmation.reset();
+      }
     } else {
+      next_guard_confirmation.reset();
       next_guard_hits = 0;
       next_guard_source_ms.reset();
       next_guard_candidate_bbox.reset();
       next_guard_confidence.reset();
     }
   }
+  const auto current_guard_box = next_guard_candidate_bbox && next_guard_batch_frame_id
+      ? align_guard_box(*next_guard_candidate_bbox, *next_guard_batch_frame_id) : std::nullopt;
+  const bool guard_source_fresh = next_guard_source_ms &&
+      timestamp_ms >= *next_guard_source_ms &&
+      timestamp_ms - *next_guard_source_ms <= guard_config.detector_stale_ms;
+  // Independently received fresh confirmations can arrive on a weak
+  // tracker frame. Preserve that unconsumed decision for the immediately
+  // following frame only; the source batch itself is never made fresh again.
+  // A new miss/ambiguity above clears it, and trace/quality gates still apply.
+  const bool pending_guard_frame = next_guard_confirmation &&
+      frame_id > next_guard_confirmation->frame_id &&
+      frame_id - next_guard_confirmation->frame_id == 1 &&
+      timestamp_ms > next_guard_confirmation->timestamp_ms &&
+      timestamp_ms - next_guard_confirmation->timestamp_ms <=
+          std::min(guard_config.detector_stale_ms, guard_config.motion_max_dt_ms);
   if (guard_stream && recent != result.observations.end() &&
       next_guard_hits >= guard_config.suspected_detector_guard_required_hits &&
-      next_guard_source_ms && next_guard_candidate_bbox &&
-      timestamp_ms >= *next_guard_source_ms &&
-      timestamp_ms - *next_guard_source_ms <= guard_config.detector_stale_ms &&
-      bbox_iou(*next_guard_candidate_bbox, recent->bbox) >=
+      next_guard_candidate_bbox && (guard_source_fresh || pending_guard_frame) &&
+      current_guard_box && bbox_iou(*current_guard_box, recent->bbox) >=
           guard_config.suspected_detector_guard_min_iou * 0.6F) {
     result.plan.suspected_detector_guard = true;
+    result.guard_confirmation_continued = !guard_source_fresh && pending_guard_frame;
   }
   result.suspected_detector_guard_hits = next_guard_hits;
   result.suspected_detector_guard_confidence = next_guard_confidence;
@@ -737,8 +856,26 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // state until every fallible tracker callback has completed. The controller
   // already holds the pre-prediction checkpoint for the open frame.
   application_checkpoint.emplace(controller_);
+  auto recovery_observations = result.observations;
+  if (previous_output_phase_ == TrackingPhase::kSearching) {
+    recovery_observations.erase(std::remove_if(recovery_observations.begin(),
+        recovery_observations.end(), [&](const TrackerObservation& observation) {
+          return next_identity.foreign_track(observation.bbox, timestamp_ms).has_value();
+        }), recovery_observations.end());
+    result.identity_excluded_observations = result.observations.size() - recovery_observations.size();
+    if (recovery_batch) {
+      auto& candidates = recovery_batch->candidates;
+      const auto count = candidates.size();
+      candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+          [&](const DetectorCandidate& candidate) {
+            return next_identity.foreign_track(candidate.bbox,
+                recovery_batch->source_timestamp_ms).has_value();
+          }), candidates.end());
+      result.identity_excluded_detections = count - candidates.size();
+    }
+  }
   result.output =
-      controller_.finish_frame(result.plan, result.observations, recovery_batch);
+      controller_.finish_frame(result.plan, recovery_observations, recovery_batch);
   result.suspected_detector_guard_applied =
       result.plan.suspected_detector_guard && result.output.accepted;
   if (result.plan.visual_occlusion_search &&
@@ -754,28 +891,49 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   if (transition) {
     const auto applied = apply_template_transition(image, *transition);
-    if (transition->recovery && transition->action == TemplateAction::kCommitRecent &&
-        applied == TemplateTransitionResult::kTrackerRejected) {
+    if (transition->recovery &&
+        (transition->action == TemplateAction::kRollbackRecent ||
+         (transition->action == TemplateAction::kCommitRecent &&
+          applied == TemplateTransitionResult::kTrackerRejected))) {
       const auto rejected = *transition;
-      if (!controller_.resolve_template_transition(rejected.transaction_id, false)) {
+      if (!controller_.resolve_template_transition(rejected.transaction_id,
+                                                   applied == TemplateTransitionResult::kApplied)) {
         throw std::logic_error("template transition acknowledgement did not match its request");
       }
       const char* reason = result.output.template_transition_reason;
       rollback_application(std::nullopt);
+      tracker_.restore_bbox(controller_.current_bbox());
+      if (next_recovery_camera) {
+        next_camera_motion = std::move(*next_recovery_camera);
+        next_recovery_camera.reset();
+      }
+      const auto restored_hint = next_camera_motion.prediction(image.width, image.height);
+      result.recovery_state_restored = true;
       // Evaluate an observation-free frame from the last trusted motion state.
       // This advances the timestamp once and rechecks search authorization.
-      const auto search = controller_.begin_frame(frame_id, timestamp_ms, false);
+      const auto search = controller_.begin_frame(frame_id, timestamp_ms, false, restored_hint);
+      result.recovery_rollback_camera_applied = search.camera_motion_applied;
+      result.camera_unclipped_bbox = search.camera_motion_applied && restored_hint
+          ? restored_hint->unclipped_bbox : std::nullopt;
       result.output = controller_.finish_frame(search, {}, std::nullopt);
       result.output.template_action = rejected.action;
       result.output.template_transition = rejected;
-      result.output.template_transition_result = TemplateTransitionResult::kTrackerRejected;
+      result.output.template_transition_result = applied;
+      result.output.template_transition_applied = applied == TemplateTransitionResult::kApplied;
       result.output.template_transition_reason = reason;
-      result.output.state_change_reason = "RECOVERY_COMMIT_REJECTED";
-      result.output.recovery_reason = "RECOVERY_COMMIT_REJECTED";
+      result.output.state_change_reason = "RECOVERY_STATE_RESTORED";
+      result.output.recovery_reason = rejected.action == TemplateAction::kCommitRecent
+          ? "RECOVERY_COMMIT_REJECTED" : "RECOVERY_PROBATION_REJECTED";
     } else if (!controller_.publish_template_transition(result.output, applied)) {
       throw std::logic_error("template transition acknowledgement did not match its request");
     }
   }
+  if (recovery_prepare && result.output.template_transition_applied)
+    next_recovery_camera = next_camera_motion;
+  if (transition && transition->recovery &&
+      transition->action == TemplateAction::kCommitRecent &&
+      result.output.template_transition_applied)
+    next_recovery_camera.reset();
   if (display_batch) {
     adaptive_display_.ingest(*display_batch, result.output, result.target_class);
   }
@@ -830,7 +988,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     last_display_motion_support_.reset();
   } else if (result.adaptive_display.source == DisplayBoxSource::kDetectorConfirmed &&
              result.output.selected_template == TemplateKind::kRecent) {
-    if (controller_.motion_freeze_since_ms_ &&
+    if (!controller_.config().corroborated_motion_history_enabled &&
+        controller_.motion_freeze_since_ms_ &&
         controller_.motion_last_clean_trend_ &&
         last_display_motion_support_) {
       const auto& previous = *last_display_motion_support_;
@@ -861,6 +1020,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           MotionSnapshot trend = prior_trend;
           trend.velocity_x += config.motion_alpha * (vx - trend.velocity_x);
           trend.velocity_y += config.motion_alpha * (vy - trend.velocity_y);
+          trend.velocity_evidence_timestamp_ms = timestamp_ms;
           controller_.motion_.reanchor_preserving_velocity(current, trend,
                                                            timestamp_ms);
           controller_.motion_last_clean_trend_ =
@@ -875,6 +1035,55 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
     last_display_motion_support_ = DetectorMotionSupport{
         timestamp_ms, result.output.tracking_bbox};
+  }
+  // Multiple independent confirmations estimate translation without depending
+  // on display selection or a noisy two-frame finite difference. A search,
+  // tentative frame or explicit reinitialization breaks this observation chain.
+  if (!result.output.accepted || result.output.reacquired ||
+      result.output.tracking_phase != TrackingPhase::kTracking ||
+      result.output.selected_template != TemplateKind::kRecent ||
+      result.output.quality != QualityLevel::kReliable) {
+    corroborated_motion_history_.clear();
+  } else if (controller_.config().corroborated_motion_history_enabled &&
+             result.detector_tracking_size_confirmed) {
+    const auto velocity = corroborated_motion_history_.observe(
+        timestamp_ms, result.output.tracking_bbox, controller_.config());
+    if (velocity && controller_.motion_freeze_since_ms_ &&
+        controller_.motion_last_clean_trend_) {
+      auto trend = *controller_.motion_last_clean_trend_;
+      trend.velocity_x = velocity->first;
+      trend.velocity_y = velocity->second;
+      trend.velocity_evidence_timestamp_ms = timestamp_ms;
+      controller_.motion_.reanchor_preserving_velocity(
+          result.output.tracking_bbox, trend, timestamp_ms);
+      controller_.motion_last_clean_trend_ = controller_.motion_.snapshot(timestamp_ms);
+      controller_.search_motion_reference_ = *controller_.motion_last_clean_trend_;
+      controller_.search_motion_reference_held_ = true;
+      result.output.motion_update_valid = true;
+      result.output.motion_gate_reason = "DETECTOR_CORROBORATED_HISTORY";
+    }
+  }
+  // Fresh, unique detector agreement with an already accepted Recent box
+  // establishes position even when a pair of observations cannot establish a
+  // velocity. Use the tracker center, retain the frozen velocity and keep its
+  // response gate frozen. This evidence is independent of display selection.
+  if (controller_.config().frozen_motion_position_reanchor_enabled &&
+      result.detector_tracking_size_confirmed &&
+      controller_.motion_freeze_since_ms_ && controller_.motion_last_clean_trend_ &&
+      result.output.accepted && !result.output.reacquired &&
+      result.output.tracking_phase == TrackingPhase::kTracking &&
+      result.output.quality == QualityLevel::kReliable &&
+      result.output.selected_template == TemplateKind::kRecent &&
+      std::string_view(result.output.motion_gate_reason) != "DETECTOR_CORROBORATED_TREND" &&
+      std::string_view(result.output.motion_gate_reason) != "DETECTOR_CORROBORATED_HISTORY") {
+    const auto trend = *controller_.motion_last_clean_trend_;
+    controller_.motion_.reanchor_preserving_velocity(
+        result.output.tracking_bbox, trend, timestamp_ms);
+    controller_.motion_last_clean_trend_ = controller_.motion_.snapshot(timestamp_ms);
+    controller_.search_motion_reference_ = *controller_.motion_last_clean_trend_;
+    controller_.search_motion_reference_held_ = true;
+    result.output.motion_update_valid = true;
+    result.output.motion_gate_reason = "DETECTOR_CORROBORATED_POSITION";
   }
   result.runtime_ms = std::chrono::duration<float, std::milli>(
                           std::chrono::steady_clock::now() - total_start)
@@ -914,7 +1123,12 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (result.output.tracking_phase == TrackingPhase::kTracking) {
     guarded_visual_misses_ = 0;
   }
+  if (result.suspected_detector_guard_applied ||
+      (next_guard_confirmation && frame_id > next_guard_confirmation->frame_id)) {
+    next_guard_confirmation.reset();
+  }
   if (!guard_stream_active_) {
+    next_guard_confirmation.reset();
     next_guard_hits = 0;
     next_guard_source_ms.reset();
     next_guard_candidate_bbox.reset();
@@ -923,6 +1137,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   guard_hits_ = next_guard_hits;
   last_guard_batch_frame_id_ = next_guard_batch_frame_id;
   last_guard_source_ms_ = next_guard_source_ms;
+  pending_guard_confirmation_ = next_guard_confirmation;
   last_guard_candidate_bbox_ = next_guard_candidate_bbox;
   last_guard_confidence_ = next_guard_confidence;
   // The controller and NanoTrack have already committed their own box. Only
@@ -1148,7 +1363,109 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   } else {
     search_output_smoothing_active_ = false;
   }
+  // The search crop retains full target dimensions at an image boundary.
+  // That translated crop is not the target's visible extent: publishing its
+  // center would pull control inward as the target leaves the image. Project
+  // only the outward prediction here; do not feed clipping back into motion,
+  // tracker crops, candidate geometry, templates, or recovery authorization.
+  if (result.output.tracking_phase == TrackingPhase::kSearching &&
+      !result.output.accepted && !result.output.observation_present &&
+      (result.recovery_state_restored ?
+       result.recovery_rollback_camera_applied && result.output.motion_prediction_confident :
+       result.plan.camera_motion_applied && result.plan.motion_prediction_confident) &&
+      result.camera_unclipped_bbox) {
+    const auto& raw = *result.camera_unclipped_bbox;
+    const BBox visible = clip_bbox(raw, image.width, image.height);
+    if (visible.width <= 0.F || visible.height <= 0.F) {
+      result.output.control_valid = false;
+      result.output.control_source = ControlSource::kNone;
+      result.output.motion_control_authorized = false;
+      // There is no current visible box. Retain the last published extent
+      // as an explicitly invalid placeholder instead of making the box jump
+      // back inward to the full-size search crop.
+      if (last_published_output_bbox_) {
+        result.output.tracking_bbox = *last_published_output_bbox_;
+        result.output.control_bbox = *last_published_output_bbox_;
+        result.search_output_smoothed = false;
+      }
+      result.camera_prediction_outside_view = true;
+    } else if (raw.x < 0.F || raw.y < 0.F ||
+               raw.x + raw.width > image.width || raw.y + raw.height > image.height) {
+      result.output.tracking_bbox = visible;
+      result.output.control_bbox = visible;
+      result.search_output_smoothed = false;
+      result.camera_visible_extent_applied = true;
+    }
+  }
   last_published_output_bbox_ = result.output.tracking_bbox;
+  if (result.output.tracking_phase == TrackingPhase::kSearching &&
+      previous_output_phase_ != TrackingPhase::kSearching &&
+      !recovery_camera_rollback_ && !result.recovery_state_restored) {
+    next_identity.begin_search(timestamp_ms);
+  } else if (result.output.tracking_phase != TrackingPhase::kSearching &&
+             !next_recovery_camera) {
+    next_identity.end_search();
+  }
+  if (result.output.accepted && result.output.quality == QualityLevel::kReliable &&
+      result.output.tracking_phase == TrackingPhase::kTracking && !next_recovery_camera) {
+    next_identity.observe_accepted(frame_id, timestamp_ms, controller_.current_bbox());
+  }
+  result.identity_tracks = next_identity.track_count();
+  result.identity_consistent_tracks = next_identity.consistent_count();
+  result.identity_votes = next_identity.vote_count();
+  result.identity_foreign_tracks = next_identity.foreign_count();
+  if (result.output.reacquired ||
+      (previous_output_phase_ == TrackingPhase::kSearching &&
+       result.output.tracking_phase != TrackingPhase::kSearching)) {
+    next_camera_motion.end_search();
+  }
+  if (result.output.accepted && !result.output.reacquired &&
+      result.output.quality == QualityLevel::kReliable &&
+      result.output.motion_update_valid &&
+      result.output.tracking_phase == TrackingPhase::kTracking) {
+    // A box clipped by the image edge moves/shrinks independently of the
+    // full target center. Detector corroboration can validate its visible
+    // portion, but cannot turn that censored center into velocity evidence.
+    const auto clipped = [&](const BBox& box) {
+      return box.x <= 1.0F || box.y <= 1.0F ||
+          box.x + box.width >= image.width - 1.0F ||
+          box.y + box.height >= image.height - 1.0F;
+    };
+    const bool raw_clipped = std::any_of(
+        result.observations.begin(), result.observations.end(),
+        [&](const TrackerObservation& observation) {
+          return observation.template_kind == result.output.selected_template &&
+              clipped(observation.decoded_bbox.value_or(observation.bbox));
+        });
+    result.camera_history_clipped = camera && camera->valid &&
+        (clipped(controller_.current_bbox()) || raw_clipped);
+    // Identity can remain reliable while a partial view shifts the measured
+    // center. Require a stable response for camera-relative velocity training,
+    // without changing this frame's observation acceptance or trusted state.
+    // These deltas refer to Recent only; do not apply them to another template.
+    const auto& config = controller_.config();
+    const auto dropped = [](const std::optional<float>& delta, float threshold) {
+      return delta && *delta < -0.5F * threshold;
+    };
+    const int response_drops =
+        int(dropped(result.output.response_psr_relative_delta, config.response_psr_drop_ratio)) +
+        int(dropped(result.output.response_apce_relative_delta, config.response_apce_drop_ratio)) +
+        int(dropped(result.output.response_peak_margin_absolute_delta, config.occlusion_peak_margin_drop));
+    result.camera_history_response_held = camera && camera->valid &&
+        std::isfinite(camera->x) && std::isfinite(camera->y) &&
+        result.output.selected_template == TemplateKind::kRecent &&
+        result.output.trusted_response_reference && response_drops >= 2;
+    if (result.camera_history_response_held && !result.camera_history_clipped) {
+      result.camera_history_response_held_bbox = controller_.current_bbox();
+    }
+    if (!result.camera_history_clipped && !result.camera_history_response_held &&
+        next_camera_motion.observe(controller_.current_bbox())) {
+      result.camera_history_sample_bbox = controller_.current_bbox();
+    }
+  }
+  camera_search_motion_ = std::move(next_camera_motion);
+  recovery_camera_rollback_ = std::move(next_recovery_camera);
+  detector_identity_ = std::move(next_identity);
   previous_output_phase_ = result.output.tracking_phase;
   result.template_slot_revocation = pending_template_slot_revocation_;
   revocation_waiting_for_ack_ = result.template_slot_revocation.has_value();

@@ -65,6 +65,7 @@ target_include_directories(nanotrack_interactive_control
 target_compile_options(nanotrack_interactive_control PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(nanotrack_controller_support
+  src/detector_track_identity.cpp
   src/adaptive_display_box.cpp
   src/controller_config.cpp
   src/long_term_controller.cpp
@@ -110,6 +111,12 @@ target_include_directories(nanotrack_sha256 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/i
 target_compile_options(nanotrack_sha256 PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BUILD_TESTING)
+  add_executable(test_camera_search_motion tests/test_camera_search_motion.cpp)
+  target_link_libraries(test_camera_search_motion PRIVATE nanotrack_controller_support)
+  add_test(NAME camera_search_motion COMMAND test_camera_search_motion)
+  add_executable(test_detector_track_identity tests/test_detector_track_identity.cpp)
+  target_link_libraries(test_detector_track_identity PRIVATE nanotrack_controller_support)
+  add_test(NAME detector_track_identity COMMAND test_detector_track_identity)
   if(BUILD_ANNOTATION_TOOLS)
     add_executable(test_bidirectional_annotation
       tests/test_bidirectional_annotation.cpp
@@ -253,6 +260,13 @@ if(ENABLE_RKNN_RUNTIME)
   endif()
   target_compile_options(nanotrack_yolo_detector PRIVATE -Wall -Wextra -Wpedantic)
 
+  if(BUILD_TESTING)
+    add_executable(test_phase_camera_motion tests/test_phase_camera_motion.cpp)
+    target_include_directories(test_phase_camera_motion PRIVATE include ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(test_phase_camera_motion PRIVATE ${OpenCV_LIBS})
+    add_test(NAME phase_camera_motion COMMAND test_phase_camera_motion)
+  endif()
+
   add_executable(nanotrack_v3 src/main.cpp)
   target_link_libraries(nanotrack_v3
     PRIVATE nanotrack_cli nanotrack_runtime nanotrack_yolo_detector
@@ -275,4 +289,13 @@ if(ENABLE_RKNN_RUNTIME)
     PRIVATE nanotrack_yolo_detector ${OpenCV_LIBS}
   )
   target_compile_options(yolo_roi_replay PRIVATE -Wall -Wextra -Wpedantic)
+
+  # Offline diagnostic only: this does not participate in recovery decisions.
+  add_executable(nanotrack_reverse_probe tools/nanotrack_reverse_probe.cpp)
+  target_link_libraries(nanotrack_reverse_probe PRIVATE nanotrack_runtime ${OpenCV_LIBS})
+  target_compile_options(nanotrack_reverse_probe PRIVATE -Wall -Wextra -Wpedantic)
+
+  add_executable(yolo_frame_replay tools/yolo_frame_replay.cpp)
+  target_link_libraries(yolo_frame_replay PRIVATE nanotrack_yolo_detector ${OpenCV_LIBS})
+  target_compile_options(yolo_frame_replay PRIVATE -Wall -Wextra -Wpedantic)
 endif()

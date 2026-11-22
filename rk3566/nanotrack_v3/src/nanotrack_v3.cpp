@@ -184,14 +184,17 @@ std::vector<TrackerObservation> NanoTrackV3::infer(const ImageView& image,
     throw std::invalid_argument("tracking frame must match the initialized BGR frame size");
   }
   validate_bbox(plan.predicted_bbox, frame_width_, frame_height_);
+  const BBox& crop_reference = plan.tentative_visual_crop
+      ? *plan.tentative_visual_crop : plan.predicted_bbox;
+  validate_bbox(crop_reference, frame_width_, frame_height_);
   if (!std::isfinite(plan.search_scale) || plan.search_scale < 1.0F) {
     throw std::invalid_argument("search scale must be finite and at least one");
   }
   TrackerState reference_state{
-      plan.predicted_bbox.x + (plan.predicted_bbox.width - 1.0F) / 2.0F,
-      plan.predicted_bbox.y + (plan.predicted_bbox.height - 1.0F) / 2.0F,
-      plan.predicted_bbox.width,
-      plan.predicted_bbox.height};
+      crop_reference.x + (crop_reference.width - 1.0F) / 2.0F,
+      crop_reference.y + (crop_reference.height - 1.0F) / 2.0F,
+      crop_reference.width,
+      crop_reference.height};
   const float context_width = reference_state.width +
                               0.5F * (reference_state.width + reference_state.height);
   const float context_height = reference_state.height +
