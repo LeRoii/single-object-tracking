@@ -2832,6 +2832,14 @@ void test_camera_history_transaction_and_reset() {
     tracker.reliable_bbox=BBox{100+float(i),100,20,20};
     const auto r=runtime.process_frame(image,i,i*40,false,CameraTranslation{1,double(i),0,true});
     expect_true(r.output.accepted && r.output.motion_update_valid, "camera fixture has accepted motion history");
+    expect_true(r.camera_translation && r.camera_translation->x==i &&
+                    r.camera_history_sample_bbox &&
+                    r.camera_history_sample_bbox->x==runtime.controller().current_bbox().x,
+                "camera telemetry retains actual input and trusted training geometry");
+    const auto note=make_tracking_log_row(r).note;
+    expect_true(note.find("CAMERA_INPUT(epoch=1;x=")!=std::string::npos &&
+                    note.find("CAMERA_SAMPLE(bbox=")!=std::string::npos,
+                "actual camera inputs and admitted samples reach frame logs");
   }
   tracker.emit_reliable=false;
   runtime.process_frame(image,13,520,false,CameraTranslation{1,13,0,true});
@@ -2842,7 +2850,8 @@ void test_camera_history_transaction_and_reset() {
   const auto r=runtime.process_frame(image,14,560,false,CameraTranslation{1,14,0,true});
   expect_true(r.plan.camera_motion_applied && std::abs(r.plan.motion_predicted_bbox.x-114)<.01F,
               "aborted frame cannot consume camera history or offset");
-  expect_true(!r.output.accepted, "camera prediction cannot authorize an observation");
+  expect_true(!r.output.accepted && !r.camera_history_sample_bbox,
+              "camera prediction cannot authorize an observation or report a training sample");
   const auto missing=runtime.process_frame(image,15,600);
   expect_true(!missing.plan.camera_motion_applied, "missing camera disables compensation");
   const auto restored=runtime.process_frame(image,16,640,false,CameraTranslation{1,16,0,true});
@@ -2951,8 +2960,8 @@ void test_camera_history_ignores_censored_centers() {
       const auto result=runtime.process_frame(image,i,i*40,false,CameraTranslation{1,0,0,true});
       expect_true(result.output.accepted && result.output.motion_update_valid,
                   "clipped history fixture retains otherwise accepted motion observations");
-      expect_true(result.camera_history_clipped,
-                  "camera history records the rejected clipped sample");
+      expect_true(result.camera_history_clipped && !result.camera_history_sample_bbox,
+                  "camera history records censorship without inventing an admitted sample");
     }
     tracker.observation_override=std::vector<TrackerObservation>{};
     runtime.process_frame(image,13,520,false,CameraTranslation{1,0,0,true});

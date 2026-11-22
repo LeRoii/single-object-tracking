@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
@@ -1156,6 +1157,24 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_WAIT_CREDIT(ms=" +
         std::to_string(output.recovery_wait_credit_ms) + ")";
+  }
+  if (result.camera_translation) {
+    const auto& camera = *result.camera_translation;
+    std::ostringstream trace;
+    trace << std::setprecision(std::numeric_limits<double>::max_digits10)
+          << "CAMERA_INPUT(epoch=" << camera.epoch << ";x=" << camera.x
+          << ";y=" << camera.y << ";valid=" << (camera.valid ? 1 : 0) << ")";
+    if (!row.note.empty()) row.note += ";";
+    row.note += trace.str();
+  }
+  if (result.camera_history_sample_bbox) {
+    const auto& box = *result.camera_history_sample_bbox;
+    std::ostringstream trace;
+    trace << std::setprecision(std::numeric_limits<float>::max_digits10)
+          << "CAMERA_SAMPLE(bbox=" << box.x << "," << box.y << ","
+          << box.width << "," << box.height << ")";
+    if (!row.note.empty()) row.note += ";";
+    row.note += trace.str();
   }
   if (result.camera_history_clipped) {
     if (!row.note.empty()) row.note += ";";

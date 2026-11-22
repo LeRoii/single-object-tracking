@@ -98,6 +98,10 @@ struct RuntimeFrameResult {
   bool detector_center_output_applied = false;
   bool search_output_smoothed = false;
   bool camera_history_clipped = false;
+  // Exact runtime input and actual admitted sample, for reproducible coasting
+  // diagnostics. Published tracking/control boxes may differ from this sample.
+  std::optional<CameraTranslation> camera_translation;
+  std::optional<BBox> camera_history_sample_bbox;
   std::optional<BBox> camera_unclipped_bbox;
   bool camera_visible_extent_applied = false;
   bool camera_prediction_outside_view = false;

@@ -28,7 +28,7 @@ int main() {
   check(p && near(p->velocity_x,110) && near(p->velocity_y,-205) &&
         p->source_timestamp_ms==1000 && p->timestamp_ms==1100,
         "velocity reporting and evidence age use correct reference");
-  h.observe({500,400,200,50}); // a prediction/false observation cannot train a frozen search.
+  check(!h.observe({500,400,200,50}), "frozen prediction does not report an admitted sample");
   h.begin_search();
   h.advance(1200, CameraTranslation{7, 70, -130, true}, 250);
   p = h.prediction(640,480);
@@ -62,6 +62,11 @@ int main() {
   check(!h.prediction(640,480), "reacquisition clears frozen model");
   h=history(); h.begin_search(); h.clear();
   check(!h.prediction(640,480), "initialization clears all history");
+  CameraSearchMotion diagnostic;
+  check(!diagnostic.observe({100,100,20,20}), "no camera means no admitted sample");
+  diagnostic.advance(0,CameraTranslation{1,0,0,true},250);
+  check(diagnostic.observe({100,100,20,20}), "valid observation reports actual admission");
+  check(!diagnostic.observe({100,100,20,20}), "duplicate timestamp cannot report another sample");
   CameraSearchMotion short_history;
   for(int i=0;i<4;++i) { short_history.advance(i*30,CameraTranslation{1,0,0,true},250);short_history.observe({100,100,20,20}); }
   short_history.begin_search();

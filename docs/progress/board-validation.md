@@ -15,6 +15,15 @@
 
 
 
+## 2026-11-22T20:27:35+08:00 支持中心官方三轮完成；增加相机运动原始输入诊断
+
+- 工作树 `.worktrees/rk3588-official-g5000-gt`、分支codex/rk3588-ten-car-trajectory，基线8fb7770f；本次算法实测源码84f04fb743a42f30407ca9d5999eee4779c0df8c。板端 `/home/neardi/Project/SOT/nt-ten-car-support-center-84f04fb` 原生26/26（13.65s），binary SHAf518027adc57306bc51b68d19a57fceec44fd4ea6ec0ae1c2e1bbb5b259b7fc8；source archive两端SHA8d9e06e8b1c8a30d0e6010eb1092863d3234118fdc17677d6cfb804cf4adea12。冻结profile9c1d6c…、官方模型/manifest/labels/video校验通过，board-identity/run.log保存Linux6.1.84/RKNN2.1.0/driver0.9.8/runtime hash。
+- 真实PID119698已结束且ps无残留、REPEATS_COMPLETE；collect/scp/verify-support-center.py/summarize-three-rounds.py support-center和五项初始化/中心/交集/占位/异步核对完成。三轮30次exit0/271帧/首GT/car2/官方/30FPS通过，150文本hash通过，初框最大差0.000038px。116可见交集、161出画占位通过，无真值可见control_invalid；异步0覆盖/33让出。archive两端SHA0f8192bff1ff4a126157594666b8213e267d17760288d482a3c48958bdb73628。主机artifacts/board-validation/ten-car-support-center-20261122，板端runs/support-center-20261122；脚本/静态failure-review.jpg/decision.json已保存且图已查看，无视频/g5000。
+- 精确支持参考27次，RECOVERY_SUPPORT_CENTER_DISAGREEMENT实际0次，不能声称该门已改善板端效果。无<100 Search、无可见accepted_far或出画accepted；control超半GT对角线8点、等权均误差2.720px；canonical3/3/2，full_object4/4/4。重捕001188/186/190，002232/231/228，003145/144/152，004147/144/147，005182三次，006219三次，007227/230/228，008262/257/258，009无，010169/172/180。005三轮263、006三轮199～204依正式标签仍遮挡accepted，部分车体可见的既有解释边界不变。
+- 010第三轮：168/169命中1/2，170新detector焦点切换；172 Recent同时关联旧tracker和detector候选，175 Safe再次两候选关联，178冲突消退重新确认，180恢复。新支持中心门未触发，不能把此延迟归因于它。图中173 raw框明显偏高、180稳定原车；保留身份门，不以无条件清除冲突求早恢复。
+- 为精确诊断004/006等可见预测偏差，本次只增加CAMERA_INPUT(epoch/x/y/valid)和CAMERA_SAMPLE(bbox)日志：保留实际double/float round-trip精度；observe返回是否真正入样，记录controller.current_bbox而非发布后tracking_bbox；原输入、采样条件、模型算法不变。无输入/无效/重复时间/冻结/裁剪不虚记采样，Search输出不训练。主机25/25（7.86s）、diff check通过，artifacts/board-validation/camera-trace-host-20261122。新诊断尚未板端构建运行；下一步官方十目标各一次记录后，先以原C++模型重放并核对CAMERA_SEARCH_EXTENT，再评估模型改动，不能用旧非精确离线代理当板端基线。
+- 检查历史JSONL/CSV不能取得完整detector候选批次，当前不宣称可逐位复现历史异步detector运行。目标active，尚未十目标稳定达标，无外部阻塞；main/Debug/手动启动器未修改、不push、不生产handoff。
+
 ## 2026-11-22T20:17:22+08:00 支持中心候选启动官方三轮，需续接真实PID119698
 
 - 实际源码84f04fb743a42f30407ca9d5999eee4779c0df8c，archive两端SHA8d9e06e8b1c8a30d0e6010eb1092863d3234118fdc17677d6cfb804cf4adea12；板端 `/home/neardi/Project/SOT/nt-ten-car-support-center-84f04fb`。旧117378及car007 pidfile对应进程已再次ps确认结束。

@@ -374,6 +374,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       [](int) noexcept {});
   validate_image(image);
   result.detector.ready = detector_.available() && detector_.can_submit();
+  result.camera_translation = camera;
   next_camera_motion.advance(timestamp_ms, camera, controller_.config().motion_max_dt_ms);
   if (previous_output_phase_ == TrackingPhase::kSearching) next_camera_motion.begin_search();
   const auto camera_hint = next_camera_motion.prediction(image.width, image.height);
@@ -1404,8 +1405,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         });
     result.camera_history_clipped = camera && camera->valid &&
         (clipped(controller_.current_bbox()) || raw_clipped);
-    if (!result.camera_history_clipped) {
-      next_camera_motion.observe(controller_.current_bbox());
+    if (!result.camera_history_clipped &&
+        next_camera_motion.observe(controller_.current_bbox())) {
+      result.camera_history_sample_bbox = controller_.current_bbox();
     }
   }
   camera_search_motion_ = std::move(next_camera_motion);

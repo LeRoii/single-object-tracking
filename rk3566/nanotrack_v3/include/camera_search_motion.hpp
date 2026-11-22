@@ -52,17 +52,18 @@ class CameraSearchMotion {
     time_ = time;
   }
 
-  void observe(const BBox& box) {
+  bool observe(const BBox& box) {
     if (!camera_ || frozen_ || !std::isfinite(box.x) || !std::isfinite(box.y) ||
         !std::isfinite(box.width) || !std::isfinite(box.height) ||
-        box.width <= 0.0F || box.height <= 0.0F) return;
-    if (!samples_.empty() && time_ <= samples_.back().time) return;
+        box.width <= 0.0F || box.height <= 0.0F) return false;
+    if (!samples_.empty() && time_ <= samples_.back().time) return false;
     while (!samples_.empty() && time_ - samples_.front().time > 1000) {
       samples_.pop_front();
     }
     samples_.push_back({time_, box.x + .5 * box.width - camera_->x,
                        box.y + .5 * box.height - camera_->y, box});
     while (samples_.size() > 64) samples_.pop_front();
+    return true;
   }
 
   void begin_search() {
