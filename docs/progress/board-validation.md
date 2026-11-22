@@ -7,6 +7,18 @@
 
 
 
+
+## 2026-11-22T19:11:02+08:00 临时裁剪官方30次完成；纠正相邻帧资格，保留正式评分与视觉身份判断的区别
+
+- 986adc1524dfa5f9838510b79dd308eba4890133在板端 `/home/neardi/Project/SOT/nt-ten-car-tentative-crop-986adc1` 完成官方三轮。source archive两端SHA9ae634e585cf9f90f51bc51c9b249c9e7fe34d8b019fd28299d17d3fe13c807c，binary SHA8093fdc00fc7d6fd31fd836d6f1f8aaf59f23f1d1d0a8b8a7de8d4a3fd180174，原生26/26（13.58s）、主机25/25（7.33s）。冻结profile9c1d6c…与官方模型/manifest/labels/input清单通过，board-identity/run.log绑定Linux6.1.84/RKNN2.1.0/driver0.9.8。真实PID109967完成且已退出，无旧后台任务。
+- collect/scp、verify-tentative-crop.py、summarize-three-rounds.py tentative-crop、初始化/中心/可见交集/占位/异步与新增裁剪事件核对全部执行。30次exit0/271帧/首GT/car2/initdet0/30FPS/camera true，150文本SHA和初框协议通过（最大0.000038px）；无视频/g5000。128可见交集/153出画占位通过，无真值可见控制关闭，异步覆盖0/让出26。archive两端SHA29df0f89e5ad23c59c7658b05c9acd8bd535d1e038ad5fa9d9b51b764b0f8009；板端runs/tentative-crop-20261122，主机artifacts/board-validation/ten-car-tentative-crop-20261122。
+- TENTATIVE_VISUAL_CROP实际128次，全部来源于上一相邻暂定、Reliable Recent、无probation；25次当前帧按原接受门清除暂定。所有裁剪中心与上帧tracking中心经边缘裁剪后的结果吻合（未裁剪差最大6.536px来自005第269帧边缘）。独立motion预测不变，日志/单测分别提供板端执行与状态边界证据。全30无可见accepted_far或出画accepted；control可见超半GT对角线6点，等权均误差2.673px。正式canonical3/4/3，full_object4/5/4，不称整体PASS。
+- 重捕001189/187/188、002230/230/230、003150/150/144、004144/144/150、005185/182/182、006218/225/219、007230/229/230、008263/257/263，009无，010三轮无Search/reacquired（169开始满足正式可见稳定匹配）。按full_object标签计006三轮199～204、010三轮163～164/166～168、005第二/三轮263仍accepted；这些计数继续原样报告。
+- **证据边界纠正**：逐帧failure-review.jpg中010的164/166/168已见与169正式真值位置连续的车体，006的199/200/204亦仍有部分车体/车顶可见。不能仅因full_occlusion标签就把每次accepted都叫错目标；遵循用户已确认“正确重捕越早越好”，保留评分并另记可能的正确提前可见连续性。visibility-review-notes.json记录视觉判断及非人工重标边界；不改GT或宣称正式PASS。006在214的预测中心仍偏高，部分车体可见并不能证明完整目标中心或可信运动准确。旧010的158～162桥面接受仍是不同问题，不能用后面的可见车体为其辩护。
+- car001第50帧本候选未启用裁剪：相邻可靠观察移动不大，但原seed资格误用了同帧候选关联IoU>=0.5。已有temporally_consistent正是相邻帧位移/面积/宽高比门，不要求空间重合。现将其公开供裁剪资格复用，数值阈值及恢复候选判定均不改，加入对角平移IoU<0.5但位移合格的单测（旧实现1断言失败），保留大跳变/形状/弱观察等反例。
+- 曾在本机组合已否决的三指标迟滞做25/25构建检查（7.39s），**未在板端运行且随后移除**：当前视觉证据提示不应仅为消除标签遮挡接受而推迟真实可见目标恢复。最终仅相邻帧资格修正再次主机build/CTest25/25（7.57s）和diff check通过，日志artifacts/board-validation/tentative-crop-temporal-host-20261122。下一步独立官方十目标三轮，重点001/007早期裁剪是否实际起效、输出中心与错误身份、006214预测偏差；继续原评分并区分可见提前恢复与桥面接受。
+- 目标active，main/Debug/手动启动器均未改，无push/生产handoff。当前候选只是实验，不以无accepted_far替代完整稳定性验收。
+
 ## 2026-11-22T18:54:09+08:00 独立临时视觉裁剪候选完成主机验证，等待官方板端回归
 
 - 上轮分类为实质进展：完成两版官方60次、保留003恢复门、否决三指标迟滞并发现运动预测落后时裁剪仍跟随它。本轮从干净286ebeff98e5d30c234140bac9b8b7a6b80da6e4继续；旧PID107784再次ps确认已结束，无旧后台等待。官方权重/首GT/class2/无视频范围不变。

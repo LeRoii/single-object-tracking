@@ -100,6 +100,10 @@ class RecoveryCandidateTable {
     return conflict_trace_;
   }
   bool geometry_consistent(const BBox& reference, const BBox& bbox) const noexcept;
+  // Adjacent observations share the center/shape limits but need not retain
+  // the overlap required to associate simultaneous candidate hypotheses.
+  bool temporally_consistent(const BBox& reference,
+                             const BBox& bbox) const noexcept;
   std::size_t detector_count() const noexcept;
   std::size_t size() const noexcept { return entries_.size(); }
 
@@ -113,9 +117,6 @@ class RecoveryCandidateTable {
 
   bool expired(FrameStamp evidence, std::int64_t max_age_ms,
                std::uint64_t max_age_frames = kConfirmationWindow) const noexcept;
-  bool temporally_consistent(const BBox& reference,
-                             const BBox& bbox) const noexcept;
-
   void record_identity_conflict(const char* origin, RecoveryCandidateSource source,
       const RecoveryCandidateEvidence& observation, const RecoveryCandidate* first,
       const RecoveryCandidate* second) noexcept;

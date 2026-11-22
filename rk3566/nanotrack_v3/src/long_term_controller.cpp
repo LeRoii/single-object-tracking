@@ -1554,7 +1554,7 @@ void LongTermController::publish_tentative(
   const bool crop_eligible = !recent_probation_ &&
       recent.observation.template_kind == TemplateKind::kRecent &&
       recent.quality == QualityLevel::kReliable &&
-      recovery_candidates_.geometry_consistent(bbox, crop_reference);
+      recovery_candidates_.temporally_consistent(crop_reference, bbox);
   std::vector<TentativeMotionSample> motion_trace;
   if (continues_episode) motion_trace = tentative_control_->motion_trace;
   motion_trace.erase(motion_trace.begin(), std::find_if(

@@ -2954,6 +2954,18 @@ void test_tentative_visual_crop_preserves_trusted_geometry() {
               "a continuous visual chain can move while trusted motion remains frozen");
   follows.abort_frame();
 
+  ResolvedControllerFixture translating(config);
+  seed(translating, true);
+  // A small diagonal translation is temporally continuous even when its
+  // intersection drops below the same-frame candidate-association IoU.
+  const BBox diagonal{77.5F, 53.75F, 30, 30};
+  expect_true(bbox_iou(bbox, diagonal) < config.detector_confirmation_iou,
+              "translation fixture distinguishes temporal and overlap gates");
+  dip(translating, diagonal, degraded);
+  expect_true(translating.begin_frame(5, 200, false).tentative_visual_crop.has_value(),
+              "ordinary temporal translation does not require same-frame overlap");
+  translating.abort_frame();
+
   for (int negative = 0; negative != 7; ++negative) {
     ResolvedControllerFixture controller(config);
     seed(controller, negative != 0);
