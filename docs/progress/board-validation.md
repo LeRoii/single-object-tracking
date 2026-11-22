@@ -8,6 +8,20 @@
 
 
 
+
+## 2026-11-22T19:30:46+08:00 相邻帧裁剪官方30次完成，当前进行detector局部倍率单变量对照
+
+- aa57e865ea144ea459dc5550b13e767bcee6b5a6在 `/home/neardi/Project/SOT/nt-ten-car-tentative-crop-temporal-aa57e86` 完成三轮官方回放。source archive两端SHA45b362b2f33b97689950f0fa7b103e7e91bb1c26194655f75436cfc98b9e92b3；binary SHA797c0fcb27144390367dae42298926bb1e9bab8d2b48d4786387726e7fea8480。原生26/26（13.97s）、主机25/25（7.57s），旧PID112127已退出。冻结profile9c1d6c…及官方模型/manifest/labels/输入清单通过，board-identity/run.log仍绑定Linux6.1.84/RKNN2.1.0/driver0.9.8。
+- collect/scp、verify-tentative-crop-temporal.py、summarize-three-rounds.py tentative-crop-temporal、初始化/三路中心/可见交集/占位/异步/裁剪事件核对均完成。150文本SHA，30次exit0/271帧/首GT/car2/initdet0/30FPS/camera true通过，初框最大差0.000038px；无视频/g5000。133可见交集/155出画占位通过，无真值可见控制关闭，异步覆盖0/让出32。archive两端SHAc2b23f235a70d0f774158f068ca46f0c97f09a65990ba544cb72dc527d32e297；板端runs/tentative-crop-temporal-20261122，主机artifacts/board-validation/ten-car-tentative-crop-temporal-20261122。
+- 临时裁剪139次，45次当前按原门恢复接受；来源全部符合相邻暂定/Reliable/Recent/无probation，全部中心符合上帧视觉中心加边缘裁剪。001第50帧实际启用，PSR6.42857（旧6.48159），不能称PSR在此提高；51正常接受PSR8.4516。全30无100帧前Search、无可见accepted_far/无出画accepted。control可见超半GT对角线8点、等权均误差2.864px；相对986adc1的6点/2.673px并非聚合改善，不晋级。正式canonical2/3/3，full_object3/4/4，GT/评分不变。
+- 重捕001188/189/189、002229/229/232、003152/145/145、004151/148/147、005185/185/184、006218/225/219、007228/228/227、008260/258/263、009无、010169/180/170。006三轮199～204按标签仍遮挡accepted；继续区分部分车体可见和完整目标中心准确性。010本版没有标签遮挡accepted，但第二轮180恢复较晚，不能因此称更优；failure-review.jpg已查看。
+- 006第一轮214源帧detector到216才返回，216首次queued1、217验证hit1、218hit2恢复。214/215无新detector候选，单纯缩短最短搜索等待不能使这些帧得到不存在的当前检测。214预测中心偏高仍需单独改善。
+- **010第二轮精确延迟证据**：168/169 hits1/2，170新detector key导致归零；172 Recent同时关联旧key1/key2，175 Safe再关联key2/key3，直到178冲突解除、180恢复。car010-alias-delay.json保留165～180原行。不能直接合并身份或取消冲突：以173新detector983.313,434.204,34.124,31.118为参考，173原始Recent/Safe的IoU仅0.333/0.372、area_log0.824/0.818；175仍0.420/0.458、area_log0.650/0.638，未满足原几何门。约束后的框接近不等于解码原框与detector一致。后续先检验裁剪尺度对膨胀和重复关联的影响，保留接受/身份门。
+- 离线相机诊断 `/home/u20/single-object-tracking/artifacts/board-validation/camera-affine-diagnostic-20261122`：compare-affine-coast.py用固定已接受历史、无GT训练，比较平移phase与稀疏光流仿射配准。215共同可见Search点预测均误差16.081→15.064px，006214约改善1～2px；仿射主机平均4.005ms、271帧无无效变换。**复算phase与板端raw预测最大差5.021px/均1.319px，基线尚未精确复现**，不可据此改运行时或称板端收益；未引入仿射代码。脚本/变换/JSON保留，下一步如研究相机预测须先绑定精确信任样本与实际配准输出。
+- 当前新单变量实验复用aa57e86同一二进制/原生CTest，不重新编译、不放宽确认门。仅把detector_search_scale从1.5改1.0（同时覆盖原有live detector-supported local probe窗口），丢失全局搜索倍率不变。独立config/no-tracker-admission-scale1.conf SHA066d5601daf1b4af58a3750ced9ef112b11ec79738ca29929904079a279eed88；旧配置未覆盖。重新校验官方模型清单和binary SHA后，启动start-detector-crop-unit.sh；真实PID114300已由ps确认存活22s，已完成第一轮001/002，正在003，启动器114299的Done不是任务结束。
+- **下一轮先继续同一任务**：日志 `/tmp/nt-detector-crop-unit-run.log`、pidfile `/tmp/nt-detector-crop-unit.pid`，板端同aa57e86目录runs/detector-crop-unit-20261122；完成后collect-detector-crop-unit.sh、scp `/tmp/nt-detector-crop-unit-results.tar.gz`、verify-detector-crop-unit.py、summarize-three-rounds.py detector-crop-unit及协议/轨迹/几何核对。主机artifacts/board-validation/ten-car-detector-crop-unit-20261122。关注010原始框膨胀/alias延迟、003错误恢复反例、各目标重捕延迟，不以个别formal计数升高替代身份与轨迹审查。
+- 目标active。本轮已完成两个候选60次官方回归、裁剪分离和时序资格修正、离线诊断；没有外部阻塞。main/Debug/手动启动器未改，无push/生产handoff。上述倍率对照尚未完成，不能当作已验证结果。
+
 ## 2026-11-22T19:11:02+08:00 临时裁剪官方30次完成；纠正相邻帧资格，保留正式评分与视觉身份判断的区别
 
 - 986adc1524dfa5f9838510b79dd308eba4890133在板端 `/home/neardi/Project/SOT/nt-ten-car-tentative-crop-986adc1` 完成官方三轮。source archive两端SHA9ae634e585cf9f90f51bc51c9b249c9e7fe34d8b019fd28299d17d3fe13c807c，binary SHA8093fdc00fc7d6fd31fd836d6f1f8aaf59f23f1d1d0a8b8a7de8d4a3fd180174，原生26/26（13.58s）、主机25/25（7.33s）。冻结profile9c1d6c…与官方模型/manifest/labels/input清单通过，board-identity/run.log绑定Linux6.1.84/RKNN2.1.0/driver0.9.8。真实PID109967完成且已退出，无旧后台任务。
