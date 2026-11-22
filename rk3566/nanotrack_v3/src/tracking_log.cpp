@@ -1208,7 +1208,8 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
 
   if (std::string_view(output.recovery_reason) == "IDENTITY_CONFLICT" ||
       std::string_view(output.recovery_reason) == "AWAITING_CONFIRMATION" ||
-      std::string_view(output.recovery_reason) == "RECOVERY_STAGED") {
+      std::string_view(output.recovery_reason) == "RECOVERY_STAGED" ||
+      std::string_view(output.recovery_reason) == "RECOVERY_HEAD_GEOMETRY_DISAGREEMENT") {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_EVIDENCE(recent=";
     row.note += output.recovery_recent_quality;

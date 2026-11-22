@@ -1937,6 +1937,19 @@ LongTermController::confirm_recovery_candidate(
     return std::nullopt;
   }
   if (recent_confirmed || safe_confirmed) {
+    // Weak does not mean absent: an independently decoded, usable response
+    // at a different location contradicts committing a new object template.
+    // Wait for current geometry agreement, without latching an identity
+    // conflict or throwing away the already verified temporal history.
+    if (known_target_class && config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+        recovery_recent && recovery_safe &&
+        recovery_recent->quality != QualityLevel::kRejected &&
+        recovery_safe->quality != QualityLevel::kRejected &&
+        !recovery_candidates_.geometry_consistent(
+            recovery_recent->observation.bbox, recovery_safe->observation.bbox)) {
+      output.recovery_reason = "RECOVERY_HEAD_GEOMETRY_DISAGREEMENT";
+      return std::nullopt;
+    }
     output.recovery_reason = "RECOVERY_CONFIRMED";
     return recent_confirmed ? recovery_recent : recovery_safe;
   }

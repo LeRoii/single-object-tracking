@@ -3734,6 +3734,50 @@ void test_clipped_boxes_pause_ordinary_template_learning() {
   }
 }
 
+void test_known_recovery_waits_for_usable_head_geometry_agreement() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.search_reacquisition_min_age_ms = 0;
+  config.recovery_confirmation_required = 3;
+  config.detector_target_mode = DetectorTargetMode::kFullObject;
+  const BBox target{80,60,20,20};
+  const BBox different{92,60,20,20};
+  for (int scenario=0; scenario<4; ++scenario) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(target,0,0,{400,300}, scenario==3 ?
+        make_unknown_target_class(TargetClassReason::kNoMatch) : make_fixed_target_class(2,true));
+    reject_frame(controller,1,40);
+    ControllerOutput output;
+    for (std::uint64_t f=2; f<=4; ++f) {
+      const auto plan=controller.begin_frame(f,f*40,false);
+      std::vector<TrackerObservation> observations{
+          reliable_observation(plan,TemplateKind::kRecent,target,f)};
+      if (f==4) {
+        auto safe=reliable_observation(plan,TemplateKind::kSafe,
+            scenario==1 ? target : different,f);
+        safe.metrics.peak_margin=scenario==2 ? 0.0F : .06F;
+        observations.push_back(safe);
+      }
+      output=controller.finish_frame(plan,observations,std::nullopt);
+    }
+    if (scenario==0) {
+      expect_true(!output.accepted && output.template_action==TemplateAction::kNone &&
+                      output.recovery_confirmation_hits==3,
+                  "three single-head hits cannot ignore current usable conflicting geometry");
+      const auto plan=controller.begin_frame(5,200,false);
+      output=controller.finish_frame(plan,
+          {reliable_observation(plan,TemplateKind::kRecent,target,5),
+           reliable_observation(plan,TemplateKind::kSafe,target,5)},std::nullopt);
+      expect_true(output.reacquired && output.accepted,
+                  "fresh agreeing heads recover without a persistent conflict latch");
+    } else {
+      expect_true(output.reacquired && output.accepted,
+                  "aligned weak evidence, rejected alternative, and unknown paths keep existing gates");
+    }
+  }
+}
+
 void test_recovery_probation_cannot_learn_persistent_head_disagreement() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5485,6 +5529,7 @@ int main() {
     expect_true(logged.note.find("RECOVERY_CONFLICT_TRACE(origin=MULTIPLE_ASSOCIATIONS;frame=17;source=SAFE;observed=10.000000,20.000000,30.000000,40.000000;c0=DETECTOR,2,3;c0_hits=1;c0_RECENT=16,11.000000,21.000000,30.000000,40.000000)") != std::string::npos,
                 "conflict telemetry preserves frame, source, candidate identities and geometry");
   }
+  test_known_recovery_waits_for_usable_head_geometry_agreement();
   test_recovery_probation_cannot_learn_persistent_head_disagreement();
   test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();

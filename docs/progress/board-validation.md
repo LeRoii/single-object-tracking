@@ -3,6 +3,15 @@
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
 
+## 2026-11-22T18:25:41+08:00 已知全目标恢复等待当前可用双头几何一致，主机验证通过
+
+- 从干净b71a06c5c114940d7209246f4447ea8775c02808继续同一实验分支/worktree。上一轮完成50次诊断/回归并实际阻止003确认期漂移，属于进展；本轮无旧后台任务。只官方、首GT/car2、不保存视频。
+- 继续回查4947be2额外003第10次：144/145/146 Recent确认累计1/2/3，146 Recent原始52.17×70.92，中心约(799.0,928.2)，选中框受既有尺寸约束变52.17×53.11而中心不变；同期真值中心约(803.4,956.6)。Safe PSR4.693/APCE13.012/score0.9886但peak_margin0.0346低于可靠门，质量Weak；其框更接近原车，两个头template_iou0.4886。当前can_confirm只要求选中候选累计确认及支持，没有以可用Weak另一头的空间矛盾约束最终建模板。
+- 146时最近detector来自140、143到达，已超过150ms时效；新的144批147才到达。因此不能用过期检测框直接融合修正146，更不能称这帧仍有当前detector支持位置。已验证hit的有界支持戳与当前检测框时效是不同概念。回退后154～158为SEARCH_MIN_AGE，159开始新确认，163恢复；本次优先避免前面的偏高模板建立，而非全局缩短最短等待。
+- 仅已知类别/FullObject、原逻辑已满足最终确认时，若Recent/Safe均非Rejected但互相不满足既有candidate几何门，返回RECOVERY_HEAD_GEOMETRY_DISAGREEMENT等待。保留已有时序证据，不标记持续identity_conflict；下一帧一致且其它原门通过即可恢复。不存在/Rejected另一头、UNKNOWN以及subtarget路径不增加该门。未调整数值阈值或GT，无直接接受detector。
+- 新controller测试覆盖Known三次Recent+Weak空间矛盾不得stage、下一帧一致及时接受、Weak同框/Rejected另一头/UNKNOWN保持原行为；旧实现2断言失败。主机25/25（7.31s）、diff check通过，日志 `/home/u20/single-object-tracking/artifacts/board-validation/recovery-head-agreement-host-20261122`。下一步板端原生build/CTest及官方十目标三轮，重点003首次恢复、其它目标延迟和错跟；目前尚无新板端效果。
+- main/Debug/手动程序未改，无push/生产handoff，目标active；不把单测通过当作板端验收。
+
 ## 2026-11-22T18:21:19+08:00 恢复双头分离修正完成官方40次，真实阻止003确认期漂移，恢复仍偏晚
 
 - 实测源码4947be2cae560705094db1e6392999b979652ccd，板端 `/home/neardi/Project/SOT/nt-ten-car-probation-disagreement-4947be2`；source archive两端SHA ea69d6396b7df96b8c84417ed8c2adb86962e178043884f96f48877481fcfd42，程序SHA 7e33d2efa0978818e9a3b43e28affe2bd50d2ad860061d67f0ab0b3c014ea563。原生26/26（13.98s）、主机25/25（8.00s）。profile仍9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46，smoke/model/manifest/label/视频冻结身份再次input-verification通过，系统/运行库身份保留于board-identity.txt及run.log。
