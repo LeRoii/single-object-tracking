@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:52:12+08:00 官方占位框回归三轮完成，发现低频跟错，继续 HOLD
+
+- 工作树`/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，分支`codex/rk3588-ten-car-trajectory`，本轮干净起点372b9974e39d66db7217ed4240d0bee3b79c43e3；测试源码4ca057cacfe5c2b87e5daa39faabc8b1ba46690e。本轮只分析并登记结果，没有新增算法修改。用户再次限定仅官方权重，实际30次均使用官方assets/models、首帧GT/known car2/init detector0/30FPS/camera true；没有g5000和视频。
+- 同一后台任务88529正常结束，日志REPEATS_COMPLETE，原生CTest26/26（13.94s）。板端`/home/neardi/Project/SOT/nt-ten-car-offscreen-hold-4ca057c`，binary SHA dbe683b40be4f65e6c0d0f511865bda8b8f5dea3d438431525edc4310cdeae71，source archive SHA 5e10a89eee480b9df51e9d8a3b95d22cf47848f7d9d33b5c868ee2e423e65506，controller profile SHA 9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46。model/input校验11项OK，board-identity.txt及run.log绑定Linux6.1.84/RKNN2.1.0/driver0.9.8；本轮没有转换/替换模型。
+- 实际执行`bash /tmp/collect-offscreen-hold.sh`并scp回收，结果包SHA 6084c26e15cf181fa6ec6458915767710391453f23de309b3df01aa5e21f9242。主机`artifacts/board-validation/ten-car-offscreen-hold-20261122`，板端输出`runs/offscreen-hold-20261122/on-{1,2,3}/car_*`。150文本哈希、30次exit0/271帧、30初始化协议通过（首框最大误差0.000038px）；运行verify-offscreen-hold.py、summarize-three-rounds.py offscreen-hold、verify-trajectory-init.py、analyze-offscreen-hold-extent.py、check-offscreen-placeholder.py、analyze-output-centers.py、analyze-probe-preemption.py、compare-offscreen-hold.py，原始输出与分析JSON保留。
+- 112帧应用可见交集；137帧预测完全出画，tracking/control每坐标均等于上一发布框，accepted/observation/reacquired均false、control NONE且未授权。所有真值可见帧没有关闭控制。异步覆盖0/让出32。此项修正的真实路径通过，但003正式prediction_continuity仍FAIL，不能把局部占位框测试写成整体轨迹已通过。
+- 重捕三轮：001187/188/187；002228/230/230；003145/145/152；004145/150/155；005186/187/186；006主遮挡216/218/218（第一轮另134/151）；007第一轮未SEARCH，后两轮230；008261/257/257；009无；010第一轮只有前段134，后两轮169。正式canonical每轮2/10，full_object分别3/10、4/10、4/10，**未达到目标**。
+- 新关键失败：004第三轮230有accepted中心误差超过0.5GT对角线；232～240继续SUSPECTED并移到左侧白SUV，241～243及245～270接受错误车辆，原目标241起已出画。已查看failure-review.jpg逐帧图，确认为跟错，不是只有尺寸IoU问题；car004-failure-frame-trace.json保存220～270全部字段。该运行没有任何CAMERA_PREDICTION_OUTSIDE_VIEW事件，错误段始终SUSPECTED/TRACKING而非新改动作用的无观测SEARCH；因此不能将时序变化直接归因为占位框分支，也不能因前批30次没错就断言稳定。010第一轮158～159、161～168真值全遮挡仍accepted；005三轮172、006第二三轮199～204也保留遮挡语义失败。全可见control误差超过0.5GT对角线共19，mean-of-run-means2.989px，decision.json裁决HOLD。
+- 补诊断：前批visible-contract/on-1/car006在136～137，detector置信0.862/0.761、与Recent IoU0.930/0.910仍target_corrob=0。源码恢复时reset_after_recovery清空响应基线，而visual_target_corrob必须有reference才能成立；日志对应基线为空。124此前detector0.453不足确认门0.5、peak_margin0.073低于历史0.505的25%，先触发视觉SEARCH。当前批也出现134/151重复恢复。这里只定位规则依赖，没有以调低门槛代替跨目标验证。
+- 下一步优先处理004在SUSPECTED期间换到邻车、再以强响应回TRACKING的身份漏洞，并检查010全遮挡接受和006恢复后基线空窗；使用本次失败原帧作为负例。当前任务active，无外部阻塞，不更新main/Debug、手动启动程序或生产handoff，未push；后续继续仅官方，不保存视频。本节提交可由本文件git log查询。
+
 ## 2026-11-22T16:44:28+08:00 最新占位框修正已启动官方完整回归（运行中）
 
 - 源码4ca057cacfe5c2b87e5daa39faabc8b1ba46690e已提交且工作树干净，source archive两端SHA 5e10a89eee480b9df51e9d8a3b95d22cf47848f7d9d33b5c868ee2e423e65506。
