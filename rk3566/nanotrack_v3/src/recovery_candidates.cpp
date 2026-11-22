@@ -196,6 +196,20 @@ void RecoveryCandidateTable::clear() noexcept {
   triad_streak_ = 0;
 }
 
+std::optional<BBox> RecoveryCandidateTable::supported_geometry_reference(
+    RecoveryCandidateKey key, const BBox& motion_reference) const noexcept {
+  const auto* candidate = find(key);
+  if (!candidate || !candidate->has_detector_supported_hit() ||
+      !candidate->supported_detector_bbox || !valid_box(motion_reference)) return std::nullopt;
+  BBox projected = *candidate->supported_detector_bbox;
+  if (candidate->supported_motion_bbox) {
+    const auto& old = *candidate->supported_motion_bbox;
+    projected.x += motion_reference.x + 0.5F * motion_reference.width - old.x - 0.5F * old.width;
+    projected.y += motion_reference.y + 0.5F * motion_reference.height - old.y - 0.5F * old.height;
+  }
+  return projected;
+}
+
 bool RecoveryCandidateTable::geometry_consistent(const BBox& reference,
                                                  const BBox& bbox) const noexcept {
   if (!valid_box(reference) || !valid_box(bbox)) return false;
@@ -253,11 +267,13 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     std::optional<std::int64_t> source_timestamp_ms,
     std::optional<int> detector_class_id, bool tracker_verified,
     float motion_residual, std::optional<BBox> subtarget_region,
-    std::optional<RecoveryCandidateKey> triad_key) {
+    std::optional<RecoveryCandidateKey> triad_key,
+    std::optional<BBox> motion_reference) {
   if (!frame_ || !valid_box(bbox) || !std::isfinite(confidence) ||
       confidence < 0.0F || confidence > 1.0F ||
       !std::isfinite(motion_residual) || motion_residual < 0.0F ||
-      (subtarget_region && !valid_box(*subtarget_region))) {
+      (subtarget_region && !valid_box(*subtarget_region)) ||
+      (motion_reference && !valid_box(*motion_reference))) {
     return std::nullopt;
   }
   const bool detector = source == RecoveryCandidateSource::kDetector;
@@ -379,6 +395,8 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
       if (shape_changed || (latest && !temporally_consistent(latest->bbox, bbox))) {
         hits = {};
         entry->detector_supported_hit_frame.reset();
+        entry->supported_detector_bbox.reset();
+        entry->supported_motion_bbox.reset();
         shape_window_reset_ = shape_window_reset_ || shape_changed;
       }
       for (std::size_t index = 1; index < required_hits_; ++index) {
@@ -393,6 +411,8 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     // actual match; an earlier genuine hit keeps its own bounded lifetime.
     if (support && geometry_consistent(support->bbox, bbox)) {
       entry->detector_supported_hit_frame = frame_->frame_id;
+      entry->supported_detector_bbox = support->bbox;
+      entry->supported_motion_bbox = motion_reference;
     }
   }
   const auto rival = focused_detector_ ?
@@ -406,6 +426,8 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     for (auto& candidate : entries_) {
       candidate.verifications = {};
       candidate.detector_supported_hit_frame.reset();
+      candidate.supported_detector_bbox.reset();
+      candidate.supported_motion_bbox.reset();
       candidate.detector_handoff.reset();
     }
   }
@@ -499,6 +521,8 @@ bool RecoveryCandidateTable::focus_detector(RecoveryCandidateKey key) noexcept {
     if (retain_history && entry.key == key) focus_retained_hits_ = entry.hits();
     else entry.verifications = {};
     entry.detector_supported_hit_frame.reset();
+    entry.supported_detector_bbox.reset();
+    entry.supported_motion_bbox.reset();
     entry.detector_handoff.reset();
   }
   return true;
@@ -550,6 +574,8 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::focus_triad(
     if (retain_history && candidate.key == *key) focus_retained_hits_ = candidate.hits();
     else candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
+    candidate.supported_detector_bbox.reset();
+    candidate.supported_motion_bbox.reset();
     candidate.detector_handoff.reset();
   }
   return key;
@@ -714,6 +740,8 @@ void RecoveryCandidateTable::mark_identity_conflict(const char* origin) noexcept
   for (auto& candidate : entries_) {
     candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
+    candidate.supported_detector_bbox.reset();
+    candidate.supported_motion_bbox.reset();
     candidate.detector_handoff.reset();
   }
 }

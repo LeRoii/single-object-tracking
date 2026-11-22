@@ -25,6 +25,33 @@ int main() {
   const BBox other{66, 30, 20, 20};
   const BBox third{92, 30, 20, 20};
 
+  {
+    ControllerConfig cfg = config;
+    cfg.recovery_confirmation_required = 3;
+    RecoveryCandidateTable support(cfg);
+    const BBox detector{100,100,60,60};
+    const BBox motion{100,100,60,60};
+    support.expire(1,0,1);
+    const auto key=support.observe(Source::kDetector,detector,.9F);
+    support.observe(Source::kRecent,detector,0.F,std::nullopt,std::nullopt,true,0.F,
+                    std::nullopt,std::nullopt,motion);
+    const auto ref=support.supported_geometry_reference(*key,{120,110,60,60});
+    expect(ref && ref->x==120 && ref->y==110 && ref->width==60,
+           "support reference stores detector shape and translates only independent motion");
+    support.expire(2,30,1);
+    support.observe(Source::kRecent,{120,100,60,60},0.F,std::nullopt,std::nullopt,true,0.F,
+                    std::nullopt,std::nullopt,motion);
+    support.expire(3,60,1);
+    support.observe(Source::kRecent,{135,100,60,60},0.F,std::nullopt,std::nullopt,true,0.F,
+                    std::nullopt,std::nullopt,motion);
+    const auto held=support.supported_geometry_reference(*key,motion);
+    expect(held && held->x==100 && !support.temporally_consistent(*held,{135,100,60,60}),
+           "unmatched tracker drift cannot drag or renew actual detector support geometry");
+    support.mark_identity_conflict();
+    expect(!support.supported_geometry_reference(*key,motion),
+           "conflict clears the geometry bound to discarded support hits");
+  }
+
   // Recorded raw observations: a larger fresh detection splits from the
   // old tracker history, then both current heads agree with that detection.
   for (int scenario = 0; scenario < 12; ++scenario) {

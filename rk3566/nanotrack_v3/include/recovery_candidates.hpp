@@ -28,6 +28,10 @@ struct RecoveryCandidate {
   // occurs. Keep that association through the second hit even if the detector
   // metadata ages out between the two frames.
   std::optional<std::uint64_t> detector_supported_hit_frame = std::nullopt;
+  // Preserve the actual detector geometry behind the bound verification,
+  // separately from subsequently decoded tracker shapes.
+  std::optional<BBox> supported_detector_bbox;
+  std::optional<BBox> supported_motion_bbox;
   // The detector may leave the candidate table's short frame window while
   // still within its timestamp limit. This handoff belongs only to a
   // candidate that already has matching tracker evidence. Preserve its box
@@ -72,7 +76,8 @@ class RecoveryCandidateTable {
       std::optional<int> detector_class_id = std::nullopt,
       bool tracker_verified = true, float motion_residual = 0.0F,
       std::optional<BBox> subtarget_region = std::nullopt,
-      std::optional<RecoveryCandidateKey> triad_key = std::nullopt);
+      std::optional<RecoveryCandidateKey> triad_key = std::nullopt,
+      std::optional<BBox> motion_reference = std::nullopt);
   const RecoveryCandidate* find(RecoveryCandidateKey key) const noexcept;
   const RecoveryCandidate* select_probe() const noexcept;
   bool focus_detector(RecoveryCandidateKey key) noexcept;
@@ -103,6 +108,8 @@ class RecoveryCandidateTable {
   const std::optional<RecoveryConflictTrace>& conflict_trace() const noexcept {
     return conflict_trace_;
   }
+  std::optional<BBox> supported_geometry_reference(
+      RecoveryCandidateKey key, const BBox& motion_reference) const noexcept;
   bool geometry_consistent(const BBox& reference, const BBox& bbox) const noexcept;
   // Adjacent observations share the center/shape limits but need not retain
   // the overlap required to associate simultaneous candidate hypotheses.

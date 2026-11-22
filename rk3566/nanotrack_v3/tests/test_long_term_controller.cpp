@@ -3920,6 +3920,69 @@ void test_clipped_boxes_pause_ordinary_template_learning() {
   }
 }
 
+void test_recovery_keeps_detector_support_geometry() {
+  using namespace nanotrack;
+  using Source=RecoveryCandidateSource;
+  const BBox detector{983.062561F,432.180878F,35.247620F,40.860168F};
+  const BBox motions[]={{985.543396F,439.342285F,30.040319F,29.920321F},
+                       {985.395325F,438.854858F,30.040319F,29.920321F},
+                       {985.655334F,437.215363F,30.040319F,29.920321F}};
+  const BBox raws[]={{981.162109F,423.387878F,40.349854F,45.070038F},
+                    {969.956421F,414.764526F,47.021545F,51.332825F},
+                    {969.220764F,412.523315F,47.004639F,51.775970F}};
+  for (int scenario=0;scenario<4;++scenario) {
+    ControllerConfig cfg;
+    cfg.motion_search_enabled=true;
+    cfg.recovery_requires_detector_support=true;
+    cfg.recovery_confirmation_required=3;
+    cfg.detector_stale_ms=150;
+    cfg.search_reacquisition_min_age_ms=0;
+    ResolvedControllerFixture c(cfg);
+    c.initialize(motions[0],0,0,{1920,1080},scenario==2 ?
+        make_unknown_target_class(TargetClassReason::kNoMatch) : make_fixed_target_class(2,true));
+    c.loss_start_ms_=0;
+    auto& table=c.recovery_candidates_;
+    table.expire(167,5567,1);
+    const auto key=table.observe(Source::kDetector,detector,.9F,5467,2);
+    std::optional<LongTermController::EvaluatedObservation> confirmed;
+    ControllerOutput out;
+    for (unsigned i=0;i<3;++i) {
+      const auto f=168+i;table.expire(f,5600+i*33,1);
+      SearchPlan plan;plan.frame_id=f;plan.timestamp_ms=5600+i*33;
+      plan.predicted_bbox=i==0?detector:raws[i-1];
+      plan.motion_predicted_bbox=motions[i];plan.recovery_probe=key;
+      if (scenario==3) {
+        plan.motion_predicted_bbox.x+=8.F*i;
+        plan.predicted_bbox=i==0?detector:raws[0];
+        if(i>0) plan.predicted_bbox.x+=8.F*(i-1);
+      }
+      BBox raw=(scenario==1 && i==2)?BBox{979,426,42,46}:raws[i];
+      if(scenario==3) { raw=raws[0];raw.x+=8.F*i; }
+      const auto r=reliable_observation(plan,TemplateKind::kRecent,raw,f);
+      const auto safe=reliable_observation(plan,TemplateKind::kSafe,raw,f);
+      out=ControllerOutput{};
+      confirmed=c.confirm_recovery_candidate(plan,c.evaluate(r,plan),c.evaluate(safe,plan),out);
+      if (i<2) expect_true(!confirmed,"support geometry fixture retains ordinary multi-frame verification");
+    }
+    if (scenario==0) {
+      expect_true(!confirmed && std::string(out.recovery_reason)=="RECOVERY_SUPPORT_CENTER_DISAGREEMENT",
+                  "three coherent heads cannot borrow old detector support for inflated displaced recovery");
+      expect_true(c.current_bbox_.x==motions[0].x && c.last_trusted_timestamp_ms_==0,
+                  "rejected support drift cannot change trusted geometry or motion");
+      expect_true(out.recovery_support_reference && out.recovery_support_frame==168,
+                  "support diagnostic names the actual bound verification frame");
+      if (out.recovery_support_reference)
+        expect_near(out.recovery_support_reference->width,detector.width,.001F,
+                    "support anchor preserves detector extent rather than inflated tracker extent");
+      RuntimeFrameResult result;result.output=out;
+      expect_true(make_tracking_log_row(result,"").note.find("RECOVERY_SUPPORT_REFERENCE(frame=168;bbox=")!=std::string::npos,
+                  "recovery diagnostics retain the projected detector reference");
+    } else {
+      expect_true(confirmed.has_value(),"compatible center, independent motion translation and unknown path retain recovery");
+    }
+  }
+}
+
 void test_known_recovery_waits_for_usable_head_geometry_agreement() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5716,6 +5779,7 @@ int main() {
     expect_true(logged.note.find("RECOVERY_CONFLICT_TRACE(origin=MULTIPLE_ASSOCIATIONS;frame=17;source=SAFE;observed=10.000000,20.000000,30.000000,40.000000;c0=DETECTOR,2,3;c0_hits=1;c0_RECENT=16,11.000000,21.000000,30.000000,40.000000)") != std::string::npos,
                 "conflict telemetry preserves frame, source, candidate identities and geometry");
   }
+  test_recovery_keeps_detector_support_geometry();
   test_known_recovery_waits_for_usable_head_geometry_agreement();
   test_recovery_probation_cannot_learn_persistent_head_disagreement();
   test_clipped_tracking_does_not_lower_response_reference();

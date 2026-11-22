@@ -1855,7 +1855,7 @@ LongTermController::confirm_recovery_candidate(
     return recovery_candidates_.observe(source, bbox, 0.0F, std::nullopt,
         std::nullopt, !carrier_disagreement,
         frame_normalized_center_distance(bbox, plan.motion_predicted_bbox, frame_size_),
-        std::nullopt, motion_near_triad_key);
+        std::nullopt, motion_near_triad_key, plan.motion_predicted_bbox);
   };
   const auto recent_key = observe(RecoveryCandidateSource::kRecent, recovery_recent);
   const auto safe_key = observe(RecoveryCandidateSource::kSafe, recovery_safe);
@@ -1981,8 +1981,29 @@ LongTermController::confirm_recovery_candidate(
       output.recovery_reason = "RECOVERY_HEAD_GEOMETRY_DISAGREEMENT";
       return std::nullopt;
     }
+    // A live detector-supported hit is identity evidence for its own region,
+    // not for every later shape reached by a gradual tracker-only drift.
+    // Compare centers after independent motion translation. Normal changes
+    // of size remain governed by the existing multi-hit shape window, not
+    // by overlap or fixed size relative to an older detector frame.
+    const auto& selected = recent_confirmed ? recovery_recent : recovery_safe;
+    if (known_target_class && config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+        candidate && selected && candidate->has_detector_supported_hit()) {
+      const auto reference = recovery_candidates_.supported_geometry_reference(
+          candidate->key, plan.motion_predicted_bbox);
+      if (reference) {
+        output.recovery_support_reference = reference;
+        output.recovery_support_frame = candidate->detector_supported_hit_frame;
+        const BBox raw = selected->observation.decoded_bbox.value_or(selected->observation.bbox);
+        if (normalized_center_distance(raw, *reference) >
+            config_.detector_confirmation_center_distance) {
+          output.recovery_reason = "RECOVERY_SUPPORT_CENTER_DISAGREEMENT";
+          return std::nullopt;
+        }
+      }
+    }
     output.recovery_reason = "RECOVERY_CONFIRMED";
-    return recent_confirmed ? recovery_recent : recovery_safe;
+    return selected;
   }
   output.recovery_reason = candidate ? "AWAITING_CONFIRMATION" : "NO_ELIGIBLE_CANDIDATE";
   return std::nullopt;

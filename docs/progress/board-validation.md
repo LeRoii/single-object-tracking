@@ -13,6 +13,20 @@
 
 
 
+
+## 2026-11-22T20:15:19+08:00 前移候选官方35次完成，保留无触发边界；新增恢复支持中心检查待板端验证
+
+- 874d470ea45d4019d232f9bfdb36ca0cbb54853b在 `/home/neardi/Project/SOT/nt-ten-car-alias-prevention-874d470` 完成原生26/26（13.84s）及官方十目标三轮。source archive两端SHA5c9d80b9103c1836b7761840ee2b680b3ed0b018b49a6bb5a9c85abe2799ed32；binary SHAf14f5b7df583a7f73a269cf35cdc3bf4a6ef89ef24f8b21110ec34d1676d6efe。冻结profile9c1d6c…、官方模型/manifest/labels/video清单通过，board-identity.txt及run.log绑定Linux6.1.84/RKNN2.1.0/driver0.9.8/librknnrt身份。
+- 主批真实PID117378完成且ps无残留，REPEATS_COMPLETE。collect-alias-prevention.sh/scp/verify-alias-prevention.py/summarize-three-rounds.py alias-prevention及初始化/三路中心/交集/占位/异步/alias检查完成，150文本SHA、30次exit0/271帧/首GT/car2/initdet0/30FPS/官方路径通过，初框最大差0.000038px。118可见交集、163无效出画占位通过，无真值可见control_invalid；异步0覆盖/30让出。archive两端SHA0a4e58c17214d184b8d644ee8860097d3dcd88cf9ba317d42866b6b2b9d88e8d，板端runs/alias-prevention-20261122，主机artifacts/board-validation/ten-car-alias-prevention-20261122。
+- 主批alias事件0，不能把采样差异归因新代码。无早期<100 Search、无可见accepted_far/出画accepted；control超半对角线9点、等权均误差2.794px。canonical3/3/3、full_object4/5/4。重捕001189/186/188、002231/230/232、003145/149/144、004150/147/147、005182/184/185、006219三次、007228/230/229、008263/262/263、009无、010169三次。006三轮199～204依正式标签仍遮挡accepted，既有部分车体可见边界不变。failure-review.jpg已查看；003/010本样本恢复偏移较上批小，不是修正因果证据。
+- 主批结束后独立start-alias-prevention-car007.sh，启动器119480；后续通过pidfile对应进程ps确认无残留、REPEATS_COMPLETE。复用同binary，profile066d5601…/局部1.0，car007首GT五次；25文本SHA、5次exit0/271帧/官方初始化协议通过，恢复227/228/228/228/228，alias事件仍0。无accepted_far/无control超半对角线、mean2.590px，异步0/0；两formal口径均4/5。archive两端SHA9361a95262478fb8254e31e32a01e704d69d115eafdfe1cf1e40a5c03d36f4fc；板端runs/alias-prevention-car007-scale1-20261122，主机artifacts/board-validation/ten-car-alias-prevention-car007-scale1-20261122，verify-alias-prevention-car007.py、逐轮分析/中心/异步检查、failure-review.jpg查看完成。两批decision为EXPERIMENTAL_NO_PROMOTION；未修改默认1.5或手动程序。
+- **恢复中心问题诊断**：上轮f06e127/on3/car010的168获得detector支持，169/170双头逐步共同偏高/膨胀，170在旧support hit仍存活时确认；所支持detector约35.25×40.86，而170decoded47.00×51.78且中心偏移。独立运动补偿后的原支持中心残差约0.383，超过已有0.35中心门，但原机制只要求支持hit未过期，未比较当前恢复中心与该支持位置。
+- 离线artifacts/board-validation/support-anchor-diagnostic-20261122以三批90次中58项可提取“首次live detector hit裁剪框”的恢复事件作代理比较：原IoU/中心/形状全门会额外拦三个中心正确案例；去掉IoU只用既有时序中心/面积/宽高比限制，代理中仅上述010170超限。**裁剪框只是原支持框代理，不能证明当前运行时状态或板端效果**；脚本/JSON/边界说明保留，没有用GT拟合阈值或改GT。
+- 新候选存储每次真实geometry匹配支持的detector bbox及当时独立motion bbox，与support hit绑定；当前参考仅按运动中心变化平移，不跟随临时tracker形状。冲突/换焦点/shape reset同步清空；原hit失效后参考不可用，未给检测延长寿命。只在已知FullObject、原多帧确认已通过且支持hit有效时，比较当前未约束decoded中心与投影支持中心，使用原detector_confirmation_center_distance；不满足则RECOVERY_SUPPORT_CENTER_DISAGREEMENT、不stage/不accepted、不学习运动。UNKNOWN/subtarget路径保持。RECOVERY_SUPPORT_REFERENCE(frame=...;bbox=...)记录精确投影参考。
+- 初版沿用支持框的面积/宽高比限制会使既有20→26正常尺寸增长单测2断言失败，已纠正为仅中心约束：尺寸仍受原多帧shape-window/原evaluate限制，不因更旧detector的尺寸单独否决。新的中心门不放宽现有身份门，也不使用IoU作为跨帧中心要求。
+- 新回归以010168～170真实几何（统一强响应）复现旧路径1断言失败；覆盖偏高中心不能借旧支持、可信状态不变、相容中心可恢复、独立预测移动后仍可恢复、UNKNOWN保持、detector原尺寸/支持帧记录、支持几何不跟随漂移及冲突清除。既有正常尺寸增长测试保持原断言。最终主机25/25（7.88s）、diff check通过，日志artifacts/board-validation/support-center-host-20261122。当前尚无新中心门板端效果，下一步独立原生构建及官方十目标三轮，关注实际拒绝事件和正确重捕延迟，不以主机成功当作整体达标。
+- 本轮35次真实回归、代理诊断和候选中心约束属于进展，目标active，无外部阻塞。仍只官方、不保存视频；main/Debug/手动启动器未改，无push/生产handoff。
+
 ## 2026-11-22T20:01:19+08:00 前移候选已启动独立板端验证，继续同一真实任务
 
 - 实际源码874d470ea45d4019d232f9bfdb36ca0cbb54853b，archive两端SHA5c9d80b9103c1836b7761840ee2b680b3ed0b018b49a6bb5a9c85abe2799ed32；板端 `/home/neardi/Project/SOT/nt-ten-car-alias-prevention-874d470`。旧115057/117141已再次ps确认结束。

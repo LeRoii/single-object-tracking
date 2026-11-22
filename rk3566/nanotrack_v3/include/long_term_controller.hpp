@@ -118,6 +118,8 @@ struct ControllerOutput {
   bool recovery_shape_window_reset = false;
   std::size_t recovery_focus_retained_hits = 0;
   bool recovery_alias_restarted = false;
+  std::optional<BBox> recovery_support_reference;
+  std::optional<std::uint64_t> recovery_support_frame;
   bool motion_update_valid = false;
   bool motion_correction_applied = false;
   bool motion_input_frozen = false;
