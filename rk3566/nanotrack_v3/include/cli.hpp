@@ -29,6 +29,9 @@ struct Options {
   float target_class_max_center_ratio = TargetClassMatchConfig{}.max_center_ratio;
   float target_class_ambiguity_margin = TargetClassMatchConfig{}.ambiguity_margin;
   std::size_t max_frames = 0;
+  // Optional file replay rate cap; zero preserves unpaced processing.
+  double replay_fps = 0.0;
+  bool camera_motion = false;
   std::size_t start_frame = 0;
   std::size_t end_frame = std::numeric_limits<std::size_t>::max();
   int output_width = 0;

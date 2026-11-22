@@ -211,6 +211,33 @@ file for one-off experiments, for example:
 
 Unknown or duplicate config keys, malformed values, and partial detector file
 sets fail before model startup. Existing CLI-only commands remain supported.
+
+The 2026-11-22 official-weight ten-car candidate has an explicit frozen
+controller profile: `config/rk3588-ten-car-identity.conf`. It is byte-identical
+to the profile used by source `afb78f3` in the 35 RK3588 runs (SHA-256
+`9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46`).
+Select it with `--controller-config config/rk3588-ten-car-identity.conf` and
+`--camera-motion true`; file replay additionally used `--replay-fps 30`,
+`--detector-class-id 2`, each target's first-frame ground-truth `--bbox`, and
+`--output-video ""`. Keep the matching official tracker and VisDrone9 assets
+from the board-validation record. Existing defaults are not silently changed.
+The older `*-candidate.conf` files describe historical experiments and are not
+interchangeable with this tested profile. The 35 runs found no wrong identity
+or incorrect recovery under the user's identity-priority review; the original
+strict evaluator still has failures. This integration is not pod acceptance
+and does not replace an already deployed board executable or launcher.
+
+For headless file-replay diagnostics, `--replay-fps 30` caps frame admission to
+30 FPS without changing source video timestamps or skipping frames. Slow frames
+do not trigger catch-up bursts. The default, `--replay-fps 0`, remains unpaced;
+positive rates from 0.1 to 1000 are accepted, only in headless mode. This CLI-only
+option is recorded in session JSON and the startup log. Pipeline latency excludes
+the pacing wait. With asynchronous detection, processing faster than the source
+frame rate can make detector results arrive several video frames later; compare
+rates explicitly rather than using video encoding to slow down a test. Use
+`--output-video ""` to disable video recording. A paced replay is diagnostic
+evidence, not proof of behavior at other input rates or on a live camera.
+
 The shipped profile omits `bbox`, pauses on its first frame, and waits for a
 mouse selection.
 

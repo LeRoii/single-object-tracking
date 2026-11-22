@@ -313,6 +313,8 @@ struct TrackingSessionMetadata {
   std::string rknn_api_version;
   std::string rknn_driver_version;
   double source_fps = 0.0;
+  double replay_fps = 0.0;
+  bool camera_motion = false;
   bool fps_fallback = false;
   std::int64_t frame_step_ms = 0;
   float reliable_score = 0.0F;

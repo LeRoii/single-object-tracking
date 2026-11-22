@@ -1,4 +1,5 @@
 #include "cli.hpp"
+#include "phase_camera_motion.hpp"
 #include "controller_config.hpp"
 #include "debug_telemetry.hpp"
 #include "detector_adapter.hpp"
@@ -31,6 +32,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #include <utility>
 
@@ -435,6 +437,8 @@ void write_session_metadata(const std::string& path,
   metadata.rknn_api_version = tracker.api_version();
   metadata.rknn_driver_version = tracker.driver_version();
   metadata.source_fps = finite_source_fps;
+  metadata.replay_fps = options.replay_fps;
+  metadata.camera_motion = options.camera_motion;
   metadata.fps_fallback = clock.fps_fallback();
   metadata.frame_step_ms = clock.frame_step_ms();
   metadata.reliable_score = config.reliable_score;
@@ -607,6 +611,7 @@ int main(int argc, char** argv) {
       cv::moveWindow(kDisplayWindow, 0, 0);
       cv::moveWindow(kDebugWindow, nanotrack::kInteractiveWindowWidth + 16, 0);
     }
+    nanotrack::PhaseCameraMotion camera_motion;
     const auto initialize_target = [&](
         const nanotrack::BBox& bbox,
         nanotrack::InitializationClassSelection selection = {}) {
@@ -625,6 +630,7 @@ int main(int argc, char** argv) {
       const nanotrack::TargetClassInitializationResult initialization =
           runtime.initialize(image_view(frame), bbox, source_frame, timestamp_ms,
                              std::move(selection));
+      if (options.camera_motion) camera_motion.reset(frame);
       nanotrack::record_target_class_initialization(session_metadata, initialization);
       debug_telemetry.reset();
       nanotrack::ControllerOutput initial_output;
@@ -719,6 +725,9 @@ int main(int argc, char** argv) {
     }
 
     std::string shutdown_reason = "completed";
+    auto previous_frame_start = std::chrono::steady_clock::now();
+    std::cout << "REPLAY fps_cap=" << options.replay_fps
+              << " timestamp_source=video catch_up=false\n";
     while (true) {
       const bool frame_limit_reached =
           options.max_frames && tracked_count >= options.max_frames;
@@ -835,7 +844,14 @@ int main(int argc, char** argv) {
         shutdown_reason = "end_frame_reached";
         break;
       }
-      const auto pipeline_start = std::chrono::steady_clock::now();
+      if (options.replay_fps > 0.0) {
+        // Cap admission of source frames, without changing video timestamps or
+        // letting an earlier slow frame trigger a burst of catch-up frames.
+        std::this_thread::sleep_until(previous_frame_start +
+            std::chrono::duration<double>(1.0 / options.replay_fps));
+      }
+      previous_frame_start = std::chrono::steady_clock::now();
+      const auto pipeline_start = previous_frame_start;
       if (!capture.read(frame)) {
         shutdown_reason = "video_exhausted";
         break;
@@ -846,12 +862,24 @@ int main(int argc, char** argv) {
         displayed_result.reset();
         continue;
       }
+      std::optional<nanotrack::CameraTranslation> camera;
+      if (options.camera_motion) {
+        camera = camera_motion.update(frame);
+        std::cout << "CAMERA frame=" << source_frame << " valid=" << camera->valid
+                  << " epoch=" << camera->epoch << " x=" << camera->x
+                  << " y=" << camera->y << " response=" << camera_motion.response
+                  << " ms=" << camera_motion.elapsed_ms << '\n';
+        if (!camera_motion.error.empty()) {
+          std::cerr << "CAMERA_ERROR frame=" << source_frame << ": "
+                    << camera_motion.error << '\n';
+        }
+      }
       const nanotrack::RuntimeFrameResult result =
           runtime.process_frame(
               image_view(frame), source_frame, timestamp_ms,
               controller_config.lower_band_visibility_veto &&
               runtime.last_initialization().target_class.target_class_id == 2 &&
-              lower_occluding_band(frame, runtime.controller().current_bbox()));
+              lower_occluding_band(frame, runtime.controller().current_bbox()), camera);
       if (result.detector.request_submitted) ++detector_request_count;
       if (result.detector.batch_received) {
         ++detector_complete_count;

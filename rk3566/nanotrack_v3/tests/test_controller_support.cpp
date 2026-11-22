@@ -323,6 +323,78 @@ int main() {
   const ControllerConfig legacy_texture_config = load_controller_config(config_path);
   write_file(config_path, "");
   const ControllerConfig current_texture_config = load_controller_config(config_path);
+  write_file(config_path, "detector_identity_enabled=true\n");
+  const auto identity_enabled = load_controller_config(config_path);
+  expect_true(identity_enabled.detector_identity_enabled &&
+                  !current_texture_config.detector_identity_enabled &&
+                  controller_config_identity(identity_enabled) !=
+                      controller_config_identity(current_texture_config),
+              "identity experiment is opt-in and included in config identity");
+  write_file(config_path, "detector_identity_enabled=invalid\n");
+  expect_config_error(config_path, "detector_identity_enabled");
+  write_file(config_path, "recovery_motion_audit_enabled=true\n");
+  const auto motion_audit = load_controller_config(config_path);
+  expect_true(motion_audit.recovery_motion_audit_enabled &&
+                  !current_texture_config.recovery_motion_audit_enabled &&
+                  controller_config_identity(motion_audit) !=
+                      controller_config_identity(current_texture_config),
+              "motion audit is opt-in and included in config identity");
+  write_file(config_path, "recovery_motion_audit_enabled=invalid\n");
+  expect_config_error(config_path, "recovery_motion_audit_enabled");
+  write_file(config_path, "frozen_motion_position_reanchor_enabled=true\n");
+  const auto position_reanchor = load_controller_config(config_path);
+  expect_true(position_reanchor.frozen_motion_position_reanchor_enabled &&
+                  !current_texture_config.frozen_motion_position_reanchor_enabled &&
+                  controller_config_identity(position_reanchor) !=
+                      controller_config_identity(current_texture_config),
+              "frozen position reanchor is opt-in and affects config identity");
+  write_file(config_path, "frozen_motion_position_reanchor_enabled=invalid\n");
+  expect_config_error(config_path, "frozen_motion_position_reanchor_enabled");
+  write_file(config_path, "recovery_confident_motion_gate_enabled=true\n");
+  const auto motion_gate = load_controller_config(config_path);
+  expect_true(motion_gate.recovery_confident_motion_gate_enabled &&
+                  !current_texture_config.recovery_confident_motion_gate_enabled &&
+                  controller_config_identity(motion_gate) !=
+                      controller_config_identity(current_texture_config),
+              "confident motion gate is opt-in and affects config identity");
+  write_file(config_path, "recovery_confident_motion_gate_enabled=invalid\n");
+  expect_config_error(config_path, "recovery_confident_motion_gate_enabled");
+  write_file(config_path, "search_preserve_held_trend_enabled=true\n");
+  const auto held_trend = load_controller_config(config_path);
+  expect_true(held_trend.search_preserve_held_trend_enabled &&
+                  !current_texture_config.search_preserve_held_trend_enabled &&
+                  controller_config_identity(held_trend) !=
+                      controller_config_identity(current_texture_config),
+              "held search trend is opt-in and affects config identity");
+  write_file(config_path, "search_preserve_held_trend_enabled=invalid\n");
+  expect_config_error(config_path, "search_preserve_held_trend_enabled");
+  write_file(config_path, "corroborated_motion_history_enabled=true\n");
+  const auto motion_history = load_controller_config(config_path);
+  expect_true(motion_history.corroborated_motion_history_enabled &&
+                  !current_texture_config.corroborated_motion_history_enabled &&
+                  controller_config_identity(motion_history) !=
+                      controller_config_identity(current_texture_config),
+              "corroborated history is opt-in and affects config identity");
+  write_file(config_path, "corroborated_motion_history_enabled=invalid\n");
+  expect_config_error(config_path, "corroborated_motion_history_enabled");
+  write_file(config_path, "recovery_motion_gate_growth_enabled=true\n");
+  const auto growing_motion_gate = load_controller_config(config_path);
+  expect_true(growing_motion_gate.recovery_motion_gate_growth_enabled &&
+                  !current_texture_config.recovery_motion_gate_growth_enabled &&
+                  controller_config_identity(growing_motion_gate) !=
+                      controller_config_identity(current_texture_config),
+              "growing motion gate is opt-in and affects config identity");
+  write_file(config_path, "recovery_tracker_supported_detector_enabled=true\n");
+  const auto tracker_admission = load_controller_config(config_path);
+  expect_true(tracker_admission.recovery_tracker_supported_detector_enabled &&
+                  !current_texture_config.recovery_tracker_supported_detector_enabled &&
+                  controller_config_identity(tracker_admission) !=
+                      controller_config_identity(current_texture_config),
+              "tracker-supported detector admission is opt-in and fingerprinted");
+  write_file(config_path, "recovery_tracker_supported_detector_enabled=invalid\n");
+  expect_config_error(config_path, "recovery_tracker_supported_detector_enabled");
+  write_file(config_path, "recovery_motion_gate_growth_enabled=invalid\n");
+  expect_config_error(config_path, "recovery_motion_gate_growth_enabled");
   expect_true(controller_config_identity(legacy_texture_config) ==
                   controller_config_identity(current_texture_config),
               "historical texture setting has no effect on the controller");
@@ -947,6 +1019,40 @@ int main() {
   bounded_motion_config.motion_max_speed_diagonals_per_s = 0.20F;
   bounded_motion_config.motion_max_acceleration_diagonals_per_s2 = 0.40F;
   bounded_motion_config.motion_scale_rate_limit_per_s = 0.25F;
+  // Three prediction steps without measurements must share one correction
+  // interval, while a normal consecutive correction keeps its original gain.
+  ControllerConfig sparse_config;
+  sparse_config.motion_alpha = .5F;
+  sparse_config.motion_beta = .1F;
+  MotionEstimator sparse(sparse_config);
+  sparse.initialize({40,30,20,20},0,400,300);
+  sparse.predict(100);
+  sparse.correct({50,30,20,20},100);
+  expect_near(sparse.snapshot(100).velocity_x,10.0F,.001F,
+              "consecutive correction retains configured beta gain");
+  sparse.predict(200);
+  sparse.predict(300);
+  sparse.predict(400);
+  sparse.correct({60,30,20,20},400);
+  expect_near(sparse.snapshot(400).velocity_x,14.0F,.001F,
+              "residual over three unobserved steps uses their full interval");
+  expect_near(sparse.snapshot(400).acceleration_x,40.0F/3.0F,.001F,
+              "acceleration uses the same observation interval");
+  sparse.predict(500);
+  sparse.reanchor_preserving_velocity({60,30,20,20},sparse.snapshot(500),500);
+  sparse.predict(600);
+  const auto before_reset_correction=sparse.snapshot(600);
+  auto shifted_after_reanchor=before_reset_correction.bbox;
+  shifted_after_reanchor.x+=1.0F;
+  sparse.correct(shifted_after_reanchor,600);
+  expect_near(sparse.snapshot(600).velocity_x-before_reset_correction.velocity_x,
+              1.0F,.001F,"reanchor starts a new measurement interval");
+  sparse.initialize({40,30,20,20},1000,400,300);
+  sparse.predict(1100);
+  sparse.correct({50,30,20,20},1100);
+  expect_near(sparse.snapshot(1100).velocity_x,10.0F,.001F,
+              "reinitialization discards any prior correction interval");
+
   MotionEstimator bounded_motion(bounded_motion_config);
   bounded_motion.initialize(BBox{100, 80, 40, 30}, 0, 1000, 600);
   std::int64_t sample_time = 0;
@@ -984,6 +1090,34 @@ int main() {
                   bounded_motion.snapshot(sample_time + 67).search_age_ms == -1,
               "ending search removes motion-control confidence");
 
+  // A final correction can carry nonzero acceleration even when the target
+  // then disappears. Search must coast rather than amplify that correction.
+  MotionEstimator coasting(motion_config);
+  coasting.initialize(BBox{400, 300, 40, 30}, 0, 2000, 1200);
+  coasting.predict(100);
+  coasting.correct(BBox{402, 301, 40, 30}, 100);
+  coasting.predict(200);
+  coasting.correct(BBox{407, 304, 40, 30}, 200);
+  const auto before_search = coasting.snapshot(200);
+  expect_true(std::hypot(before_search.acceleration_x, before_search.acceleration_y) > 0.0F,
+              "fixture has acceleration from the final measured correction");
+  coasting.begin_search(200);
+  for (std::int64_t stamp = 300; stamp <= 1200; stamp += 100) {
+    coasting.predict(stamp);
+    const auto coast = coasting.snapshot(stamp);
+    const float seconds = static_cast<float>(stamp - 200) / 1000.0F;
+    expect_near(coast.velocity_x, before_search.velocity_x, 1e-5F,
+                "unobserved search preserves horizontal velocity");
+    expect_near(coast.velocity_y, before_search.velocity_y, 1e-5F,
+                "unobserved search preserves vertical velocity");
+    expect_near(coast.bbox.x, before_search.bbox.x + seconds * before_search.velocity_x,
+                1e-3F, "search position follows the retained velocity");
+    expect_near(coast.bbox.y, before_search.bbox.y + seconds * before_search.velocity_y,
+                1e-3F, "search position does not gain quadratic drift");
+    expect_true(coast.acceleration_x == 0.0F && coast.acceleration_y == 0.0F,
+                "search has no unsupported acceleration");
+  }
+
   MotionEstimator frozen_motion(motion_config);
   frozen_motion.initialize(BBox{40, 30, 20, 20}, 0, 200, 160);
   frozen_motion.predict(100);
@@ -1003,6 +1137,64 @@ int main() {
               "freezing updates clears width velocity");
   expect_near(after_freeze.scale_velocity_height, 0.0F, 1e-6F,
               "freezing updates clears height velocity");
+
+  {
+    ControllerConfig aging_config = motion_config;
+    aging_config.motion_search_confidence_ms = 200;
+    MotionEstimator aging(aging_config);
+    aging.initialize({100, 100, 30, 30}, 0, 1000, 800);
+    aging.predict(100);
+    aging.correct({105, 100, 30, 30}, 100);
+    const auto old_trend = aging.snapshot(100);
+    aging.predict(200);
+    aging.correct({110, 100, 30, 30}, 200);
+    aging.predict(300);
+    aging.hold_trusted_trend(old_trend);
+    aging.begin_search(300);
+    expect_true(aging.prediction_confident(300) &&
+                    !aging.prediction_confident(301),
+                "restoring an old velocity preserves its original confidence deadline");
+    aging.end_search();
+    aging.predict(350);
+    aging.reanchor_preserving_velocity({115, 100, 30, 30}, old_trend, 350);
+    aging.begin_search(350);
+    expect_true(!aging.prediction_confident(350),
+                "fresh position and search restart cannot renew old velocity evidence");
+    aging.end_search();
+    aging.predict(400);
+    aging.correct({120, 100, 30, 30}, 400);
+    aging.begin_search(400);
+    expect_true(aging.prediction_confident(600) &&
+                    !aging.prediction_confident(601),
+                "a genuinely new correction establishes a fresh velocity deadline");
+    expect_true(aging.snapshot(600).velocity_evidence_timestamp_ms == 400,
+                "querying a later snapshot does not rewrite velocity provenance");
+    aging.end_search();
+    auto unproven = aging.snapshot(400);
+    unproven.velocity_evidence_timestamp_ms.reset();
+    aging.predict(500);
+    aging.reanchor_preserving_velocity({125, 100, 30, 30}, unproven, 500);
+    aging.begin_search(500);
+    expect_true(!aging.prediction_confident(601),
+                "a caller without velocity provenance cannot renew confidence");
+    aging.end_search();
+    aging.predict(550);
+    auto future = aging.snapshot(550);
+    future.velocity_evidence_timestamp_ms = 551;
+    const auto before_invalid = aging.snapshot(550);
+    expect_throws([&] { aging.reanchor_preserving_velocity(
+                          {200, 100, 30, 30}, future, 550); },
+                  "future velocity evidence is rejected before a position change");
+    expect_near(aging.current_bbox().x, before_invalid.bbox.x, 1e-6F,
+                "invalid provenance leaves the motion position unchanged");
+    auto measured = before_invalid;
+    measured.velocity_evidence_timestamp_ms = 550;
+    aging.reanchor_preserving_velocity({125, 100, 30, 30}, measured, 550);
+    aging.begin_search(550);
+    expect_true(aging.prediction_confident(750) &&
+                    !aging.prediction_confident(751),
+                "an explicit fresh velocity measurement carries its own deadline");
+  }
 
   MotionEstimator uninitialized_motion(bounded_motion_config);
   expect_throws([&] { uninitialized_motion.snapshot(0); },

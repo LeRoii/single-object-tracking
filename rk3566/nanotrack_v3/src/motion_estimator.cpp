@@ -21,7 +21,9 @@ void MotionEstimator::initialize(const BBox& bbox,
   velocity_x_ = velocity_y_ = velocity_width_ = velocity_height_ = 0.0F;
   acceleration_x_ = acceleration_y_ = 0.0F;
   last_timestamp_ms_ = timestamp_ms;
+  velocity_evidence_timestamp_ms_ = timestamp_ms;
   last_dt_seconds_ = 0.0F;
+  uncorrected_dt_seconds_ = 0.0F;
   initialized_ = true;
   correction_allowed_ = false;
   scale_frozen_ = false;
@@ -37,6 +39,7 @@ BBox MotionEstimator::predict(std::int64_t timestamp_ms) {
   const std::int64_t elapsed_ms = timestamp_ms - last_timestamp_ms_;
   const std::int64_t capped_ms = std::min(elapsed_ms, config_.motion_max_dt_ms);
   last_dt_seconds_ = static_cast<float>(capped_ms) / 1000.0F;
+  uncorrected_dt_seconds_ += last_dt_seconds_;
   clamp_derivatives();
   center_x_ += velocity_x_ * last_dt_seconds_ +
                0.5F * acceleration_x_ * last_dt_seconds_ * last_dt_seconds_;
@@ -76,8 +79,11 @@ void MotionEstimator::correct(const BBox& observation, std::int64_t timestamp_ms
     width_ = std::max(1.0F, width_ + config_.motion_alpha * residual_width);
     height_ = std::max(1.0F, height_ + config_.motion_alpha * residual_height);
   }
-  if (last_dt_seconds_ > 0.0F) {
-    const float gain = config_.motion_beta / last_dt_seconds_;
+  // The residual accumulated over every prediction since the last accepted
+  // measurement. Dividing it by only the final frame interval exaggerates
+  // velocity (and acceleration) when tentative frames delayed correction.
+  if (uncorrected_dt_seconds_ > 0.0F) {
+    const float gain = config_.motion_beta / uncorrected_dt_seconds_;
     const float previous_velocity_x = velocity_x_;
     const float previous_velocity_y = velocity_y_;
     velocity_x_ += gain * residual_x;
@@ -89,9 +95,9 @@ void MotionEstimator::correct(const BBox& observation, std::int64_t timestamp_ms
     clamp_derivatives();
     if (correction_count_ > 0) {
       acceleration_x_ =
-          (velocity_x_ - previous_velocity_x) / last_dt_seconds_;
+          (velocity_x_ - previous_velocity_x) / uncorrected_dt_seconds_;
       acceleration_y_ =
-          (velocity_y_ - previous_velocity_y) / last_dt_seconds_;
+          (velocity_y_ - previous_velocity_y) / uncorrected_dt_seconds_;
     } else {
       acceleration_x_ = 0.0F;
       acceleration_y_ = 0.0F;
@@ -104,7 +110,9 @@ void MotionEstimator::correct(const BBox& observation, std::int64_t timestamp_ms
   clamp_derivatives();
   clamp_state_to_frame();
   correction_allowed_ = false;
+  uncorrected_dt_seconds_ = 0.0F;
   ++correction_count_;
+  velocity_evidence_timestamp_ms_ = timestamp_ms;
 }
 
 void MotionEstimator::freeze_scale(float width, float height) {
@@ -138,11 +146,18 @@ void MotionEstimator::freeze_open_loop_dynamics() noexcept {
 
 void MotionEstimator::hold_trusted_trend(const MotionSnapshot& trusted_trend) {
   if (!initialized_ || !std::isfinite(trusted_trend.velocity_x) ||
-      !std::isfinite(trusted_trend.velocity_y)) {
-    throw std::invalid_argument("trusted motion trend must be finite and initialized");
+      !std::isfinite(trusted_trend.velocity_y) ||
+      (trusted_trend.velocity_evidence_timestamp_ms &&
+       *trusted_trend.velocity_evidence_timestamp_ms > last_timestamp_ms_)) {
+    throw std::invalid_argument("trusted motion trend must be finite, initialized and not from the future");
   }
   velocity_x_ = trusted_trend.velocity_x;
   velocity_y_ = trusted_trend.velocity_y;
+  // A position-only reanchor or restoration of a snapshot is not a new
+  // velocity observation. Snapshots without provenance cannot renew it either.
+  if (trusted_trend.velocity_evidence_timestamp_ms) {
+    velocity_evidence_timestamp_ms_ = *trusted_trend.velocity_evidence_timestamp_ms;
+  }
   freeze_open_loop_dynamics();
   clamp_derivatives();
 }
@@ -154,10 +169,11 @@ void MotionEstimator::reanchor_preserving_velocity(
     throw std::logic_error("motion reanchor requires a matching prediction");
   }
   validate_bbox(observation, frame_width_, frame_height_);
+  hold_trusted_trend(trusted_trend);
   set_state_from_bbox(observation);
   scale_frozen_ = false;
-  hold_trusted_trend(trusted_trend);
   correction_allowed_ = false;
+  uncorrected_dt_seconds_ = 0.0F;
   correction_count_ = 0;
 }
 
@@ -168,20 +184,22 @@ void MotionEstimator::begin_search(std::int64_t timestamp_ms) {
         "motion search must start at the latest prediction timestamp");
   }
   if (!search_start_ms_) search_start_ms_ = timestamp_ms;
+  // Acceleration is a correction residual from the last observed frame, not
+  // evidence that the target keeps accelerating while it is unobserved.
+  // Preserve translation velocity for coasting, but do not compound that
+  // residual throughout an occlusion or prolonged recovery search.
+  freeze_open_loop_dynamics();
 }
 
 void MotionEstimator::begin_search(
     std::int64_t timestamp_ms, const MotionSnapshot& trusted_trend) {
-  begin_search(timestamp_ms);
-  if (!std::isfinite(trusted_trend.velocity_x) ||
-      !std::isfinite(trusted_trend.velocity_y)) {
-    throw std::invalid_argument("trusted search velocity must be finite");
+  if (!initialized_) throw std::logic_error("motion estimator is not initialized");
+  if (timestamp_ms != last_timestamp_ms_) {
+    throw std::invalid_argument(
+        "motion search must start at the latest prediction timestamp");
   }
-  velocity_x_ = trusted_trend.velocity_x;
-  velocity_y_ = trusted_trend.velocity_y;
-  acceleration_x_ = 0.0F;
-  acceleration_y_ = 0.0F;
-  clamp_derivatives();
+  hold_trusted_trend(trusted_trend);
+  begin_search(timestamp_ms);
 }
 
 void MotionEstimator::end_search() noexcept { search_start_ms_.reset(); }
@@ -191,14 +209,16 @@ bool MotionEstimator::prediction_confident(std::int64_t timestamp_ms) const {
   if (timestamp_ms < *search_start_ms_) {
     throw std::invalid_argument("motion search timestamp moved backwards");
   }
-  return timestamp_ms - *search_start_ms_ <=
-         config_.motion_search_confidence_ms;
+  return timestamp_ms - *search_start_ms_ <= config_.motion_search_confidence_ms &&
+         timestamp_ms - velocity_evidence_timestamp_ms_ <=
+             config_.motion_search_confidence_ms;
 }
 
 MotionSnapshot MotionEstimator::snapshot(std::int64_t timestamp_ms) const {
   if (!initialized_) throw std::logic_error("motion estimator is not initialized");
   MotionSnapshot result;
   result.bbox = current_bbox_;
+  result.velocity_evidence_timestamp_ms = velocity_evidence_timestamp_ms_;
   result.velocity_x = velocity_x_;
   result.velocity_y = velocity_y_;
   result.acceleration_x = acceleration_x_;

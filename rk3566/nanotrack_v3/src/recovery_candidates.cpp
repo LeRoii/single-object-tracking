@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -126,6 +127,9 @@ void RecoveryCandidateTable::expire(std::uint64_t frame_id,
   generation_ = generation;
   frame_ = FrameStamp{frame_id, timestamp_ms};
   triad_overflow_override_ = false;
+  triad_rejoined_sources_ = 0;
+  shape_window_reset_ = false;
+  focus_retained_hits_ = 0;
   overflow_detectors_.erase(std::remove_if(overflow_detectors_.begin(),
       overflow_detectors_.end(), [&](const auto& item) {
         return expired({item.frame_id, item.timestamp_ms}, detector_stale_ms_,
@@ -143,16 +147,16 @@ void RecoveryCandidateTable::expire(std::uint64_t frame_id,
                      std::numeric_limits<std::uint64_t>::max()) &&
             (candidate.from(RecoveryCandidateSource::kRecent) ||
              candidate.from(RecoveryCandidateSource::kSafe))) {
-          candidate.detector_handoff_timestamp_ms = item->timestamp_ms;
+          candidate.detector_handoff = *item;
         }
         item.reset();
       }
     }
-    if (candidate.detector_handoff_timestamp_ms &&
+    if (candidate.detector_handoff &&
         static_cast<std::uint64_t>(frame_->timestamp_ms) -
-                static_cast<std::uint64_t>(*candidate.detector_handoff_timestamp_ms) >
+                static_cast<std::uint64_t>(candidate.detector_handoff->timestamp_ms) >
             static_cast<std::uint64_t>(detector_stale_ms_)) {
-      candidate.detector_handoff_timestamp_ms.reset();
+      candidate.detector_handoff.reset();
     }
     for (auto& hit : candidate.verifications) {
       if (hit && expired({hit->frame_id, hit->timestamp_ms}, gap_ms_)) hit.reset();
@@ -170,6 +174,8 @@ void RecoveryCandidateTable::expire(std::uint64_t frame_id,
   if (unrepresented_conflict_ &&
       expired(*unrepresented_conflict_, std::min(gap_ms_, detector_stale_ms_))) {
     unrepresented_conflict_.reset();
+    alias_conflict_only_ = false;
+    conflict_trace_.reset();
   }
 }
 
@@ -177,12 +183,31 @@ void RecoveryCandidateTable::clear() noexcept {
   entries_.clear();
   frame_.reset();
   unrepresented_conflict_.reset();
+  alias_conflict_only_ = false;
+  conflict_trace_.reset();
   overflow_detectors_.clear();
   triad_overflow_override_ = false;
+  triad_rejoined_sources_ = 0;
+  shape_window_reset_ = false;
+  focus_retained_hits_ = 0;
   focused_detector_.reset();
   triad_candidate_.reset();
   triad_last_frame_.reset();
   triad_streak_ = 0;
+}
+
+std::optional<BBox> RecoveryCandidateTable::supported_geometry_reference(
+    RecoveryCandidateKey key, const BBox& motion_reference) const noexcept {
+  const auto* candidate = find(key);
+  if (!candidate || !candidate->has_detector_supported_hit() ||
+      !candidate->supported_detector_bbox || !valid_box(motion_reference)) return std::nullopt;
+  BBox projected = *candidate->supported_detector_bbox;
+  if (candidate->supported_motion_bbox) {
+    const auto& old = *candidate->supported_motion_bbox;
+    projected.x += motion_reference.x + 0.5F * motion_reference.width - old.x - 0.5F * old.width;
+    projected.y += motion_reference.y + 0.5F * motion_reference.height - old.y - 0.5F * old.height;
+  }
+  return projected;
 }
 
 bool RecoveryCandidateTable::geometry_consistent(const BBox& reference,
@@ -227,22 +252,34 @@ bool RecoveryCandidateTable::temporally_consistent(
          std::fabs(std::log(second_aspect / first_aspect)) <= max_aspect_log_change_;
 }
 
+bool RecoveryCandidateTable::shape_consistent(
+    const BBox& reference, const BBox& bbox) const noexcept {
+  const double first_area = static_cast<double>(reference.width) * reference.height;
+  const double second_area = static_cast<double>(bbox.width) * bbox.height;
+  const double first_aspect = static_cast<double>(reference.width) / reference.height;
+  const double second_aspect = static_cast<double>(bbox.width) / bbox.height;
+  return std::fabs(std::log(second_area / first_area)) <= max_area_log_change_ &&
+         std::fabs(std::log(second_aspect / first_aspect)) <= max_aspect_log_change_;
+}
+
 std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     RecoveryCandidateSource source, const BBox& bbox, float confidence,
     std::optional<std::int64_t> source_timestamp_ms,
     std::optional<int> detector_class_id, bool tracker_verified,
     float motion_residual, std::optional<BBox> subtarget_region,
-    std::optional<RecoveryCandidateKey> triad_key) {
+    std::optional<RecoveryCandidateKey> triad_key,
+    std::optional<BBox> motion_reference) {
   if (!frame_ || !valid_box(bbox) || !std::isfinite(confidence) ||
       confidence < 0.0F || confidence > 1.0F ||
       !std::isfinite(motion_residual) || motion_residual < 0.0F ||
-      (subtarget_region && !valid_box(*subtarget_region))) {
+      (subtarget_region && !valid_box(*subtarget_region)) ||
+      (motion_reference && !valid_box(*motion_reference))) {
     return std::nullopt;
   }
   const bool detector = source == RecoveryCandidateSource::kDetector;
   RecoveryCandidateEvidence evidence{
       bbox, frame_->frame_id, source_timestamp_ms.value_or(frame_->timestamp_ms),
-      confidence, motion_residual, detector_class_id};
+      confidence, motion_residual, detector_class_id, !detector && tracker_verified};
   if (evidence.timestamp_ms > frame_->timestamp_ms ||
       (detector && expired({evidence.frame_id, evidence.timestamp_ms}, detector_stale_ms_))) {
     return std::nullopt;
@@ -253,12 +290,17 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     const auto* focused = find(*triad_key);
     if (focused && focused->from(RecoveryCandidateSource::kDetector) &&
         geometry_consistent(
-            focused->from(RecoveryCandidateSource::kDetector)->bbox, bbox) &&
-        (!focused->from(source) ||
-         temporally_consistent(focused->from(source)->bbox, bbox))) {
+            focused->from(RecoveryCandidateSource::kDetector)->bbox, bbox)) {
       // The current frame's Recent/Safe pair uniquely selected this detector.
-      // A second tracker-only hypothesis covering the same car is duplicate
-      // bookkeeping, not a second detected identity.
+      // A head that drifted on the preceding crop must rejoin that current
+      // agreement, rather than create a duplicate from its older position.
+      // The controller supplies this override only for a motion-near triad.
+      // The verification window below still resets on a temporal jump and
+      // counts at most one fresh hit per frame; association is not acceptance.
+      if (focused->from(source) &&
+          !temporally_consistent(focused->from(source)->bbox, bbox)) {
+        triad_rejoined_sources_ |= static_cast<std::uint8_t>(1U << source_index(source));
+      }
       matched = triad_key;
     }
   }
@@ -274,8 +316,8 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
           : geometry_consistent(reference, observed);
       if (!consistent) continue;
       if (matched) {
-        unrepresented_conflict_ = FrameStamp{evidence.frame_id, evidence.timestamp_ms};
-        mark_identity_conflict();
+        record_identity_conflict("MULTIPLE_ASSOCIATIONS", source, evidence,
+                                 find(*matched), &candidate);
         return std::nullopt;
       }
       matched = candidate.key;
@@ -336,37 +378,57 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     }
     if (detector && subtarget_region) entry->subtarget_carrier = subtarget_region;
     source_evidence = evidence;
-    if (detector) entry->detector_handoff_timestamp_ms.reset();
+    if (detector) entry->detector_handoff.reset();
   }
   if (!detector && tracker_verified) {
     auto& hits = entry->verifications;
     auto& latest = hits[required_hits_ - 1];
     if (!latest || latest->frame_id != frame_->frame_id) {
-      if (latest && !temporally_consistent(latest->bbox, bbox)) {
+      // Compare size with every hit retained in the next window. Small
+      // pairwise expansions must not cumulatively authorize a different
+      // extent. Translation remains pairwise: a moving target need not stay
+      // at the first hit's position. The outgoing oldest hit is excluded.
+      const bool shape_changed = std::any_of(
+          hits.begin() + 1, hits.begin() + required_hits_, [&](const auto& hit) {
+            return hit && !shape_consistent(hit->bbox, bbox);
+          });
+      if (shape_changed || (latest && !temporally_consistent(latest->bbox, bbox))) {
         hits = {};
         entry->detector_supported_hit_frame.reset();
+        entry->supported_detector_bbox.reset();
+        entry->supported_motion_bbox.reset();
+        shape_window_reset_ = shape_window_reset_ || shape_changed;
       }
       for (std::size_t index = 1; index < required_hits_; ++index) {
         hits[index - 1] = hits[index];
       }
       hits[required_hits_ - 1] = evidence;
     }
-    if (entry->from(RecoveryCandidateSource::kDetector) ||
-        entry->detector_handoff_timestamp_ms) {
+    const auto& detection = entry->from(RecoveryCandidateSource::kDetector);
+    const auto& support = detection ? detection : entry->detector_handoff;
+    // Same-source temporal association permits gradual movement. It does not
+    // imply continued agreement with an older detector box. Stamp only an
+    // actual match; an earlier genuine hit keeps its own bounded lifetime.
+    if (support && geometry_consistent(support->bbox, bbox)) {
       entry->detector_supported_hit_frame = frame_->frame_id;
+      entry->supported_detector_bbox = support->bbox;
+      entry->supported_motion_bbox = motion_reference;
     }
   }
-  if (focused_detector_ && std::any_of(entries_.begin(), entries_.end(),
-          [&](const RecoveryCandidate& candidate) {
-            return candidate.key != *focused_detector_ &&
-                   candidate.hits() == required_hits_;
-          })) {
-    mark_identity_conflict();
+  const auto rival = focused_detector_ ?
+      std::find_if(entries_.begin(), entries_.end(), [&](const RecoveryCandidate& candidate) {
+        return candidate.key != *focused_detector_ && candidate.hits() == required_hits_;
+      }) : entries_.end();
+  if (rival != entries_.end()) {
+    record_identity_conflict("FOCUSED_RIVAL", source, evidence,
+                             find(*focused_detector_), &*rival);
   } else if (conflicted()) {
     for (auto& candidate : entries_) {
       candidate.verifications = {};
       candidate.detector_supported_hit_frame.reset();
-      candidate.detector_handoff_timestamp_ms.reset();
+      candidate.supported_detector_bbox.reset();
+      candidate.supported_motion_bbox.reset();
+      candidate.detector_handoff.reset();
     }
   }
   return entry->key;
@@ -396,6 +458,51 @@ const RecoveryCandidate* RecoveryCandidateTable::select_probe() const noexcept {
   return best;
 }
 
+std::optional<RecoveryCandidateKey> RecoveryCandidateTable::tracker_agreement(
+    const BBox& detector) const noexcept {
+  if (!frame_ || unrepresented_conflict_) return std::nullopt;
+  std::optional<RecoveryCandidateKey> matched;
+  for (const auto& candidate : entries_) {
+    // A detector-seeded crop cannot justify relaxing its own motion gate.
+    if (candidate.key.source == RecoveryCandidateSource::kDetector ||
+        candidate.subtarget_carrier || candidate.hits() == 0) continue;
+    const auto& recent = candidate.from(RecoveryCandidateSource::kRecent);
+    const auto& safe = candidate.from(RecoveryCandidateSource::kSafe);
+    if (!recent || !safe || recent->frame_id != safe->frame_id ||
+        expired({recent->frame_id, recent->timestamp_ms}, gap_ms_, 2) ||
+        expired({safe->frame_id, safe->timestamp_ms}, gap_ms_, 2)) continue;
+    const bool matches_recent = geometry_consistent(detector, recent->bbox);
+    const bool matches_safe = geometry_consistent(detector, safe->bbox);
+    if (matches_recent != matches_safe) return std::nullopt;
+    if (!matches_recent) continue;
+    if (!geometry_consistent(recent->bbox, safe->bbox) || matched)
+      return std::nullopt;
+    matched = candidate.key;
+  }
+  return matched;
+}
+
+bool RecoveryCandidateTable::can_retain_focus_history(RecoveryCandidateKey key) const noexcept {
+  // A first detector focus can corroborate an already verified identity.
+  // Never carry history across an identity choice, a gap, an unresolved rival,
+  // or a subtarget probe. Current-frame verification is still required by
+  // confirmed(), and detector support is established only by observe().
+  if (!frame_ || focused_detector_ || entries_.size() != 1 || conflicted()) return false;
+  const auto* candidate = find(key);
+  if (!candidate || candidate->subtarget_carrier || candidate->hits() == 0) return false;
+  const auto& recent = candidate->from(RecoveryCandidateSource::kRecent);
+  const auto& safe = candidate->from(RecoveryCandidateSource::kSafe);
+  const auto& detector = candidate->from(RecoveryCandidateSource::kDetector);
+  const auto& latest = candidate->verifications[required_hits_ - 1];
+  return recent && safe && detector && latest && recent->tracker_verified &&
+      safe->tracker_verified && latest->frame_id < frame_->frame_id &&
+      frame_->frame_id - latest->frame_id == 1 &&
+      recent->frame_id == latest->frame_id && safe->frame_id == latest->frame_id &&
+      geometry_consistent(recent->bbox, safe->bbox) &&
+      geometry_consistent(detector->bbox, recent->bbox) &&
+      geometry_consistent(detector->bbox, safe->bbox);
+}
+
 bool RecoveryCandidateTable::focus_detector(RecoveryCandidateKey key) noexcept {
   const auto* candidate = find(key);
   if (!frame_ || unrepresented_conflict_ || !overflow_detectors_.empty() || !candidate ||
@@ -403,16 +510,20 @@ bool RecoveryCandidateTable::focus_detector(RecoveryCandidateKey key) noexcept {
     return false;
   }
   if (focused_detector_ == key) return true;
+  const bool retain_history = can_retain_focus_history(key);
   focused_detector_ = key;
   triad_candidate_.reset();
   triad_last_frame_.reset();
   triad_streak_ = 0;
-  // A detector only proposes an identity. Confirmation starts with fresh
-  // NanoTrack observations made after the detector batch was received.
+  // Preserve a unique continuous visual identity, but establish detector
+  // support only with a new NanoTrack observation after this batch arrives.
   for (auto& entry : entries_) {
-    entry.verifications = {};
+    if (retain_history && entry.key == key) focus_retained_hits_ = entry.hits();
+    else entry.verifications = {};
     entry.detector_supported_hit_frame.reset();
-    entry.detector_handoff_timestamp_ms.reset();
+    entry.supported_detector_bbox.reset();
+    entry.supported_motion_bbox.reset();
+    entry.detector_handoff.reset();
   }
   return true;
 }
@@ -453,15 +564,19 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::focus_triad(
   }
   // The geometry check above examined every retained and overflow detector.
   // A distant overflow candidate cannot veto this unique three-way match.
+  const bool retain_history = can_retain_focus_history(*key);
   focused_detector_ = key;
   triad_candidate_.reset();
   triad_last_frame_.reset();
   triad_streak_ = 0;
   triad_overflow_override_ = true;
   for (auto& candidate : entries_) {
-    candidate.verifications = {};
+    if (retain_history && candidate.key == *key) focus_retained_hits_ = candidate.hits();
+    else candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
-    candidate.detector_handoff_timestamp_ms.reset();
+    candidate.supported_detector_bbox.reset();
+    candidate.supported_motion_bbox.reset();
+    candidate.detector_handoff.reset();
   }
   return key;
 }
@@ -490,6 +605,61 @@ bool RecoveryCandidateTable::triad_confirmed(RecoveryCandidateKey key) const noe
          triad_last_frame_ == frame_->frame_id && triad_streak_ >= 2 &&
          candidate && candidate->hits() >= 2 &&
          candidate->has_detector_supported_hit();
+}
+
+bool RecoveryCandidateTable::restart_aliased_triad(
+    RecoveryCandidateKey key, const BBox& recent, const BBox& safe) noexcept {
+  if (!frame_ || entries_.size() != 2 || !overflow_detectors_.empty() ||
+      !geometry_consistent(recent, safe)) return false;
+  if (unrepresented_conflict_ && (!alias_conflict_only_ || !conflict_trace_ ||
+      std::strcmp(conflict_trace_->origin, "MULTIPLE_ASSOCIATIONS") != 0 ||
+      !conflict_trace_->source ||
+      *conflict_trace_->source == RecoveryCandidateSource::kDetector)) return false;
+  const auto* fresh = find(key);
+  if (!fresh || fresh->subtarget_carrier) return false;
+  const auto& detector = fresh->from(RecoveryCandidateSource::kDetector);
+  if (!detector || !geometry_consistent(detector->bbox, recent) ||
+      !geometry_consistent(detector->bbox, safe)) return false;
+  const auto& old = entries_[entries_[0].key == key ? 1 : 0];
+  if (old.subtarget_carrier || old.from(RecoveryCandidateSource::kDetector) ||
+      old.detector_handoff || old.hits() >= required_hits_) return false;
+  // Prevent a duplicate before the detector expires, or resolve only the
+  // exact recorded two-entry ambiguity. A confirmed rival is never retired.
+  if (unrepresented_conflict_) {
+    const auto& trace = *conflict_trace_;
+    if (!trace.candidates[0] || !trace.candidates[1] ||
+        !((trace.candidates[0]->key == key && trace.candidates[1]->key == old.key) ||
+          (trace.candidates[1]->key == key && trace.candidates[0]->key == old.key)))
+      return false;
+  }
+  const auto& old_recent = old.from(RecoveryCandidateSource::kRecent);
+  const auto& old_safe = old.from(RecoveryCandidateSource::kSafe);
+  if (!old_recent || !old_safe || !old_recent->tracker_verified || !old_safe->tracker_verified ||
+      !geometry_consistent(old_recent->bbox, old_safe->bbox) ||
+      !geometry_consistent(old_recent->bbox, recent) ||
+      !geometry_consistent(old_safe->bbox, safe)) return false;
+  for (const auto source : {RecoveryCandidateSource::kRecent, RecoveryCandidateSource::kSafe}) {
+    const auto& evidence = fresh->from(source);
+    if (evidence && (!evidence->tracker_verified ||
+        !geometry_consistent(evidence->bbox,
+            source == RecoveryCandidateSource::kRecent ? recent : safe))) return false;
+  }
+  // A restart seeds only the fresh detector. Both current tracker heads and
+  // subsequent frames must establish new verification; no old hits survive.
+  RecoveryCandidate seed;
+  seed.key = key;
+  seed.evidence[source_index(RecoveryCandidateSource::kDetector)] = detector;
+  entries_.clear();
+  entries_.push_back(seed);
+  focused_detector_ = key;
+  unrepresented_conflict_.reset();
+  alias_conflict_only_ = false;
+  conflict_trace_.reset();
+  triad_candidate_.reset();
+  triad_last_frame_.reset();
+  triad_streak_ = 0;
+  triad_overflow_override_ = false;
+  return true;
 }
 
 void RecoveryCandidateTable::advance_subtarget_probe(
@@ -539,18 +709,40 @@ bool RecoveryCandidateTable::confirmed(RecoveryCandidateKey key) const noexcept 
          candidate->verifications[required_hits_ - 1]->frame_id == frame_->frame_id;
 }
 
-void RecoveryCandidateTable::mark_identity_conflict() noexcept {
+void RecoveryCandidateTable::record_identity_conflict(
+    const char* origin, RecoveryCandidateSource source,
+    const RecoveryCandidateEvidence& observation, const RecoveryCandidate* first,
+    const RecoveryCandidate* second) noexcept {
+  if (frame_ && (!conflict_trace_ || conflict_trace_->frame_id != frame_->frame_id)) {
+    RecoveryConflictTrace trace{origin, frame_->frame_id, source, observation};
+    if (first) trace.candidates[0] = *first;
+    if (second) trace.candidates[1] = *second;
+    conflict_trace_ = trace;
+  }
+  mark_identity_conflict(origin);
+}
+
+void RecoveryCandidateTable::mark_identity_conflict(const char* origin) noexcept {
+  if (frame_ && (!conflict_trace_ || conflict_trace_->frame_id != frame_->frame_id)) {
+    conflict_trace_ = RecoveryConflictTrace{origin, frame_->frame_id};
+  }
   // Conflict is evidence scoped to the current candidate window. It must not
   // permanently poison an otherwise continuous NanoTrack tracklet after a
   // spatially distinct rival expires.
-  if (frame_) unrepresented_conflict_ = *frame_;
+  if (frame_) {
+    alias_conflict_only_ = std::strcmp(origin, "MULTIPLE_ASSOCIATIONS") == 0 &&
+        (!unrepresented_conflict_ || alias_conflict_only_);
+    unrepresented_conflict_ = *frame_;
+  }
   triad_candidate_.reset();
   triad_last_frame_.reset();
   triad_streak_ = 0;
   for (auto& candidate : entries_) {
     candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
-    candidate.detector_handoff_timestamp_ms.reset();
+    candidate.supported_detector_bbox.reset();
+    candidate.supported_motion_bbox.reset();
+    candidate.detector_handoff.reset();
   }
 }
 

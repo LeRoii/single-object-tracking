@@ -1,7 +1,9 @@
 #pragma once
 
 #include "adaptive_display_box.hpp"
+#include "corroborated_motion.hpp"
 #include "detector_adapter.hpp"
+#include "detector_track_identity.hpp"
 #include "long_term_controller.hpp"
 #include "short_term_tracker.hpp"
 
@@ -66,6 +68,12 @@ struct TemplateSlotRevocation {
 const char* to_string(TemplateSlotRevocationReason reason);
 
 struct RuntimeFrameResult {
+  std::size_t identity_tracks = 0;
+  std::size_t identity_consistent_tracks = 0;
+  std::size_t identity_votes = 0;
+  std::size_t identity_foreign_tracks = 0;
+  std::size_t identity_excluded_observations = 0;
+  std::size_t identity_excluded_detections = 0;
   SearchPlan plan{};
   std::vector<TrackerObservation> observations;
   TemplateHeadExecution template_heads;
@@ -73,12 +81,37 @@ struct RuntimeFrameResult {
   ControllerOutput output{};
   DetectorDiagnostics detector{};
   bool suspected_detector_guard_applied = false;
+  bool guard_confirmation_continued = false;
+  bool guard_stream_active = false;
+  bool guard_batch_received = false;
+  bool guard_batch_fresh = false;
+  bool guard_reused_display = false;
+  bool guard_trace_continuous = false;
+  bool guard_source_observation_found = false;
+  int guard_matching_candidates = 0;
+  std::optional<float> guard_best_source_iou;
+  std::optional<float> guard_best_current_iou;
+  std::optional<float> guard_best_aligned_iou;
+  std::optional<float> guard_best_confidence;
   bool detector_size_output_applied = false;
   bool detector_size_output_retained = false;
   bool detector_center_output_applied = false;
   bool search_output_smoothed = false;
+  bool recovery_state_restored = false;
+  bool recovery_rollback_camera_applied = false;
+  bool camera_history_clipped = false;
+  bool camera_history_response_held = false;
+  std::optional<BBox> camera_history_response_held_bbox;
+  // Exact runtime input and actual admitted sample, for reproducible coasting
+  // diagnostics. Published tracking/control boxes may differ from this sample.
+  std::optional<CameraTranslation> camera_translation;
+  std::optional<BBox> camera_history_sample_bbox;
+  std::optional<BBox> camera_unclipped_bbox;
+  bool camera_visible_extent_applied = false;
+  bool camera_prediction_outside_view = false;
   bool detector_tracking_size_confirmed = false;
   bool visual_probe_ran = false;
+  bool visual_probe_deferred_pending_detector = false;
   bool visual_probe_hit = false;
   bool visual_probe_target_corrob = false;
   int visual_probe_nearby_candidates = 0;
@@ -113,7 +146,8 @@ class LongTermRuntime {
   RuntimeFrameResult process_frame(const ImageView& image,
                                    std::uint64_t frame_id,
                                    std::int64_t timestamp_ms,
-                                   bool lower_band_crossing = false);
+                                   bool lower_band_crossing = false,
+                                   const std::optional<CameraTranslation>& camera = std::nullopt);
 
   // After returning a revocation-bearing frame, processing and reinitialization
   // wait until the writer acknowledges that exact slot.
@@ -157,9 +191,15 @@ class LongTermRuntime {
     BBox recent_bbox{};
   };
   std::deque<GuardObservation> guard_observations_;
+  DetectorTrackIdentity detector_identity_;
   std::optional<std::int64_t> last_guard_request_ms_;
   std::optional<std::uint64_t> last_guard_batch_frame_id_;
   std::optional<std::int64_t> last_guard_source_ms_;
+  struct GuardConfirmation {
+    std::uint64_t frame_id;
+    std::int64_t timestamp_ms;
+  };
+  std::optional<GuardConfirmation> pending_guard_confirmation_;
   std::optional<BBox> last_guard_candidate_bbox_;
   std::optional<BBox> published_tracking_bbox_;
   std::optional<BBox> last_published_output_bbox_;
@@ -179,6 +219,9 @@ class LongTermRuntime {
     BBox tracking_bbox{};
   };
   std::optional<DetectorMotionSupport> last_display_motion_support_;
+  CorroboratedMotionHistory corroborated_motion_history_;
+  CameraSearchMotion camera_search_motion_;
+  std::optional<CameraSearchMotion> recovery_camera_rollback_;
   int guard_hits_ = 0;
   bool guard_stream_active_ = false;
   bool guard_protection_active_ = false;

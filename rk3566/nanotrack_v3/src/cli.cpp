@@ -93,9 +93,10 @@ std::string usage() {
       "[--bbox X,Y,W,H] [--model-dir DIR] "
       "[--output-video OUTPUT.avi] [--output-boxes OUTPUT.csv] [--max-frames N] "
       "[--start-frame N --end-frame N] [--output-size WIDTHxHEIGHT] "
+      "[--replay-fps FPS (0=unpaced; headless only)] "
       "[--click-fallback-bbox-size WIDTHxHEIGHT] "
       "[--click-detector-min-bbox-size WIDTHxHEIGHT] "
-      "[--interactive] "
+      "[--camera-motion true|false] [--interactive] "
       "[--sensor visible|infrared] [--controller-config FILE] "
       "[--session-metadata FILE] "
       "[--detector-model MODEL.rknn --detector-manifest MANIFEST.json "
@@ -131,8 +132,9 @@ Options parse_options(const std::vector<std::string>& arguments) {
     }
     if (option != "--config" && option != "--video" &&
         option != "--bbox" && option != "--model-dir" &&
+        option != "--camera-motion" &&
         option != "--output-video" && option != "--output-boxes" &&
-        option != "--max-frames" && option != "--start-frame" &&
+        option != "--max-frames" && option != "--replay-fps" && option != "--start-frame" &&
         option != "--end-frame" && option != "--output-size" &&
         option != "--click-fallback-bbox-size" &&
         option != "--click-detector-min-bbox-size" &&
@@ -188,6 +190,27 @@ Options parse_options(const std::vector<std::string>& arguments) {
     throw std::invalid_argument("missing required option: --output-boxes");
   }
   options.video = values.at("--video");
+  const auto camera_motion = values.find("--camera-motion");
+  if (camera_motion != values.end()) {
+    if (camera_motion->second != "true" && camera_motion->second != "false") {
+      throw std::invalid_argument("--camera-motion must be true or false");
+    }
+    options.camera_motion = camera_motion->second == "true";
+  }
+  const auto replay_fps = values.find("--replay-fps");
+  if (replay_fps != values.end()) {
+    std::size_t consumed = 0;
+    options.replay_fps = std::stod(replay_fps->second, &consumed);
+    if (consumed != replay_fps->second.size() ||
+        !std::isfinite(options.replay_fps) || options.replay_fps < 0.0 ||
+        (options.replay_fps > 0.0 && options.replay_fps < 0.1) ||
+        options.replay_fps > 1000.0) {
+      throw std::invalid_argument("--replay-fps must be 0 or finite in [0.1,1000]");
+    }
+    if (options.interactive && options.replay_fps > 0.0) {
+      throw std::invalid_argument("--replay-fps is for headless file replay only");
+    }
+  }
   const auto bbox = values.find("--bbox");
   if (bbox != values.end()) {
     options.bbox = parse_bbox(bbox->second);
