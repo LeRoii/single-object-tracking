@@ -87,6 +87,10 @@ class RecoveryCandidateTable {
       const BBox& recent, const BBox& safe) noexcept;
   void observe_triad(RecoveryCandidateKey key) noexcept;
   bool triad_confirmed(RecoveryCandidateKey key) const noexcept;
+  // Resolve only an observed two-entry alias conflict using a fresh current
+  // raw pair. Retire the detector-less history; never transfer its hits.
+  bool restart_aliased_triad(RecoveryCandidateKey key, const BBox& recent,
+                            const BBox& safe) noexcept;
   void advance_subtarget_probe(RecoveryCandidateKey key, const BBox& bbox,
                                std::size_t index, bool final_probe) noexcept;
   std::uint8_t triad_rejoined_sources() const noexcept { return triad_rejoined_sources_; }
@@ -136,6 +140,7 @@ class RecoveryCandidateTable {
   std::vector<RecoveryCandidate> entries_;
   std::optional<FrameStamp> frame_;
   std::optional<FrameStamp> unrepresented_conflict_;
+  bool alias_conflict_only_ = false;
   std::optional<RecoveryConflictTrace> conflict_trace_;
   std::vector<RecoveryCandidateEvidence> overflow_detectors_;
   bool triad_overflow_override_ = false;

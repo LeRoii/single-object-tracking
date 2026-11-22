@@ -1131,6 +1131,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_SHAPE_WINDOW_RESET";
   }
+  if (output.recovery_alias_restarted) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_ALIAS_RESTART";
+  }
   if (output.recovery_focus_retained_hits > 0) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_FOCUS_CONTINUITY(hits=" +

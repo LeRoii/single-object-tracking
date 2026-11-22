@@ -25,6 +25,74 @@ int main() {
   const BBox other{66, 30, 20, 20};
   const BBox third{92, 30, 20, 20};
 
+  // Recorded raw observations: a larger fresh detection splits from the
+  // old tracker history, then both current heads agree with that detection.
+  for (int scenario = 0; scenario < 9; ++scenario) {
+    ControllerConfig cfg = config;
+    cfg.detector_max_candidates = 3;
+    cfg.recovery_confirmation_required = 3;
+    cfg.detector_confirmation_iou = .5F;
+    cfg.detector_confirmation_center_distance = .35F;
+    cfg.detector_confirmation_max_area_log_change = .5F;
+    cfg.detector_confirmation_max_aspect_log_change = .4F;
+    cfg.detector_stale_ms = 150;
+    RecoveryCandidateTable aliases(cfg);
+    const BBox old_detector{969.613403F,732.647095F,31.205383F,29.188293F};
+    const BBox r226{969.694458F,727.207886F,32.371277F,29.613525F};
+    const BBox s226{970.021973F,728.747803F,32.620728F,30.411377F};
+    const BBox r227{969.203308F,726.863770F,32.991821F,30.791016F};
+    const BBox s227{969.552612F,728.725708F,33.189758F,31.648682F};
+    const BBox r228{968.229980F,726.029358F,32.677246F,31.930847F};
+    const BBox s228{968.447510F,727.090393F,32.941223F,32.574585F};
+    const BBox detector{966.519409F,723.125549F,40.062012F,43.151733F};
+    const BBox r229{964.485107F,723.034668F,38.587280F,42.374390F};
+    const BBox s229{965.074707F,723.799194F,39.229492F,43.250122F};
+    aliases.expire(225, 7500, 1);
+    const auto old = aliases.observe(Source::kDetector, old_detector, .8F, 7433, 2);
+    expect(old && aliases.focus_detector(*old), "alias fixture focuses old detection");
+    aliases.expire(226, 7533, 1);
+    aliases.observe(Source::kRecent, r226);
+    aliases.observe(Source::kSafe, s226);
+    aliases.expire(227, 7567, 1);
+    aliases.observe(Source::kRecent, r227);
+    aliases.observe(Source::kSafe, s227, 0.F, std::nullopt, std::nullopt, scenario != 3);
+    aliases.expire(228, 7600, 1);
+    const auto fresh = aliases.observe(Source::kDetector, detector, .8F, 7500, 2,
+                                       true, 0.F, scenario == 4 ? std::optional<BBox>(detector) : std::nullopt);
+    expect(fresh && fresh != old, "new shape gets a distinct detector key");
+    aliases.observe(Source::kRecent, r228);
+    aliases.observe(Source::kSafe, s228);
+    expect(aliases.conflicted() && aliases.conflict_trace() &&
+           std::string(aliases.conflict_trace()->origin) == "MULTIPLE_ASSOCIATIONS",
+           "recorded raw geometry reproduces association conflict");
+    if (scenario == 8) aliases.mark_identity_conflict("PROBE_DISAGREEMENT");
+    aliases.expire(229, 7633, 1);
+    if (scenario == 2) aliases.mark_identity_conflict("PROBE_DISAGREEMENT");
+    if (scenario == 5) aliases.observe(Source::kDetector, {100,100,40,40}, .8F);
+    if (scenario == 6) aliases.expire(231, 7700, 1);
+    if (scenario == 7) aliases.observe(Source::kDetector, old_detector, .9F);
+    const bool restarted = aliases.restart_aliased_triad(*fresh, r229,
+        scenario == 1 ? BBox{1100,700,40,43} : s229);
+    expect(restarted == (scenario == 0), "only current paired unique alias may restart");
+    if (!restarted) continue;
+    expect(aliases.size() == 1 && !aliases.find(*old) && !aliases.conflicted() &&
+           aliases.find(*fresh)->hits() == 0 && !aliases.confirmed(*fresh) &&
+           !aliases.triad_confirmed(*fresh), "alias retirement discards all old confirmation credit");
+    const auto triad = aliases.focus_triad(r229,s229);
+    aliases.observe(Source::kRecent,r229,0.F,std::nullopt,std::nullopt,true,0.F,std::nullopt,triad);
+    aliases.observe(Source::kSafe,s229,0.F,std::nullopt,std::nullopt,true,0.F,std::nullopt,triad);
+    aliases.observe_triad(*fresh);
+    expect(aliases.find(*fresh)->hits() == 1 && !aliases.confirmed(*fresh) &&
+           !aliases.triad_confirmed(*fresh), "two same-frame heads still count as one fresh hit");
+    for (unsigned frame : {230U,231U}) {
+      aliases.expire(frame, 7633+(frame-229)*33, 1);
+      aliases.observe(Source::kRecent,r229);
+      aliases.observe(Source::kSafe,s229);
+      expect(aliases.confirmed(*fresh) == (frame == 231),
+             "restart still requires subsequent ordinary confirmation frames");
+    }
+  }
+
   {
     RecoveryCandidateTable paired(config);
     paired.expire(1, 40, 1);

@@ -1727,9 +1727,7 @@ LongTermController::confirm_recovery_candidate(
       // confirmation before this detector-supported hypothesis can commit.
       if (detector_fully_visible && inside_frame(recent_raw) &&
           inside_frame(safe_raw) &&
-          distance <= 0.5F * std::hypot(motion.width, motion.height) &&
-          recovery_candidates_.unique_detector_agreement(recent_raw, safe_raw) ==
-              plan.recovery_probe) {
+          distance <= 0.5F * std::hypot(motion.width, motion.height)) {
         auto recentered = plan;
         recentered.predicted_bbox = box;
         const auto evaluate_decoded = [&](const EvaluatedObservation& source)
@@ -1743,7 +1741,20 @@ LongTermController::confirm_recovery_candidate(
         };
         detector_recentered_recent = evaluate_decoded(*recent);
         detector_recentered_safe = evaluate_decoded(*safe);
-        if (!detector_recentered_recent || !detector_recentered_safe) {
+        bool unique_agreement = recovery_candidates_.unique_detector_agreement(
+            recent_raw, safe_raw) == plan.recovery_probe;
+        if (!unique_agreement && detector_recentered_recent && detector_recentered_safe &&
+            target_class_.status != TargetClassStatus::kUnknown && !plan.recovery_motion_audit) {
+          // Current raw heads have passed the original response/shape gates
+          // at a nearby, fully visible detection. Resolve only a recorded
+          // duplicate history, resetting every verification before observing
+          // this frame. The table may invalidate planned_candidate here; it
+          // is not used again on the successful recentered path.
+          output.recovery_alias_restarted = recovery_candidates_.restart_aliased_triad(
+              *plan.recovery_probe, recent_raw, safe_raw);
+          unique_agreement = output.recovery_alias_restarted;
+        }
+        if (!unique_agreement || !detector_recentered_recent || !detector_recentered_safe) {
           detector_recentered_recent.reset();
           detector_recentered_safe.reset();
         } else {

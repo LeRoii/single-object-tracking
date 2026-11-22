@@ -117,6 +117,7 @@ struct ControllerOutput {
   bool tentative_motion_conflict = false;
   bool recovery_shape_window_reset = false;
   std::size_t recovery_focus_retained_hits = 0;
+  bool recovery_alias_restarted = false;
   bool motion_update_valid = false;
   bool motion_correction_applied = false;
   bool motion_input_frozen = false;

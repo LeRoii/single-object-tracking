@@ -10,6 +10,16 @@
 
 
 
+
+## 2026-11-22T19:43:53+08:00 当前原始三方一致时重启重复候选确认，主机检查通过
+
+- 基于干净d8672ec0560fd9f49f813f2638795760167edcab，同codex/rk3588-ten-car-trajectory工作树。上一轮官方30次为实质进展，已现场确认PID114300结束且无旧nanotrack后台任务；本轮继续官方/首GT/car2/无视频。
+- 以007第三轮225～229原始几何构建候选表复现：旧tracker-only与新detector分裂，228 Safe多重关联，229两个原始头均匹配新detector。新增restart_aliased_triad只接受恰好两项、无overflow、冲突快照恰含两项且整个冲突窗口只出现MULTIPLE_ASSOCIATIONS、旧项无live detector/handoff/subtarget、旧Recent/Safe均已验证且互相/与当前对应原始头符合原几何门、新detector与当前双头均符合原门。
+- 控制器仅已知FullObject、非motion audit、当前原始双头经原evaluate均Reliable、新detector完整在画内且距独立运动预测不超原半对角线门时调用。只保留新detector，删除旧候选及所有确认次数；本帧重新计一次，后续仍须原多帧NanoTrack确认。未改动几何/响应/时序阈值、未直接accepted/更新可信运动/模板。记录RECOVERY_ALIAS_RESTART。
+- 专门保留alias_conflict_only标记，避免首个诊断快照是MULTIPLE_ASSOCIATIONS而同帧后续出现PROBE_DISAGREEMENT时被误清除；其余冲突过期/清空规则保持。新增9场景候选表测试含原始框复现、当前头分离、历史未验证、subtarget、额外候选、过期、旧detector仍在、同/异帧外部冲突；6场景控制器测试含weak、远运动、unknown、audit、原始头分离及日志、单帧不接受、可信框不移动。
+- 带空实现复现旧语义时实际1断言失败；修正后主机cmake build和CTest25/25（7.47s）通过、git diff --check通过，日志artifacts/board-validation/alias-restart-host-20261122。本轮中途日志拼接误用note变量导致一次编译错误，已改row.note并完成最终全测；不将失败构建算作通过。
+- 下一步新独立板端目录原生build/CTest及官方10目标三轮，恢复原冻结profile9c1d6c…、局部倍率1.5，关注实际restart事件、007/010确认延迟、003旧错车反例及其他目标。当前仅主机证据，无板端收益结论。目标active，main/Debug/手动启动器未改，无push/生产handoff。
+
 ## 2026-11-22T19:38:10+08:00 detector局部倍率1.0官方三轮完成，未设为默认
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、分支codex/rk3588-ten-car-trajectory，开始HEAD d607be422618e4095c0feab0f0d48e2bf9f7d359且干净。本轮仅配置对照/取证，算法实测仍aa57e865ea144ea459dc5550b13e767bcee6b5a6，binary SHA797c0fcb27144390367dae42298926bb1e9bab8d2b48d4786387726e7fea8480；沿用同程序原生26/26及主机25/25，未把复用写成重新构建。source archive45b362b2f33b97689950f0fa7b103e7e91bb1c26194655f75436cfc98b9e92b3。

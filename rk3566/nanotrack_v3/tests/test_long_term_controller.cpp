@@ -2388,6 +2388,87 @@ void test_exit_recovery_accounts_for_displacement_along_boundary() {
   }
 }
 
+void test_current_raw_triad_restarts_only_verified_alias() {
+  using namespace nanotrack;
+  using Source = RecoveryCandidateSource;
+  for (int scenario = 0; scenario < 6; ++scenario) {
+    ControllerConfig cfg;
+    cfg.detector_max_candidates = 3;
+    cfg.recovery_confirmation_required = 3;
+    cfg.detector_confirmation_iou = .5F;
+    cfg.detector_confirmation_center_distance = .35F;
+    cfg.detector_confirmation_max_area_log_change = .5F;
+    cfg.detector_confirmation_max_aspect_log_change = .4F;
+    cfg.detector_stale_ms = 150;
+    cfg.motion_search_enabled = true;
+    ResolvedControllerFixture controller(cfg);
+    const BBox trusted{977,712,31,35};
+    controller.initialize(trusted,0,0,{1920,1080},
+        scenario == 3 ? make_unknown_target_class(TargetClassReason::kNoMatch) :
+                        make_fixed_target_class(2,true));
+    controller.loss_start_ms_ = 0;
+    auto& aliases = controller.recovery_candidates_;
+    const BBox old_detector{969.613403F,732.647095F,31.205383F,29.188293F};
+    const BBox r226{969.694458F,727.207886F,32.371277F,29.613525F};
+    const BBox s226{970.021973F,728.747803F,32.620728F,30.411377F};
+    const BBox r227{969.203308F,726.863770F,32.991821F,30.791016F};
+    const BBox s227{969.552612F,728.725708F,33.189758F,31.648682F};
+    const BBox r228{968.229980F,726.029358F,32.677246F,31.930847F};
+    const BBox s228{968.447510F,727.090393F,32.941223F,32.574585F};
+    const BBox detector{966.519409F,723.125549F,40.062012F,43.151733F};
+    const BBox r229{964.485107F,723.034668F,38.587280F,42.374390F};
+    const BBox s229{965.074707F,723.799194F,39.229492F,43.250122F};
+    aliases.expire(225, 7500, 1);
+    const auto old = aliases.observe(Source::kDetector, old_detector, .8F, 7433, 2);
+    expect_true(old && aliases.focus_detector(*old), "alias fixture focuses old detection");
+    aliases.expire(226, 7533, 1);
+    aliases.observe(Source::kRecent, r226);
+    aliases.observe(Source::kSafe, s226);
+    aliases.expire(227, 7567, 1);
+    aliases.observe(Source::kRecent, r227);
+    aliases.observe(Source::kSafe, s227, 0.F, std::nullopt, std::nullopt, true);
+    aliases.expire(228, 7600, 1);
+    const auto fresh = aliases.observe(Source::kDetector, detector, .8F, 7500, 2,
+                                       true, 0.F, std::nullopt);
+    expect_true(fresh && fresh != old, "new shape gets a distinct detector key");
+    aliases.observe(Source::kRecent, r228);
+    aliases.observe(Source::kSafe, s228);
+    expect_true(aliases.conflicted() && aliases.conflict_trace() &&
+           std::string(aliases.conflict_trace()->origin) == "MULTIPLE_ASSOCIATIONS",
+           "recorded raw geometry reproduces association conflict");
+    aliases.expire(229, 7633, 1);
+
+    SearchPlan plan;
+    plan.frame_id = 229;
+    plan.timestamp_ms = 7633;
+    plan.predicted_bbox = detector;
+    plan.motion_predicted_bbox = scenario == 2 ? BBox{800,600,31,35} : trusted;
+    plan.recovery_probe = fresh;
+    plan.recovery_motion_audit = scenario == 4;
+    auto r = reliable_observation(plan,TemplateKind::kRecent,detector);
+    auto safe = reliable_observation(plan,TemplateKind::kSafe,detector);
+    r.decoded_bbox = r229;
+    safe.decoded_bbox = scenario == 5 ? BBox{1100,700,40,43} : s229;
+    if (scenario == 1) safe.metrics.psr = 0.F;
+    ControllerOutput output;
+    const auto recovered = controller.confirm_recovery_candidate(plan,
+        controller.evaluate(r,plan),controller.evaluate(safe,plan),output);
+    expect_true(output.recovery_alias_restarted == (scenario == 0),
+                "runtime restart needs two reliable raw heads, known class and nearby nonaudit probe");
+    expect_true(!recovered && !output.accepted && !output.reacquired &&
+                    controller.current_bbox_.x == trusted.x,
+                "alias restart cannot accept, stage or move trusted geometry by itself");
+    if (scenario == 0) {
+      expect_true(output.recovery_confirmation_hits == 1 && !output.recovery_conflict,
+                  "runtime observes only one new verification after retirement");
+      RuntimeFrameResult result;
+      result.output = output;
+      expect_true(make_tracking_log_row(result,"before").note.find("RECOVERY_ALIAS_RESTART") != std::string::npos,
+                  "actual runtime restart is recorded in frame diagnostics");
+    }
+  }
+}
+
 void test_near_detector_triad_recovers_changed_target_aspect() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5649,6 +5730,7 @@ int main() {
   test_motion_audit_survives_detector_metadata_expiry();
   test_far_recovery_needs_verified_detector_triad();
   test_exit_recovery_accounts_for_displacement_along_boundary();
+  test_current_raw_triad_restarts_only_verified_alias();
   test_near_detector_triad_recovers_changed_target_aspect();
   test_conflicted_recovery_needs_matching_detector_evidence();
   test_unknown_class_tracker_only_recovery();
