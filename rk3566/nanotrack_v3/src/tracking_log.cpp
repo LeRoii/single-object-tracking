@@ -1284,6 +1284,12 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PROBE_SHAPE_HELD";
   }
+  if (result.plan.tentative_visual_crop) {
+    if (!row.note.empty()) row.note += ";";
+    const auto& crop = *result.plan.tentative_visual_crop;
+    row.note += "TENTATIVE_VISUAL_CROP(bbox=" + number(crop.x) + "," +
+        number(crop.y) + "," + number(crop.width) + "," + number(crop.height) + ")";
+  }
   if (result.visual_probe_ran) {
     if (!row.note.empty()) row.note += ";";
     row.note += "VISUAL_PROBE(hit=";

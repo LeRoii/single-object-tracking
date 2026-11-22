@@ -26,6 +26,9 @@ struct SearchPlan {
   ControlSource control_source = ControlSource::kNone;
   BBox motion_predicted_bbox{};
   BBox predicted_bbox{};
+  // Provisional visual crop only; predicted_bbox remains the geometry-gate
+  // reference and motion_predicted_bbox remains the independent coast.
+  std::optional<BBox> tentative_visual_crop;
   float search_scale = 1.0F;
   HypothesisSource hypothesis_source = HypothesisSource::kMotion;
   DetectorTargetMode detector_target_mode = DetectorTargetMode::kFullObject;
@@ -439,6 +442,7 @@ class LongTermController {
     BBox observation_bbox{};
     std::uint64_t frame_id = 0;
     std::vector<TentativeMotionSample> motion_trace{};
+    bool crop_eligible = false;
   };
 
   struct UnknownGraceTrace {

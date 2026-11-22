@@ -6,6 +6,15 @@
 
 
 
+
+## 2026-11-22T18:54:09+08:00 独立临时视觉裁剪候选完成主机验证，等待官方板端回归
+
+- 上轮分类为实质进展：完成两版官方60次、保留003恢复门、否决三指标迟滞并发现运动预测落后时裁剪仍跟随它。本轮从干净286ebeff98e5d30c234140bac9b8b7a6b80da6e4继续；旧PID107784再次ps确认已结束，无旧后台等待。官方权重/首GT/class2/无视频范围不变。
+- 新增SearchPlan.tentative_visual_crop可选框，NanoTrackV3::infer只在裁剪与解码reference_state消费它。原predicted_bbox和motion_predicted_bbox及evaluate的几何参考均保留，因此不能靠移动裁剪位置顺带把运动残差归零或放宽接受门。
+- 来源限已知FullObject、普通Tracking/Suspected、无任何模板probation/无Search，上一相邻帧已发布暂定Recent、质量Reliable、与上一有效暂定观察（否则最近可信框）满足既有candidate几何门。中心跟上一次观察，尺寸保持current_bbox可信尺寸。失帧/超过motion_max_dt/弱或不连续观察不续用；原检查点保存其资格，初始化自然清除。记录TENTATIVE_VISUAL_CROP(bbox=...)，不直接accepted、不学习可信运动/不更新模板。
+- 单测先在缺实现旧路径出现1断言失败；补齐后扩展验证连续视觉链能移动但可信位置/时间不变、evaluate仍测独立运动残差，以及UNKNOWN、Weak、跳变、probation、Search、帧间隔、时延、subtarget和重初始化不续用。主机25/25（7.33s），diff check通过，日志artifacts/board-validation/tentative-crop-host-20261122。
+- 本轮先单独检验裁剪候选，不含已否决的三指标迟滞。下一步独立板端原生构建/CTest及官方十目标三轮，检查真实事件、001/007/010可见误Search与005/006/010遮挡接受。尚无新板端效果，不晋级main/Debug/手动启动器，目标active。
+
 ## 2026-11-22T18:48:21+08:00 三指标恢复迟滞官方三轮出现可见轨迹回退，已撤回，下一步核查暂定裁剪连续性
 
 - 负面实验源码8c976a3c06097caf9a3b0f6d7cb775de0365221c，板端 `/home/neardi/Project/SOT/nt-ten-car-response-recovery-pair-8c976a3`。source archive两端SHA32c1e8eccbe234f105e4f58eab1e948ed1889fac6d368c69398ddc8694e72071；binary SHAc6dded76fa12ebb43c40fd93cda0cc73e57abd58b2aecbf6102b568ce684a12e。原生26/26（13.32s）、候选主机25/25（7.59s）。profile9c1d6c…、官方模型/manifest/labels/输入仍通过冻结清单验证，board-identity/run.log绑定Linux6.1.84/RKNN2.1.0/driver0.9.8。

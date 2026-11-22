@@ -408,6 +408,18 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     source = HypothesisSource::kDetector;
   }
   SearchPlan plan;
+  if (!motion_search_active_ && !recent_probation_ &&
+      (mode_ == TrackingMode::kTracking || mode_ == TrackingMode::kSuspected) &&
+      target_class_.status != TargetClassStatus::kUnknown &&
+      config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+      tentative_control_ && tentative_control_->crop_eligible &&
+      tentative_control_->frame_id + 1 == frame_id &&
+      timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms) {
+    const auto& visual = tentative_control_->observation_bbox;
+    plan.tentative_visual_crop = centered_box(
+        visual.x + 0.5F * visual.width, visual.y + 0.5F * visual.height,
+        current_bbox_, frame_size_);
+  }
   const bool can_plan_probe = unified && loss_start_ms_ &&
       (config_.detector_target_mode != DetectorTargetMode::kSubtarget ||
        search_reacquisition_eligible(timestamp_ms));
@@ -1537,6 +1549,12 @@ void LongTermController::publish_tentative(
   const bool continues_episode = tentative_control_ &&
       tentative_control_->frame_id + 1 == plan.frame_id &&
       plan.timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms;
+  const auto& crop_reference = continues_episode && tentative_control_->crop_eligible
+      ? tentative_control_->observation_bbox : current_bbox_;
+  const bool crop_eligible = !recent_probation_ &&
+      recent.observation.template_kind == TemplateKind::kRecent &&
+      recent.quality == QualityLevel::kReliable &&
+      recovery_candidates_.geometry_consistent(bbox, crop_reference);
   std::vector<TentativeMotionSample> motion_trace;
   if (continues_episode) motion_trace = tentative_control_->motion_trace;
   motion_trace.erase(motion_trace.begin(), std::find_if(
@@ -1545,7 +1563,8 @@ void LongTermController::publish_tentative(
       }));
   motion_trace.push_back({bbox, plan.motion_predicted_bbox, plan.timestamp_ms});
   tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
-                                        bbox, plan.frame_id, std::move(motion_trace)};
+                                        bbox, plan.frame_id, std::move(motion_trace),
+                                        crop_eligible};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;

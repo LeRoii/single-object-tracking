@@ -2888,6 +2888,97 @@ void test_recent_safe_single_metric_dip_is_tentative() {
               "one healthy frame clears an isolated pre-entry response dip");
 }
 
+void test_tentative_visual_crop_preserves_trusted_geometry() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.stable_frames_for_update = 99;
+  config.reliable_psr = 8;
+  config.weak_psr = 4;
+  const BBox bbox{70, 50, 30, 30};
+  const BBox shifted{76, 50, 32, 30};
+  const ResponseMetrics healthy{0.98F, 0.96F, 20, 30, 0.28F};
+  const ResponseMetrics degraded{0.98F, 0.96F, 11, 16, 0.15F};
+  const auto seed = [&](LongTermController& controller, bool known) {
+    controller.initialize(bbox, 0, 0, {320, 240}, known
+        ? make_fixed_target_class(2, false)
+        : make_unknown_target_class(TargetClassReason::kNoMatch));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, bbox);
+      recent.metrics = healthy;
+      controller.finish_frame(plan, {recent}, std::nullopt);
+    }
+  };
+  const auto dip = [&](LongTermController& controller, const BBox& box,
+                       const ResponseMetrics& metrics) {
+    const auto plan = controller.begin_frame(4, 160, false);
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, box);
+    recent.metrics = metrics;
+    return controller.finish_frame(plan, {recent}, std::nullopt);
+  };
+  ResolvedControllerFixture follows(config);
+  seed(follows, true);
+  const auto tentative = dip(follows, shifted, degraded);
+  expect_true(!tentative.accepted && tentative.observation_present &&
+                  tentative.template_action == TemplateAction::kNone,
+              "a coherent response dip remains provisional");
+  const auto plan = follows.begin_frame(5, 200, false);
+  expect_true(plan.tentative_visual_crop.has_value(),
+              "next crop may follow an adjacent reliable provisional observation");
+  if (plan.tentative_visual_crop) {
+    const auto& crop = *plan.tentative_visual_crop;
+    expect_near(crop.x + crop.width / 2, shifted.x + shifted.width / 2, 1e-5F,
+                "temporary crop follows the visual center");
+    expect_true(crop.width == bbox.width && crop.height == bbox.height,
+                "temporary crop keeps trusted dimensions");
+  }
+  expect_true(plan.predicted_bbox.x == bbox.x &&
+                  plan.motion_predicted_bbox.x == bbox.x &&
+                  follows.current_bbox().x == bbox.x &&
+                  follows.last_trusted_timestamp_ms_ == 120,
+              "crop hint cannot move prediction, trusted box or trusted timestamp");
+  auto same_visual = reliable_observation(plan, TemplateKind::kRecent, shifted);
+  const auto evaluated = follows.evaluate(same_visual, plan);
+  expect_true(evaluated.center_residual > 0.2F,
+              "geometry gates still measure displacement from independent prediction");
+  same_visual.bbox = {82, 50, 30, 30};
+  same_visual.metrics = degraded;
+  expect_true(!follows.finish_frame(plan, {same_visual}, std::nullopt).accepted,
+              "following a temporary crop does not authorize its next observation");
+  const auto next_visual = follows.begin_frame(6, 240, false);
+  expect_true(next_visual.tentative_visual_crop &&
+                  next_visual.tentative_visual_crop->x == 82 &&
+                  next_visual.motion_predicted_bbox.x == bbox.x &&
+                  follows.last_trusted_timestamp_ms_ == 120,
+              "a continuous visual chain can move while trusted motion remains frozen");
+  follows.abort_frame();
+
+  for (int negative = 0; negative != 7; ++negative) {
+    ResolvedControllerFixture controller(config);
+    seed(controller, negative != 0);
+    auto metrics = degraded;
+    if (negative == 1) metrics.psr = 6;
+    dip(controller, negative == 2 ? BBox{90, 50, 30, 30} : shifted, metrics);
+    if (negative == 3) controller.recent_probation_ = true;
+    if (negative == 4) controller.motion_search_active_ = true;
+    if (negative == 6) controller.config_.detector_target_mode = DetectorTargetMode::kSubtarget;
+    const auto next = controller.begin_frame(negative == 5 ? 6 : 5, 200, false);
+    expect_true(!next.tentative_visual_crop,
+                "unknown, weak, spatial jump, probation, search, frame gap and subtarget cannot seed a crop");
+    controller.abort_frame();
+  }
+  ResolvedControllerFixture stale(config);
+  seed(stale, true);
+  dip(stale, shifted, degraded);
+  const auto delayed = stale.begin_frame(5, 160 + config.motion_max_dt_ms + 1, false);
+  expect_true(!delayed.tentative_visual_crop, "stale visual crop cannot survive a time gap");
+  stale.abort_frame();
+  stale.initialize(bbox, 5, 1000, {320, 240}, make_fixed_target_class(2, false));
+  expect_true(!stale.begin_frame(6, 1040, false).tentative_visual_crop,
+              "reinitialization removes the previous temporary crop");
+}
+
 void test_joint_response_recovery_needs_both_metrics() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5477,6 +5568,7 @@ int main() {
   test_recent_safe_tentative_tracking();
   test_recent_safe_single_metric_dip_is_tentative();
   test_joint_response_recovery_needs_both_metrics();
+  test_tentative_visual_crop_preserves_trusted_geometry();
   test_sustained_dual_response_loss_stops_trusted_observations();
   test_car_partial_visibility_needs_shrink_and_motion();
   test_search_uses_last_clean_response_motion_trend();
