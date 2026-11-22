@@ -1,5 +1,19 @@
 # 开发板验证任务进度（当前 RK3588）
 
+**当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
+
+## 2026-11-22T15:40:21+08:00 官方三轮及car003额外十次完成；按用户要求停止g5000
+
+- 当前实测源码ee8a93c01127a968be8002a24897a114a3e23dec，板端`/home/neardi/Project/SOT/nt-ten-car-shape-window-ee8a93c`。source archive两端SHA cae38560002f5945095cf9b5140a105643eacda8684b53bac436044b51fab600，程序SHA fa10a87f2d8c4602295cc465b7c3a0b7aff3b4bdf7901488f24479dcf246f34a，profile仍9c1d6c…。原生26/26（13.84s），官方/首GT/known car2/30FPS/camera true、不保存视频；本条没有改变模型或验收真值。
+- 官方三轮30次exit0/271帧，板端`runs/shape-window-20261122/on-{1,2,3}/car_*`，结果archive两端SHA 0e84b17d2bb95b1f0d0c1823a3bbbde15bd4a888e452c0463c279e5d5b7abe4f；主机`artifacts/board-validation/ten-car-shape-window-20261122`。150文本SHA和30初始化协议通过，首GT误差最大0.000038px，class2/init detector0。异步覆盖0/让出38，源码、模型、输入、配置及程序身份均保留。
+- 三轮重捕001188/189/189；002228/229/229；003143/148/145；004145/144/146；005187/191/187；006220/219/217（第三轮另133）；007230/231/230；008259/263/259；010169/169/171；009无。没有可见accepted_far或出画接受。005三轮172、006前两轮199～204/第三轮199仍在现有真值完全遮挡状态accepted；正式canonical每轮2/10、full_object每轮3/10，不能宣称正式全PASS。所有可见tracking/control中心均误差仍需结合output-center-analysis.json中未接受帧的偏差阅读。
+- 新尺寸窗口实际在007第一轮229触发，230通过新证据正确重捕；003三轮没有触发，因此没有仅凭三轮无错就宣称003修复充分。TENTATIVE_MOTION_CONFLICT在004三轮235/236/235执行，静态图确认没有继续沿临时头追左邻SUV；边缘预测中心及首重现瞬时偏差仍存在。
+- 对曾经偶发严重误捕的003，随后仅用官方、同一个首帧GT框额外重复10次（不是8个初始化框），实际`setsid nohup bash .../run-car003-repeat.sh` PID78452已完成。板端`runs/shape-window-car003-repeat-20261122/on-{1..10}/car_003`，archive两端SHA 9bf1583e6283449f21a8edae04335828634505bcd6fdaa1660ffac9b900f1e76；主机`artifacts/board-validation/ten-car-shape-window-car003-repeat-20261122`。50文本SHA、10份首GT/class2/init detector0/30FPS协议通过，首框最大差0.000021px，271帧/exit0；异步覆盖0/让出30。
+- 额外十次重捕143/150/154/145/151/150/148/145/145/144，均原深色目标，全部无accepted_far、无完全遮挡接受或出画接受，所有可见tracking/control/display中心也无>0.5GT对角线点。**重复2/5/6在146/147/146实际触发尺寸重置，随后150/151/150找回原车**；已看JPG并保存三份reset trace，这提供了真实执行证据。已有正式门仍10次均FAIL（full_occlusion_semantics、prediction_continuity），不替换评分标准或把未接受帧错误省掉。
+- 用户最新明确“只用官方权重”。已于07:34:35 UTC停止当时正在运行的ee8a93c g5000批：确认所属进程树后终止76116/78153/78400/78401，随后ps/pgrep确认均退出。保留已完成10次及中断on-2/car_001原件，新增板端`runs/shape-window-g5000-20261122/stopped-by-user.json`标记未完成；不收集、分析或继续该批。后续构建模板已去掉自动g5000尾段，今后仅官方。
+- 005第二轮191偏晚已查明：176～184全部SEARCH_MIN_AGE，185首次hit，186/187响应不够，188/189 hit1/2，190新批三框重新focus回hit1，191两帧triad接受。保存car_005-late-recovery-trace.json。历史100ms全局等待反例仍有效（2026-11-18：002220错邻车、003136/187错认、010165遮挡错认）；本轮尚未改最小等待或直接放宽身份门。下一步围绕当前可靠证据与等待/确认时序继续改进，同时保留错车反例。
+- 最新官方共40次观察未重现严重误捕，属于有限样本证据，目标仍active；仍有时序、遮挡语义和预测连续性问题，不能把均误差或单测通过等同全部完成。main/Debug/手动部署未改，无push，无生产handoff；当前无后台测试任务或外部阻塞。
+
 ## 2026-11-22T15:24:45+08:00 重捕确认窗口累计尺寸约束，主机验证通过
 
 - 从干净bfa932e继续同实验分支/工作树。先添加候选表用例：连续扩张50→60→70、收缩70→60→50、等面积长宽比漂移，各相邻步骤满足旧门但整个三帧窗口超限。旧实现实际失败9个断言，错误确认、保留旧detector支持戳且不重新等待新确认。日志`artifacts/board-validation/shape-window-host-20261122`保留。
