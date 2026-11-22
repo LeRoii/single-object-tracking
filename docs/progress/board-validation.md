@@ -1,5 +1,14 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T14:51:05+08:00 连续等待版三轮板测完成，car004临时控制漂移仍需修复
+
+- 源码62df981a153f2207fc18c9c0a8417bf6d1e0b401；同实验分支/工作树。板端`/home/neardi/Project/SOT/nt-ten-car-search-wait-62df981`，source archive SHA 5c648a82872356258f041a641bb53dd7dd8b6388b7e71530777896989dae24bb，程序SHA 73aab727dd28d762cc9f9a2bacd05f10b1c629ef8da9907254ac1f32183a77c2。原生26/26（13.41s），官方/首GT/known car2/30FPS/camera true/profile9c1d6c…，三轮30次exit0/271帧，不保存视频。
+- 实际任务PID68973结束、REPEATS_COMPLETE；`bash /tmp/collect-search-wait.sh`收集，两端结果archive SHA e944fdc4cc2830e054ffab3c0bcd595fd3a4f31d8ed658728104eec8802fc414。板端`runs/search-wait-20261122/on-{1,2,3}/car_*`；主机`artifacts/board-validation/ten-car-search-wait-20261122`。150文本SHA通过，30首框最大差0.000038px、class2/init detector0；异步覆盖0/让出35；RECOVERY_WAIT_CREDIT在20次运行共404帧实际出现。分析脚本、日志、JPG及trace保留。
+- 重捕001188/187/188；002232/231/231；003145/154/144；004145/145/144；005186/187/187；006218/216/224（第一轮另134）；007230/231/无正式重捕事件（第三轮225起连续正确接受，静态图确认）；008263/260/260；010171/180/171；009无重现。没有可见accepted_far或出画后接受；005三轮172、006第三轮199～204仍标注全遮挡接受。canonical正式门2/3/2，full_object门3/4/3；不能称全部PASS。
+- 扩查全部control_valid帧，发现car004第一轮236～240、第二轮235～240控制中心偏离超过0.5GT对角线，第一轮最大1.52。逐帧图确认NanoTrack临时框跳到左侧白SUV；accepted=0、phase=SUSPECTED，但control_source=OBSERVATION仍逐步跟过去。原先只统计accepted_far会漏掉此类错误，新增output-center-analysis.json及分析脚本，今后同时检查tracking/control/display全部可见帧。
+- 原因定位到assess_recent与constrain_tentative_control：232起响应已退化，235运动残差升至0.953（配置阈值0.75），当前逻辑仍等待uncertain_ms；临时控制只限制相邻帧位移，没有阻止连续不可信观测累积。下一步验证“已有连续响应退化、又出现明显运动不一致时直接转SEARCH”，复用既有阈值和NanoTrack恢复门，不把detector直接授权或单纯关闭控制作为修复。
+- 本轮有真实板测和失败定位，目标active，无外部阻塞；main/Debug/手动部署未改，未push，未发布生产handoff。最新g5000验证尚未进行。
+
 ## 2026-11-22T14:39:30+08:00 SEARCH等待计入此前连续未接受观测时间，主机验证通过
 
 - 从干净5182da0d02e5bc17e15bd486130346d0eb016f92继续同实验分支/工作树。上一轮30次板测和失败定位属于实质进展；本轮已核对开发板没有旧推理/build任务。模型、真值、控制profile和相机开关不变，无外部阻塞。
