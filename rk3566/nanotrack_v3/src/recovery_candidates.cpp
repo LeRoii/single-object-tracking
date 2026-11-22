@@ -127,6 +127,7 @@ void RecoveryCandidateTable::expire(std::uint64_t frame_id,
   frame_ = FrameStamp{frame_id, timestamp_ms};
   triad_overflow_override_ = false;
   triad_rejoined_sources_ = 0;
+  shape_window_reset_ = false;
   overflow_detectors_.erase(std::remove_if(overflow_detectors_.begin(),
       overflow_detectors_.end(), [&](const auto& item) {
         return expired({item.frame_id, item.timestamp_ms}, detector_stale_ms_,
@@ -181,6 +182,7 @@ void RecoveryCandidateTable::clear() noexcept {
   overflow_detectors_.clear();
   triad_overflow_override_ = false;
   triad_rejoined_sources_ = 0;
+  shape_window_reset_ = false;
   focused_detector_.reset();
   triad_candidate_.reset();
   triad_last_frame_.reset();
@@ -226,6 +228,16 @@ bool RecoveryCandidateTable::temporally_consistent(
   return std::hypot(dx, dy) / std::sqrt(std::max(1.0, first_area)) <=
              max_center_distance_ &&
          std::fabs(std::log(second_area / first_area)) <= max_area_log_change_ &&
+         std::fabs(std::log(second_aspect / first_aspect)) <= max_aspect_log_change_;
+}
+
+bool RecoveryCandidateTable::shape_consistent(
+    const BBox& reference, const BBox& bbox) const noexcept {
+  const double first_area = static_cast<double>(reference.width) * reference.height;
+  const double second_area = static_cast<double>(bbox.width) * bbox.height;
+  const double first_aspect = static_cast<double>(reference.width) / reference.height;
+  const double second_aspect = static_cast<double>(bbox.width) / bbox.height;
+  return std::fabs(std::log(second_area / first_area)) <= max_area_log_change_ &&
          std::fabs(std::log(second_aspect / first_aspect)) <= max_aspect_log_change_;
 }
 
@@ -349,9 +361,18 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     auto& hits = entry->verifications;
     auto& latest = hits[required_hits_ - 1];
     if (!latest || latest->frame_id != frame_->frame_id) {
-      if (latest && !temporally_consistent(latest->bbox, bbox)) {
+      // Compare size with every hit retained in the next window. Small
+      // pairwise expansions must not cumulatively authorize a different
+      // extent. Translation remains pairwise: a moving target need not stay
+      // at the first hit's position. The outgoing oldest hit is excluded.
+      const bool shape_changed = std::any_of(
+          hits.begin() + 1, hits.begin() + required_hits_, [&](const auto& hit) {
+            return hit && !shape_consistent(hit->bbox, bbox);
+          });
+      if (shape_changed || (latest && !temporally_consistent(latest->bbox, bbox))) {
         hits = {};
         entry->detector_supported_hit_frame.reset();
+        shape_window_reset_ = shape_window_reset_ || shape_changed;
       }
       for (std::size_t index = 1; index < required_hits_; ++index) {
         hits[index - 1] = hits[index];

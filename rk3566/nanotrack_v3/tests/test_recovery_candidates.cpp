@@ -438,5 +438,68 @@ int main() {
   expect(!overflow.focus_triad(shared, moved) && overflow.conflicted(),
          "an overflow detector overlapping either tracker still vetoes identity");
   }
+  // Pairwise-safe size changes must not accumulate across a confirmation
+  // window into a substantially different object extent.
+  for (int scenario = 0; scenario < 5; ++scenario) {
+    ControllerConfig window_config = config;
+    window_config.recovery_confirmation_required = 3;
+    RecoveryCandidateTable window(window_config);
+    std::optional<RecoveryCandidateKey> key;
+    BBox last{};
+    for (std::uint64_t frame = 1; frame <= 3; ++frame) {
+      float width = 50.0F + 10.0F * static_cast<float>(frame - 1);
+      float height = width;
+      if (scenario == 1) width = height = 80.0F - 10.0F * frame;
+      if (scenario == 2) {
+        width = frame == 1 ? 50.0F : frame == 2 ? 60.0F : 72.0F;
+        height = 2500.0F / width;
+      }
+      if (scenario == 3) width = height = 50.0F + 5.0F * (frame - 1);
+      if (scenario == 4) width = height = 50.0F;
+      last = {125.0F - width * .5F + (scenario == 4 ? 14.0F * (frame - 1) : 0.0F),
+              125.0F - height * .5F, width, height};
+      window.expire(frame, frame * 33, 1);
+      if (frame == 1) key = window.observe(Source::kDetector, last, .9F);
+      expect(window.observe(Source::kRecent, last) == key,
+             "pairwise size and position changes retain candidate identity");
+      window.observe(Source::kSafe, last);
+      if (frame < 3) expect(window.find(*key)->hits() == frame,
+                           "the two heads count once per frame");
+    }
+    if (scenario < 3) {
+      expect(!window.confirmed(*key) && window.find(*key)->hits() == 1 &&
+                 window.shape_window_reset(),
+             "cumulative expansion, collapse, or aspect drift restarts confirmation");
+      expect(!window.find(*key)->has_detector_supported_hit(),
+             "a restarted shape window cannot inherit an earlier detector support stamp");
+      for (std::uint64_t frame : {4U, 5U}) {
+        window.expire(frame, frame * 33, 1);
+        if (frame == 4) expect(window.observe(Source::kDetector, last, .9F) == key,
+                              "new matching detector evidence supports the settled extent");
+        window.observe(Source::kRecent, last);
+        window.observe(Source::kSafe, last);
+        expect(window.confirmed(*key) == (frame == 5) && !window.shape_window_reset(),
+               "a stable new extent confirms using three fresh frame hits");
+      }
+    } else {
+      expect(window.confirmed(*key) && !window.shape_window_reset(),
+             "modest total growth and continuous translation still confirm promptly");
+    }
+  }
+  {
+    ControllerConfig two_config = config;
+    two_config.recovery_confirmation_required = 2;
+    RecoveryCandidateTable two(two_config);
+    std::optional<RecoveryCandidateKey> key;
+    for (std::uint64_t frame = 1; frame <= 3; ++frame) {
+      const float size = 40.0F + 10.0F * frame;
+      const BBox box{125-size/2, 125-size/2, size, size};
+      two.expire(frame, frame*33, 1);
+      const auto observed = two.observe(Source::kRecent, box);
+      if (!key) key = observed;
+      expect(observed == key && two.confirmed(*key) == (frame >= 2),
+             "a two-hit window compares only the retained pair, not the expired first hit");
+    }
+  }
   return failures == 0 ? 0 : 1;
 }

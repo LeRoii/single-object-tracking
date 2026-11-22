@@ -1,5 +1,13 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T15:24:45+08:00 重捕确认窗口累计尺寸约束，主机验证通过
+
+- 从干净bfa932e继续同实验分支/工作树。先添加候选表用例：连续扩张50→60→70、收缩70→60→50、等面积长宽比漂移，各相邻步骤满足旧门但整个三帧窗口超限。旧实现实际失败9个断言，错误确认、保留旧detector支持戳且不重新等待新确认。日志`artifacts/board-validation/shape-window-host-20261122`保留。
+- RecoveryCandidateTable现在对下一窗口保留的所有hit检查已有面积log0.50/长宽比log0.40，不包含即将移出的旧hit；超限清空确认和旧detector支持戳，以当前hit重新累计。候选身份仍保留，新鲜匹配detector可正常支持稳定后的新尺寸。中心平移仍用相邻帧运动门，不把正常连续移动锁在首hit位置；两hit配置仍只检查实际保留的两帧。新增RECOVERY_SHAPE_WINDOW_RESET事件。
+- 单测覆盖扩张、收缩、长宽比漂移、同帧Recent/Safe只记一次、支持戳不继承、稳定新尺寸三帧重新确认、适度尺寸变化、总位移超过单步门但相邻步正常、两hit滑窗不包含过期首hit。真实controller流另验证第三hit尺寸漂移时不接受/可信状态不变、记录reset并继续SEARCH，随后新窗口确认才接受；此fixture允许tracker-only以单独检验窗口语义，不声称替代板测known car detector支持协议。
+- 主机构建与CTest25/25（7.63s）、diff check通过。下一步独立原生build/CTest，同官方/g5000、首GT/car2/30FPS/camera true/profile，各三轮，不保存视频，重点核对003大框误重捕及是否新增正确恢复延迟。当前只有主机证据，不宣称修复了板端问题或达到目标。
+- 目标active，无外部阻塞；main/Debug/手动程序未改，无push，无生产handoff。
+
 ## 2026-11-22T15:20:38+08:00 连续性版官方/g5000各三轮完成，仍有确认尺寸漂移
 
 - 源码7d478c2588146ce3463c5d05d6e902ba3548cfe8，板端`/home/neardi/Project/SOT/nt-ten-car-tentative-step-7d478c2`。source archive两端SHA 44cd9d64968c492ad0041902a928ec949162142addc1575c530f9cfba16aceb4，程序SHA bd7724ba860b3783f99500ff35d0a9edac734fb39336a3d9f1a0560bfded75d5，profile仍9c1d6c…。原生26/26（13.76s）。`setsid nohup bash /tmp/build-run-tentative-step.sh`实际PID73289顺序跑官方与g5000，已完成且无残留；两种权重各三轮共60次exit0/271帧，无视频（板端runs扫描亦无avi/mp4）。

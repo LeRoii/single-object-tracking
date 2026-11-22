@@ -1777,6 +1777,7 @@ LongTermController::confirm_recovery_candidate(
     recovery_candidates_.observe_triad(*triad_key);
   }
   output.recovery_triad_rejoined_sources = recovery_candidates_.triad_rejoined_sources();
+  output.recovery_shape_window_reset = recovery_candidates_.shape_window_reset();
   output.recovery_conflict = probe_conflict || recovery_candidates_.conflicted();
   output.recovery_conflict_cause = probe_conflict ? "PROBE_DISAGREEMENT" :
       recovery_candidates_.conflict_cause();

@@ -79,6 +79,7 @@ class RecoveryCandidateTable {
   void advance_subtarget_probe(RecoveryCandidateKey key, const BBox& bbox,
                                std::size_t index, bool final_probe) noexcept;
   std::uint8_t triad_rejoined_sources() const noexcept { return triad_rejoined_sources_; }
+  bool shape_window_reset() const noexcept { return shape_window_reset_; }
   bool conflicted() const noexcept;
   const char* conflict_cause() const noexcept;
   bool confirmed(RecoveryCandidateKey key) const noexcept;
@@ -100,6 +101,8 @@ class RecoveryCandidateTable {
   bool temporally_consistent(const BBox& reference,
                              const BBox& bbox) const noexcept;
 
+  bool shape_consistent(const BBox& reference, const BBox& bbox) const noexcept;
+
   std::size_t detector_capacity_;
   std::size_t required_hits_;
   std::int64_t gap_ms_;
@@ -115,6 +118,7 @@ class RecoveryCandidateTable {
   std::optional<FrameStamp> unrepresented_conflict_;
   std::vector<RecoveryCandidateEvidence> overflow_detectors_;
   bool triad_overflow_override_ = false;
+  bool shape_window_reset_ = false;
   std::optional<RecoveryCandidateKey> focused_detector_;
   std::optional<RecoveryCandidateKey> triad_candidate_;
   std::optional<std::uint64_t> triad_last_frame_;

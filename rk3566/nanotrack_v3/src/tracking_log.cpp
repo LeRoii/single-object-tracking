@@ -1127,6 +1127,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
         ";search_ms=" + std::to_string(result.plan.motion_search_age_ms) +
         ";confident=" + std::to_string(result.plan.motion_prediction_confident ? 1 : 0) + ")";
   }
+  if (output.recovery_shape_window_reset) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_SHAPE_WINDOW_RESET";
+  }
   if (output.tentative_motion_conflict) {
     if (!row.note.empty()) row.note += ";";
     row.note += "TENTATIVE_MOTION_CONFLICT";

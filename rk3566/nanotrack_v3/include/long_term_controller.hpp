@@ -111,6 +111,7 @@ struct ControllerOutput {
   bool reacquired = false;
   std::int64_t recovery_wait_credit_ms = 0;
   bool tentative_motion_conflict = false;
+  bool recovery_shape_window_reset = false;
   bool motion_update_valid = false;
   bool motion_correction_applied = false;
   bool motion_input_frozen = false;

@@ -3416,6 +3416,43 @@ void test_degraded_motion_conflict_stops_tentative_control() {
   }
 }
 
+void test_recovery_shape_window_restarts_before_acceptance() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.search_reacquisition_min_age_ms = 0;
+  config.recovery_confirmation_required = 3;
+  config.recovery_requires_detector_support = false;
+  config.recovery_conflict_requires_detector = false;
+  config.max_area_log_change = 1.0F;
+  config.stable_frames_for_update = 50;
+  const BBox initial{100, 100, 50, 50};
+  ResolvedControllerFixture controller(config);
+  controller.initialize(initial, 0, 0, {640, 480}, make_fixed_target_class(2, true));
+  auto plan = controller.begin_frame(1, 33, false);
+  auto output = controller.finish_frame(plan,
+      {rejected_observation(plan, TemplateKind::kRecent, initial)}, std::nullopt);
+  expect_true(output.tracking_phase == TrackingPhase::kSearching,
+              "shape fixture starts ordinary recovery");
+  for (std::uint64_t frame = 2; frame <= 6; ++frame) {
+    const float size = frame == 2 ? 50.0F : frame == 3 ? 60.0F : 70.0F;
+    const BBox box{125-size/2, 125-size/2, size, size};
+    plan = controller.begin_frame(frame, frame*33, false);
+    output = controller.finish_frame(plan,
+        {reliable_observation(plan, TemplateKind::kRecent, box),
+         rejected_observation(plan, TemplateKind::kSafe, initial)}, std::nullopt);
+    expect_true(output.accepted == (frame == 6),
+                "cumulative size drift cannot commit before the replacement window confirms");
+    if (frame == 4) {
+      expect_true(output.recovery_shape_window_reset && output.recovery_confirmation_hits == 1 &&
+                      output.tracking_phase == TrackingPhase::kSearching,
+                  "controller reports the actual shape-window reset and retains search");
+      expect_true(controller.current_bbox().width == initial.width,
+                  "rejected cumulative size drift preserves trusted tracker state");
+    }
+  }
+}
+
 void test_tentative_control_envelopes() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5202,6 +5239,7 @@ int main() {
   test_recent_safe_rolling_scale();
   test_production_observation_preserves_collapse();
   test_degraded_motion_conflict_stops_tentative_control();
+  test_recovery_shape_window_restarts_before_acceptance();
   test_tentative_control_envelopes();
   using namespace nanotrack;
   test_external_observation_and_control_contract();
