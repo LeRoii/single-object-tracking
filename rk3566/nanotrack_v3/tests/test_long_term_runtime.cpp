@@ -2774,6 +2774,72 @@ void test_camera_history_transaction_and_reset() {
   expect_true(!reset.plan.camera_motion_applied, "reinitialization clears camera-derived target history");
 }
 
+void test_camera_search_publishes_visible_extent() {
+  using namespace nanotrack;
+  for (int edge = 0; edge < 4; ++edge) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.recent_update_interval_ms = 10000;
+    config.accepted_center_smoothing_alpha = 1.F;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    LongTermRuntime runtime(config, tracker, detector);
+    std::vector<std::uint8_t> data(640*480*3,0);
+    const ImageView image{data.data(),640,480,640*3,3};
+    const BBox initial = edge == 0 ? BBox{26,100,20,20} :
+                         edge == 1 ? BBox{100,26,20,20} :
+                         edge == 2 ? BBox{594,100,20,20} : BBox{100,434,20,20};
+    const float dx = edge == 0 ? -1.F : edge == 2 ? 1.F : 0.F;
+    const float dy = edge == 1 ? -1.F : edge == 3 ? 1.F : 0.F;
+    runtime.initialize(image, initial, 0, 0);
+    for (int i = 1; i <= 12; ++i) {
+      tracker.reliable_bbox = BBox{initial.x + dx*i, initial.y + dy*i, 20, 20};
+      const auto out = runtime.process_frame(image, i, i*40, false,
+          CameraTranslation{1,double(dx*i),double(dy*i),true});
+      expect_true(out.output.accepted && out.output.motion_update_valid,
+                  "edge projection fixture learns uncensored reliable history");
+    }
+    tracker.emit_reliable = false;
+    runtime.process_frame(image,13,520,false,CameraTranslation{1,dx*13,dy*13,true});
+    // Current camera movement carries the stable scene-relative target partly
+    // past each edge, without providing a tracker observation.
+    const auto partial = runtime.process_frame(image,14,560,false,
+        CameraTranslation{1,dx*31,dy*31,true});
+    const BBox raw{initial.x+dx*31,initial.y+dy*31,20,20};
+    const auto visible = clip_bbox(raw,640,480);
+    expect_true(partial.plan.camera_motion_applied && partial.plan.motion_prediction_confident &&
+                    !partial.output.accepted && !partial.output.observation_valid,
+                "edge projection remains a confident prediction, never an observation");
+    expect_true(std::abs(partial.output.control_bbox.x-visible.x)<.01F &&
+                    std::abs(partial.output.control_bbox.y-visible.y)<.01F &&
+                    std::abs(partial.output.control_bbox.width-visible.width)<.01F &&
+                    std::abs(partial.output.control_bbox.height-visible.height)<.01F &&
+                    partial.output.control_valid,
+                "control uses the visible intersection at every image edge");
+    expect_true(partial.output.tracking_bbox.x == partial.output.control_bbox.x &&
+                    partial.output.tracking_bbox.y == partial.output.control_bbox.y &&
+                    partial.output.tracking_bbox.width == partial.output.control_bbox.width &&
+                    partial.output.tracking_bbox.height == partial.output.control_bbox.height,
+                "tracking and control publish the same visible prediction");
+    expect_true(partial.plan.motion_predicted_bbox.width == 20 &&
+                    partial.plan.motion_predicted_bbox.height == 20 &&
+                    partial.plan.predicted_bbox.width == 20 && partial.plan.predicted_bbox.height == 20,
+                "output clipping cannot shrink NanoTrack crop or candidate geometry");
+    const auto outside = runtime.process_frame(image,15,600,false,
+        CameraTranslation{1,dx*51,dy*51,true});
+    expect_true(outside.plan.camera_motion_applied && outside.plan.motion_prediction_confident &&
+                    !outside.output.control_valid && outside.output.control_source == ControlSource::kNone &&
+                    !outside.output.accepted && !outside.output.observation_valid,
+                "a fully off-screen prediction cannot authorize a clamped edge control point");
+    const auto returned = runtime.process_frame(image,16,640,false,
+        CameraTranslation{1,dx*31,dy*31,true});
+    expect_true(returned.output.control_valid && !returned.output.accepted &&
+                    returned.output.control_source == ControlSource::kMotionSearch,
+                "a fresh prediction re-entering the image resumes prediction control without recovery");
+  }
+}
+
 void test_camera_history_ignores_censored_centers() {
   using namespace nanotrack;
   const std::array<BBox,4> edge_boxes{{{0,100,20,20},{100,0,20,20},
@@ -2856,6 +2922,7 @@ void test_failed_acceptance_preserves_search_wait_credit() {
 
 int main() {
   test_failed_acceptance_preserves_search_wait_credit();
+  test_camera_search_publishes_visible_extent();
   test_camera_history_ignores_censored_centers();
   test_camera_history_transaction_and_reset();
   using namespace nanotrack;

@@ -1332,6 +1332,29 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   } else {
     search_output_smoothing_active_ = false;
   }
+  // The search crop retains full target dimensions at an image boundary.
+  // That translated crop is not the target's visible extent: publishing its
+  // center would pull control inward as the target leaves the image. Project
+  // only the outward prediction here; do not feed clipping back into motion,
+  // tracker crops, candidate geometry, templates, or recovery authorization.
+  if (result.output.tracking_phase == TrackingPhase::kSearching &&
+      !result.output.accepted && !result.output.observation_present &&
+      result.plan.camera_motion_applied && result.plan.motion_prediction_confident &&
+      result.camera_unclipped_bbox) {
+    const auto& raw = *result.camera_unclipped_bbox;
+    const BBox visible = clip_bbox(raw, image.width, image.height);
+    if (visible.width <= 0.F || visible.height <= 0.F) {
+      result.output.control_valid = false;
+      result.output.control_source = ControlSource::kNone;
+      result.camera_prediction_outside_view = true;
+    } else if (raw.x < 0.F || raw.y < 0.F ||
+               raw.x + raw.width > image.width || raw.y + raw.height > image.height) {
+      result.output.tracking_bbox = visible;
+      result.output.control_bbox = visible;
+      result.search_output_smoothed = false;
+      result.camera_visible_extent_applied = true;
+    }
+  }
   last_published_output_bbox_ = result.output.tracking_bbox;
   if (result.output.tracking_phase == TrackingPhase::kSearching &&
       previous_output_phase_ != TrackingPhase::kSearching) {

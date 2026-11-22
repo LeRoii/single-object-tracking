@@ -1159,6 +1159,14 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += "CAMERA_SEARCH_EXTENT(raw=" + number(raw.x) + "," +
         number(raw.y) + "," + number(raw.width) + "," + number(raw.height) + ")";
   }
+  if (result.camera_visible_extent_applied) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_VISIBLE_EXTENT";
+  }
+  if (result.camera_prediction_outside_view) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_PREDICTION_OUTSIDE_VIEW";
+  }
   if (result.plan.recovery_motion_audit) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_MOTION_AUDIT";

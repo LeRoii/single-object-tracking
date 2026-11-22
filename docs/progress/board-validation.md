@@ -2,6 +2,14 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:25:31+08:00 边缘诊断六次完成，按可见预测范围输出的主机修正
+
+- 诊断源码c98240b4d12cf3b897c7b18236bd3c09877a8f85，板端`/home/neardi/Project/SOT/nt-ten-car-edge-extent-c98240b`，archive SHA 98e0817712ca6ec5fec8e0513580018cb606f4ed77e95c48e2e481c7fe72880f；程序身份在同目录及收集包各run inputs.sha256。`setsid nohup bash /tmp/build-run-edge-extent.sh`实际PID83128已完成，原生CTest26/26（13.43s）。官方首GT/known car2/30FPS/camera true、同profile，仅003/004各三次，不保存视频；六次exit0/271帧，30文本SHA通过。结果包SHA 216d6a2cf65243d876d0f3934babd091d8235a33e4ab29c7738679f566a5afb4，主机artifacts/board-validation/ten-car-edge-extent-20261122，原始输出未修改。
+- 004相关边缘帧原始预测顶部约1053～1067，仍与画面相交；对记录框计算交集后，当前约22～32px中心误差对应约0～12px。003可见边缘帧也由14～18px对应约2～4px。六次没有任何真值可见帧出现原始预测完全出画。003原始预测于233/234/233完全出画，当时GT仍标完全遮挡直到240；004于259/255/259完全出画，GT已出画。**预测出画不是实际出画事实**，不更改GT；edge-extent-analysis.json为几何诊断，不是改动后的真实运行证据。
+- 据此在Runtime输出末端增加边缘投影：仅SEARCHING、无accepted/无观测、当前camera hint且motion_prediction_confident时，以原始完整框与图像交集作为tracking_bbox/control_bbox；仅部分越界才替换。完全无交集时control_valid=false/control_source=NONE，继续搜索并保留内部几何，不假造观察或重捕；预测再次进入图像可恢复预测控制。搜索框、内部运动、detector仲裁、模板和确认逻辑仍用原完整尺寸，display路径未用来掩盖控制偏差。新增CAMERA_VISIBLE_EXTENT及CAMERA_PREDICTION_OUTSIDE_VIEW事件。
+- 真实runtime单测构建四边移动且无遮挡的可靠历史，随后仅相机平移/无tracker观测；旧实现8断言失败。新实现验证四边可见交集、tracking/control一致、搜索裁剪和运动框仍20×20、完全出画不发边缘有效控制点、重新入画恢复预测控制且不reacquired。主机25/25（7.89s）和diff check通过，日志artifacts/board-validation/visible-extent-host-20261122。
+- 下一步原生build/CTest和官方10目标三轮，重点验证没有可见目标被错误关闭控制、中心偏差改善和预测连续性，尚无改动后板测结论。目标active；main/Debug/手动程序未改，未push，无生产handoff。
+
 ## 2026-11-22T16:18:23+08:00 边缘原始预测范围诊断，尚未改变输出
 
 - 从干净ca21ee0707976a5736d502ed22f377dddb65501c继续同实验分支/工作树，确认开发板无旧任务。上一轮完成窄修正板测和边缘偏差定位，本轮针对边缘实际运动模型取证；仅官方、不保存视频。
