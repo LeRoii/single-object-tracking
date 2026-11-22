@@ -2,6 +2,14 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:05:44+08:00 同一连续候选首次聚焦保留已验证确认，主机验证通过
+
+- 从干净74f4c36cd25259691fc15172c53f314659d55ad0继续同实验工作树/分支，算法基线仍ee8a93c。上一轮属于有进展：完成30次官方板测，撤回无净收益的等待期累计改动；本轮确认无残留板端作业。仅官方、首GT/known car2、不保存视频约束不变。
+- focus_detector/focus_triad旧实现首次聚焦无条件清空所有hit。新增候选表用例在旧实现4断言失败：唯一候选已连续双模板验证两帧，新detector关联同一候选后丢掉两次hit，当前第三帧无法正常确认。没有把CSV中缺失的完整候选表当作已知，005191延迟是否命中本修正仍需板测执行事件证据。
+- 仅在无既有focus、候选表仅一个且无冲突、非subtarget、上一帧Recent/Safe均真正tracker_verified、与最新hit同帧、两头互相及与新检测框几何一致时保留窗口。显式记录evidence是否通过tracker验证，避免未验证Safe参与继承。仍清空旧detector支持戳/handoff，必须由当前帧NanoTrack新验证建立支持；原三帧确认、尺寸窗口、400ms最短等待及冲突门不变。新事件RECOVERY_FOCUS_CONTINUITY(hits=N)记录实际保留次数。
+- 单测覆盖两个聚焦入口，连续双头成功、单头、间隔帧、未验证Safe、多候选、不同检测位置、subtarget；真实controller已知car2分别走运动聚焦与triad聚焦，验证两次旧hit+当前有效NanoTrack才接受，当前空观测或低质量不能被detector授权，并检查CSV note事件。主机CTest25/25（7.50s）、diff check通过，日志`artifacts/board-validation/focus-continuity-host-20261122`。
+- 下一步独立原生build/CTest和官方10目标三轮回放，检查保留事件是否真正触发、005确认延迟，以及003/004/006/010身份和所有可见控制中心。当前只有主机证据，未宣称板端效果改善；main/Debug/手动程序未改，未push，无生产handoff，目标active。
+
 ## 2026-11-22T16:00:31+08:00 仅官方三轮完成；等待期累计确认未获净改善，撤回实验
 
 - 实测候选提交20b33806309527578506f4133a3071df114dcda1，原生目录`/home/neardi/Project/SOT/nt-ten-car-warm-confirmation-20b3380`。源码archive两端SHA 41fc8e54aaf4fa88d349fdf87ae31dcf76f2a0e7c4195cc57512213337ffa6e9，程序SHA 42c8b17c0d83651e1df6cc2954f7f1084f9ffe3c1c677ad4208b436665b6f783。原生CTest26/26（13.78s），主机25/25（8.25s）；固定profile SHA 9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46。官方模型/manifest/label/输入SHA沿用前条冻结身份并通过model-inputs.sha256校验，板端身份保存在board-identity.txt、run.log（Linux6.1.84/RKNN2.1.0/driver0.9.8）。

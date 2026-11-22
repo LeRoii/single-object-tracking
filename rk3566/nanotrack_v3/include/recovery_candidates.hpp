@@ -17,6 +17,7 @@ struct RecoveryCandidateEvidence {
   float confidence = 0.0F;
   float motion_residual = 0.0F;
   std::optional<int> detector_class_id;
+  bool tracker_verified = false;
 };
 
 struct RecoveryCandidate {
@@ -80,6 +81,7 @@ class RecoveryCandidateTable {
                                std::size_t index, bool final_probe) noexcept;
   std::uint8_t triad_rejoined_sources() const noexcept { return triad_rejoined_sources_; }
   bool shape_window_reset() const noexcept { return shape_window_reset_; }
+  std::size_t focus_retained_hits() const noexcept { return focus_retained_hits_; }
   bool conflicted() const noexcept;
   const char* conflict_cause() const noexcept;
   bool confirmed(RecoveryCandidateKey key) const noexcept;
@@ -102,6 +104,7 @@ class RecoveryCandidateTable {
                              const BBox& bbox) const noexcept;
 
   bool shape_consistent(const BBox& reference, const BBox& bbox) const noexcept;
+  bool can_retain_focus_history(RecoveryCandidateKey key) const noexcept;
 
   std::size_t detector_capacity_;
   std::size_t required_hits_;
@@ -119,6 +122,7 @@ class RecoveryCandidateTable {
   std::vector<RecoveryCandidateEvidence> overflow_detectors_;
   bool triad_overflow_override_ = false;
   bool shape_window_reset_ = false;
+  std::size_t focus_retained_hits_ = 0;
   std::optional<RecoveryCandidateKey> focused_detector_;
   std::optional<RecoveryCandidateKey> triad_candidate_;
   std::optional<std::uint64_t> triad_last_frame_;

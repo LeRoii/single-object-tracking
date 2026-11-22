@@ -5212,7 +5212,61 @@ void test_search_wait_includes_continuous_unaccepted_frames() {
   }
 }
 
+void test_detector_focus_preserves_verified_pair() {
+  using namespace nanotrack;
+  const BBox box{70, 50, 30, 30};
+  for (bool focus_by_motion : {false, true}) {
+    for (int current_response = 0; current_response < 3; ++current_response) {
+      ControllerConfig config;
+      config.motion_search_enabled = true;
+      config.search_reacquisition_min_age_ms = 0;
+      config.recovery_confident_motion_gate_enabled = focus_by_motion;
+      config.detector_interval_ms = 40;
+      config.recovery_confirmation_required = 3;
+      config.recovery_requires_detector_support = true;
+      config.stable_frames_for_update = 50;
+      ResolvedControllerFixture controller(config);
+      controller.initialize(box, 0, 0, {320, 240}, make_fixed_target_class(2, true));
+      reject_frame(controller, 1, 40);
+      for (std::uint64_t id = 2; id <= 4; ++id) {
+        const auto plan = controller.begin_frame(id, id * 40, id == 4);
+        std::optional<DetectorBatch> batch;
+        if (id == 4) {
+          expect_true(plan.detector_request.has_value(), "focus fixture requests a fresh detector");
+          if (!plan.detector_request) { controller.abort_frame(); break; }
+          batch = DetectorBatch{};
+          batch->source_frame_id = plan.detector_request->frame_id;
+          batch->source_timestamp_ms = plan.detector_request->timestamp_ms;
+          batch->generation = plan.detector_request->generation;
+          batch->candidates = {{box, .9F, 2}};
+        }
+        std::vector<TrackerObservation> observations;
+        if (id < 4 || current_response == 0) observations = {
+            reliable_observation(plan, TemplateKind::kRecent, box, id),
+            reliable_observation(plan, TemplateKind::kSafe, box, id)};
+        else if (current_response == 2) observations = {
+            rejected_observation(plan, TemplateKind::kRecent, box, id),
+            rejected_observation(plan, TemplateKind::kSafe, box, id)};
+        const auto out = controller.finish_frame(plan, observations, batch);
+        expect_true(out.accepted == (id == 4 && current_response == 0),
+            "only fresh NanoTrack evidence may complete the corroborated visual history");
+        if (id == 4 && current_response == 0) {
+          expect_true(out.reacquired && out.recovery_focus_retained_hits == 2,
+              "controller reports two retained hits and a newly verified recovery");
+          RuntimeFrameResult result;
+          result.plan = plan;
+          result.output = out;
+          expect_true(make_tracking_log_row(result).note.find(
+              "RECOVERY_FOCUS_CONTINUITY(hits=2)") != std::string::npos,
+              "frame evidence records the actual retained focus history");
+        }
+      }
+    }
+  }
+}
+
 int main() {
+  test_detector_focus_preserves_verified_pair();
   test_search_wait_includes_continuous_unaccepted_frames();
   test_camera_search_hint_is_provisional_and_consistent();
   test_recognized_response_entry_threshold();

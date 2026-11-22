@@ -128,6 +128,7 @@ void RecoveryCandidateTable::expire(std::uint64_t frame_id,
   triad_overflow_override_ = false;
   triad_rejoined_sources_ = 0;
   shape_window_reset_ = false;
+  focus_retained_hits_ = 0;
   overflow_detectors_.erase(std::remove_if(overflow_detectors_.begin(),
       overflow_detectors_.end(), [&](const auto& item) {
         return expired({item.frame_id, item.timestamp_ms}, detector_stale_ms_,
@@ -183,6 +184,7 @@ void RecoveryCandidateTable::clear() noexcept {
   triad_overflow_override_ = false;
   triad_rejoined_sources_ = 0;
   shape_window_reset_ = false;
+  focus_retained_hits_ = 0;
   focused_detector_.reset();
   triad_candidate_.reset();
   triad_last_frame_.reset();
@@ -256,7 +258,7 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
   const bool detector = source == RecoveryCandidateSource::kDetector;
   RecoveryCandidateEvidence evidence{
       bbox, frame_->frame_id, source_timestamp_ms.value_or(frame_->timestamp_ms),
-      confidence, motion_residual, detector_class_id};
+      confidence, motion_residual, detector_class_id, !detector && tracker_verified};
   if (evidence.timestamp_ms > frame_->timestamp_ms ||
       (detector && expired({evidence.frame_id, evidence.timestamp_ms}, detector_stale_ms_))) {
     return std::nullopt;
@@ -452,6 +454,27 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::tracker_agreement(
   return matched;
 }
 
+bool RecoveryCandidateTable::can_retain_focus_history(RecoveryCandidateKey key) const noexcept {
+  // A first detector focus can corroborate an already verified identity.
+  // Never carry history across an identity choice, a gap, an unresolved rival,
+  // or a subtarget probe. Current-frame verification is still required by
+  // confirmed(), and detector support is established only by observe().
+  if (!frame_ || focused_detector_ || entries_.size() != 1 || conflicted()) return false;
+  const auto* candidate = find(key);
+  if (!candidate || candidate->subtarget_carrier || candidate->hits() == 0) return false;
+  const auto& recent = candidate->from(RecoveryCandidateSource::kRecent);
+  const auto& safe = candidate->from(RecoveryCandidateSource::kSafe);
+  const auto& detector = candidate->from(RecoveryCandidateSource::kDetector);
+  const auto& latest = candidate->verifications[required_hits_ - 1];
+  return recent && safe && detector && latest && recent->tracker_verified &&
+      safe->tracker_verified && latest->frame_id < frame_->frame_id &&
+      frame_->frame_id - latest->frame_id == 1 &&
+      recent->frame_id == latest->frame_id && safe->frame_id == latest->frame_id &&
+      geometry_consistent(recent->bbox, safe->bbox) &&
+      geometry_consistent(detector->bbox, recent->bbox) &&
+      geometry_consistent(detector->bbox, safe->bbox);
+}
+
 bool RecoveryCandidateTable::focus_detector(RecoveryCandidateKey key) noexcept {
   const auto* candidate = find(key);
   if (!frame_ || unrepresented_conflict_ || !overflow_detectors_.empty() || !candidate ||
@@ -459,14 +482,16 @@ bool RecoveryCandidateTable::focus_detector(RecoveryCandidateKey key) noexcept {
     return false;
   }
   if (focused_detector_ == key) return true;
+  const bool retain_history = can_retain_focus_history(key);
   focused_detector_ = key;
   triad_candidate_.reset();
   triad_last_frame_.reset();
   triad_streak_ = 0;
-  // A detector only proposes an identity. Confirmation starts with fresh
-  // NanoTrack observations made after the detector batch was received.
+  // Preserve a unique continuous visual identity, but establish detector
+  // support only with a new NanoTrack observation after this batch arrives.
   for (auto& entry : entries_) {
-    entry.verifications = {};
+    if (retain_history && entry.key == key) focus_retained_hits_ = entry.hits();
+    else entry.verifications = {};
     entry.detector_supported_hit_frame.reset();
     entry.detector_handoff.reset();
   }
@@ -509,13 +534,15 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::focus_triad(
   }
   // The geometry check above examined every retained and overflow detector.
   // A distant overflow candidate cannot veto this unique three-way match.
+  const bool retain_history = can_retain_focus_history(*key);
   focused_detector_ = key;
   triad_candidate_.reset();
   triad_last_frame_.reset();
   triad_streak_ = 0;
   triad_overflow_override_ = true;
   for (auto& candidate : entries_) {
-    candidate.verifications = {};
+    if (retain_history && candidate.key == *key) focus_retained_hits_ = candidate.hits();
+    else candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
     candidate.detector_handoff.reset();
   }

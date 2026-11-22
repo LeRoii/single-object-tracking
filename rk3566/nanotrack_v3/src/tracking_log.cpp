@@ -1131,6 +1131,11 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_SHAPE_WINDOW_RESET";
   }
+  if (output.recovery_focus_retained_hits > 0) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_FOCUS_CONTINUITY(hits=" +
+        std::to_string(output.recovery_focus_retained_hits) + ")";
+  }
   if (output.tentative_motion_conflict) {
     if (!row.note.empty()) row.note += ";";
     row.note += "TENTATIVE_MOTION_CONFLICT";

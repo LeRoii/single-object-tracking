@@ -97,6 +97,49 @@ int main() {
            "current head disagreement cannot use the historical-head override");
   }
 
+  // A detector corroborating the sole continuous paired tracklet must not
+  // discard its live visual history, but cannot itself authorize recovery.
+  for (bool use_triad : {false, true}) {
+    for (int scenario = 0; scenario < 7; ++scenario) {
+      ControllerConfig cfg = config;
+      cfg.recovery_confirmation_required = 3;
+      cfg.detector_max_candidates = 3;
+      RecoveryCandidateTable paired(cfg);
+      std::optional<RecoveryCandidateKey> key;
+      for (std::uint64_t frame = 1; frame <= 2; ++frame) {
+        paired.expire(frame, frame * 40, 1);
+        key = paired.observe(Source::kRecent, first);
+        if (scenario != 1) paired.observe(Source::kSafe, first, 0.F,
+            std::nullopt, std::nullopt, scenario != 3);
+      }
+      const auto frame = scenario == 2 ? 4U : 3U;
+      paired.expire(frame, frame * 40, 1);
+      const BBox detection_box = scenario == 5 ? other : first;
+      const auto detected = paired.observe(Source::kDetector, detection_box, .9F,
+          std::nullopt, 2, false, 0.F,
+          scenario == 6 ? std::optional<BBox>{first} : std::nullopt);
+      if (scenario == 4) paired.observe(Source::kDetector, other, .8F);
+      expect(detected.has_value(), "focus fixture retains detector proposal");
+      if (!detected) continue;
+      const bool focused = use_triad ?
+          paired.focus_triad(detection_box, detection_box).has_value() :
+          paired.focus_detector(*detected);
+      expect(focused, "focus fixture selects its geometric proposal");
+      expect(paired.find(*detected)->hits() == (scenario == 0 ? 2U : 0U),
+          "only a unique consecutive verified pair survives first detector focus");
+      expect(!paired.confirmed(*detected) &&
+                 !paired.find(*detected)->has_detector_supported_hit(),
+          "detector focus alone cannot create a fresh hit or detector support");
+      if (scenario == 0) {
+        paired.observe(Source::kRecent, moved);
+        paired.observe(Source::kSafe, moved);
+        expect(paired.confirmed(*detected) && paired.find(*detected)->hits() == 3 &&
+                   paired.find(*detected)->has_detector_supported_hit(),
+            "current NanoTrack verification completes retained history exactly once");
+      }
+    }
+  }
+
   table.expire(1, 40, 1);
   const auto key = table.observe(Source::kRecent, first);
   expect(key.has_value(), "reliable recent seeds a candidate");
