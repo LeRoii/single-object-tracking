@@ -483,7 +483,11 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
   plan.mode = mode_;
   if (mode_ == TrackingMode::kSuspected) {
     plan.tracking_phase = TrackingPhase::kSuspected;
-    plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+    // Recovery probation evaluates Staged, including during a response dip.
+    // Replacing it with Safe would turn the next frame into a missing-head
+    // failure and make it impossible for the staged response to recover.
+    plan.template_run_mode = recent_probation_ ? TemplateRunMode::kStagedAndRecent
+                                               : TemplateRunMode::kRecentAndSafe;
   } else if (mode_ == TrackingMode::kTracking && !motion_search_active_) {
     plan.tracking_phase = TrackingPhase::kTracking;
     plan.template_run_mode = recent_probation_ ? TemplateRunMode::kStagedAndRecent

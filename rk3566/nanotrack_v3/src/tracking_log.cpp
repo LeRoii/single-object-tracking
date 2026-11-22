@@ -1252,6 +1252,8 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += result.visual_probe_hit ? "1" : "0";
     row.note += ";target_corrob=";
     row.note += result.visual_probe_target_corrob ? "1" : "0";
+    row.note += ";recovery_baseline_pending=";
+    row.note += result.visual_probe_recovery_baseline_pending ? "1" : "0";
     row.note += ";near=" + std::to_string(result.visual_probe_nearby_candidates);
     if (result.visual_probe_nearest_distance_px) {
       row.note += ";distance=" + number(*result.visual_probe_nearest_distance_px);

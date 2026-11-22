@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T17:16:00+08:00 短窗口官方三轮完成；修复恢复确认期的缺基线/缺模板路径
+
+- 本轮干净起点7f4000a36c627a8a185c8a212e32ae498fd93c73，分支/工作树不变。4195caae6db6b4e38c1a6e204be59af9f789958f原生26/26（13.41s），实际PID92659完成/REPEATS_COMPLETE。binary SHA f66042e51893cb2880a23e30f9a2fd50e64057df24dbf60b22b416880fa387e5，源码archive SHA 04b66c374525d39c0e4bc63966928a90581b36dd9c94a759c1e44a055cc961f9，结果包SHA 5e7f137c824b9ec34e1855c76833ecf227b1cf2439c8af4dabaea599455d98cf。仍同controller profile9c1d6c…、官方模型/输入已通过板端清单校验，Linux6.1.84/RKNN2.1.0/driver0.9.8绑定沿用冻结路径及本批日志。
+- 板端`/home/neardi/Project/SOT/nt-ten-car-motion-window-4195caa/runs/motion-window-20261122`，主机artifacts/board-validation/ten-car-motion-window-20261122。collect-motion-window.sh、scp、verify-motion-window.py、summarize-three-rounds.py motion-window、初始化/可见交集/占位框/输出中心/异步覆盖分析均实际执行；150文本SHA、30次exit0/271帧、首GT/class2/init detector0/官方路径/30FPS协议通过。无视频。158出画占位、122可见交集全部几何与授权检查通过；真值可见无控制关闭；异步覆盖0/让出32。
+- 004三轮234/234/235触发TENTATIVE_MOTION_CONFLICT，出画后均无错误accepted；008三轮前100帧无SEARCH。已看failure-review.jpg，004原始NanoTrack仍会追左SUV，但输出保持预测，未接纳错误观察。全30无可见accepted_far/无out-of-view accepted，control可见误差>0.5GT对角线共5（均未accepted）。正式canonical2/10、2/10、3/10，full_object4/10、3/10、4/10，仍HOLD。
+- 重捕001189/187/188、002232/230/228、003145/145/145、004150/150/145、005188/186/186、006217/219/218（第一轮另134/150）、007230三轮、008257/258/260、009无、010170/第二轮仅早段134/第三轮133及184。010第二轮158～159/161～168仍遮挡accepted；第三轮172～174和179～181 UNREPRESENTED_MATCH延迟至184，未把中心尚近当成已重捕。005三轮172、006第三轮199～204仍遮挡accepted。下一步保留短窗口，继续修正恢复状态路径；004额外重复验证安排在后续完整候选回归后，尚未执行。
+- 新增真实runtime合成反例复现006式路径：已确认恢复、重置响应基线、Staged单项下降、Recent可靠且同帧detector高置信重合，原实现第二个visual hit强制SEARCH（旧实现1断言失败）。仅恢复probation且上述强几何/置信/Recent质量条件满足、reference缺失时，记visual_probe_recovery_baseline_pending，暂不将该hit当作遮挡或累计遮挡streak；不设置detector guard/target_corrob，不直接接受或重锚定。VISUAL_PROBE日志新增recovery_baseline_pending字段，CSV schema不变。
+- 扩展到干净Staged恢复时又发现独立计划错误：mode SUSPECTED无条件RecentAndSafe，而recovery_probation评估仍要求Staged，导致下一帧缺头撤销恢复。现只要recent_probation仍活动，SUSPECTED继续StagedAndRecent；其它怀疑路径仍RecentAndSafe。测试覆盖强重合但弱Staged仍不accepted、低置信0.45仍走原视觉退出、Staged恢复后实际提交、持续弱Staged仍按原uncertain预算退出，以及确认期的实际推理计划；旧计划失败记录保留，未删断言绕过。
+- `cmake --build /tmp/nt-ten-car-pacing-build -j4`及完整CTest25/25（9.80s）通过，diff check通过；日志artifacts/board-validation/visual-pending-host-20261122。新增修改尚无板端证据，下一步独立目录原生编译/完整官方三轮，不能把4195caa结果归给新源码。任务active，main/Debug/手动程序未改、未push，无生产handoff。
+
 ## 2026-11-22T17:06:15+08:00 短窗口候选已启动完整官方回归（运行中）
 
 - 源码4195caae6db6b4e38c1a6e204be59af9f789958f已提交，工作树干净。源码archive两端SHA 04b66c374525d39c0e4bc63966928a90581b36dd9c94a759c1e44a055cc961f9。板端独立目录`/home/neardi/Project/SOT/nt-ten-car-motion-window-4195caa`。
