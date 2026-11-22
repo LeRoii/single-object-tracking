@@ -425,6 +425,8 @@ class LongTermController {
   struct TentativeControl {
     BBox bbox;
     std::int64_t timestamp_ms;
+    BBox observation_bbox{};
+    std::uint64_t frame_id = 0;
   };
 
   struct UnknownGraceTrace {

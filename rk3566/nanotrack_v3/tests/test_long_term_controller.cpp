@@ -3355,7 +3355,7 @@ void test_degraded_motion_conflict_stops_tentative_control() {
   const BBox trusted{140, 90, 100, 100};
   const ResponseMetrics healthy{.98F, .96F, 20, 30, .28F};
   const ResponseMetrics degraded{.98F, .96F, 11, 16, .15F};
-  for (int scenario = 0; scenario < 4; ++scenario) {
+  for (int scenario = 0; scenario < 5; ++scenario) {
     ResolvedControllerFixture controller(config);
     controller.initialize(trusted, 0, 0, {640, 480}, make_fixed_target_class(2, true));
     const auto track = [&](std::uint64_t id, BBox box, ResponseMetrics metrics) {
@@ -3368,9 +3368,14 @@ void test_degraded_motion_conflict_stops_tentative_control() {
       expect_true(track(id, trusted, healthy).accepted, "motion conflict fixture is trusted");
     const auto prior = track(4, trusted, scenario == 2 ? healthy : degraded);
     expect_true(prior.accepted == (scenario == 2), "fixture establishes prior degradation only when requested");
+    if (scenario == 0) {
+      controller.begin_frame(5, 200, false);
+      controller.abort_frame();
+    }
     BBox observed = trusted;
     observed.x += scenario == 1 ? 10.0F : 90.0F;
-    const auto output = track(5, observed, scenario == 3 ? healthy : degraded);
+    const auto output = track(scenario == 4 ? 6 : 5, observed,
+                              scenario == 3 ? healthy : degraded);
     if (scenario == 0) {
       expect_true(!output.accepted && !output.observation_present &&
                       output.tracking_phase == TrackingPhase::kSearching &&
@@ -3387,7 +3392,26 @@ void test_degraded_motion_conflict_stops_tentative_control() {
     } else {
       expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
                       output.observation_present && !output.accepted,
-                  "nearby degradation or a first dip retains ordinary hysteresis");
+                  "nearby degradation, a first dip, or an observation gap retains ordinary hysteresis");
+    }
+  }
+  // A stale motion prediction may lag a smooth, correct recent trace.
+  // Absolute prediction residual alone must not replace that trace with coast.
+  ResolvedControllerFixture moving(config);
+  moving.initialize(trusted, 0, 0, {640, 480}, make_fixed_target_class(2, true));
+  for (std::uint64_t id = 1; id <= 7; ++id) {
+    const auto plan = moving.begin_frame(id, id * 40, false);
+    BBox box = trusted;
+    if (id >= 4) box.x += static_cast<float>(id - 3) * 20.0F;
+    auto observation = reliable_observation(plan, TemplateKind::kRecent, box);
+    observation.metrics = id < 4 ? healthy : degraded;
+    const auto out = moving.finish_frame(plan, {observation}, std::nullopt);
+    if (id >= 4) {
+      expect_true(out.tracking_phase == TrackingPhase::kSuspected &&
+                      out.observation_present && !out.tentative_motion_conflict,
+                  "a continuous recent trace retains hysteresis despite growing prediction residual");
+      expect_near(out.tracking_bbox.x, box.x, .001F,
+                  "continuous tentative trace is not replaced by a lagging prediction");
     }
   }
 }

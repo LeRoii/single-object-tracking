@@ -1140,13 +1140,16 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
     clear_suspicion();
     return RecentDisposition::kDirect;
   }
-  // A response-only dip can use the normal hysteresis budget. Once that
-  // degradation is already present, a conflicting motion location is a
-  // second failure signal: continuing provisional observation control would
-  // let a sequence of individually bounded steps walk onto a neighboring
-  // object. Keep the trusted motion path and require ordinary reacquisition.
-  // A fresh detector guard above still requires its existing verified trace.
-  if (response_degraded_since_ms_ && motion_inconsistent &&
+  // Do not confuse a lagging motion prediction with a jump onto a neighbor:
+  // the current observation must also break the preceding provisional trace.
+  // Only adjacent completed frames in the same tentative episode qualify;
+  // this trace is checkpointed with tentative control and never learns motion.
+  const bool observation_jump = tentative_control_ &&
+      tentative_control_->frame_id + 1 == plan.frame_id &&
+      plan.timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms &&
+      normalized_center_distance(observation.bbox, tentative_control_->observation_bbox) >=
+          config_.occlusion_motion_residual_threshold;
+  if (response_degraded_since_ms_ && motion_inconsistent && observation_jump &&
       (drops > 0 || response_weak)) {
     output.tentative_motion_conflict = true;
     return RecentDisposition::kSearch;
@@ -1485,7 +1488,8 @@ void LongTermController::publish_tentative(
   output.aspect_log_change = recent.aspect_log_change;
   output.tracking_bbox = bbox;
   output.control_bbox = constrain_tentative_control(bbox, plan.timestamp_ms);
-  tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms};
+  tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
+                                        bbox, plan.frame_id};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;
