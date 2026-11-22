@@ -12,6 +12,14 @@
 
 
 
+
+## 2026-11-22T20:01:19+08:00 前移候选已启动独立板端验证，继续同一真实任务
+
+- 实际源码874d470ea45d4019d232f9bfdb36ca0cbb54853b，archive两端SHA5c9d80b9103c1836b7761840ee2b680b3ed0b018b49a6bb5a9c85abe2799ed32；板端 `/home/neardi/Project/SOT/nt-ten-car-alias-prevention-874d470`。旧115057/117141已再次ps确认结束。
+- 执行setsid nohup bash /tmp/build-run-alias-prevention.sh，真实PID117378已现场ps确认Ss、存活14s；启动器117377的Done不代表任务结束。当前build.log正在构建，见既有RecoveryConflictTrace聚合初始化warning，尚未到原生CTest/回放结论。顺序为原生构建、26项CTest、冻结profile9c1d6c…及官方模型校验、十目标三轮首GT/class2/30FPS/camera true；不保存视频、不测g5000。
+- 下一轮先继续PID117378，不重启：日志 `/tmp/nt-alias-prevention-build-run.log`、pidfile `/tmp/nt-alias-prevention.pid`。完成后collect-alias-prevention.sh、scp `/tmp/nt-alias-prevention-results.tar.gz`、verify-alias-prevention.py、summarize-three-rounds.py alias-prevention及初始化/三路中心/交集/占位/异步/alias事件检查；主机预定artifacts/board-validation/ten-car-alias-prevention-20261122，板端runs/alias-prevention-20261122。分析脚本analyze-alias-restart.py可仅改artifact名称复用，注意不能把无事件当作改善证据。
+- 目标active，本轮有35次官方运行与候选时序修正的实际进展；没有外部阻塞。当前源码主机25/25（7.69s），板端结果待观察，main/Debug/手动启动器未动，无push/生产handoff。
+
 ## 2026-11-22T19:59:49+08:00 重复候选重启官方35次无触发，依据新时序将检查前移
 
 - f06e12719eab37d3a6d5042b29c2430747abd5f1在 `/home/neardi/Project/SOT/nt-ten-car-alias-restart-f06e127` 原生build/CTest26/26（13.59s），binary SHA5dcd67f02cfabb0e449c0d3294c24cd858bc5a3c2f80e41d99652d0964a62fa4。source archive两端SHA4319e10e11f49bdb1d4c4b9b8352b5f59360f5ae2976c27fbf4fa0825af2ff13；冻结profile9c1d6c…、官方模型/manifest/labels/video清单通过，board-identity.txt绑定Linux6.1.84/librknnrt，run.log绑定RKNN2.1.0/driver0.9.8。
