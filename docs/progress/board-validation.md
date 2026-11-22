@@ -3,6 +3,16 @@
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
 
+## 2026-11-22T17:55:15+08:00 全局响应下降冻结基线实验被官方30次否决，恢复先前算法
+
+- 实验源码 `ca1ea918c98c5e89c7e4259e66a1815ac55e427b`，同一实验分支/worktree。板端 `/home/neardi/Project/SOT/nt-ten-car-clean-baseline-ca1ea91` 原生26/26（14.22s）；程序SHA `ec5534ccf502bbf56d73c762d6b5ff8796c95405be8fbb5f7aed9034efebc335`，source archive两端SHA `3b14ad794ccd49904a2738638ce66ee63bde9e8306bc730479fc08864d092576`。profile仍9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46；官方模型/manifest/labels/输入冻结清单再次校验通过，系统与RKNN身份保留在board-identity.txt/run.log。
+- 实际执行 setsid nohup bash /tmp/build-run-clean-baseline.sh，真实PID99363已完成/REPEATS_COMPLETE；未从启动器99362退出推断任务结束。官方三轮30次exit0/271帧，首GT/class2/initdet0/30FPS/camera true、不保存视频；无g5000。运行协议、150文本SHA校验通过，初框最大差0.000038px。117可见交集和160出画占位契约通过，无真值可见控制关闭；异步覆盖0/让出81。
+- 执行collect/scp/verify-clean-baseline.py、summarize-three-rounds.py clean-baseline、初始化/中心/可见范围/占位/异步检查、analyze-clean-baseline.py。结果archive两端SHA `0fef1cf1dda9244ed2b05e81b2e6321724057cabeab01fe04e998e28e28d11f3`。板端runs/clean-baseline-20261122，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-clean-baseline-20261122`。比较与完整原行分别comparison-to-probe-extent.json、visible-false-search-traces.json，failure-review.jpg已查看，脚本与decision.json保留。
+- 新pause实际2709帧。car006三轮均55误SEARCH，124/124/125才恢复，新增持续可见失跟；第1/2轮52帧基线PSR8.400、实际6.270、APCE实际19.407反而高于基线17.997，但margin比被保留的高基线低0.492，原双指标逻辑于是判疑，55又因临时轨迹运动冲突进入搜索。car005三轮61误SEARCH，70/71/70恢复；004两轮58误SEARCH，其他多个目标也新增可见段搜索。**正常变化同样需要基线适应，单项下降不能作为无限期停止基线学习的通用依据。** 尚不把此现象归为模板切换的唯一原因。
+- 005三轮172遮挡接受消失，006仍199接受（上一批后两轮199～204）；但代价明显更坏：全可见control >0.5GT对角线由6增至224，30次均误差的等权平均2.878→4.287px，006单次均误差16.35/17.41/17.44px。所有accepted_far/出画accepted仍0也不能掩盖未接受输出严重偏离。正式canonical4/10、4/10、3/10，full_object5/10、5/10、4/10；评分数量改善不代表满足用户连续稳定轨迹目标。
+- **裁决 REJECT_CLEAN_BASELINE_FREEZE**：仅恢复本轮四个算法/测试文件至 af7993f 的版本，移除新flag/note及为此策略编写的测试；ca1ea91源码、板端目录和失败证据原样保留。`git diff af7993f -- rk3566/nanotrack_v3`为空；恢复后主机25/25（7.73s），日志restored-build.log/restored-ctest.log。此为有实际反例的撤回，不保留仅单测看似正确但破坏板端连续性的策略。
+- **Handoff / 下一步**：本轮完成实验、官方30次和反例裁决，目标仍active；没有后台测试或外部阻塞，没有改main/Debug/手动部署，没有push/生产handoff。保留算法仍是此前eccdb46/53c79e9；继续补足恢复候选的关联冲突诊断，以解决003/010延迟，勿只按中心近放宽身份门，也不再全局冻结单项响应下降。只官方、不保存视频约束继续有效。
+
 ## 2026-11-22T17:45:29+08:00 已接受但响应下降的帧暂停基线学习，主机验证通过
 
 - 从干净 af7993f99facfcdd3155c0d7c96ae34f1f0f0d7f 继续同一 codex/rk3588-ten-car-trajectory 工作树。本轮前序40次为实际进展；无后台旧任务。只用官方、不保存视频。

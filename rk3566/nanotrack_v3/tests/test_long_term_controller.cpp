@@ -3734,57 +3734,6 @@ void test_clipped_boxes_pause_ordinary_template_learning() {
   }
 }
 
-void test_degraded_accepted_tracking_preserves_response_reference() {
-  using namespace nanotrack;
-  ControllerConfig config;
-  config.reliable_psr = 6.0F;
-  config.stable_frames_for_update = 1000;
-  ResolvedControllerFixture controller(config);
-  const BBox box{80, 60, 30, 30};
-  controller.initialize(box, 0, 0, {400, 300}, make_fixed_target_class(2, true));
-  std::uint64_t frame = 0;
-  const auto step = [&](float psr, float apce, float margin) {
-    ++frame;
-    const auto plan = controller.begin_frame(frame, frame * 40, false);
-    auto observation = reliable_observation(plan, TemplateKind::kRecent, box, frame);
-    observation.metrics.psr = psr;
-    observation.metrics.apce = apce;
-    observation.metrics.peak_margin = margin;
-    return controller.finish_frame(plan, {observation}, std::nullopt);
-  };
-  for (int i = 0; i < config.occlusion_reference_window; ++i) step(10, 12, .20F);
-  for (int i = 0; i < 2 * config.occlusion_reference_window; ++i) {
-    const auto output = step(9, 11, .15F);
-    expect_true(output.accepted && output.observation_valid,
-                "single margin drop continues tracking without forcing a loss");
-    RuntimeFrameResult logged;
-    logged.output = output;
-    expect_true(output.response_baseline_paused_degraded &&
-                    make_tracking_log_row(logged, "").note.find(
-                        "RESPONSE_BASELINE_PAUSED_DEGRADED") != std::string::npos,
-                "baseline learning pause is visible without relabeling accepted tracking");
-  }
-  const auto reference = controller.response_baseline_.evaluate({.92F,.9F,9,11,.15F}).reference;
-  expect_true(reference && reference->psr == 10 && reference->apce == 12 &&
-                  reference->peak_margin == .20F,
-              "accepted degraded responses cannot lower their own trusted reference");
-  const auto degraded = step(7, 11, .15F);
-  expect_true(!degraded.accepted,
-              "a second independent response decline remains visible against the clean reference");
-
-  // A fresh initialization clears the reference and clean, modest changes can
-  // still adapt normally; the policy is not a permanent baseline freeze.
-  controller.initialize(box, frame, frame * 40, {400, 300}, make_fixed_target_class(2, true));
-  for (int i = 0; i < config.occlusion_reference_window; ++i) step(10, 12, .20F);
-  for (int i = 0; i < config.occlusion_reference_window; ++i) {
-    expect_true(step(9.5F, 11.5F, .20F).accepted,
-                "clean response changes retain ordinary tracking");
-  }
-  const auto adapted = controller.response_baseline_.evaluate({.92F,.9F,9,11,.20F}).reference;
-  expect_true(adapted && adapted->psr == 9.5F && adapted->apce == 11.5F,
-              "healthy responses still update the baseline after reinitialization");
-}
-
 void test_clipped_tracking_does_not_lower_response_reference() {
   using namespace nanotrack;
   const BBox edges[]={{0,30,20,20},{40,0,20,20},{180,30,20,20},{40,100,20,20}};
@@ -5465,7 +5414,6 @@ int main() {
   test_frozen_motion_single_near_detector_probe();
   test_confident_motion_gate_expires_without_authorizing_detector();
   test_clipped_boxes_pause_ordinary_template_learning();
-  test_degraded_accepted_tracking_preserves_response_reference();
   test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
   test_supported_probe_keeps_local_crop_after_detector_expiry();

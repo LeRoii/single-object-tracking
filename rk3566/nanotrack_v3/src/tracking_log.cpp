@@ -1175,10 +1175,6 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "TEMPLATE_LEARNING_PAUSED_CLIPPED";
   }
-  if (output.response_baseline_paused_degraded) {
-    if (!row.note.empty()) row.note += ";";
-    row.note += "RESPONSE_BASELINE_PAUSED_DEGRADED";
-  }
   if (output.response_baseline_paused_clipped) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RESPONSE_BASELINE_PAUSED_CLIPPED";
