@@ -2,6 +2,12 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T17:06:15+08:00 短窗口候选已启动完整官方回归（运行中）
+
+- 源码4195caae6db6b4e38c1a6e204be59af9f789958f已提交，工作树干净。源码archive两端SHA 04b66c374525d39c0e4bc63966928a90581b36dd9c94a759c1e44a055cc961f9。板端独立目录`/home/neardi/Project/SOT/nt-ten-car-motion-window-4195caa`。
+- 实际执行`setsid nohup bash /tmp/build-run-motion-window.sh > /tmp/nt-motion-window-build-run.log 2>&1 < /dev/null &`。最新ps确认后台真实PID92659存活（启动器92658已退出），build.log42%。按原协议先原生build/CTest，再官方首GT/car2/30FPS/camera true三轮10目标；无g5000、无视频。当前没有此版本板端完成结论。
+- 后续轮询同一PID/日志，不重启任务。完整结束后`bash /tmp/collect-motion-window.sh`，scp回收`/tmp/nt-motion-window-results.tar.gz`，主机执行`python3 /tmp/verify-motion-window.py`、`python3 /tmp/summarize-three-rounds.py motion-window`及初始化、输出中心、可见范围、占位框检查。输出主机artifacts/board-validation/ten-car-motion-window-20261122、板端runs/motion-window-20261122。重点核对004末段无错捕和008前100帧无新增SEARCH；如通过再追加004重复验证，不能因前三次没错就宣称稳定。任务active，本轮已有代码修正、主机验证及旧候选失败证据，当前为已确认运行任务的等待。
+
 ## 2026-11-22T17:04:30+08:00 整段累计候选因008误搜索否决；改为短时窗口待板验
 
 - f0f4d5292280d350e07a91967f000fbbf92522bd原生26/26（13.79s），板端`/home/neardi/Project/SOT/nt-ten-car-cumulative-motion-f0f4d52`，archive SHA 84cb33918a444ac9a974b9d01bfea4aa811eda50549c9b68d8c7b242699546f1，binary SHA 394602c7cc3710f28e48338f1e7d80eee5ffd9529c9401a4f3b3d7e62cab12d9。首轮004在233触发TENTATIVE_MOTION_CONFLICT、出画无错误接受，但首轮008正常运动55也触发同事件，55～62误SEARCH、63重捕；第二轮008未发生，说明异步detector到达不能作为唯一保护。
