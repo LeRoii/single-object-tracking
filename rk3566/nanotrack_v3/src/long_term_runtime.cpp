@@ -1346,6 +1346,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     if (visible.width <= 0.F || visible.height <= 0.F) {
       result.output.control_valid = false;
       result.output.control_source = ControlSource::kNone;
+      result.output.motion_control_authorized = false;
       result.camera_prediction_outside_view = true;
     } else if (raw.x < 0.F || raw.y < 0.F ||
                raw.x + raw.width > image.width || raw.y + raw.height > image.height) {

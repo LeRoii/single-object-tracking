@@ -27,7 +27,7 @@ struct SearchMotionHint {
   float velocity_x = 0.0F;
   float velocity_y = 0.0F;
   // Full projected extent before translating the search crop inside the frame.
-  std::optional<BBox> unclipped_bbox;
+  std::optional<BBox> unclipped_bbox = std::nullopt;
 };
 
 // Estimates target translation relative to the scene from accepted, reliable,

@@ -2829,7 +2829,8 @@ void test_camera_search_publishes_visible_extent() {
     const auto outside = runtime.process_frame(image,15,600,false,
         CameraTranslation{1,dx*51,dy*51,true});
     expect_true(outside.plan.camera_motion_applied && outside.plan.motion_prediction_confident &&
-                    !outside.output.control_valid && outside.output.control_source == ControlSource::kNone &&
+                    !outside.output.control_valid && !outside.output.motion_control_authorized &&
+                    outside.output.control_source == ControlSource::kNone &&
                     !outside.output.accepted && !outside.output.observation_valid,
                 "a fully off-screen prediction cannot authorize a clamped edge control point");
     const auto returned = runtime.process_frame(image,16,640,false,

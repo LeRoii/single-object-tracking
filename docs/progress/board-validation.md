@@ -2,6 +2,13 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:30:27+08:00 补齐预测出画时的控制授权契约，停止旧候选回放
+
+- 14b0dd9180b671a3934914390f33aaa0e87555ac原生build/CTest26/26（13.30s），板端`/home/neardi/Project/SOT/nt-ten-car-visible-extent-14b0dd9`，源码archive SHA e12e2a525d07aec85cbf18b33440ec809e501849b828fbb06fd030e35ae82d12，binary SHA 625b89ceb6c08b97a25ed0643373b28c208d763e9308cd994b83ee179a1c28f4。开始全目标官方回放后，复核输出字段发现完全出画路径只清control_valid/control_source，漏清motion_control_authorized。
+- 新四边契约断言在旧实现实际失败4次；已补齐同一分支的motion_control_authorized=false，预测置信度仍独立记录。可见范围、搜索及身份算法不再改变。另给新增optional字段显式nullopt默认值，消除本轮引入的missing-initializer编译告警。
+- 为避免继续跑已知契约不一致的候选，确认84761所属进程树后停止84761/86177/86346/86347，pgrep确认无残留。板端已完成8次及中断on-1/car_009历史记录保留，新增runs/visible-extent-20261122/stopped-for-contract-fix.json；未把该批当作完成30次或最终验证证据。未运行g5000、未保存视频。
+- 修正后主机CTest25/25（14.64s）、diff check通过，artifacts/board-validation/visible-contract-host-20261122保留旧失败及新通过日志。下一步新目录原生构建并完整重跑官方三轮10目标；任务active，无外部阻塞，main/Debug/手动程序未改，未push，无生产handoff。
+
 ## 2026-11-22T16:25:31+08:00 边缘诊断六次完成，按可见预测范围输出的主机修正
 
 - 诊断源码c98240b4d12cf3b897c7b18236bd3c09877a8f85，板端`/home/neardi/Project/SOT/nt-ten-car-edge-extent-c98240b`，archive SHA 98e0817712ca6ec5fec8e0513580018cb606f4ed77e95c48e2e481c7fe72880f；程序身份在同目录及收集包各run inputs.sha256。`setsid nohup bash /tmp/build-run-edge-extent.sh`实际PID83128已完成，原生CTest26/26（13.43s）。官方首GT/known car2/30FPS/camera true、同profile，仅003/004各三次，不保存视频；六次exit0/271帧，30文本SHA通过。结果包SHA 216d6a2cf65243d876d0f3934babd091d8235a33e4ab29c7738679f566a5afb4，主机artifacts/board-validation/ten-car-edge-extent-20261122，原始输出未修改。
