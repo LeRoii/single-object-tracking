@@ -2,6 +2,13 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:56:30+08:00 补连续怀疑期间的累计运动冲突，主机通过，待板验
+
+- 干净起点5fe7ad67fdd0c3ce898c977c891419f9c4ef45fa，同分支/工作树。上一轮属于进展：完成官方30次并确认004第三轮误跟白SUV。核查231～234：预测残差0.059→0.991，单帧每步未达0.75，多个小步累计偏离；既有单步TENTATIVE_MOTION_CONFLICT漏过，241响应增强清除怀疑并接受邻车。原始轨迹位于ten-car-offscreen-hold-20261122/car004-failure-frame-trace.json。
+- TentativeControl现在保存同一连续怀疑段首个观测框及当时运动预测框，随着预测运动平移首框，再比较当前观测与此参考的累计偏差。沿用既有0.75阈值和“持续响应退化+当前运动不一致”前提；累计或单帧冲突均转SEARCH并沿用TENTATIVE_MOTION_CONFLICT事件。正常预测平移和固定滞后不累计，完成帧中断会重新建段，Fresh detector guard仍在此检查前执行；可信几何/运动/模板不吸收临时轨迹。状态跟随已有prediction checkpoint/abort回滚。
+- 新单测包含两个40px小步累计超过100px框的0.75阈值，旧代码实际1断言失败；并覆盖预测同向平移但保留80px固定偏差、帧间中断、新鲜detector确认，既有单步跳变/平滑跟踪/abort用例仍保留。`cmake --build /tmp/nt-ten-car-pacing-build -j4`及`ctest --test-dir /tmp/nt-ten-car-pacing-build --output-on-failure`主机25/25（9.31s），diff check通过；日志artifacts/board-validation/cumulative-motion-host-20261122。
+- 这不是新的板端通过证据。下一步同官方权重/首帧GT/car2/30FPS/camera true完整三轮；特别核查004末段错误接受、008早段平滑运动不误退SEARCH。仍有010遮挡接受、006无干扰误搜索和整体连续性问题；任务active，不合并/推送/替换手动程序，不保存视频。
+
 ## 2026-11-22T16:52:12+08:00 官方占位框回归三轮完成，发现低频跟错，继续 HOLD
 
 - 工作树`/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`，分支`codex/rk3588-ten-car-trajectory`，本轮干净起点372b9974e39d66db7217ed4240d0bee3b79c43e3；测试源码4ca057cacfe5c2b87e5daa39faabc8b1ba46690e。本轮只分析并登记结果，没有新增算法修改。用户再次限定仅官方权重，实际30次均使用官方assets/models、首帧GT/known car2/init detector0/30FPS/camera true；没有g5000和视频。

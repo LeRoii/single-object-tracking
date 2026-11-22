@@ -3416,6 +3416,58 @@ void test_degraded_motion_conflict_stops_tentative_control() {
   }
 }
 
+void test_tentative_episode_detects_cumulative_motion_conflict() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.occlusion_min_reference_samples = 3;
+  config.stable_frames_for_update = 50;
+  config.suspicion_enter_ms = 80;
+  config.uncertain_ms = 200;
+  config.suspicion_clear_ms = 80;
+  config.max_center_distance = 1.5F;
+  config.occlusion_motion_residual_threshold = .75F;
+  const BBox trusted{140, 90, 100, 100};
+  const ResponseMetrics healthy{.98F, .96F, 20, 30, .28F};
+  const ResponseMetrics degraded{.98F, .96F, 11, 16, .15F};
+  for (int scenario = 0; scenario < 4; ++scenario) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(trusted, 0, 0, {640, 480}, make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 6; ++id) {
+      const auto frame_id = id + (scenario == 2 && id >= 6 ? 1 : 0);
+      auto plan = controller.begin_frame(frame_id, frame_id * 40, false);
+      BBox box = trusted;
+      if (id >= 4) {
+        const float shift = static_cast<float>(id - 4) * 40.0F;
+        box.x += shift;
+        if (scenario == 1) {
+          // A persistent offset from a moving prediction is not a new drift.
+          box.x += 80.0F;
+          plan.predicted_bbox.x += shift;
+          plan.motion_predicted_bbox.x += shift;
+        }
+      }
+      if (scenario == 3 && id == 6) plan.suspected_detector_guard = true;
+      auto observation = reliable_observation(plan, TemplateKind::kRecent, box);
+      observation.metrics = id < 4 ? healthy : degraded;
+      const auto out = controller.finish_frame(plan, {observation}, std::nullopt);
+      if (id < 4) expect_true(out.accepted, "cumulative fixture establishes trusted history");
+      else if (id < 6) expect_true(!out.tentative_motion_conflict,
+                                   "each individual tentative step stays below jump threshold");
+      else if (scenario == 0) {
+        expect_true(out.tentative_motion_conflict && !out.observation_present &&
+                        !out.accepted && out.tracking_phase == TrackingPhase::kSearching,
+                    "multiple small steps away from motion cannot jointly escape the tentative identity gate");
+        expect_near(controller.current_bbox().x, trusted.x, .001F,
+                    "cumulative conflict preserves trusted target geometry");
+      } else {
+        expect_true(!out.tentative_motion_conflict && out.observation_present,
+                    "predicted translation, a frame gap, or fresh detector support avoids cumulative rejection");
+      }
+    }
+  }
+}
+
 void test_recovery_shape_window_restarts_before_acceptance() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5293,6 +5345,7 @@ int main() {
   test_recent_safe_rolling_scale();
   test_production_observation_preserves_collapse();
   test_degraded_motion_conflict_stops_tentative_control();
+  test_tentative_episode_detects_cumulative_motion_conflict();
   test_recovery_shape_window_restarts_before_acceptance();
   test_tentative_control_envelopes();
   using namespace nanotrack;

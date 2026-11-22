@@ -429,6 +429,8 @@ class LongTermController {
     std::int64_t timestamp_ms;
     BBox observation_bbox{};
     std::uint64_t frame_id = 0;
+    BBox episode_observation_bbox{};
+    BBox episode_motion_bbox{};
   };
 
   struct UnknownGraceTrace {
