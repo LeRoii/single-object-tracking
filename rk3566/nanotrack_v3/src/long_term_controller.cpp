@@ -173,6 +173,7 @@ void LongTermController::initialize(const BBox& initial_bbox,
   last_recent_update_ms_ = timestamp_ms;
   pending_template_transition_.reset();
   pending_recovery_acceptance_.reset();
+  recovery_rollback_.clear();
   staged_template_slot_id_.reset();
   recent_probation_ = false;
   recovery_probation_ = false;
@@ -290,16 +291,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
   BBox motion_predicted;
   MotionEstimator& predictor = shadow_motion_ ? *shadow_motion_ : motion_;
   try {
-    prediction_checkpoint_.emplace(PredictionCheckpoint{
-        motion_, shadow_motion_, tentative_control_, response_degraded_since_ms_,
-        suspected_since_ms_, response_clean_since_ms_, unknown_grace_since_ms_,
-        unknown_grace_reliable_since_ms_, unknown_grace_bbox_, unknown_grace_trace_,
-        unknown_search_trace_,
-        unknown_grace_gap_pending_, motion_residual_history_,
-        motion_recent_residuals_,
-        motion_freeze_since_ms_, motion_clean_since_ms_,
-        motion_frozen_response_reference_, motion_last_clean_trend_,
-        motion_risk_streak_, motion_response_drop_since_ms_, mode_});
+    prediction_checkpoint_.emplace(capture_prediction_checkpoint());
     // MotionEstimator clips finite predictions while retaining the frozen size.
     // Internal prediction failures abort this frame; no output may authorize it.
     motion_predicted = predictor.predict(timestamp_ms);
@@ -885,6 +877,55 @@ void LongTermController::promote_shadow_prediction() noexcept {
   }
 }
 
+LongTermController::PredictionCheckpoint
+LongTermController::capture_prediction_checkpoint() const {
+  return PredictionCheckpoint{
+        motion_, shadow_motion_, tentative_control_, response_degraded_since_ms_,
+        suspected_since_ms_, response_clean_since_ms_, unknown_grace_since_ms_,
+        unknown_grace_reliable_since_ms_, unknown_grace_bbox_, unknown_grace_trace_,
+        unknown_search_trace_,
+        unknown_grace_gap_pending_, motion_residual_history_,
+        motion_recent_residuals_,
+        motion_freeze_since_ms_, motion_clean_since_ms_,
+        motion_frozen_response_reference_, motion_last_clean_trend_,
+        motion_risk_streak_, motion_response_drop_since_ms_, mode_};
+}
+
+void LongTermController::restore_recovery_state() noexcept {
+  if (recovery_rollback_.empty()) return;
+  auto& saved = recovery_rollback_.front();
+  prediction_checkpoint_ = std::move(saved.prediction);
+  restore_prediction_checkpoint();
+  response_baseline_ = std::move(saved.response_baseline);
+  occlusion_evidence_ = std::move(saved.occlusion_evidence);
+  occlusion_decision_ = saved.occlusion_decision;
+  width_scale_state_ = std::move(saved.width_scale);
+  height_scale_state_ = std::move(saved.height_scale);
+  current_bbox_ = saved.bbox;
+  display_bbox_ = saved.display_bbox;
+  last_trusted_timestamp_ms_ = saved.trusted_ms;
+  loss_start_ms_ = saved.loss_start_ms;
+  unaccepted_since_ms_ = saved.unaccepted_since_ms;
+  search_motion_reference_ = saved.search_reference;
+  search_motion_reference_held_ = saved.search_reference_held;
+  search_motion_clean_since_ms_ = saved.search_clean_since_ms;
+  motion_search_active_ = saved.motion_search_active;
+  recovery_conflict_seen_ = saved.recovery_conflict_seen;
+  hold_used_for_loss_ = saved.hold_used;
+  hold_remaining_frames_ = saved.hold_remaining;
+  occlusion_coast_age_frames_ = saved.coast_age;
+  occlusion_suspicion_frames_ = saved.suspicion_frames;
+  frozen_scale_reference_ = saved.frozen_scale;
+  recovery_rollback_.clear();
+  mode_ = mode_for_timestamp(last_timestamp_ms_);
+  last_detector_request_ms_.reset();
+  conflict_detector_refresh_sent_ = false;
+  confirmations_.clear();
+  active_detector_candidate_.reset();
+  detector_candidates_.clear();
+  coast_probe_candidate_.reset();
+}
+
 void LongTermController::restore_prediction_checkpoint() noexcept {
   if (!prediction_checkpoint_) return;
   auto& checkpoint = *prediction_checkpoint_;
@@ -914,6 +955,15 @@ void LongTermController::restore_prediction_checkpoint() noexcept {
 
 void LongTermController::complete_frame(const SearchPlan& plan,
                                         ControllerOutput& output) {
+  // Advance the uncorrected original trajectory at each completed frame;
+  // probation can outlast motion_max_dt_ms. Never train it on trial boxes.
+  if (!recovery_rollback_.empty() && plan.timestamp_ms > recovery_rollback_.front().prediction_ms) {
+    auto& saved = recovery_rollback_.front();
+    saved.prediction.motion.predict(plan.timestamp_ms);
+    if (saved.prediction.shadow_motion)
+      saved.prediction.shadow_motion->predict(plan.timestamp_ms);
+    saved.prediction_ms = plan.timestamp_ms;
+  }
   if (plan.recovery_motion_audit) recovery_motion_audited_candidate_ = plan.recovery_probe;
   output.motion_input_frozen = motion_freeze_since_ms_.has_value();
   if (motion_freeze_since_ms_) {
@@ -1019,6 +1069,7 @@ void LongTermController::reset_template_probation() noexcept {
 void LongTermController::discard_template_probation() noexcept {
   if (!staged_template_slot_id_) return;
   resume_search_after_rollback_ |= recovery_probation_;
+  restore_recovery_state();
   reset_template_probation();
   if (uses_unified_recovery()) invalidate_unified_recovery();
 }
@@ -1041,8 +1092,10 @@ bool LongTermController::resolve_template_transition(
   } else {
     reset_template_probation();
     if (request.action == TemplateAction::kCommitRecent && applied) {
+      recovery_rollback_.clear();
       last_recent_update_ms_ = last_timestamp_ms_;
     } else if (request.recovery) {
+      restore_recovery_state();
       invalidate_unified_recovery();
       response_baseline_.freeze();
       if (request.action != TemplateAction::kStageRecent) {
@@ -1111,6 +1164,35 @@ bool LongTermController::publish_template_transition(
       last_output_phase_ = output.tracking_phase;
     }
   } else if (request.recovery) {
+    if (request.action != TemplateAction::kCommitRecent || !applied) {
+      // Standalone controller users also receive restored search semantics.
+      // Runtime additionally republishes with its current camera registration.
+      const auto& predictor = shadow_motion_ ? *shadow_motion_ : motion_;
+      const auto snapshot = predictor.snapshot(output.timestamp_ms);
+      output.mode = mode_;
+      output.accepted = output.reacquired = false;
+      output.observation_valid = output.observation_present = false;
+      output.trusted_for_state_update = output.motion_update_valid = false;
+      output.accepted_observation_path = AcceptedObservationPath::kDirect;
+      output.tracking_phase = TrackingPhase::kSearching;
+      output.tracking_bbox = output.display_bbox = output.control_bbox =
+          output.bbox = predictor.current_bbox();
+      output.selected_observation_bbox.reset();
+      output.motion_control_authorized = search_control_live(output.timestamp_ms);
+      output.control_valid = output.motion_control_authorized;
+      output.control_source = output.control_valid ? ControlSource::kMotionSearch
+                                                   : ControlSource::kNone;
+      output.motion_search_age_ms = snapshot.search_age_ms;
+      output.motion_prediction_confident = snapshot.prediction_confident;
+      output.motion_velocity_x = snapshot.velocity_x;
+      output.motion_velocity_y = snapshot.velocity_y;
+      output.motion_input_frozen = motion_freeze_since_ms_.has_value();
+      output.motion_freeze_age_ms = motion_freeze_since_ms_
+          ? output.timestamp_ms - *motion_freeze_since_ms_ : 0;
+      output.state_change_reason = "RECOVERY_STATE_RESTORED";
+      last_output_mode_ = output.mode;
+      last_output_phase_ = output.tracking_phase;
+    }
     if (request.action == TemplateAction::kCommitRecent) {
       output.recovery_reason = applied ? "RECOVERY_COMMITTED" : "RECOVERY_COMMIT_REJECTED";
     } else {
@@ -2269,6 +2351,15 @@ BBox LongTermController::stabilize_accepted_center(
 void LongTermController::defer_recovery_acceptance(
     const SearchPlan& plan, const EvaluatedObservation& selected,
     ControllerOutput& output) {
+  recovery_rollback_.clear();
+  recovery_rollback_.push_back(RecoveryRollback{
+      capture_prediction_checkpoint(), response_baseline_, occlusion_evidence_,
+      occlusion_decision_, width_scale_state_, height_scale_state_, current_bbox_,
+      display_bbox_, last_trusted_timestamp_ms_, plan.timestamp_ms, loss_start_ms_,
+      unaccepted_since_ms_, search_motion_reference_, search_motion_reference_held_,
+      search_motion_clean_since_ms_, motion_search_active_, recovery_conflict_seen_,
+      hold_used_for_loss_, hold_remaining_frames_, occlusion_coast_age_frames_,
+      occlusion_suspicion_frames_, frozen_scale_reference_});
   auto recovery = std::make_shared<RecoveryAcceptance>(config_);
   BBox bbox = selected.observation.bbox;
   if (config_.recovery_restore_initial_aspect &&

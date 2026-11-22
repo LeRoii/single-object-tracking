@@ -15,6 +15,15 @@
 
 
 
+
+## 2026-11-22T21:19:40+08:00 恢复试用失败恢复原可信轨迹及相机历史，主机回归通过，待官方板端验证
+
+- 从2e86133e69d78706715dbfb725f50ba4a30441c6继续codex/rk3588-ten-car-trajectory、工作树/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt；无外来修改。当前本地main8614477、Debugb693910、数据集6b927bc、交叉编译3fffd20、det实验742b1f2已只读核对；本次未消费新上游结果。
+- 单测实际复现旧路径三项失败：Stage→一次accepted Staged→Rollback后可信框未恢复、当帧错误运动输出、下一帧相机模型消失。新增RecoveryRollback只备份可信预测/响应/遮挡/尺寸状态、原可信时间及loss/unaccepted时序；不回退frame/time/transaction IDs及detector generation。备份运动每个完成帧只预测不学习，覆盖试用超过motion_max_dt的情形。成功Commit丢弃备份，失败/放弃恢复备份并清除候选。
+- Runtime保存原CameraSearchMotion，试用期间逐帧advance保持相机epoch/gap检查，失败恢复、成功Commit保留新模型。回退当帧以恢复的状态重新计算无观测输出，原result.plan保留实际执行的裁剪事实；RECOVERY_STATE_RESTORED/RECOVERY_CAMERA_RESTORED分别记录回退及相机应用。原检测身份历史在试用期间不end_search、不学习临时accepted，成功提交才恢复正常身份学习。未改重捕门槛、GT或评估器。
+- 新测试以从未重捕的并行runtime作轨迹/原loss年龄对照，8路径覆盖普通失败、成功提交、拒绝提交、infer异常、bbox写入后异常、相机epoch变更/无输入、试用超过200ms；原ordinary/prepare失败/reinit/事务单调性回归保持。两条旧断言改为恢复Stage前可信状态，不再要求保留试用状态。主机cmake --build /tmp/nt-ten-car-pacing-build -j4及CTest25/25（7.55s）、git diff --check通过；红/绿日志保存在artifacts/board-validation/recovery-rollback-host-20261122。构建时曾遇到optional含deque导致nothrow move断言失败，改为最多一个元素的vector以保留控制器深复制及noexcept移动；未删除原异常安全断言。
+- 板端旧PID125749再次确认已结束；新代码尚未板端运行。下一步独立原生build/CTest，官方首GT/car2/30FPS/camera true十目标三轮，重点003回退及错误目标接受、旧loss时序和相机投影连续性。只官方、不保存视频；main/Debug/手动启动器未改，无push/生产handoff，目标仍active。
+
 ## 2026-11-22T21:07:41+08:00 配对局部裁剪官方三轮结束；发现未触发新路径的003严重错捕，禁止晋级并转查恢复事务回退
 
 - 实测6e6b47b4bc3bdfdb244e9b7bf63f624f0daa1949，板端 `/home/neardi/Project/SOT/nt-ten-car-paired-local-probe-6e6b47b`。source archive两端SHA2515caffd24351c1bf269f307959dc32f65be66098ddfec29baba5cf6b2d2c33；binary SHA1fed6e4db358c0f0a373037db0dc00d021a389295df2194613b03b1308116cf4；原生26/26（13.58s）、主机25/25（7.70s）。冻结profile9c1d6c…、官方模型/manifest/labels/video/板端运行时身份再次校验。真实PID125749已结束且ps无残留、REPEATS_COMPLETE，当前无后台任务。

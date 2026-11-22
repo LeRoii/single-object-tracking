@@ -4059,7 +4059,8 @@ void test_recovery_probation_cannot_learn_persistent_head_disagreement() {
           {recent,reliable_observation(plan,TemplateKind::kStaged,original,f)},std::nullopt);
       if (scenario==0 || (scenario==1 && f==4)) {
         expect_true(!output.accepted && !output.trusted_for_state_update &&
-                        controller.last_trusted_timestamp_ms_==120,
+                        controller.last_trusted_timestamp_ms_==
+                            (output.template_action==TemplateAction::kRollbackRecent ? 0 : 120),
                     "conflicting reliable Recent cannot let staged learn provisional identity");
       }
       if (scenario==0 && f==12) {

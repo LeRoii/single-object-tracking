@@ -315,6 +315,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_display_motion_support_.reset();
   corroborated_motion_history_.clear();
   camera_search_motion_.clear();
+  recovery_camera_rollback_.reset();
   guard_hits_ = 0;
   guard_stream_active_ = false;
   guard_protection_active_ = false;
@@ -337,6 +338,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   RuntimeFrameResult result;
   auto next_identity = detector_identity_;
   auto next_camera_motion = camera_search_motion_;
+  auto next_recovery_camera = recovery_camera_rollback_;
   result.target_class = last_initialization_.target_class;
   result.detector.configured = detector_configured_;
   bool completed = false;
@@ -359,6 +361,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       controller_.abort_frame();
       controller_.discard_template_probation();
     }
+    if (recovery_camera_rollback_ && controller_.recovery_rollback_.empty()) {
+      camera_search_motion_ = std::move(*recovery_camera_rollback_);
+      recovery_camera_rollback_.reset();
+      tracker_.restore_bbox(controller_.current_bbox());
+    }
   };
   frame_open_ = true;
   ScopedCleanup frame_cleanup(
@@ -376,6 +383,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   result.detector.ready = detector_.available() && detector_.can_submit();
   result.camera_translation = camera;
   next_camera_motion.advance(timestamp_ms, camera, controller_.config().motion_max_dt_ms);
+  if (next_recovery_camera)
+    next_recovery_camera->advance(timestamp_ms, camera, controller_.config().motion_max_dt_ms);
   if (previous_output_phase_ == TrackingPhase::kSearching) next_camera_motion.begin_search();
   const auto camera_hint = next_camera_motion.prediction(image.width, image.height);
   result.plan = controller_.begin_frame(frame_id, timestamp_ms,
@@ -882,28 +891,49 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   if (transition) {
     const auto applied = apply_template_transition(image, *transition);
-    if (transition->recovery && transition->action == TemplateAction::kCommitRecent &&
-        applied == TemplateTransitionResult::kTrackerRejected) {
+    if (transition->recovery &&
+        (transition->action == TemplateAction::kRollbackRecent ||
+         (transition->action == TemplateAction::kCommitRecent &&
+          applied == TemplateTransitionResult::kTrackerRejected))) {
       const auto rejected = *transition;
-      if (!controller_.resolve_template_transition(rejected.transaction_id, false)) {
+      if (!controller_.resolve_template_transition(rejected.transaction_id,
+                                                   applied == TemplateTransitionResult::kApplied)) {
         throw std::logic_error("template transition acknowledgement did not match its request");
       }
       const char* reason = result.output.template_transition_reason;
       rollback_application(std::nullopt);
+      tracker_.restore_bbox(controller_.current_bbox());
+      if (next_recovery_camera) {
+        next_camera_motion = std::move(*next_recovery_camera);
+        next_recovery_camera.reset();
+      }
+      const auto restored_hint = next_camera_motion.prediction(image.width, image.height);
+      result.recovery_state_restored = true;
       // Evaluate an observation-free frame from the last trusted motion state.
       // This advances the timestamp once and rechecks search authorization.
-      const auto search = controller_.begin_frame(frame_id, timestamp_ms, false, camera_hint);
+      const auto search = controller_.begin_frame(frame_id, timestamp_ms, false, restored_hint);
+      result.recovery_rollback_camera_applied = search.camera_motion_applied;
+      result.camera_unclipped_bbox = search.camera_motion_applied && restored_hint
+          ? restored_hint->unclipped_bbox : std::nullopt;
       result.output = controller_.finish_frame(search, {}, std::nullopt);
       result.output.template_action = rejected.action;
       result.output.template_transition = rejected;
-      result.output.template_transition_result = TemplateTransitionResult::kTrackerRejected;
+      result.output.template_transition_result = applied;
+      result.output.template_transition_applied = applied == TemplateTransitionResult::kApplied;
       result.output.template_transition_reason = reason;
-      result.output.state_change_reason = "RECOVERY_COMMIT_REJECTED";
-      result.output.recovery_reason = "RECOVERY_COMMIT_REJECTED";
+      result.output.state_change_reason = "RECOVERY_STATE_RESTORED";
+      result.output.recovery_reason = rejected.action == TemplateAction::kCommitRecent
+          ? "RECOVERY_COMMIT_REJECTED" : "RECOVERY_PROBATION_REJECTED";
     } else if (!controller_.publish_template_transition(result.output, applied)) {
       throw std::logic_error("template transition acknowledgement did not match its request");
     }
   }
+  if (recovery_prepare && result.output.template_transition_applied)
+    next_recovery_camera = next_camera_motion;
+  if (transition && transition->recovery &&
+      transition->action == TemplateAction::kCommitRecent &&
+      result.output.template_transition_applied)
+    next_recovery_camera.reset();
   if (display_batch) {
     adaptive_display_.ingest(*display_batch, result.output, result.target_class);
   }
@@ -1340,7 +1370,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // tracker crops, candidate geometry, templates, or recovery authorization.
   if (result.output.tracking_phase == TrackingPhase::kSearching &&
       !result.output.accepted && !result.output.observation_present &&
-      result.plan.camera_motion_applied && result.plan.motion_prediction_confident &&
+      (result.recovery_state_restored ?
+       result.recovery_rollback_camera_applied && result.output.motion_prediction_confident :
+       result.plan.camera_motion_applied && result.plan.motion_prediction_confident) &&
       result.camera_unclipped_bbox) {
     const auto& raw = *result.camera_unclipped_bbox;
     const BBox visible = clip_bbox(raw, image.width, image.height);
@@ -1367,13 +1399,15 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   last_published_output_bbox_ = result.output.tracking_bbox;
   if (result.output.tracking_phase == TrackingPhase::kSearching &&
-      previous_output_phase_ != TrackingPhase::kSearching) {
+      previous_output_phase_ != TrackingPhase::kSearching &&
+      !recovery_camera_rollback_ && !result.recovery_state_restored) {
     next_identity.begin_search(timestamp_ms);
-  } else if (result.output.tracking_phase != TrackingPhase::kSearching) {
+  } else if (result.output.tracking_phase != TrackingPhase::kSearching &&
+             !next_recovery_camera) {
     next_identity.end_search();
   }
   if (result.output.accepted && result.output.quality == QualityLevel::kReliable &&
-      result.output.tracking_phase == TrackingPhase::kTracking) {
+      result.output.tracking_phase == TrackingPhase::kTracking && !next_recovery_camera) {
     next_identity.observe_accepted(frame_id, timestamp_ms, controller_.current_bbox());
   }
   result.identity_tracks = next_identity.track_count();
@@ -1430,6 +1464,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
   }
   camera_search_motion_ = std::move(next_camera_motion);
+  recovery_camera_rollback_ = std::move(next_recovery_camera);
   detector_identity_ = std::move(next_identity);
   previous_output_phase_ = result.output.tracking_phase;
   result.template_slot_revocation = pending_template_slot_revocation_;

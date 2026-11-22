@@ -700,7 +700,7 @@ void test_runtime_rolls_back_finished_frames(const nanotrack::ImageView& image) 
   const auto stage = runtime.process_frame(image, 4, 160);
   expect_true(stage.output.reacquired && stage.output.template_transition_applied,
               "recovery-commit fixture reaches acknowledged probation");
-  const auto previous_bbox = tracker.committed_bbox;
+  const auto previous_bbox = roi;
   tracker.reliable_bbox = BBox{47, 30, 20, 20};
   tracker.reject_commit = true;
   const auto rejected = runtime.process_frame(image, 5, 200);
@@ -712,7 +712,7 @@ void test_runtime_rolls_back_finished_frames(const nanotrack::ImageView& image) 
                   !tracker.pending_template_id &&
                   same_bbox(tracker.committed_bbox, previous_bbox) &&
                   same_bbox(runtime.controller().current_bbox(), previous_bbox),
-              "rejected recovery commit publishes motion search and restores both bboxes on the failure frame");
+              "rejected recovery commit restores the original trusted bboxes and publishes motion search");
   const auto next = runtime.process_frame(image, 6, 240);
   expect_true(next.plan.template_run_mode == TemplateRunMode::kRecentAndSafe &&
                   !next.output.accepted && next.output.recovery_confirmation_hits == 1,
@@ -2861,6 +2861,129 @@ void test_camera_history_transaction_and_reset() {
   expect_true(!reset.plan.camera_motion_applied, "reinitialization clears camera-derived target history");
 }
 
+void test_recovery_rollback_restores_trusted_trajectory() {
+  using namespace nanotrack;
+  const auto near_bbox = [](const BBox& a, const BBox& b) {
+    return std::abs(a.x-b.x)<1e-4F && std::abs(a.y-b.y)<1e-4F &&
+           std::abs(a.width-b.width)<1e-4F && std::abs(a.height-b.height)<1e-4F;
+  };
+  // Compare with a parallel runtime that stays in the original search.
+  // No target-specific values or detector scheduling are needed to reproduce
+  // trial-motion pollution, camera-history loss or loss-timer renewal.
+  for (int scenario = 0; scenario < 8; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.motion_search_confidence_ms = 2500;
+    config.recent_update_interval_ms = 10000;
+    config.recent_probation_frames = scenario == 1 || scenario == 2 ? 2 : 32;
+    FakeTracker tracker, reference_tracker;
+    tracker.emit_recent_safe_roles = reference_tracker.emit_recent_safe_roles = true;
+    NullDetectorAdapter detector;
+    LongTermRuntime runtime(config, tracker, detector);
+    LongTermRuntime reference(config, reference_tracker, detector);
+    std::vector<std::uint8_t> pixels(640 * 480 * 3, 0);
+    const ImageView image{pixels.data(), 640, 480, 640 * 3, 3};
+    runtime.initialize(image, {100, 100, 20, 20}, 0, 0);
+    reference.initialize(image, {100, 100, 20, 20}, 0, 0);
+    RuntimeFrameResult expected;
+    const auto camera_for = [&](int frame) -> std::optional<CameraTranslation> {
+      if (scenario == 5 && frame == 17) return std::nullopt;
+      return CameraTranslation{scenario == 4 && frame >= 17 ? 2U : 1U,
+                               double(frame), 0, true};
+    };
+    const auto step = [&](int frame) {
+      expected = reference.process_frame(image, frame, frame * 40, false, camera_for(frame));
+      return runtime.process_frame(image, frame, frame * 40, false, camera_for(frame));
+    };
+    for (int frame = 1; frame <= 12; ++frame) {
+      tracker.reliable_bbox = reference_tracker.reliable_bbox =
+          BBox{100 + float(frame), 100, 20, 20};
+      step(frame);
+    }
+    const auto trusted_bbox = runtime.controller().current_bbox();
+    tracker.emit_reliable = reference_tracker.emit_reliable = false;
+    step(13);
+    tracker.emit_reliable = true;
+    tracker.reliable_bbox = BBox{115, 99, 20, 20};
+    step(14);
+    const auto staged = step(15);
+    expect_true(staged.output.reacquired && staged.output.template_probation_active,
+                "rollback trajectory fixture stages recovery");
+    tracker.reliable_bbox = BBox{114, 98, 20, 20};
+    const auto provisional = step(16);
+    expect_true(provisional.output.accepted && provisional.output.motion_update_valid &&
+                    provisional.output.template_probation_active,
+                "rollback trajectory fixture accepts a provisional moving measurement");
+    if (scenario == 1) {
+      const auto committed = step(17);
+      expect_true(committed.output.template_transition_applied &&
+                      committed.output.template_action == TemplateAction::kCommitRecent &&
+                      !same_bbox(runtime.controller().current_bbox(), trusted_bbox),
+                  "successful recovery keeps its new trusted state");
+      tracker.emit_reliable = false;
+      step(18);
+      const auto after = step(19);
+      expect_true(!after.plan.camera_motion_applied,
+                  "successful commit cannot reuse the original loss camera model");
+      continue;
+    }
+    if (scenario == 3 || scenario == 7) {
+      const auto fail = [] { throw std::runtime_error("trial failure"); };
+      if (scenario == 3) tracker.on_infer = fail;
+      else tracker.on_commit_after_write = fail;
+      bool threw = false;
+      try { runtime.process_frame(image, 17, 680, false, camera_for(17)); }
+      catch (const std::runtime_error&) { threw = true; }
+      tracker.on_infer = tracker.on_commit_after_write = {};
+      expect_true(threw && same_bbox(runtime.controller().current_bbox(), trusted_bbox) &&
+                      same_bbox(tracker.committed_bbox, trusted_bbox),
+                  "abandoned recovery restores trusted motion after infer or bbox-write exception");
+      tracker.emit_reliable = false;
+      const auto retry = step(17);
+      expect_true(retry.plan.camera_motion_applied &&
+                      same_bbox(retry.output.control_bbox, expected.output.control_bbox),
+                  "failed frame is retryable with the original camera trajectory");
+      if (retry.template_slot_revocation)
+        runtime.acknowledge_template_slot_revocation(retry.template_slot_revocation->slot_id);
+      continue;
+    }
+    int first_failure = 17;
+    if (scenario == 6) {
+      // Trial lasts longer than motion_max_dt_ms. Restoring a frozen object
+      // without advancing it would silently lose part of the prediction.
+      for (int frame = 17; frame <= 23; ++frame) step(frame);
+      first_failure = 24;
+    }
+    tracker.reject_commit = scenario == 2;
+    tracker.emit_reliable = scenario == 2;
+    int rolled_back = 0;
+    for (int frame = first_failure; frame < 40; ++frame) {
+      const auto result = step(frame);
+      if (!result.recovery_state_restored) continue;
+      rolled_back = frame;
+      expect_true(same_bbox(runtime.controller().current_bbox(), trusted_bbox) &&
+                      same_bbox(tracker.committed_bbox, trusted_bbox),
+                  "failed recovery restores pre-stage trusted geometry in controller and tracker");
+      expect_true(!result.output.accepted && !result.output.motion_update_valid &&
+                      result.output.tracking_phase == TrackingPhase::kSearching &&
+                      near_bbox(result.output.control_bbox, expected.output.control_bbox) &&
+                      result.output.motion_search_age_ms == expected.output.motion_search_age_ms,
+                  "rollback frame publishes the original trajectory and loss age");
+      break;
+    }
+    expect_true(rolled_back != 0, "failed recovery reaches an acknowledged rollback");
+    if (rolled_back) {
+      tracker.emit_reliable = false;
+      const auto result = step(rolled_back + 1);
+      expect_true(result.plan.camera_motion_applied == expected.plan.camera_motion_applied &&
+                      near_bbox(result.plan.motion_predicted_bbox, expected.plan.motion_predicted_bbox),
+                  "original search resumes with matching prediction including camera continuity breaks");
+      expect_true(result.plan.motion_search_age_ms == expected.plan.motion_search_age_ms,
+                  "a failed recovery cannot renew the original search budget");
+    }
+  }
+}
+
 void test_camera_history_requires_stable_recent_response() {
   using namespace nanotrack;
   for (int condition = 0; condition < 12; ++condition) {
@@ -3076,6 +3199,7 @@ void test_failed_acceptance_preserves_search_wait_credit() {
 
 int main() {
   test_failed_acceptance_preserves_search_wait_credit();
+  test_recovery_rollback_restores_trusted_trajectory();
   test_camera_history_requires_stable_recent_response();
   test_camera_search_publishes_visible_extent();
   test_camera_history_ignores_censored_centers();

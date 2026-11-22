@@ -481,6 +481,38 @@ class LongTermController {
     TrackingMode mode;
   };
 
+  // Trusted state retained across a recovery template trial. Frame IDs,
+  // detector generations and template transaction IDs deliberately stay live.
+  struct RecoveryRollback {
+    PredictionCheckpoint prediction;
+    ResponseBaseline response_baseline;
+    OcclusionEvidenceTracker occlusion_evidence;
+    OcclusionEvidenceDecision occlusion_decision;
+    DimensionScaleState width_scale;
+    DimensionScaleState height_scale;
+    BBox bbox;
+    BBox display_bbox;
+    std::int64_t trusted_ms;
+    std::int64_t prediction_ms;
+    std::optional<std::int64_t> loss_start_ms;
+    std::optional<std::int64_t> unaccepted_since_ms;
+    std::optional<MotionSnapshot> search_reference;
+    bool search_reference_held;
+    std::optional<std::int64_t> search_clean_since_ms;
+    bool motion_search_active;
+    bool recovery_conflict_seen;
+    bool hold_used;
+    std::size_t hold_remaining;
+    std::size_t coast_age;
+    std::size_t suspicion_frames;
+    std::optional<ScaleReference> frozen_scale;
+  };
+  PredictionCheckpoint capture_prediction_checkpoint() const;
+  void restore_recovery_state() noexcept;
+  // At most one entry; vector keeps controller move-assignment noexcept
+  // while frame checkpoints deep-copy the trial state.
+  std::vector<RecoveryRollback> recovery_rollback_;
+
   struct RecoveryAcceptance {
     explicit RecoveryAcceptance(const ControllerConfig& config)
         : motion(config), occlusion_evidence(config) {}

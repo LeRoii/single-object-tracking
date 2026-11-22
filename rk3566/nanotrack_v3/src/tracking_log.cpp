@@ -1167,6 +1167,11 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += trace.str();
   }
+  if (result.recovery_state_restored) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_STATE_RESTORED";
+    if (result.recovery_rollback_camera_applied) row.note += ";RECOVERY_CAMERA_RESTORED";
+  }
   if (result.camera_history_sample_bbox) {
     const auto& box = *result.camera_history_sample_bbox;
     std::ostringstream trace;

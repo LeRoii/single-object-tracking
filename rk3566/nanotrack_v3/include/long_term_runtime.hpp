@@ -97,6 +97,8 @@ struct RuntimeFrameResult {
   bool detector_size_output_retained = false;
   bool detector_center_output_applied = false;
   bool search_output_smoothed = false;
+  bool recovery_state_restored = false;
+  bool recovery_rollback_camera_applied = false;
   bool camera_history_clipped = false;
   bool camera_history_response_held = false;
   std::optional<BBox> camera_history_response_held_bbox;
@@ -219,6 +221,7 @@ class LongTermRuntime {
   std::optional<DetectorMotionSupport> last_display_motion_support_;
   CorroboratedMotionHistory corroborated_motion_history_;
   CameraSearchMotion camera_search_motion_;
+  std::optional<CameraSearchMotion> recovery_camera_rollback_;
   int guard_hits_ = 0;
   bool guard_stream_active_ = false;
   bool guard_protection_active_ = false;
