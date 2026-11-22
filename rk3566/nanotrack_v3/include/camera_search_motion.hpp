@@ -26,6 +26,8 @@ struct SearchMotionHint {
   std::int64_t timestamp_ms = 0;
   float velocity_x = 0.0F;
   float velocity_y = 0.0F;
+  // Full projected extent before translating the search crop inside the frame.
+  std::optional<BBox> unclipped_bbox;
 };
 
 // Estimates target translation relative to the scene from accepted, reliable,
@@ -117,7 +119,10 @@ class CameraSearchMotion {
     const float h = std::min(model_->box.height, static_cast<float>(height));
     const BBox box{static_cast<float>(std::clamp(x - .5 * w, 0.0, double(width - w))),
                    static_cast<float>(std::clamp(y - .5 * h, 0.0, double(height - h))), w, h};
-    return SearchMotionHint{box, model_->time, time_, float(vx), float(vy)};
+    SearchMotionHint hint{box, model_->time, time_, float(vx), float(vy)};
+    const BBox raw{float(x - .5 * w), float(y - .5 * h), w, h};
+    if (std::isfinite(raw.x) && std::isfinite(raw.y)) hint.unclipped_bbox = raw;
+    return hint;
   }
 
  private:

@@ -2,6 +2,13 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:18:23+08:00 边缘原始预测范围诊断，尚未改变输出
+
+- 从干净ca21ee0707976a5736d502ed22f377dddb65501c继续同实验分支/工作树，确认开发板无旧任务。上一轮完成窄修正板测和边缘偏差定位，本轮针对边缘实际运动模型取证；仅官方、不保存视频。
+- SearchMotionHint增加可选unclipped_bbox，保留完整投影范围；原bbox仍按原逻辑整体平移入图。RuntimeFrameResult只用于日志转存，新增CAMERA_SEARCH_EXTENT(raw=x,y,w,h) note，不改变裁剪、候选、接受、模板、tracking/control/display输出。现有单测增加原始负坐标保留、搜索框仍保持既有行为的断言。
+- 主机CTest25/25（7.43s）、diff check通过；日志artifacts/board-validation/edge-extent-host-20261122。准备原生build/CTest，再仅对003/004各三次首GT/known car2/30FPS/camera true诊断，判断边界平移前位置是否准确。没有声称原始预测必然正确，不直接用裁剪替代它。
+- 目标active，无外部阻塞，main/Debug/手动程序未改，未push，无生产handoff。
+
 ## 2026-11-22T16:15:34+08:00 官方三轮确认聚焦连续性执行；保留窄修正，整体目标未完成
 
 - 实测源码91239228b622dec5ab1094e1c7ffa70887f978bd，板端`/home/neardi/Project/SOT/nt-ten-car-focus-continuity-9123922`。source archive两端SHA 916e486f6f1fcfcd1e03c955abc28ac80967f7ce646ae906423fb0cf44327d0e，程序SHA 237b0e17126c459b2ce916d5669d1c0861267132dc1ff5f5be5797fea261c818。profile仍9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46；官方模型/manifest/label/视频身份沿用已冻结model-inputs.sha256并再次通过校验，board-identity.txt/run.log记录Linux6.1.84、RKNN2.1.0、driver0.9.8。原生CTest26/26（13.36s），主机25/25（7.50s）。

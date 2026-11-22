@@ -1153,6 +1153,12 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "CAMERA_SEARCH_MOTION";
   }
+  if (result.camera_unclipped_bbox) {
+    const auto& raw = *result.camera_unclipped_bbox;
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_SEARCH_EXTENT(raw=" + number(raw.x) + "," +
+        number(raw.y) + "," + number(raw.width) + "," + number(raw.height) + ")";
+  }
   if (result.plan.recovery_motion_audit) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_MOTION_AUDIT";

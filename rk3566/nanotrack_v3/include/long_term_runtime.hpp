@@ -98,6 +98,7 @@ struct RuntimeFrameResult {
   bool detector_center_output_applied = false;
   bool search_output_smoothed = false;
   bool camera_history_clipped = false;
+  std::optional<BBox> camera_unclipped_bbox;
   bool detector_tracking_size_confirmed = false;
   bool visual_probe_ran = false;
   bool visual_probe_deferred_pending_detector = false;

@@ -39,6 +39,9 @@ int main() {
   h.advance(1400, CameraTranslation{7, 500, -500, true}, 250);
   p=h.prediction(640,480);
   check(p && near(p->bbox.y,0) && near(p->bbox.height,30), "image edge translation preserves box dimensions");
+  check(p && p->unclipped_bbox && near(p->unclipped_bbox->y,-307) &&
+        near(p->unclipped_bbox->height,30),
+        "diagnostic retains the actual off-frame extent independently of the search crop");
   check(!h.prediction(0,480), "invalid image size has no hint");
   for (int variant=0;variant<6;++variant) {
     auto b=history(); b.begin_search();

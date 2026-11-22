@@ -379,6 +379,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   const auto camera_hint = next_camera_motion.prediction(image.width, image.height);
   result.plan = controller_.begin_frame(frame_id, timestamp_ms,
                                         result.detector.ready, camera_hint);
+  if (result.plan.camera_motion_applied && camera_hint) {
+    result.camera_unclipped_bbox = camera_hint->unclipped_bbox;
+  }
   const auto& guard_config = controller_.config();
   const bool guard_class = result.target_class.target_class_id &&
       (*result.target_class.target_class_id == 0 ||
