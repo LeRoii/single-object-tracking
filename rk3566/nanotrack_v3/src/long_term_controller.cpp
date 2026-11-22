@@ -1157,7 +1157,7 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
       observation.decoded_bbox->height <=
           current_bbox_.height * config_.recent_visibility_height_ratio &&
       recent.center_residual >= config_.recent_visibility_center_residual;
-  if (plan.suspected_detector_guard &&
+  if (plan.suspected_detector_guard && !output.recovery_probation_geometry_conflict &&
       recent.quality == QualityLevel::kReliable &&
       (!partial_visibility || plan.visual_probe_target_corrob)) {
     clear_suspicion();
@@ -1207,6 +1207,7 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
                         recognized_entry_failure || drops >= 2 ||
                         response_baseline_.sustained_dual_drop(metrics) ||
                         partial_visibility || joint_response_not_recovered ||
+                        output.recovery_probation_geometry_conflict ||
                         (motion_inconsistent && (drops > 0 || response_weak));
   if (degraded || (suspected_since_ms_ && recent.quality != QualityLevel::kReliable)) {
     response_clean_since_ms_.reset();
@@ -3003,6 +3004,14 @@ ControllerOutput LongTermController::finish_frame(
       // recovery immediately.
       if (staged) {
         selected = staged;
+        // The recovered template remains provisional until it agrees with a
+        // reliable committed head. A real spatial split is uncertainty, even
+        // when staged's response is strong; it must not teach trusted motion
+        // indefinitely while the commit counter merely stays at zero.
+        output.recovery_probation_geometry_conflict = recent &&
+            recent->quality == QualityLevel::kReliable &&
+            !recovery_candidates_.geometry_consistent(
+                staged->observation.bbox, recent->observation.bbox);
         disposition = assess_recent(plan, *staged, response, output);
       }
     } else if (recent && (probation_geometry_allows_acceptance ||

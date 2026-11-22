@@ -3,6 +3,17 @@
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
 
+## 2026-11-22T18:09:20+08:00 冲突定向取证发现003仍可错跟；限制恢复确认期的可靠双头分离
+
+- 诊断源码df795e75d44fab92b3cf03cf898fd964134af5b9，板端 `/home/neardi/Project/SOT/nt-ten-car-conflict-trace-df795e7`；source archive两端SHA 7d4a124d5af85cf581baebc84f67a5612f8f30688be35f817b3b9af96f8b5a7d，程序SHA fe7e69734fe75526de732f6940efe3d4c9e9277fd970ac91a7af69eff6305217。原生26/26（13.23s）、主机25/25（7.63s）。profile/model/manifest/labels/input与此前官方冻结身份一致且input-verification.txt通过，board-identity.txt/run.log记录系统和RKNN身份。
+- 实际build-run-conflict-trace.sh真实PID101504已完成，003/010各五次、首GT/car2/30FPS/camera true，无视频或g5000。执行collect/scp、verify-conflict-trace.py、五轮analyze-ten-car、verify-repeat10-init、输出中心和异步检查。50文本SHA、10次exit0/271帧/官方模型协议通过，首框最大差0.000038px。结果archive两端SHA 24f337c05afd5b0c6093cfad1ac7ab3ecec0f809a3868223a4d1c2eeba3cecf5；板端runs/conflict-trace-20261122，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-conflict-trace-20261122`。异步覆盖0/让出22，failure-review.jpg已查看，脚本和原行保留。
+- 010第一轮178、第五轮181恢复：新快照确认172是Recent同时匹配两个已有tracker历史key，第一轮174为Safe再匹配tracker历史与新detector；第五轮174/175也多重关联。origin均MULTIPLE_ASSOCIATIONS，并非已验证竞争候选达到三次。172两个key的Recent分别来自170/171，输入与其IoU约0.615/0.643、中心归一化0.140/0.186，都符合现有门；174输入与旧Recent IoU0.928、与新detector0.513。还不能只凭此合并身份或取消旧冲突，原始框包含桥面，需保留真错车反例。
+- **新严重反例**：003第三轮146恢复包含桥面的偏高框（中心误差0.39GT对角线），147～156旧Recent多帧仍框原深色车，Staged却向桥面走；152、155～169 accepted_far，187又接受白色邻车，217～240全遮挡、241～270出画仍accepted。其余003四次144/146/144/143恢复正确。010第三轮另136恢复，158～159及162～168遮挡accepted；其余正式重现169/170/177/181。有限重复未见错误不能证明稳定，十目标整体目标仍失败。
+- 源码确认恢复probation分支独立采用Staged并调用assess_recent，完全不受probation_geometry_allows_acceptance控制；两个可靠头分离只让probation计数归零，Staged仍可反复accepted/学习运动，直到自己变弱。第三轮003中template_iou从147的0.323降到152的0.079、156为0，模板始终未提交却一直产生可信接受，170才rollback。保存car003-wrong-recovery-trace.json；诊断日志不改变接受逻辑，但时序波动可暴露原有漏洞，不能断言诊断本身修复/造成算法身份变化。
+- 修正候选：仅恢复probation、Recent质量Reliable且与Staged不满足既有候选几何一致性时，标记RECOVERY_PROBATION_GEOMETRY_CONFLICT；复用assess_recent的tentative、suspicion_enter_ms及uncertain_ms预算。暂不accepted、不学习可信运动，持续分离回到Search/rollback；detector guard不能覆盖这项头间矛盾。不改阈值、不切换去直接接受Recent，不因弱旧头单独否决Staged，旧的轻微分歧单测保持。恢复后重新一致仍按原确认次数提交。
+- 新真实controller用例旧实现11断言失败：持续可靠头分离/guard不得无限接受，可信时间不能更新，原预算退出；一次分离后两帧一致提交；弱Recent不否决可靠Staged。新实现主机25/25（8.00s）、diff check通过。日志 `/home/u20/single-object-tracking/artifacts/board-validation/probation-disagreement-host-20261122`。下一步原生build/CTest及官方全部10目标三轮，随后重点003重复。当前尚无该修正板端效果，不能宣称错跟已解决。
+- main/Debug/手动部署未改，无push/生产handoff；目标active，仍只官方、不保存视频。延迟优化服从不跟错的完整目标，现不放宽身份门。
+
 ## 2026-11-22T17:58:52+08:00 恢复冲突增加清空前快照，尚未修改接受规则
 
 - 从干净8248e1e3e3b4ca3deda45b8a54e948ca686526ad继续同一实验分支/worktree；上一轮完成30次负向实验并撤回，本轮无旧后台任务。只官方/首GT/known car2，不保存视频。

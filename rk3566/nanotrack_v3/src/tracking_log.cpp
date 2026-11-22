@@ -1171,6 +1171,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_MOTION_AUDIT";
   }
+  if (output.recovery_probation_geometry_conflict) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PROBATION_GEOMETRY_CONFLICT";
+  }
   if (output.template_learning_paused_clipped) {
     if (!row.note.empty()) row.note += ";";
     row.note += "TEMPLATE_LEARNING_PAUSED_CLIPPED";

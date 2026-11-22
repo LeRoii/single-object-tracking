@@ -3734,6 +3734,60 @@ void test_clipped_boxes_pause_ordinary_template_learning() {
   }
 }
 
+void test_recovery_probation_cannot_learn_persistent_head_disagreement() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.search_reacquisition_min_age_ms = 0;
+  config.recovery_confirmation_required = 2;
+  config.stable_frames_for_update = 1000;
+  config.recent_probation_frames = 2;
+  const BBox original{80,60,20,20};
+  const BBox displaced{95,60,20,20};
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(original,0,0,{400,300});
+    reject_frame(controller,1,40);
+    ControllerOutput output;
+    for (std::uint64_t f : {2U,3U}) {
+      auto plan=controller.begin_frame(f,f*40,false);
+      output=controller.finish_frame(plan,
+          {reliable_observation(plan,TemplateKind::kRecent,original,f)},std::nullopt);
+    }
+    expect_true(output.reacquired && output.template_action==TemplateAction::kStageRecent,
+                "divergent recovery fixture first confirms and stages a target");
+    for (std::uint64_t f=4;f<=12;++f) {
+      auto plan=controller.begin_frame(f,f*40,false);
+      plan.suspected_detector_guard = scenario==0;
+      auto recent = reliable_observation(plan,TemplateKind::kRecent,
+          scenario==1 && f>=5 ? original : displaced,f);
+      if (scenario==2) recent.metrics.psr=config.weak_psr;
+      output=controller.finish_frame(plan,
+          {recent,reliable_observation(plan,TemplateKind::kStaged,original,f)},std::nullopt);
+      if (scenario==0 || (scenario==1 && f==4)) {
+        expect_true(!output.accepted && !output.trusted_for_state_update &&
+                        controller.last_trusted_timestamp_ms_==120,
+                    "conflicting reliable Recent cannot let staged learn provisional identity");
+      }
+      if (scenario==0 && f==12) {
+        expect_true(output.tracking_phase==TrackingPhase::kSearching &&
+                        output.template_action==TemplateAction::kRollbackRecent,
+                    "persistent recovery disagreement exhausts the existing uncertainty budget");
+      }
+      if (scenario==1 && f==6) {
+        expect_true(output.accepted && output.template_action==TemplateAction::kCommitRecent,
+                    "transient disagreement clears and two agreeing frames can commit");
+        break;
+      }
+      if (scenario==2) {
+        expect_true(output.accepted && output.selected_template==TemplateKind::kStaged,
+                    "a weak old head alone cannot veto reliable recovered tracking");
+        break;
+      }
+    }
+  }
+}
+
 void test_clipped_tracking_does_not_lower_response_reference() {
   using namespace nanotrack;
   const BBox edges[]={{0,30,20,20},{40,0,20,20},{180,30,20,20},{40,100,20,20}};
@@ -5431,6 +5485,7 @@ int main() {
     expect_true(logged.note.find("RECOVERY_CONFLICT_TRACE(origin=MULTIPLE_ASSOCIATIONS;frame=17;source=SAFE;observed=10.000000,20.000000,30.000000,40.000000;c0=DETECTOR,2,3;c0_hits=1;c0_RECENT=16,11.000000,21.000000,30.000000,40.000000)") != std::string::npos,
                 "conflict telemetry preserves frame, source, candidate identities and geometry");
   }
+  test_recovery_probation_cannot_learn_persistent_head_disagreement();
   test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
   test_supported_probe_keeps_local_crop_after_detector_expiry();

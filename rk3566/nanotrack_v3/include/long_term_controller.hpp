@@ -133,6 +133,7 @@ struct ControllerOutput {
   TemplateTransitionResult template_transition_result = TemplateTransitionResult::kNone;
   bool template_transition_applied = false;
   bool template_probation_active = false;
+  bool recovery_probation_geometry_conflict = false;
   bool template_learning_paused_clipped = false;
   bool response_baseline_paused_clipped = false;
   std::uint8_t recovery_triad_rejoined_sources = 0;
