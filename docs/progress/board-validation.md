@@ -2,6 +2,12 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T17:28:25+08:00 确认裁剪尺寸候选已开始官方完整回归（运行中）
+
+- 算法提交53c79e985018eda9773d36a6cc41a5ac0ffe3ae5，实际归档源码eccdb466a742770b4dad53d7f969ad2428cea2b6（后者仅澄清日志推断边界），工作树干净。archive两端SHA 5e4226aa8972f753459b13afe85b7bd1fbf097444ffa8bdd3d529b2eda738e0c。板端`/home/neardi/Project/SOT/nt-ten-car-probe-extent-eccdb46`。
+- 已执行`setsid nohup bash /tmp/build-run-probe-extent.sh > /tmp/nt-probe-extent-build-run.log 2>&1 < /dev/null &`，真实PID96912现场仍存活21s、build.log52%；启动器96911已退出不表示任务结束。顺序原生build/CTest、官方首GT/car2/30FPS/camera true三轮10目标，无视频/g5000，当前尚无本候选完成结果。
+- 后续先轮询同一PID/日志，完整结束后collect-probe-extent.sh、scp `/tmp/nt-probe-extent-results.tar.gz`、verify-probe-extent.py、summarize-three-rounds.py probe-extent及协议/几何/输出中心检查。板端输出runs/probe-extent-20261122，主机artifacts/board-validation/ten-car-probe-extent-20261122。重点检查RECOVERY_PROBE_SHAPE_HELD真实触发、010恢复延迟、003/004错捕、006重复恢复；004额外重复测试仍待候选完整回归后执行。目标active，本轮完成旧候选30次并撤回无收益例外、完成新修正和主机验证，当前等待已核实运行的板端任务。
+
 ## 2026-11-22T17:26:14+08:00 恢复基线例外完整回归后撤回；限制确认裁剪的尺寸反馈
 
 - 本轮干净起点970d9b9ebb99d4a5ee78294d82d6e441c991954b，同任务分支/工作树。a0012423c61c3ffaf98728aa70e356793137fd26官方三轮完整完成，真实PID94783已退出/REPEATS_COMPLETE，原生26/26（13.80s）。binary SHA 6b8ef7187b0378253b591b4186f65fd82d3f495832657a6ad136c373e94033d3，源码archive SHA a261af0668af05e5517fa8ad1f7b11b893fdebd59b6954b6fc31172ab4869188，结果包SHA 9ad1d593fbf0d2a9426bb11db7e82ee677043ac01c943f152fd8a35cd50e30f0。board-identity/input-verification/run.log仍绑定冻结官方模型和输入、Linux6.1.84/RKNN2.1.0/driver0.9.8。
