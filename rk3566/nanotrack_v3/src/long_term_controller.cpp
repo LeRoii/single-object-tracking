@@ -1150,22 +1150,28 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
   const bool observation_jump = adjacent_tentative &&
       normalized_center_distance(observation.bbox, tentative_control_->observation_bbox) >=
           config_.occlusion_motion_residual_threshold;
-  bool episode_drift = false;
+  bool window_drift = false;
   if (adjacent_tentative) {
-    // Several individually small jumps can reach a neighbor. Compare with
-    // the episode's first observation after translating it by the predicted
-    // motion; a persistent prediction offset is not cumulative identity drift.
-    BBox reference = tentative_control_->episode_observation_bbox;
-    const auto& origin = tentative_control_->episode_motion_bbox;
-    reference.x += plan.motion_predicted_bbox.x + 0.5F * plan.motion_predicted_bbox.width -
-                   origin.x - 0.5F * origin.width;
-    reference.y += plan.motion_predicted_bbox.y + 0.5F * plan.motion_predicted_bbox.height -
-                   origin.y - 0.5F * origin.height;
-    episode_drift = normalized_center_distance(observation.bbox, reference) >=
-                    config_.occlusion_motion_residual_threshold;
+    // Several small steps within the suspicion-entry interval can reach a
+    // neighbor. Do not accumulate prediction lag over the entire episode:
+    // smooth motion can legitimately outrun an old trusted velocity.
+    for (const auto& sample : tentative_control_->motion_trace) {
+      if (plan.timestamp_ms - sample.timestamp_ms > config_.suspicion_enter_ms) continue;
+      BBox reference = sample.observation_bbox;
+      const auto& origin = sample.motion_bbox;
+      reference.x += plan.motion_predicted_bbox.x + 0.5F * plan.motion_predicted_bbox.width -
+                     origin.x - 0.5F * origin.width;
+      reference.y += plan.motion_predicted_bbox.y + 0.5F * plan.motion_predicted_bbox.height -
+                     origin.y - 0.5F * origin.height;
+      if (normalized_center_distance(observation.bbox, reference) >=
+          config_.occlusion_motion_residual_threshold) {
+        window_drift = true;
+        break;
+      }
+    }
   }
   if (response_degraded_since_ms_ && motion_inconsistent &&
-      (observation_jump || episode_drift) &&
+      (observation_jump || window_drift) &&
       (drops > 0 || response_weak)) {
     output.tentative_motion_conflict = true;
     return RecentDisposition::kSearch;
@@ -1507,13 +1513,15 @@ void LongTermController::publish_tentative(
   const bool continues_episode = tentative_control_ &&
       tentative_control_->frame_id + 1 == plan.frame_id &&
       plan.timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms;
-  const BBox episode_observation = continues_episode
-      ? tentative_control_->episode_observation_bbox : bbox;
-  const BBox episode_motion = continues_episode
-      ? tentative_control_->episode_motion_bbox : plan.motion_predicted_bbox;
+  std::vector<TentativeMotionSample> motion_trace;
+  if (continues_episode) motion_trace = tentative_control_->motion_trace;
+  motion_trace.erase(motion_trace.begin(), std::find_if(
+      motion_trace.begin(), motion_trace.end(), [&](const TentativeMotionSample& sample) {
+        return plan.timestamp_ms - sample.timestamp_ms <= config_.suspicion_enter_ms;
+      }));
+  motion_trace.push_back({bbox, plan.motion_predicted_bbox, plan.timestamp_ms});
   tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
-                                        bbox, plan.frame_id,
-                                        episode_observation, episode_motion};
+                                        bbox, plan.frame_id, std::move(motion_trace)};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;

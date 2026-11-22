@@ -424,13 +424,18 @@ class LongTermController {
   static void validate_output_semantics(const ControllerOutput& output);
   static void finalize_output_semantics(ControllerOutput& output);
 
+  struct TentativeMotionSample {
+    BBox observation_bbox;
+    BBox motion_bbox;
+    std::int64_t timestamp_ms;
+  };
+
   struct TentativeControl {
     BBox bbox;
     std::int64_t timestamp_ms;
     BBox observation_bbox{};
     std::uint64_t frame_id = 0;
-    BBox episode_observation_bbox{};
-    BBox episode_motion_bbox{};
+    std::vector<TentativeMotionSample> motion_trace{};
   };
 
   struct UnknownGraceTrace {

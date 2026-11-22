@@ -2,6 +2,14 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T17:04:30+08:00 整段累计候选因008误搜索否决；改为短时窗口待板验
+
+- f0f4d5292280d350e07a91967f000fbbf92522bd原生26/26（13.79s），板端`/home/neardi/Project/SOT/nt-ten-car-cumulative-motion-f0f4d52`，archive SHA 84cb33918a444ac9a974b9d01bfea4aa811eda50549c9b68d8c7b242699546f1，binary SHA 394602c7cc3710f28e48338f1e7d80eee5ffd9529c9401a4f3b3d7e62cab12d9。首轮004在233触发TENTATIVE_MOTION_CONFLICT、出画无错误接受，但首轮008正常运动55也触发同事件，55～62误SEARCH、63重捕；第二轮008未发生，说明异步detector到达不能作为唯一保护。
+- 整段累计将多帧预测滞后误判为身份跳变，候选不保留原样。现场确认运行树90669/92089后停止，过程中已换下一目标，另确认并终止孤立92569/92570；ps确认无遗留。保留23次exit_code完整运行及on-3/car004中断，新增stopped-for-car008-regression.json，不宣称完整30次。结果归档SHA 754df88b2dfe9ace4513fd943703a4b0f1d5d266631e09ec46839cfecbb70b94、已回传到artifacts/board-validation/ten-car-cumulative-motion-20261122，历史未删除。
+- 新实现保存连续暂定观测和对应运动预测的短历史，只比较既有suspicion_enter_ms内的累计位移（实际配置100ms，单测80ms）；超过窗口的参考移除。仍扣除对应预测位移，沿用0.75阈值、原响应/运动前提、单步跳变和Fresh detector优先级，不扩大为整个怀疑段。使用vector保留控制器无异常move/事务回滚契约；最初deque方案被既有static_assert拒绝后已改正，未绕过断言。
+- 新增长段每40ms平滑移20px的反例，整段累计旧候选实际2断言失败；窗口版主机CTest25/25（8.14s）和diff check通过，日志artifacts/board-validation/motion-window-host-20261122。原累计两个40px步骤的正例、预测同向平移、帧间中断、detector确认和旧单步/abort案例继续通过。对008实际失败日志的短窗口几何诊断，55相对52偏移约0.582框尺度、小于0.75；这是记录几何诊断，不代替板端新运行。
+- 补010定位：早段129误SEARCH→134重捕→137提交，158时新基线已存在；PSR/APCE仅降21.6%/6.8%，未达到25%/30%，仅margin一项降0.0556超过0.02，运动残差0.109，故普通响应分支清除怀疑。未启用guard protection，连续两次visual miss也未触发SEARCH。不是基线缺失本身；原批car010-occlusion-run-difference.json保留两轮120～170原字段。下一步窗口版完整官方三轮，仍不合并/推送/更新手动程序，目标active。
+
 ## 2026-11-22T16:56:30+08:00 补连续怀疑期间的累计运动冲突，主机通过，待板验
 
 - 干净起点5fe7ad67fdd0c3ce898c977c891419f9c4ef45fa，同分支/工作树。上一轮属于进展：完成官方30次并确认004第三轮误跟白SUV。核查231～234：预测残差0.059→0.991，单帧每步未达0.75，多个小步累计偏离；既有单步TENTATIVE_MOTION_CONFLICT漏过，241响应增强清除怀疑并接受邻车。原始轨迹位于ten-car-offscreen-hold-20261122/car004-failure-frame-trace.json。

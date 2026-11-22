@@ -3430,15 +3430,15 @@ void test_tentative_episode_detects_cumulative_motion_conflict() {
   const BBox trusted{140, 90, 100, 100};
   const ResponseMetrics healthy{.98F, .96F, 20, 30, .28F};
   const ResponseMetrics degraded{.98F, .96F, 11, 16, .15F};
-  for (int scenario = 0; scenario < 4; ++scenario) {
+  for (int scenario = 0; scenario < 5; ++scenario) {
     ResolvedControllerFixture controller(config);
     controller.initialize(trusted, 0, 0, {640, 480}, make_fixed_target_class(2, true));
-    for (std::uint64_t id = 1; id <= 6; ++id) {
+    for (std::uint64_t id = 1; id <= (scenario == 4 ? 9U : 6U); ++id) {
       const auto frame_id = id + (scenario == 2 && id >= 6 ? 1 : 0);
       auto plan = controller.begin_frame(frame_id, frame_id * 40, false);
       BBox box = trusted;
       if (id >= 4) {
-        const float shift = static_cast<float>(id - 4) * 40.0F;
+        const float shift = static_cast<float>(id - 4) * (scenario == 4 ? 20.0F : 40.0F);
         box.x += shift;
         if (scenario == 1) {
           // A persistent offset from a moving prediction is not a new drift.
