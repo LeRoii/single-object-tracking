@@ -3387,9 +3387,17 @@ ControllerOutput LongTermController::finish_frame(
           (touches_image_boundary(output.tracking_bbox, frame_size_) ||
           touches_image_boundary(selected->observation.decoded_bbox.value_or(
               selected->observation.bbox), frame_size_));
-      if (output.response_baseline_paused_clipped) response_baseline_.freeze();
+      // A lone response decline may continue tracking, but must not teach
+      // that decline back into the reference used to detect further loss.
+      // Resume adaptation on clean responses; initialization still bootstraps.
+      output.response_baseline_paused_degraded = response.reference && response_degraded &&
+          !plan.suspected_detector_guard && !output.unknown_learning_paused &&
+          !recognized_learning_paused;
+      const bool baseline_paused = output.response_baseline_paused_clipped ||
+                                   output.response_baseline_paused_degraded;
+      if (baseline_paused) response_baseline_.freeze();
       else response_baseline_.resume_tracking();
-      if (!output.response_baseline_paused_clipped &&
+      if (!baseline_paused &&
           !plan.suspected_detector_guard && !output.unknown_learning_paused &&
           !recognized_learning_paused) {
         response_baseline_.observe_trusted(selected->observation.metrics);

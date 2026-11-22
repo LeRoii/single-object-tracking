@@ -135,6 +135,7 @@ struct ControllerOutput {
   bool template_probation_active = false;
   bool template_learning_paused_clipped = false;
   bool response_baseline_paused_clipped = false;
+  bool response_baseline_paused_degraded = false;
   std::uint8_t recovery_triad_rejoined_sources = 0;
   bool recovery_supported_shape_continuity = false;
   const char* template_transition_reason = "NONE";

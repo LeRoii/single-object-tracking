@@ -3,6 +3,14 @@
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
 
+## 2026-11-22T17:45:29+08:00 已接受但响应下降的帧暂停基线学习，主机验证通过
+
+- 从干净 af7993f99facfcdd3155c0d7c96ae34f1f0f0d7f 继续同一 codex/rk3588-ten-car-trajectory 工作树。本轮前序40次为实际进展；无后台旧任务。只用官方、不保存视频。
+- 精确回查 eccdb46/on-2/car006：199～204保持accepted，PSR基线由8.269降至6.745，APCE由18.003降至16.233；实际PSR由6.824降至5.507。多数帧只有margin超过既有相对下降门，因此仍可接受；accepted路径重新学习这些响应，后续基线跟随下降。car005 172类似，仅margin显著下降。pre-change-occlusion-traces.json保留原行；这不证明所有遮挡问题均由该路径造成。
+- 普通Recent且非probation时，已有可信基线并出现任一既有响应下降信号的accepted帧，不再更新响应基线；仍允许原单项下降继续跟踪，未改变判断阈值或直接强制SEARCH。已有unknown/recognized/guard学习暂停路径保持原语义，避免重复报告。健康响应恢复学习，重新初始化/恢复仍清空并bootstrap。增加 RESPONSE_BASELINE_PAUSED_DEGRADED note。
+- 新controller测试使用稳定真实frame序列：单项margin下降仍accepted，持续两窗口不能拖低基线，随后第二项PSR下降不能被归一化掩盖；重新初始化及健康缓变仍可学习。旧实现2断言失败；新实现主机CTest25/25（8.44s）、diff check通过。证据 `/home/u20/single-object-tracking/artifacts/board-validation/clean-baseline-host-20261122`。既有UNKNOWN测试起初仅因重复note位置失败，随后让新标志只标记此前确实会学习的路径，保留原测试及输出顺序。
+- 下一步原生构建/CTest及官方10目标三轮，重点005/006遮挡接受与正常可见段误SEARCH。当前只有主机证据，不宣称板端改善；main/Debug/手动部署未改，无push/生产handoff，目标active。
+
 ## 2026-11-22T17:41:57+08:00 官方权重裁剪尺寸候选完成三轮；car004 额外十次未复现错跟，整体仍未通过
 
 - 本轮从干净 `codex/rk3588-ten-car-trajectory@04b0ebd1e2935052af9142a138d1d3d4f66e8071` 继续，工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`。本轮未改算法；实际实测源码 `eccdb466a742770b4dad53d7f969ad2428cea2b6`、算法提交 `53c79e985018eda9773d36a6cc41a5ac0ffe3ae5`。只用官方权重，不保存视频，不运行 g5000。
