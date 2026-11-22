@@ -14,6 +14,14 @@
 
 
 
+
+## 2026-11-22T20:17:22+08:00 支持中心候选启动官方三轮，需续接真实PID119698
+
+- 实际源码84f04fb743a42f30407ca9d5999eee4779c0df8c，archive两端SHA8d9e06e8b1c8a30d0e6010eb1092863d3234118fdc17677d6cfb804cf4adea12；板端 `/home/neardi/Project/SOT/nt-ten-car-support-center-84f04fb`。旧117378及car007 pidfile对应进程已再次ps确认结束。
+- 已执行setsid nohup bash /tmp/build-run-support-center.sh，真实PID119698现场ps显示Ss、存活15s，build.log36%；启动器119697的Done并非作业完成。顺序原生build/CTest、profile9c1d6c…和官方模型清单校验、十目标三轮；首GT/class2/30FPS/camera true，不保存视频、不测g5000。当前新程序hash/原生结果尚待生成，不能提前声称板端通过。
+- 下一轮先续接同一PID119698：日志 `/tmp/nt-support-center-build-run.log`、pidfile `/tmp/nt-support-center.pid`。完成后collect-support-center.sh、scp `/tmp/nt-support-center-results.tar.gz`、verify-support-center.py、summarize-three-rounds.py support-center、五项协议/中心/交集/占位/异步核对、analyze-support-center.py；主机artifacts/board-validation/ten-car-support-center-20261122，板端runs/support-center-20261122。重点实际RECOVERY_SUPPORT_CENTER_DISAGREEMENT、原始头/精确支持参考及后续恢复、是否新增正确恢复延迟；保存静态对照图查看，必要时010定向重复，不能用无触发结果当作修复证据。
+- 目标active。本轮35次官方验证与中心支持候选为实际进展，无外部阻塞；主机25/25（7.88s）已留存，当前不改main/Debug/手动部署，不push/不发布生产handoff。
+
 ## 2026-11-22T20:15:19+08:00 前移候选官方35次完成，保留无触发边界；新增恢复支持中心检查待板端验证
 
 - 874d470ea45d4019d232f9bfdb36ca0cbb54853b在 `/home/neardi/Project/SOT/nt-ten-car-alias-prevention-874d470` 完成原生26/26（13.84s）及官方十目标三轮。source archive两端SHA5c9d80b9103c1836b7761840ee2b680b3ed0b018b49a6bb5a9c85abe2799ed32；binary SHAf14f5b7df583a7f73a269cf35cdc3bf4a6ef89ef24f8b21110ec34d1676d6efe。冻结profile9c1d6c…、官方模型/manifest/labels/video清单通过，board-identity.txt及run.log绑定Linux6.1.84/RKNN2.1.0/driver0.9.8/librknnrt身份。
