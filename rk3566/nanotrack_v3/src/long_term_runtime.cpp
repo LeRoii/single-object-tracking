@@ -1347,6 +1347,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.output.control_valid = false;
       result.output.control_source = ControlSource::kNone;
       result.output.motion_control_authorized = false;
+      // There is no current visible box. Retain the last published extent
+      // as an explicitly invalid placeholder instead of making the box jump
+      // back inward to the full-size search crop.
+      if (last_published_output_bbox_) {
+        result.output.tracking_bbox = *last_published_output_bbox_;
+        result.output.control_bbox = *last_published_output_bbox_;
+        result.search_output_smoothed = false;
+      }
       result.camera_prediction_outside_view = true;
     } else if (raw.x < 0.F || raw.y < 0.F ||
                raw.x + raw.width > image.width || raw.y + raw.height > image.height) {

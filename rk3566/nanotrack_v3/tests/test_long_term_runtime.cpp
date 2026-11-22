@@ -2833,6 +2833,11 @@ void test_camera_search_publishes_visible_extent() {
                     outside.output.control_source == ControlSource::kNone &&
                     !outside.output.accepted && !outside.output.observation_valid,
                 "a fully off-screen prediction cannot authorize a clamped edge control point");
+    expect_true(outside.output.tracking_bbox.x == partial.output.tracking_bbox.x &&
+                    outside.output.tracking_bbox.y == partial.output.tracking_bbox.y &&
+                    outside.output.tracking_bbox.width == partial.output.tracking_bbox.width &&
+                    outside.output.tracking_bbox.height == partial.output.tracking_bbox.height,
+                "invalid off-screen output retains the last visible extent without jumping inward");
     const auto returned = runtime.process_frame(image,16,640,false,
         CameraTranslation{1,dx*31,dy*31,true});
     expect_true(returned.output.control_valid && !returned.output.accepted &&

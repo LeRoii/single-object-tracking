@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:43:17+08:00 可见范围输出官方三轮完成；补无效框回跳
+
+- 实测源码7607b10d32cc26e9cdeb8b6c4b9165361fe4adcd，板端`/home/neardi/Project/SOT/nt-ten-car-visible-contract-7607b10`。源码archive两端SHA 41a9a83842206f987b7134b74d12d3aeb143a8a79e61039bfaf21340fb778bfe，binary SHA 7f4fe6d2a2a42d069ca0d771bf33c645c3011c7611d9066ac5a11584dc42c8a6。原生26/26（13.32s），主机25/25（14.64s）。同profile9c1d6c…、官方模型/manifest/label/输入已再次校验，board-identity.txt/run.log记录Linux6.1.84/RKNN2.1.0/driver0.9.8。实际setsid/nohup脚本PID86401已结束，无残留。
+- 官方首GT/known car2/init detector0/30FPS/camera true、无视频，三轮30次exit0/271帧；150文本SHA和30初始化协议通过（初框误差最大0.000038px）。结果包SHA 9a19c4d389ea37a023478f5088a0d64b731af6bcf01f907d52888e9c9107add2，板端runs/visible-contract-20261122/on-{1,2,3}/car_*，主机artifacts/board-validation/ten-car-visible-contract-20261122。异步覆盖0/让出40。
+- 实际133帧应用可见交集、157帧可信预测完全出画。所有事件无accepted/无观测；交集与tracking/control逐坐标相等，出画时control_valid/motion_control_authorized均false、source NONE。**全部30次真值可见帧无一被关闭控制**。004尾段交集事件中心误差三轮约9～13/5～8/4～8px，原整框入图约22～32px；已看逐帧JPG，tracking/control贴住底边可见部分，未利用display遮掩。全可见control >0.5GT对角线点共5（前一完整批19），剩余004第三轮138/139、005第三轮176、006第二/三轮214，均不是accepted误捕。
+- 重捕001189/187/188；002230/232/230；003144/145/145；004150/145/145；005186/187/190；006218/219/217（第一轮另134/151、第三轮134/156）；007前两轮没有SEARCH/reacquired而在225由SUSPECTED正确恢复TRACKING，第三轮230重捕；008263/257/257；010170/169/169；009无。30次无可见accepted_far、无出画接受。005三轮172、006第二轮199～204按现有GT仍遮挡accepted；正式canonical2/10、2/10、3/10，full_object4/10、4/10、5/10，仍非全PASS。005第三轮/006第一三轮可见均误差偏大，需继续处理可见段状态波动，不能把全部运行差异归为边缘改动。
+- 新发现003预测完全出画时，control已无效，但tracking_bbox从薄的交集跳回完整搜索框；三轮最大速度在234/231/233达865/732/827px/s，造成无观测依据的内移，offscreen-transition-trace.json已保留。这里GT仍标全遮挡，预测出画不是事实标签；不改评分规避此问题。
+- 已补：可信预测完全出画且无观测时，保持上一已发布框作为**无效占位框**，继续control NONE/未授权，内部搜索/运动保持原逻辑；避免把完整搜索裁剪框再次发布为新的目标位置。四边真实runtime新断言旧实现4失败，修正后主机25/25（11.08s）、diff check通过，日志artifacts/board-validation/offscreen-hold-host-20261122；重新入画恢复预测控制的原用例仍通过。下一步完整官方回归，当前只有此收尾修正的主机证据。
+- 补齐前诊断六次初始化协议：6/6、首框最大误差0.000023px；c98240b诊断binary SHA d9a9e7a0fc7af75b60fed23c49b7fd4f2d88a15f733a6d7b45f7d7778bf4dc1b。历史中断批未删除。
+- 目标active，仍有恢复时序、可见段状态波动及全遮挡语义问题。main/Debug/手动程序未改，未push，无生产handoff；继续仅官方，不保存视频。
+
 ## 2026-11-22T16:30:27+08:00 补齐预测出画时的控制授权契约，停止旧候选回放
 
 - 14b0dd9180b671a3934914390f33aaa0e87555ac原生build/CTest26/26（13.30s），板端`/home/neardi/Project/SOT/nt-ten-car-visible-extent-14b0dd9`，源码archive SHA e12e2a525d07aec85cbf18b33440ec809e501849b828fbb06fd030e35ae82d12，binary SHA 625b89ceb6c08b97a25ed0643373b28c208d763e9308cd994b83ee179a1c28f4。开始全目标官方回放后，复核输出字段发现完全出画路径只清control_valid/control_source，漏清motion_control_authorized。
