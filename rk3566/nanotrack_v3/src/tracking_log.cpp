@@ -945,8 +945,12 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   row.normalized_center_residual = output.normalized_center_residual;
   row.area_log_change = output.area_log_change;
   row.aspect_log_change = output.aspect_log_change;
-  row.search_scale = output.search_scale;
-  row.hypothesis_source = output.hypothesis_source;
+  // A failed recovery republishes restored motion without another inference.
+  // Keep the crop metadata paired with the raw heads that actually ran.
+  row.search_scale = result.recovery_state_restored
+      ? result.plan.search_scale : output.search_scale;
+  row.hypothesis_source = result.recovery_state_restored
+      ? result.plan.hypothesis_source : output.hypothesis_source;
   row.motion_predicted_bbox = result.plan.motion_predicted_bbox;
   row.detector_configured = result.detector.configured;
   row.detector_ready = result.detector.ready;

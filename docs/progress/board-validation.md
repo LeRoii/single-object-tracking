@@ -16,6 +16,18 @@
 
 
 
+
+## 2026-11-22T21:32:00+08:00 官方35次验证恢复回退修复，真实003同类失败已恢复；补正回退帧裁剪日志
+
+- 板端实测f9f6c4626df64f87dfb0511e0a372c5d1eea8dac，目录/home/neardi/Project/SOT/nt-ten-car-recovery-rollback-f9f6c46。source archive两端SHAb28f68052b3dc0828dd10fd1690d4649ab5787a17bba9f0c1a6e98a6eb946f9f，binary SHAe3cc5ba21ea61351e035d4f68ea31bbb655d848e399e23c6c839d8162d7685b1；原生26/26（13.64s），官方模型/manifest/labels/video及profile9c1d6c…、Linux/RKNN/librknnrt身份复核留存。主机25/25（7.55s）。只官方、首GT/car2/30FPS/camera true，不保存视频。
+- 主批真实PID127988已结束无残留，30次exit0/271帧、150文本SHA、初始化误差≤0.000038px通过。板端runs/recovery-rollback-20261122；archive两端SHAa845739258d4ef1a9fab71c83180f53390ff8def95c50f78db7c95c22c9320af，主机artifacts/board-validation/ten-car-recovery-rollback-20261122。原评估器canonical三轮各3/10、full_object各4/10，未改标准。无早期<100 Search、可见accepted_far、rival suspect或出画accepted；control均误差2.765306px、超半对角线4点（004138两次、008252两次，均未accepted）。121可见交集/153出画占位正确，无真值可见control_invalid；异步0覆盖/32让出。27次Stage全部Commit，本主批未触发Rollback；两张重捕/+8帧总览已查看，均原车。
+- 补充复用同binary，对car003相同首GT再5次，真实PID130097已结束无残留。25文本SHA/exit0/271帧/官方初始化通过。板端runs/recovery-rollback-car003-20261122，主机artifacts/board-validation/ten-car-recovery-rollback-car003-20261122，archive两端SHA094ad0a4800651d7f5edc8919c363510bc9996b716372c414f7d493270fd1c7a。恢复156/146/154/(148→157)/145；formal两口径均0/5，未改判据；无accepted_far/出画accepted/control半对角线离群，control均误差3.992195px；87可见交集/182出画占位通过、异步0/4。首恢复/末恢复/+8图及old-new逐帧对照均已查看。
+- **真实回退证据**：补充第4次003的148～152与旧6e6b47b/on2失败运行35项raw head/搜索字段逐值一致，153的34项实际head/motion crop仍一致（另1项search_scale日志问题见下）。148相同偏高恢复框、150同一Staged接受与运动更新、151/152冲突，153执行Rollback。新版同帧恢复原loss年龄733ms而非旧0，CAMERA_SEARCH_EXTENT为[780.404297,919.584595,41.237419,39.951271]，154不再SEARCH_MIN_AGE而开始确认，157原车正确恢复、160Commit；224无旧白车错捕，241～270无出画accepted。6次Stage/5Commit/1Rollback，明确记录RECOVERY_STATE_RESTORED和RECOVERY_CAMERA_RESTORED。car003-old-new-rollback.json/jpg、old-new-inference-comparison.json及recovery-rollback-events.json保存可复核原始证据。**修复的是回退后漂移/错捕链，148/150最初偏高接受并未消失，不将其称作准确框。**
+- 精确原C++相机模型重放：主批8100输入/6382真实样本/704投影，补充1350/820/368，所有坐标误差≤0.0000005px，包含真实153备份恢复。旧失败固定phase反事实只恢复camera后153～216均误差47.295px vs旧control92.671px，仅说明模型作用，不能替代本次实际157闭环恢复；其脚本/数据在recovery-rollback-host-20261122。
+- 发现回退当帧CSV原用output.search_scale（重算输出为3）而非实际执行plan.search_scale（1）；raw head及result.plan均保留正确。只修make_tracking_log_row在recovery_state_restored时采用实际plan倍率和hypothesis_source，其他输出/算法不变；新单测先5断言失败，修正主机25/25（7.44s）通过，日志artifacts/board-validation/recovery-rollback-trace-host-20261122。该日志修正尚未板端重编译；下一步原生build/CTest及官方003五次验证，保留f9f6c46原始日志不重写。
+- 证据整理边界：第二次collect复用了根verification.txt，主批原始内容已在主批归档完整保留。自动审批拒绝覆盖恢复该文件，已采用新增verification-main-archived.txt和verification-car003-archived.txt分别保存两份原记录，没有继续覆盖；原两份归档SHA和分批files.sha256均通过。复现以各自归档及分批文件为准。
+- **Handoff/下一步**：回退机制已有主机及实际板端闭环证据，仍实验、不晋级。003首次恢复存在偏高及约145～156时序差异，004/008首可见预测偏差仍需处理；应检查确认后的中心与真实detector支持中心怎样融合及首次试用输出，不能借本次回退修复声称最初偏框已消失。保持GT/原评估标准；main/Debug/手动启动器未改，无push/生产handoff。目标active，实质进展、无外部阻塞。
+
 ## 2026-11-22T21:19:40+08:00 恢复试用失败恢复原可信轨迹及相机历史，主机回归通过，待官方板端验证
 
 - 从2e86133e69d78706715dbfb725f50ba4a30441c6继续codex/rk3588-ten-car-trajectory、工作树/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt；无外来修改。当前本地main8614477、Debugb693910、数据集6b927bc、交叉编译3fffd20、det实验742b1f2已只读核对；本次未消费新上游结果。

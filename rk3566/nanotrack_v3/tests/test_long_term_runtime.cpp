@@ -2961,6 +2961,10 @@ void test_recovery_rollback_restores_trusted_trajectory() {
       const auto result = step(frame);
       if (!result.recovery_state_restored) continue;
       rolled_back = frame;
+      const auto logged = make_tracking_log_row(result);
+      expect_true(logged.search_scale == tracker.inferred_plans.back().search_scale &&
+                      logged.hypothesis_source == tracker.inferred_plans.back().hypothesis_source,
+                  "rollback telemetry retains the crop scale and source actually used for inference");
       expect_true(same_bbox(runtime.controller().current_bbox(), trusted_bbox) &&
                       same_bbox(tracker.committed_bbox, trusted_bbox),
                   "failed recovery restores pre-stage trusted geometry in controller and tracker");
