@@ -1218,6 +1218,35 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += output.recovery_conflict_cause;
     row.note += ")";
   }
+  if (output.recovery_conflict_trace) {
+    const auto& trace = *output.recovery_conflict_trace;
+    const auto box_text = [](const BBox& box) {
+      return number(box.x) + "," + number(box.y) + "," +
+             number(box.width) + "," + number(box.height);
+    };
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_CONFLICT_TRACE(origin=" + std::string(trace.origin) +
+        ";frame=" + std::to_string(trace.frame_id);
+    if (trace.source) row.note += ";source=" + std::string(candidate_source(*trace.source));
+    if (trace.observation) row.note += ";observed=" + box_text(trace.observation->bbox);
+    for (std::size_t i = 0; i < trace.candidates.size(); ++i) {
+      if (!trace.candidates[i]) continue;
+      const auto& candidate = *trace.candidates[i];
+      const std::string prefix = ";c" + std::to_string(i);
+      row.note += prefix + "=" + candidate_source(candidate.key.source) + "," +
+          std::to_string(candidate.key.id) + "," + std::to_string(candidate.key.generation);
+      row.note += prefix + "_hits=" + std::to_string(candidate.hits());
+      for (const auto source : {RecoveryCandidateSource::kRecent,
+                               RecoveryCandidateSource::kSafe,
+                               RecoveryCandidateSource::kDetector}) {
+        const auto& evidence = candidate.from(source);
+        if (!evidence) continue;
+        row.note += prefix + "_" + candidate_source(source) + "=" +
+            std::to_string(evidence->frame_id) + "," + box_text(evidence->bbox);
+      }
+    }
+    row.note += ")";
+  }
   if (result.detector_size_output_applied) {
     if (!row.note.empty()) row.note += ";";
     row.note += "DETECTOR_VERIFIED_OUTPUT_SIZE";

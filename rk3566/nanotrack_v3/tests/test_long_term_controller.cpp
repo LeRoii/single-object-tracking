@@ -5414,6 +5414,23 @@ int main() {
   test_frozen_motion_single_near_detector_probe();
   test_confident_motion_gate_expires_without_authorizing_detector();
   test_clipped_boxes_pause_ordinary_template_learning();
+  {
+    RuntimeFrameResult trace_result;
+    RecoveryConflictTrace trace;
+    trace.origin = "MULTIPLE_ASSOCIATIONS";
+    trace.frame_id = 17;
+    trace.source = RecoveryCandidateSource::kSafe;
+    trace.observation = RecoveryCandidateEvidence{BBox{10,20,30,40},17,680};
+    RecoveryCandidate candidate;
+    candidate.key = RecoveryCandidateKey{RecoveryCandidateSource::kDetector,2,3};
+    candidate.evidence[0] = RecoveryCandidateEvidence{BBox{11,21,30,40},16,640};
+    candidate.verifications[2] = candidate.evidence[0];
+    trace.candidates[0] = candidate;
+    trace_result.output.recovery_conflict_trace = trace;
+    const auto logged = make_tracking_log_row(trace_result, "existing");
+    expect_true(logged.note.find("RECOVERY_CONFLICT_TRACE(origin=MULTIPLE_ASSOCIATIONS;frame=17;source=SAFE;observed=10.000000,20.000000,30.000000,40.000000;c0=DETECTOR,2,3;c0_hits=1;c0_RECENT=16,11.000000,21.000000,30.000000,40.000000)") != std::string::npos,
+                "conflict telemetry preserves frame, source, candidate identities and geometry");
+  }
   test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
   test_supported_probe_keeps_local_crop_after_detector_expiry();

@@ -157,6 +157,7 @@ struct ControllerOutput {
   bool recovery_triad_eligible = false;
   bool recovery_triad_focused = false;
   const char* recovery_conflict_cause = "NONE";
+  std::optional<RecoveryConflictTrace> recovery_conflict_trace;
   std::optional<ResponseReference> trusted_response_reference;
   std::optional<float> response_psr_relative_delta;
   std::optional<float> response_apce_relative_delta;

@@ -1827,7 +1827,7 @@ LongTermController::confirm_recovery_candidate(
   };
   const auto recent_key = observe(RecoveryCandidateSource::kRecent, recovery_recent);
   const auto safe_key = observe(RecoveryCandidateSource::kSafe, recovery_safe);
-  if (probe_conflict) recovery_candidates_.mark_identity_conflict();
+  if (probe_conflict) recovery_candidates_.mark_identity_conflict("PROBE_DISAGREEMENT");
   if (triad_key && recent_key == triad_key && safe_key == triad_key) {
     recovery_candidates_.observe_triad(*triad_key);
   }
@@ -1835,6 +1835,7 @@ LongTermController::confirm_recovery_candidate(
   output.recovery_shape_window_reset = recovery_candidates_.shape_window_reset();
   output.recovery_focus_retained_hits = recovery_candidates_.focus_retained_hits();
   output.recovery_conflict = probe_conflict || recovery_candidates_.conflicted();
+  output.recovery_conflict_trace = recovery_candidates_.conflict_trace();
   output.recovery_conflict_cause = probe_conflict ? "PROBE_DISAGREEMENT" :
       recovery_candidates_.conflict_cause();
   const auto motion_center_aligned = [&](const std::optional<EvaluatedObservation>& observation) {

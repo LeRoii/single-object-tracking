@@ -97,6 +97,33 @@ int main() {
            "current head disagreement cannot use the historical-head override");
   }
 
+  {
+    ControllerConfig cfg = config;
+    cfg.recovery_confirmation_required = 3;
+    RecoveryCandidateTable rival(cfg);
+    rival.expire(1, 40, 1);
+    const auto focus = rival.observe(Source::kDetector, first, .9F);
+    expect(focus && rival.focus_detector(*focus), "rival trace fixture focuses a detector");
+    for (std::uint64_t f = 1; f <= 3; ++f) {
+      rival.expire(f, f * 40, 1);
+      rival.observe(Source::kRecent, other);
+    }
+    const auto& trace = rival.conflict_trace();
+    expect(trace && std::string(trace->origin) == "FOCUSED_RIVAL" &&
+               trace->frame_id == 3 && trace->source == Source::kRecent &&
+               trace->candidates[0] && trace->candidates[0]->key == focus &&
+               trace->candidates[1] && trace->candidates[1]->hits() == 3,
+           "focused rival is distinguished with its pre-reset verification count");
+    rival.clear();
+    expect(!rival.conflict_trace(), "clear removes old conflict snapshots");
+    rival.expire(4, 160, 2);
+    rival.mark_identity_conflict("PROBE_DISAGREEMENT");
+    expect(rival.conflict_trace() &&
+               std::string(rival.conflict_trace()->origin) == "PROBE_DISAGREEMENT" &&
+               !rival.conflict_trace()->observation,
+           "external probe disagreement does not fabricate candidate association evidence");
+  }
+
   // A detector corroborating the sole continuous paired tracklet must not
   // discard its live visual history, but cannot itself authorize recovery.
   for (bool use_triad : {false, true}) {
@@ -423,6 +450,26 @@ int main() {
              ordinary_ambiguity.conflicted() &&
              std::string(ordinary_ambiguity.conflict_cause()) == "UNREPRESENTED_MATCH",
          "ordinary association must inspect the second matching identity");
+  const auto trace = ordinary_ambiguity.conflict_trace();
+  expect(trace && std::string(trace->origin) == "MULTIPLE_ASSOCIATIONS" &&
+             trace->frame_id == 90 && trace->source == Source::kSafe &&
+             trace->observation && trace->observation->bbox.x == shared_tracker_box.x &&
+             trace->candidates[0] && trace->candidates[1] &&
+             trace->candidates[1]->hits() == 0 &&
+             trace->candidates[1]->from(Source::kRecent)->bbox.x == tracker_only_box.x,
+         "conflict snapshot captures the input and both matches before hit reset");
+  if (trace && trace->candidates[1]) {
+    expect(ordinary_ambiguity.find(trace->candidates[1]->key)->hits() == 0,
+           "diagnostic snapshot does not prevent ordinary conflict reset");
+  }
+  ordinary_ambiguity.mark_identity_conflict("PROBE_DISAGREEMENT");
+  expect(ordinary_ambiguity.conflict_trace() &&
+             std::string(ordinary_ambiguity.conflict_trace()->origin) == "MULTIPLE_ASSOCIATIONS",
+         "later resets preserve the first destructive conflict of the frame");
+  ordinary_ambiguity.expire(93, 3699, 12);
+  expect(!ordinary_ambiguity.conflict_trace(),
+         "expired conflict evidence cannot leave a misleading diagnostic");
+
   for (std::uint64_t frame = 91; frame <= 92; ++frame) {
     duplicate.expire(frame, 3600 + static_cast<std::int64_t>(frame - 90) * 33, 12);
     expect(duplicate.focus_triad(shared_tracker_box, shared_tracker_box) == target,

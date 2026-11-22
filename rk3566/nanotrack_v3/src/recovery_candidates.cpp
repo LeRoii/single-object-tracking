@@ -173,6 +173,7 @@ void RecoveryCandidateTable::expire(std::uint64_t frame_id,
   if (unrepresented_conflict_ &&
       expired(*unrepresented_conflict_, std::min(gap_ms_, detector_stale_ms_))) {
     unrepresented_conflict_.reset();
+    conflict_trace_.reset();
   }
 }
 
@@ -180,6 +181,7 @@ void RecoveryCandidateTable::clear() noexcept {
   entries_.clear();
   frame_.reset();
   unrepresented_conflict_.reset();
+  conflict_trace_.reset();
   overflow_detectors_.clear();
   triad_overflow_override_ = false;
   triad_rejoined_sources_ = 0;
@@ -296,7 +298,8 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
       if (!consistent) continue;
       if (matched) {
         unrepresented_conflict_ = FrameStamp{evidence.frame_id, evidence.timestamp_ms};
-        mark_identity_conflict();
+        record_identity_conflict("MULTIPLE_ASSOCIATIONS", source, evidence,
+                                 find(*matched), &candidate);
         return std::nullopt;
       }
       matched = candidate.key;
@@ -390,12 +393,13 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
       entry->detector_supported_hit_frame = frame_->frame_id;
     }
   }
-  if (focused_detector_ && std::any_of(entries_.begin(), entries_.end(),
-          [&](const RecoveryCandidate& candidate) {
-            return candidate.key != *focused_detector_ &&
-                   candidate.hits() == required_hits_;
-          })) {
-    mark_identity_conflict();
+  const auto rival = focused_detector_ ?
+      std::find_if(entries_.begin(), entries_.end(), [&](const RecoveryCandidate& candidate) {
+        return candidate.key != *focused_detector_ && candidate.hits() == required_hits_;
+      }) : entries_.end();
+  if (rival != entries_.end()) {
+    record_identity_conflict("FOCUSED_RIVAL", source, evidence,
+                             find(*focused_detector_), &*rival);
   } else if (conflicted()) {
     for (auto& candidate : entries_) {
       candidate.verifications = {};
@@ -622,7 +626,23 @@ bool RecoveryCandidateTable::confirmed(RecoveryCandidateKey key) const noexcept 
          candidate->verifications[required_hits_ - 1]->frame_id == frame_->frame_id;
 }
 
-void RecoveryCandidateTable::mark_identity_conflict() noexcept {
+void RecoveryCandidateTable::record_identity_conflict(
+    const char* origin, RecoveryCandidateSource source,
+    const RecoveryCandidateEvidence& observation, const RecoveryCandidate* first,
+    const RecoveryCandidate* second) noexcept {
+  if (frame_ && (!conflict_trace_ || conflict_trace_->frame_id != frame_->frame_id)) {
+    RecoveryConflictTrace trace{origin, frame_->frame_id, source, observation};
+    if (first) trace.candidates[0] = *first;
+    if (second) trace.candidates[1] = *second;
+    conflict_trace_ = trace;
+  }
+  mark_identity_conflict(origin);
+}
+
+void RecoveryCandidateTable::mark_identity_conflict(const char* origin) noexcept {
+  if (frame_ && (!conflict_trace_ || conflict_trace_->frame_id != frame_->frame_id)) {
+    conflict_trace_ = RecoveryConflictTrace{origin, frame_->frame_id};
+  }
   // Conflict is evidence scoped to the current candidate window. It must not
   // permanently poison an otherwise continuous NanoTrack tracklet after a
   // spatially distinct rival expires.

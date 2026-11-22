@@ -3,6 +3,13 @@
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
 
+## 2026-11-22T17:58:52+08:00 恢复冲突增加清空前快照，尚未修改接受规则
+
+- 从干净8248e1e3e3b4ca3deda45b8a54e948ca686526ad继续同一实验分支/worktree；上一轮完成30次负向实验并撤回，本轮无旧后台任务。只官方/首GT/known car2，不保存视频。
+- RecoveryCandidateTable在同一帧第一次破坏性冲突前复制两项固定尺寸候选证据：MULTIPLE_ASSOCIATIONS记录同一个输入同时命中的两个候选；FOCUSED_RIVAL记录焦点及达到确认次数的竞争候选；控制器显式标记PROBE_DISAGREEMENT。保留origin frame、输入source/bbox、候选key/generation、原hit计数及各Recent/Safe/detector证据框/帧号。日志RECOVERY_CONFLICT_TRACE与旧conflict_cause并存。跨帧残留冲突携带原始frame，过期/clear同步删除快照，避免混淆发生帧。
+- 使用固定array/optional复制，无新增堆分配或运行阈值；原候选清空、聚焦、确认和接受条件保持。测试覆盖多重关联、竞争候选三次确认、首次冲突保留、过期/clear、外部probe不伪造输入及CSV note完整几何。主机25/25（7.63s）、diff check通过，日志 `/home/u20/single-object-tracking/artifacts/board-validation/conflict-trace-host-20261122`。
+- 下一步独立板端原生build/CTest，对003/010各五次诊断回放以捕获偶发延迟；这是十目标总体目标下的定向取证，不代替最终十目标验收。尚无新板端原因结论，不放宽身份门。main/Debug/手动程序未改，无push/生产handoff，目标active。
+
 ## 2026-11-22T17:55:15+08:00 全局响应下降冻结基线实验被官方30次否决，恢复先前算法
 
 - 实验源码 `ca1ea918c98c5e89c7e4259e66a1815ac55e427b`，同一实验分支/worktree。板端 `/home/neardi/Project/SOT/nt-ten-car-clean-baseline-ca1ea91` 原生26/26（14.22s）；程序SHA `ec5534ccf502bbf56d73c762d6b5ff8796c95405be8fbb5f7aed9034efebc335`，source archive两端SHA `3b14ad794ccd49904a2738638ce66ee63bde9e8306bc730479fc08864d092576`。profile仍9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46；官方模型/manifest/labels/输入冻结清单再次校验通过，系统与RKNN身份保留在board-identity.txt/run.log。

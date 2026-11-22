@@ -47,6 +47,16 @@ struct RecoveryCandidate {
   bool has_detector_supported_hit() const;
 };
 
+// First destructive identity conflict in a frame, captured before hit reset.
+// Fixed-size copies keep diagnostic capture allocation-free.
+struct RecoveryConflictTrace {
+  const char* origin = "EXTERNAL";
+  std::uint64_t frame_id = 0;
+  std::optional<RecoveryCandidateSource> source;
+  std::optional<RecoveryCandidateEvidence> observation;
+  std::array<std::optional<RecoveryCandidate>, 2> candidates{};
+};
+
 class RecoveryCandidateTable {
  public:
   explicit RecoveryCandidateTable(const ControllerConfig& config);
@@ -85,7 +95,10 @@ class RecoveryCandidateTable {
   bool conflicted() const noexcept;
   const char* conflict_cause() const noexcept;
   bool confirmed(RecoveryCandidateKey key) const noexcept;
-  void mark_identity_conflict() noexcept;
+  void mark_identity_conflict(const char* origin = "EXTERNAL") noexcept;
+  const std::optional<RecoveryConflictTrace>& conflict_trace() const noexcept {
+    return conflict_trace_;
+  }
   bool geometry_consistent(const BBox& reference, const BBox& bbox) const noexcept;
   std::size_t detector_count() const noexcept;
   std::size_t size() const noexcept { return entries_.size(); }
@@ -103,6 +116,9 @@ class RecoveryCandidateTable {
   bool temporally_consistent(const BBox& reference,
                              const BBox& bbox) const noexcept;
 
+  void record_identity_conflict(const char* origin, RecoveryCandidateSource source,
+      const RecoveryCandidateEvidence& observation, const RecoveryCandidate* first,
+      const RecoveryCandidate* second) noexcept;
   bool shape_consistent(const BBox& reference, const BBox& bbox) const noexcept;
   bool can_retain_focus_history(RecoveryCandidateKey key) const noexcept;
 
@@ -119,6 +135,7 @@ class RecoveryCandidateTable {
   std::vector<RecoveryCandidate> entries_;
   std::optional<FrameStamp> frame_;
   std::optional<FrameStamp> unrepresented_conflict_;
+  std::optional<RecoveryConflictTrace> conflict_trace_;
   std::vector<RecoveryCandidateEvidence> overflow_detectors_;
   bool triad_overflow_override_ = false;
   bool shape_window_reset_ = false;
