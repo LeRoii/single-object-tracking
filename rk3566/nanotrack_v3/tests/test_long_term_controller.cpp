@@ -1979,19 +1979,19 @@ void test_atomic_search_reacquisition_and_template_probation() {
         {reliable_observation(early_plan, TemplateKind::kRecent,
                               early_plan.predicted_bbox, frame)},
         std::nullopt);
-    expect_true(!early.accepted && !early.search_hint,
-                "visual confirmations before minimum search age cannot seed recovery");
+    expect_true(!early.accepted && early.search_hint &&
+                    early.template_action == TemplateAction::kNone,
+                "early visual confirmations seed search without committing templates");
   }
-  for (std::uint64_t frame : {4U, 5U}) {
+  for (std::uint64_t frame : {4U}) {
     auto mature_plan = minimum_age.begin_frame(frame, frame * 40, false);
     const auto mature = minimum_age.finish_frame(
         mature_plan,
         {reliable_observation(mature_plan, TemplateKind::kRecent,
                               mature_plan.predicted_bbox, frame)},
         std::nullopt);
-    expect_true((frame == 4 && !mature.accepted && mature.search_hint) ||
-                    (frame == 5 && mature.accepted && mature.reacquired),
-                "mature search still requires two consistent visual confirmations");
+    expect_true(mature.accepted && mature.reacquired,
+                "mature search uses its fresh pre-deadline visual confirmations");
   }
   ResolvedControllerFixture controller(config);
   controller.initialize(initial, 0, 0, {240, 160});
@@ -5212,7 +5212,59 @@ void test_search_wait_includes_continuous_unaccepted_frames() {
   }
 }
 
+void test_recovery_evidence_during_minimum_wait() {
+  using namespace nanotrack;
+  const BBox box{70, 50, 30, 30};
+  // Continuous fresh evidence, expired evidence, missing detector support,
+  // and a missing observation at the acceptance deadline.
+  for (int variant = 0; variant < 4; ++variant) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.search_reacquisition_min_age_ms = 400;
+    config.detector_interval_ms = 40;
+    config.recovery_confirmation_required = 3;
+    config.recovery_requires_detector_support = true;
+    config.stable_frames_for_update = 50;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(box, 0, 0, {320, 240}, make_fixed_target_class(2, true));
+    reject_frame(controller, 1, 40);
+    for (std::uint64_t id = 2; id <= 11; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, variant != 2);
+      std::optional<DetectorBatch> batch;
+      if (plan.detector_request && variant != 2) {
+        batch = DetectorBatch{};
+        batch->source_frame_id = plan.detector_request->frame_id;
+        batch->source_timestamp_ms = plan.detector_request->timestamp_ms;
+        batch->generation = plan.detector_request->generation;
+        batch->candidates = {{box, .9F, 2}};
+      }
+      std::vector<TrackerObservation> observations;
+      const bool observed = variant == 1 ? (id <= 4 || id == 11) :
+                            variant == 3 ? id < 11 : true;
+      if (observed) observations = {
+          reliable_observation(plan, TemplateKind::kRecent, box, id),
+          reliable_observation(plan, TemplateKind::kSafe, box, id)};
+      const auto out = controller.finish_frame(plan, observations, batch);
+      if (id < 11) {
+        expect_true(!out.accepted && !out.reacquired && !out.template_transition &&
+                        out.tracking_phase == TrackingPhase::kSearching,
+                    "collecting early evidence cannot publish recovery or update templates");
+        expect_near(controller.current_bbox().x, box.x, .001F,
+                    "minimum wait preserves the trusted box");
+        if (id == 4) expect_true(out.recovery_confirmation_hits >= 2,
+                    "fresh confirmations accumulate before the minimum age");
+      } else {
+        expect_true(out.accepted == (variant == 0),
+                    "deadline accepts only current supported evidence with a live confirmation window");
+        if (variant == 1) expect_true(out.recovery_confirmation_hits == 1,
+                    "expired early hits cannot authorize a lone deadline observation");
+      }
+    }
+  }
+}
+
 int main() {
+  test_recovery_evidence_during_minimum_wait();
   test_search_wait_includes_continuous_unaccepted_frames();
   test_camera_search_hint_is_provisional_and_consistent();
   test_recognized_response_entry_threshold();

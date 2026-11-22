@@ -2,6 +2,13 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T15:51:00+08:00 最短等待期间累计可过期确认，官方权重候选
+
+- 同一实验分支`codex/rk3588-ten-car-trajectory`、工作树`.worktrees/rk3588-official-g5000-gt`，基线e5783702952f4e17b3ffbeb1bf233bec40a307d3；未改模型/profile/400ms最短等待。当前仅官方、首GT/car2/30FPS/camera true，后续不再运行g5000，不保存视频。
+- 005上一轮176～184完全不累计确认。FullObject恢复现把最短年龄门放在最终选择前，等待期间的合格Recent/Safe进入原有时效/尺寸/冲突窗口；未到期限仍不接受、不更新模板。Subtarget探测与rollback继续原有门。累积证据会影响后续搜索裁剪，板测必须重新检查身份，不能只凭单测声称延迟改善。
+- 新真实controller测试覆盖期限前无接受/无模板事务，期限到达可使用仍有效的确认，早期过期证据不能凑数，known类缺detector支持仍拒绝，期限帧没有观测不能接受；旧实现5个断言失败。既有UNKNOWN最短等待测试更新为同样的全目标语义，未放宽期限。日志`artifacts/board-validation/warm-confirmation-host-20261122`。
+- 主机CTest25/25通过（8.25s），diff check通过；准备原生构建/CTest和官方三轮10目标回放，重点005、003以及旧100ms反例002/010。main/Debug/手动部署未改，未push，目标仍active；当前没有板端新结果，不能宣称修复完成。
+
 ## 2026-11-22T15:40:21+08:00 官方三轮及car003额外十次完成；按用户要求停止g5000
 
 - 当前实测源码ee8a93c01127a968be8002a24897a114a3e23dec，板端`/home/neardi/Project/SOT/nt-ten-car-shape-window-ee8a93c`。source archive两端SHA cae38560002f5945095cf9b5140a105643eacda8684b53bac436044b51fab600，程序SHA fa10a87f2d8c4602295cc465b7c3a0b7aff3b4bdf7901488f24479dcf246f34a，profile仍9c1d6c…。原生26/26（13.84s），官方/首GT/known car2/30FPS/camera true、不保存视频；本条没有改变模型或验收真值。
