@@ -15,6 +15,17 @@
 
 
 
+## 2026-11-22T21:07:41+08:00 配对局部裁剪官方三轮结束；发现未触发新路径的003严重错捕，禁止晋级并转查恢复事务回退
+
+- 实测6e6b47b4bc3bdfdb244e9b7bf63f624f0daa1949，板端 `/home/neardi/Project/SOT/nt-ten-car-paired-local-probe-6e6b47b`。source archive两端SHA2515caffd24351c1bf269f307959dc32f65be66098ddfec29baba5cf6b2d2c33；binary SHA1fed6e4db358c0f0a373037db0dc00d021a389295df2194613b03b1308116cf4；原生26/26（13.58s）、主机25/25（7.70s）。冻结profile9c1d6c…、官方模型/manifest/labels/video/板端运行时身份再次校验。真实PID125749已结束且ps无残留、REPEATS_COMPLETE，当前无后台任务。
+- collect/scp/verify-paired-local-probe.py/summarize-three-rounds.py paired-local-probe及五项核对完成；30次官方首GT/car2/30FPS/camera true、exit0/271帧，150文本SHA、初始化误差≤0.000038px通过，119可见交集/111出画占位通过、无真值可见control_invalid；异步0覆盖/29让出。archive两端SHA9128b24270c53d02213630e6e1a316bc01bb0ac6195baab02147e52049463195。主机artifacts/board-validation/ten-car-paired-local-probe-20261122，板端runs/paired-local-probe-20261122；完整重捕帧及+8帧两张总览、专门failure-review.jpg均已查看；脚本/决策保留，无视频/g5000。
+- 实际配对局部裁剪21次（001/004/005/007/008），其中5次同帧收到真实支持后恢复，倍率/近运动/已知类及原支持门检查通过。006三轮没有触发，不能声称修复上批006222时序。重捕001190/188/190、002230/228/232、003146/148/148（第二轮另224错捕）、004145三次、005182/184/182、006219/219/218、007228/227/228、008258/259/258、009无、010169/169/178。无<100 Search；control超半GT对角线62点、等权均误差3.695px，canonical2/3/2、full_object3/5/3。**全批不通过，不晋级。**
+- **严重反例on-2/car003**：148接受偏高框并STAGE_RECENT；149暂定，150接受Staged并更新可信运动（camera也仅入这一样本）；151/152 RECOVERY_PROBATION_GEOMETRY_CONFLICT，153 ROLLBACK_RECENT；随后154起相机运动预测缺失，常量速度vx=-0.665921/vy=-2.625605使预测留在桥下上方，160～216共57可见帧中心超半对角线，221附近检测到另一白车，224 RECOVERY_STAGED、227 COMMIT，241～270目标已出画却仍accepted白车。静态图确认错对象，不能以可见accepted_far为空掩盖该问题。car003-rollback-failure.json保存140～165/215～245原始行。
+- 该失败run **RECOVERY_PAIRED_TRACKER_PROBE为0次**，所以不能把故障归因新局部路径；也不能声称恢复到125d126便可解决。保留新路径为未晋级实验，原有恢复状态回退漏洞优先修复。源码证据：apply_recovery_acceptance在Stage应用时重置motion/可信bbox/时间/response基线和loss状态；Runtime在reacquired时立即end_search清空camera history。150Staged虽还未COMMIT便再次入可信状态。153模板rollback的resolve_template_transition只恢复搜索流程/废弃候选，未恢复Stage前可信运动；只有一个新camera样本，无法重新拟合。此机制与实际日志一致，是已确认的关键因果环节，尚未修复。
+- 84f04fb支持中心门本批首次实触发：第三轮010170 RECOVERY_SUPPORT_CENTER_DISAGREEMENT、无accepted/stage，178恢复；精确参考在support-center-events.json。与历史f06e127/010170原始框和响应不同（car010-support-center-comparison.json），不得声称完全相同输入复现。658相机投影仍逐坐标精确重放（8100输入/6377样本，误差≤0.0000005px）。
+- **下一轮工作**：先复现恢复Stage→一帧Staged接受→冲突Rollback的单测，要求回退后保留/恢复Stage前可信运动、原loss时序及持续推进的camera历史，不能拿临时Staged速度或样本当新搜索基线；成功COMMIT则保留新状态。审查ordinary更新、prepare/commit失败、事务异常、reinit、camera epoch/gap及单调frame/transaction IDs，避免直接整对象回滚破坏时序。Runtime detector identity在reacquired/非Search时的清理也需检查是否过早丢弃原身份轨迹。优先修复此状态连续性，再做官方板端重复，不能继续只调距离/PSR门或以更多未复现样本当修复。
+- 本轮总计完成官方100次（support-center30+camera-trace10+camera-history-response30+paired-local30），有明确模型诊断收益及真实负例；目标active、无外部阻塞。改动在codex/rk3588-ten-car-trajectory实验分支，main/Debug/手动启动器均未改，无push/生产handoff；仍只官方、不保存视频。
+
 ## 2026-11-22T20:54:38+08:00 唯一双头tracker候选局部验证裁剪完成主机回归，待官方板端效果
 
 - 从5875fac（算法125d126）继续同一工作树/分支。只改变未确认候选的下一帧裁剪：已知类别FullObject、唯一tracker来源候选、无detector/无原支持hit/无冲突，Recent/Safe均已验证且同一相邻帧、未超motion_max_dt、原geometry一致、两框均不触边且中心各自在独立motion半对角线内，才启用局部config.detector_search_scale并保持首个live hit的尺寸。裁剪中心仍跟临时视觉中心，motion_predicted_bbox及后续evaluate独立参考不变。
