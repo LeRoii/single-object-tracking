@@ -5,6 +5,16 @@
 
 
 
+
+## 2026-11-22T18:48:21+08:00 三指标恢复迟滞官方三轮出现可见轨迹回退，已撤回，下一步核查暂定裁剪连续性
+
+- 负面实验源码8c976a3c06097caf9a3b0f6d7cb775de0365221c，板端 `/home/neardi/Project/SOT/nt-ten-car-response-recovery-pair-8c976a3`。source archive两端SHA32c1e8eccbe234f105e4f58eab1e948ed1889fac6d368c69398ddc8694e72071；binary SHAc6dded76fa12ebb43c40fd93cda0cc73e57abd58b2aecbf6102b568ce684a12e。原生26/26（13.32s）、候选主机25/25（7.59s）。profile9c1d6c…、官方模型/manifest/labels/输入仍通过冻结清单验证，board-identity/run.log绑定Linux6.1.84/RKNN2.1.0/driver0.9.8。
+- 实际PID107784完成且ps无残留，REPEATS_COMPLETE。三轮官方首GT/car2/initdet0/30FPS/camera true，30次exit0/271帧，无视频/g5000。collect/scp、verify-response-recovery-pair.py、summarize-three-rounds.py response-recovery-pair、初始化/三路中心/可见交集/占位/异步核对均执行。150文本SHA通过，初框最大差0.000038px，136可见交集及158出画占位通过，无真值可见控制关闭，异步覆盖0/让出46。archive两端SHA054e0fc8fbe9e34cd2fba39a4efb6a88faa847bbb26c448773292a7b79d9cb6c，板端runs/response-recovery-pair-20261122，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-response-recovery-pair-20261122`。
+- 010三轮全遮挡accepted消失，169/170/170恢复；但新增正常可见Search：001第一/二轮58→70/67，007第一/二轮58→63/63，010第二/三轮67→78/79。第一轮001的48～74中心均误差2.218→12.367px，58误差41.46px；007同段1.003→4.672px、58误差42.42px。逐帧failure-review.jpg已查看，是真实预测输出跳离可见原车。全30control超半GT对角线点3→13，等权均误差2.804→2.923px。虽无可见accepted_far/无出画accepted，仍有005三轮172、006第一/三轮199～204全遮挡accepted。正式canonical2/3/4，full_object4/4/6；不能以某轮formal上升掩盖可见轨迹回退。
+- **撤回该候选两处代码/测试到fa8aae7（算法同e0f1bd2）**，保留8c976a3和完整负面证据，decision.json记REJECT_RESPONSE_RECOVERY_PAIR。首次普通git restore因index.lock只读失败，随后授权执行成功；失败后曾运行的检查并非恢复后检查，已另存before-restore-recheck，未作恢复依据。实际恢复之后重新build/CTest25/25（7.49s）通过，restored-host日志保留，diff核查算法源码回到先前候选。未覆盖手动程序/main/Debug，无push/生产handoff。
+- 新诊断：001原/新49、50的Recent原始框/PSR一致，50旧实现接受、新实现不接受；新51～58 motion预测与Recent原始中心距离14→40px，而旧通常0～7px。两者search_scale都1、预测尺寸都36.60×39.42，**并非裁剪倍率变大**；新Recent原始中心仍跟原车，PSR却逐步6.74→4.14。begin_frame已知目标Suspected默认predicted=motion_predicted，只有UNKNOWN grace或已接受的motion冻结有专用视觉重置，所以延长暂定会使下一裁剪继续跟随落后的可信运动。visible-tentative-crop-comparison.json保存逐帧原行；尚未进行单独裁剪对照，不能把PSR降低唯一归因此处。
+- 下一步先审查可信运动冻结与临时视觉裁剪连续性的分离：只有相邻、可用且几何连续的tracker观察才可作为下一临时裁剪提示，不能因此accepted/更新模板/学习可信运动；须以当前001/007可见反例与010遮挡反例同时验证。此方向尚未实现，不得把已否决三指标迟滞原样晋级。当前无后台任务/外部阻塞，目标active，保留e0f1bd2双头恢复门和4947be2有界确认期修正。
+
 ## 2026-11-22T18:37:44+08:00 暂定响应恢复统一三指标两票，主机验证通过，待板端效果
 
 - 从fa8aae7（e0f1bd2已完成官方三轮并留存）继续同一实验任务。010第三轮158的PSR-24.3%、APCE-13.7%、margin-0.217，原恢复迟滞仅数PSR/APCE，APCE跨过半阈值15%便回到accepted，尽管PSR和margin仍明显下降。进入暂定本来就按PSR/APCE/margin中两项退化计票，退出却遗漏margin。
