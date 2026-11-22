@@ -19,6 +19,25 @@
 
 
 
+## 2026-11-22T22:07:03+08:00 官方十目标三轮及003补充五次完成，按用户身份优先要求结束本轮实验
+
+- 用户最终明确：遮挡边缘控制中心跟随完整车体并保持轨迹连续；“框的准确度不用太严格，只要不跟错，重捕获不出错就行”。据此停止仅针对框松紧/少量偏差的调参；保留原真值、原评估器及FAIL，不将历史严格标准重新命名为全PASS。
+- 实测源码 `afb78f3ba6346d4758f179217654cb7e10f18f85`，分支 `codex/rk3588-ten-car-trajectory`、工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`；本节只补证据，算法未再改。提交前工作区干净；结果记录提交由 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。未消费新上游，main/Debug/手动启动器保持原状。
+- RK3588部署 `/home/neardi/Project/SOT/nt-ten-car-verified-support-center-afb78f3`；源码包 `/tmp/nt-ten-car-verified-support-center-source.tar.gz` SHA256 `3d2f701fb22d31dbd920d942c30156e343e8dc3f7e48ac870f6b3418132c0c9f`；程序 `build/nanotrack_v3` SHA256 `fcad9f19d55d83a0ceaa92f9cc208295985ccc659fff221da17dd120a4bacc6b`（测试后现场再次核验）。主机25/25（7.47s），补时间跳变测试后controller专项通过；完整原生26/26（13.41s）包括该补测。Linux6.1.84/aarch64、RKNN API2.1.0/driver0.9.8、librknnrt SHA256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。
+- 官方模型目录 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models`，manifest SHA256 `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261`；视频 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/data/occ_video_1/1.mp4` SHA256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`。全部模型/manifest/labels清单实测校验通过，保存各结果目录 `frozen-model-inputs.sha256`、`input-verification.txt`；精确命令保存 `run-batch.sh`/`run-car003-batch.sh`及reproduce目录。覆盖controller profile `config/no-tracker-admission.conf` SHA256 `9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46`；不以smoke.conf引用的旧controller文件误认实际profile。
+- 两批真实PID131972/134088均已结束，REPEATS_COMPLETE、ps无残留，未重启旧任务。十目标各三次30跑+car003同初框五次，共35跑/9485帧、全部exit0/每跑271帧。175原始文本SHA校验通过，首帧GT误差≤0.000038px、class2/FIXED_OVERRIDE、init detector request0、replay30FPS、camera true；仅官方，无视频/g5000。实际命令为 `./build/nanotrack_v3 --config /home/neardi/Project/SOT/nt-debug-b693910-interactive/config/smoke.conf --controller-config config/no-tracker-admission.conf --detector-class-id 2 --bbox <init-boxes.txt中的首帧GT> --max-frames 270 --replay-fps 30 --camera-motion true --output-video "" --output-boxes <run>/frames.csv --session-metadata <run>/session.json`。
+- 主批板端 `runs/verified-support-center-20261122`，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-verified-support-center-20261122`；原始archive两端SHA256 `e69536e5176c86c9b6545ffcfb2409080b623d343b78b09b3f4dbe15411c83e0`。补批分别 `runs/verified-support-center-car003-20261122`、主机同根 `ten-car-verified-support-center-car003-20261122`；archive两端SHA256 `18a180cfc2bbf06bf9008e9a4a79f82003ac241b9cf8c4e33a2ba78223e7eb9b`。补批verification单独保存在批次子目录，无覆盖主批历史证据。两个目录均含decision.json、复现脚本、原始评分、相机重放、事件检查和静态图；audit-files.sha256绑定本轮分析。
+- 35跑逐帧筛查无visible accepted_far、rival-match suspect或出画accepted；无100帧前SEARCHING。查看全部32次恢复及+8帧静态图、原评分full_occlusion中仍accepted的边界帧，未发现跟错车或错误重捕。这个结论限于此视频/首GT/官方权重的实际记录，不能推断任意视频零错误。car009结尾遮挡后未重新出现，没有可验的恢复机会。主批三轮恢复帧001=187/187/187、002=231/230/232、003=154/154/145、004=144/145/145、005=184/183/182、006=219/219/218、007=226/228/229、008=259/258/256、010=175/170/169；补003=154/146/154/154/146。相对正式可见标签首次连续正确接受延迟0–15帧（30FPS，最多0.5s），不等于相对最早露出车体的延迟。
+- 主批control每跑均误差的均值2.804360px，补003为3.809126px。4个超过半GT对角线的点均为未accepted预测（004138三次、008252一次），其标签只覆盖露出车头而邻帧更完整；用户选择完整车体连续中心。不能把所有偏差都解释成标注误差。006199–204、005263仍与full_occlusion标签存在接受时序差异；静态图可见原车局部，未见换车，这些严格失败仍保留。
+- 原canonical三轮PASS为2/10、2/10、4/10，full_object为3/10、4/10、5/10；补003两口径均0/5。失败不只IoU，亦含full_occlusion_semantics、prediction_continuity、continuous_control；尤其003终段相机预测出画早于标签时会停止控制。此次未删除出画保护、未改评测标准，身份优先结论与原正式全门PASS明确分开。
+- 主批27Stage/27Commit/0Rollback，补批5/5/0；本版35跑未触发真实Rollback，其闭环修复证据仍是上一节f9f6c46补充第4次003153回退、157正确重捕，不能归到本次触发。相机主批8100输入/6366入样/714投影、补批1350/822/377，原C++逐坐标重放差≤0.0000005px；203可见交集、356出画占位、零真值可见control_invalid，异步零抢占/34让出。
+- 新支持中心融合实际触发4次（010175/170/169、008256），raw到published中心误差均值9.811117→5.522082px，原支持门/确认次数保持；补003未触发该新融合，不能声称证明003融合收益。补003框偏高仍可见，但恢复对象正确，按用户最新要求不再为此延长调参。
+- 本轮身份优先实验完成，无后台测试、无外部阻塞；不自动晋级生产，不合并/push。正式吊舱验收仍须人测，手动入口仍为旧 `nt-debug-b693910-interactive/run-interactive.sh`，不能用该入口误以为在运行本候选。
+
+### Handoff（本轮）
+
+- 供协调对话审核的算法源码为afb78f3，证据为本节及两个结果目录；仅此数据集上的身份优先实验完成，旧formal全门未通过、production handoff未批准。若后续集成到main与Debug，须复核通用算法一致并另行给出新程序入口。数据集owner可复核004138/008252的可见局部框与完整车体语义；本任务未修改真值或共享STATUS/契约，也未代发消息。
+
 ## 2026-11-22T21:49:00+08:00 有效detector支持中心参与已确认恢复，主机验证通过，待官方十目标板测
 
 - 从cb80f25d4d05c770eda872a5c1dde60700a94432继续codex/rk3588-ten-car-trajectory、同一工作树。工作区原干净；main8614477/Debugb693910/数据集6b927bc/交叉编译3fffd20/det实验742b1f2与上次一致，本次没有消费新上游结果。上轮为实质进展，当前无阻塞。
