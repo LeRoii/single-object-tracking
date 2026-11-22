@@ -15,6 +15,15 @@
 
 
 
+## 2026-11-22T20:50:59+08:00 运动采样候选官方三轮完成，同输入预测改善成立，重捕获仍有延迟
+
+- 源码125d1265c6c37ce179776d090f16c42cb9c8dea4（算法7e01e74+精确held诊断），板端 `/home/neardi/Project/SOT/nt-ten-car-camera-history-response-125d126`。source archive两端SHA49245c07ac8ed6a5ae4c6d72969e631c45f18567d8d3f4ff2c227bba74e411ed；binary SHA941cd17c02b34fb275ed1015f2b297310035058c1c60f17cd256a6f3449b7342；原生26/26（13.66s）、最终主机25/25（7.46s）。冻结profile9c1d6c…、官方模型/manifest/labels/video再次校验；board-identity/run.log保存运行时身份。
+- 真实PID123603已结束、ps无残留、REPEATS_COMPLETE。collect/scp/verify-camera-history-response.py/summarize-three-rounds.py camera-history-response及五项核对完成。官方首GT/car2/30FPS/camera true三轮30次exit0/271帧，150文本SHA、初始化（最大误差0.000038px）通过；129可见交集、148出画占位通过，无真值可见control_invalid，异步0覆盖/27让出。archive两端SHAcc28f61e7fd3dc72e95c3317a4633ef83102cf61eb856ad24f9f67107f5ca128；主机artifacts/board-validation/ten-car-camera-history-response-20261122，板端runs/camera-history-response-20261122；静态图已查看，脚本及decision保存，无视频/g5000。
+- 实际CAMERA_HISTORY_RESPONSE_HELD257次，均accepted/Tracking/motion_update_valid且没有实际camera入样。8100个camera输入/6341实际样本重放，735个原始预测框逐坐标差≤0.0000005px。把held精确bbox恢复进同一历史、其余观察和状态时序固定，217个共同可见未接受预测无缺失：006实际均19.280px，对照27.308px；00314.156对17.641；00119.767对20.758；00417.362对17.315、00512.887对12.868、00712.949对12.913、0105.715对5.603，002/008不变。**这是同输入运动模型效应，不是重放整条反馈闭环，不能声称重捕获必然改善。**
+- 本批无<100 Search/无可见accepted_far或出画accepted；control超半GT对角线6点（004138、008252各三次），等权均误差2.802px；canonical3/3/3，full_object4/4/6。重捕001189/185/187、002231/232/228、003154/145/144、004150/148/152、005185/185/182、006222/218/219、007228/228/227、008263/260/263、009无、010169/177/171。006三轮199～204、005第三轮263仍依正式标签遮挡accepted，部分车体可见边界不变。保留实验候选但不晋级：整体时序和可见预测仍未达标，不能用中心局部改善掩盖晚恢复。
+- 新诊断：第一轮006217双头同一tracker候选41.01×44.09，218 search_scale2/crop41.01时raw51.44×54.83，219仍scale2/crop43.84时raw54.51×59.71且中心继续偏高；219新detector（source216）使确认清零，220按detector crop46.39×36.98/scale1.5后raw中心返回正确车体，222三帧确认。现有“保持首hit裁剪尺寸/局部1.5”只适用于已有detector支持，纯tracker双头已一致的临时候选仍在放大上下文中迭代。下一步单独验证：已知FullObject、唯一且近独立运动、相邻帧验证双头一致的tracker临时候选，允许局部验证裁剪及保持首hit尺寸，但不建立detector支持、不accepted/不减确认数；冲突/未知/弱/间断/边缘/远离运动保持原搜索。此方向尚未改代码，需要负例单测和真实板端回归。
+- 目标active，无外部阻塞；当前无后台作业，主线/Debug/手动启动器未动，不push、不生产handoff。
+
 ## 2026-11-22T20:41:10+08:00 补齐被跳过运动样本的精确几何，部署前冻结
 
 - 在7e01e74候选上，CAMERA_HISTORY_RESPONSE_HELD追加实际controller.current_bbox的float round-trip精度记录，与CAMERA_SAMPLE实际入样明确分开；已裁剪样本不登记为可恢复的反事实输入。后续可在同一真实运行的相机输入/可信框/状态时序下只切换采样门，验证预测差异，仍不能声称重放整条detector/跟踪反馈闭环。
