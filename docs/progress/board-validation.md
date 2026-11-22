@@ -17,6 +17,15 @@
 
 
 
+
+## 2026-11-22T21:40:52+08:00 回退日志修正版完成官方003五次，当前无后台任务；下一步定位首次恢复偏高
+
+- 实测8051788fe88a0dcf416079029f6c688f910bfe19，仅tracking_log.cpp及对应测试/进度相对f9f6c46改变，controller/runtime算法字节未改变。板端/home/neardi/Project/SOT/nt-ten-car-recovery-rollback-trace-8051788，source archive两端SHA0e97b6305295360e507ebc47f7e15d426ae5449e6e3025de882d9177b0f040e6，binary SHA24b0dc3cb6f45b6d03654a7e4a59588982cedcfb9d0c917d8da5ba03c01f6060；原生26/26（13.19s）、主机25/25（7.44s）。冻结官方模型/输入清单及profile9c1d6c…、板端Linux/RKNN/librknnrt身份均复核留档。
+- 真实PID130324已ps确认结束无残留、REPEATS_COMPLETE；collect/scp/verify-recovery-rollback-trace.py及中心/可见交集/出画占位/异步/相机精确重放/恢复事件检查完成。5次首GT/car2/30FPS/camera true、271帧exit0，25文本SHA及初始化校验通过。archive两端SHA246f6f631f29db5dc41c18af7c61f98363b994fbaa6d1e60645e7dc90cba2bdf。板端runs/recovery-rollback-trace-20261122，主机artifacts/board-validation/ten-car-recovery-rollback-trace-20261122，脚本/decision/host日志/每次首恢复及+8静态图已保存并查看，无视频/g5000。
+- 003恢复145/145/153/154/146，无accepted_far、出画accepted、control半对角线离群；control均误差3.583688px。89可见交集/187出画占位、无真值可见control_invalid；异步0覆盖/10让出。1350camera输入/837真实样本/364投影逐坐标误差≤0.0000005px。5Stage/5Commit/0Rollback；原生单测执行了回退日志正确性断言，但这五次实际回放没有回退，不把它们说成现场修正日志的触发证据。两formal口径仍0/5，未改标准。
+- 本轮共官方40次：f9f6c46十目标三轮30 + 同binary003补5（其中真实148Stage→153Rollback→157正确重捕→160Commit）+8051788日志修正版003五次。回退机制有真实闭环证据，首次148/150偏高accepted尚未解决。此前6e6b47b错捕旧证据及f9f6c46原始search_scale日志均保留；最终实验状态仍NO_PROMOTION，main/Debug/手动启动器不变，无push/生产handoff，目标active、无外部阻塞。
+- **下一步具体入口**：补充第4次003144～148的恢复来源依次Recent/Safe，148为Safe候选id2、支持146；RECOVERY_SUPPORT_REFERENCE=[776.550232,924.389832,46.262573,52.612549]，accepted bbox=[773.786377,907.689575,54.845768,53.135193]，无RECOVERY_DETECTOR_CENTER_FUSED。src/long_term_controller.cpp::defer_recovery_acceptance目前融合要求candidate.from(Detector)、原source新鲜、geometry_consistent及中心deadband；支持戳与真实支持框另有保存。应先核对是source/新鲜度/IoU几何哪个门阻止融合，再评估已验证恢复中心的融合，不用真值调阈值，也不能未经证据就说仅Safe来源导致。另保留004138/008252的首可见预测偏差问题。本轮已完成修复/验证的任务不要重跑；所有board任务已结束，不要重启旧PID。
+
 ## 2026-11-22T21:32:00+08:00 官方35次验证恢复回退修复，真实003同类失败已恢复；补正回退帧裁剪日志
 
 - 板端实测f9f6c4626df64f87dfb0511e0a372c5d1eea8dac，目录/home/neardi/Project/SOT/nt-ten-car-recovery-rollback-f9f6c46。source archive两端SHAb28f68052b3dc0828dd10fd1690d4649ab5787a17bba9f0c1a6e98a6eb946f9f，binary SHAe3cc5ba21ea61351e035d4f68ea31bbb655d848e399e23c6c839d8162d7685b1；原生26/26（13.64s），官方模型/manifest/labels/video及profile9c1d6c…、Linux/RKNN/librknnrt身份复核留存。主机25/25（7.55s）。只官方、首GT/car2/30FPS/camera true，不保存视频。
