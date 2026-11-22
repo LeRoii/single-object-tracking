@@ -9,6 +9,18 @@
 
 
 
+
+## 2026-11-22T19:38:10+08:00 detector局部倍率1.0官方三轮完成，未设为默认
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/rk3588-official-g5000-gt`、分支codex/rk3588-ten-car-trajectory，开始HEAD d607be422618e4095c0feab0f0d48e2bf9f7d359且干净。本轮仅配置对照/取证，算法实测仍aa57e865ea144ea459dc5550b13e767bcee6b5a6，binary SHA797c0fcb27144390367dae42298926bb1e9bab8d2b48d4786387726e7fea8480；沿用同程序原生26/26及主机25/25，未把复用写成重新构建。source archive45b362b2f33b97689950f0fa7b103e7e91bb1c26194655f75436cfc98b9e92b3。
+- 继续既有真实PID114300直至REPEATS_COMPLETE且ps无残留，没有重启批次。仅detector_search_scale=1.0，新profile SHA066d5601daf1b4af58a3750ced9ef112b11ec79738ca29929904079a279eed88；官方模型/manifest/labels/video冻结清单在启动时校验通过，系统/运行库版本见同目录board-identity.txt和run.log。未测g5000、未保存视频。
+- 实际执行collect-detector-crop-unit.sh、scp、verify-detector-crop-unit.py、summarize-three-rounds.py detector-crop-unit及五项初始化/输出中心/可见交集/占位/异步核对。151文本SHA通过、30次exit0/271帧/首GT/car2/initdet0/30FPS/官方路径通过，首框最大差0.000038px。126可见交集、170出画占位通过，无真值可见control_invalid；异步覆盖0、让出23。119临时裁剪事件来源检查通过、46当前帧按原规则接受；原始未裁剪中心差最大4.202px，未在本轮新增声称裁剪中心逐项数学核验。
+- 结果archive两端SHAf63e9267e5da982a68c7acc7b48d774b7b20477bbe939d7a61086ac3c3edb241。板端 `/home/neardi/Project/SOT/nt-ten-car-tentative-crop-temporal-aa57e86/runs/detector-crop-unit-20261122`；主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-detector-crop-unit-20261122`。命令/输入配置/原始CSV/JSONL/session/log/分析脚本及decision.json留存；failure-review.jpg已实际查看。
+- 三轮重捕：001188/187/187、002231/230/230、003152/148/145、004149/148/145、005182/185/182、006219/219/219、007228/230/238、008258/257/257、009无、010172/170/170。全30无可见accepted_far、无出画accepted；control可见超半GT对角线8点，30次均误差等权平均2.983px，相比倍率1.5批次2.864px没有聚合改善。正式canonical3/3/4，full_object4/4/5；不变更GT/评分、不以formal数上升宣称整体达标。006三轮199～204依原标签仍遮挡accepted，保留部分车体可见和完整中心精度的区分。
+- **007第三轮延迟精确取证**：226/227 hit1/2；228新detector源225到达，Safe同时匹配旧key1和新key2，229 Recent再次MULTIPLE_ASSOCIATIONS；232/233为MULTIPLE_CANDIDATES，234暂得hit1、235再次切换清零、236～238 key4三次确认恢复。car007-late-recovery.json保留223～239原行。
+- car007-candidate-geometry.json用未约束原始头计算：228 Recent对新detector IoU0.604但area_log0.50490略超过既有0.5门，Safe area_log0.47689合格；不能把228称为所有门都通过。229两原始头对detector IoU0.850/0.882、area_log0.0557/0.0187，均符合原几何门，此时历史冲突仍生效。此例和010先前原始头膨胀不一致的例子不同，后续可针对当前三方真实一致时与旧失去detector的焦点/重复身份关系检查；尚未实现任何身份合并、取消冲突或放宽门。
+- **裁决EXPERIMENTAL_NO_PROMOTION**：1.0没有消除重复候选，虽010本样本未复现180延迟，但007出现238延迟，异步时序差异不可全部归因倍率。默认仍1.5；main/Debug/手动启动器均未改，无push/生产handoff。整体目标active、无外部阻塞，当前无后台测试。下一步以007229精确三方一致样本和003旧错误恢复反例约束候选关联研究，不为降低延迟直接删除身份保护。
+
 ## 2026-11-22T19:30:46+08:00 相邻帧裁剪官方30次完成，当前进行detector局部倍率单变量对照
 
 - aa57e865ea144ea459dc5550b13e767bcee6b5a6在 `/home/neardi/Project/SOT/nt-ten-car-tentative-crop-temporal-aa57e86` 完成三轮官方回放。source archive两端SHA45b362b2f33b97689950f0fa7b103e7e91bb1c26194655f75436cfc98b9e92b3；binary SHA797c0fcb27144390367dae42298926bb1e9bab8d2b48d4786387726e7fea8480。原生26/26（13.97s）、主机25/25（7.57s），旧PID112127已退出。冻结profile9c1d6c…及官方模型/manifest/labels/输入清单通过，board-identity/run.log仍绑定Linux6.1.84/RKNN2.1.0/driver0.9.8。
