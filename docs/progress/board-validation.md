@@ -15,6 +15,13 @@
 
 
 
+## 2026-11-22T20:54:38+08:00 唯一双头tracker候选局部验证裁剪完成主机回归，待官方板端效果
+
+- 从5875fac（算法125d126）继续同一工作树/分支。只改变未确认候选的下一帧裁剪：已知类别FullObject、唯一tracker来源候选、无detector/无原支持hit/无冲突，Recent/Safe均已验证且同一相邻帧、未超motion_max_dt、原geometry一致、两框均不触边且中心各自在独立motion半对角线内，才启用局部config.detector_search_scale并保持首个live hit的尺寸。裁剪中心仍跟临时视觉中心，motion_predicted_bbox及后续evaluate独立参考不变。
+- 新plan/log标识RECOVERY_PAIRED_TRACKER_PROBE。不新建/延长detector支持、不修改三帧确认/类别/冲突/最终恢复门，不接受当前目标、不更新可信状态。缺头/未验证/双头冲突/多候选/未知/subtarget/跳帧/超时/触边/远运动均回原搜索；原detector支持局部裁剪和motion audit保留。
+- 12条件回归先在旧实现实际2断言失败（局部倍率、首hit尺寸），修正后主机25/25（7.70s）通过，日志artifacts/board-validation/paired-local-probe-host-20261122。覆盖正例裁剪尺寸及中心分离、连续三次tracker命中仍无detector不能恢复、可信时间不更新及11类边界。原“无detector支持”测试中的唯一相邻双头正例按新要求期望1.5，其subtarget/审计/过期/不授权断言保持。
+- 下一步独立原生构建和官方十目标三轮，核查实际配对裁剪事件、006217～222尺寸反馈是否消失、003/004/010的延迟及错误目标风险，保留失败样本，不以主机通过替代板端效果。目标active，main/Debug/手动启动器未改、无push/生产handoff；只官方、不保存视频。
+
 ## 2026-11-22T20:50:59+08:00 运动采样候选官方三轮完成，同输入预测改善成立，重捕获仍有延迟
 
 - 源码125d1265c6c37ce179776d090f16c42cb9c8dea4（算法7e01e74+精确held诊断），板端 `/home/neardi/Project/SOT/nt-ten-car-camera-history-response-125d126`。source archive两端SHA49245c07ac8ed6a5ae4c6d72969e631c45f18567d8d3f4ff2c227bba74e411ed；binary SHA941cd17c02b34fb275ed1015f2b297310035058c1c60f17cd256a6f3449b7342；原生26/26（13.66s）、最终主机25/25（7.46s）。冻结profile9c1d6c…、官方模型/manifest/labels/video再次校验；board-identity/run.log保存运行时身份。

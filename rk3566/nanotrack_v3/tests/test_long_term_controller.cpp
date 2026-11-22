@@ -4148,6 +4148,63 @@ void test_corroborated_probe_scale_is_independent_of_candidate_origin() {
   }
 }
 
+void test_paired_tracker_probe_uses_local_crop_without_detector_authority() {
+  using namespace nanotrack;
+  for (int variant=0;variant<12;++variant) {
+    ControllerConfig config;
+    config.motion_search_enabled=true;
+    config.search_reacquisition_min_age_ms=0;
+    config.detector_target_mode=variant==2?DetectorTargetMode::kSubtarget:DetectorTargetMode::kFullObject;
+    config.detector_search_scale=1.5F;
+    config.search_uncertain=config.search_local_initial=2.0F;
+    config.recovery_requires_detector_support=true;
+    ResolvedControllerFixture controller(config);
+    const BBox initial{variant==8?2.F:100.F,80,20,20};
+    controller.initialize(initial,0,0,{400,300},variant==1
+        ?make_unknown_target_class(TargetClassReason::kNoMatch):make_fixed_target_class(2,true));
+    reject_frame(controller,1,40);
+    auto plan=controller.begin_frame(2,80,false);
+    const BBox box{variant==8?0.F:variant==5?140.F:105.F,80,20,20};
+    controller.recovery_candidates_.observe(RecoveryCandidateSource::kRecent,box,
+        0.F,std::nullopt,std::nullopt,variant!=7);
+    if (variant!=3) controller.recovery_candidates_.observe(RecoveryCandidateSource::kSafe,
+        variant==4?BBox{115,80,20,20}:box);
+    if (variant==9) controller.recovery_candidates_.mark_identity_conflict();
+    if (variant==10) controller.recovery_candidates_.observe(
+        RecoveryCandidateSource::kDetector,{155,80,20,20},.9F,80,2,false);
+    controller.finish_frame(plan,{},std::nullopt);
+    const auto frame=variant==6?4U:3U;
+    plan=controller.begin_frame(frame,variant==11?500:120,false);
+    expect_true(plan.recovery_paired_tracker_probe==(variant==0),
+                "paired tracker crop eligibility is explicit in the frame plan");
+    expect_true((plan.search_scale==1.5F)==(variant==0),
+                "only a unique adjacent verified pair near motion uses local tracker verification");
+    expect_true(!plan.observation_valid && plan.control_source!=ControlSource::kObservation,
+                "local tracker crop is not an accepted observation");
+    if (variant==0) {
+      const auto key=plan.recovery_probe;
+      expect_true(key && !controller.recovery_candidates_.find(*key)->has_detector_supported_hit(),
+                  "paired crop must not invent detector support");
+      const BBox grown{104,79,22,22};
+      const auto output=controller.finish_frame(plan,
+          {reliable_observation(plan,TemplateKind::kRecent,grown,3),
+           reliable_observation(plan,TemplateKind::kSafe,grown,3)},std::nullopt);
+      expect_true(!output.accepted && !output.reacquired && controller.last_trusted_timestamp_ms_==0,
+                  "tracker-only local verification cannot authorize a known target without required detector evidence");
+      plan=controller.begin_frame(4,160,false);
+      expect_near(plan.predicted_bbox.width,20.F,1e-5F,
+                  "paired tracker crop holds the first live verification extent");
+      expect_near(plan.predicted_bbox.x+plan.predicted_bbox.width*.5F,115.F,1e-5F,
+                  "held crop extent follows the last verified center independently");
+      const auto third=controller.finish_frame(plan,
+          {reliable_observation(plan,TemplateKind::kRecent,grown,4),
+           reliable_observation(plan,TemplateKind::kSafe,grown,4)},std::nullopt);
+      expect_true(!third.accepted && !third.reacquired && controller.last_trusted_timestamp_ms_==0,
+                  "three paired tracker hits still need real detector support");
+    } else controller.finish_frame(plan,{},std::nullopt);
+  }
+}
+
 void test_supported_probe_keeps_local_crop_after_detector_expiry() {
   using namespace nanotrack;
   for (int variant=0;variant<4;++variant) {
@@ -4178,8 +4235,8 @@ void test_supported_probe_keeps_local_crop_after_detector_expiry() {
                 "expired detector metadata is removed even while tracker hit is live");
     expect_true(plan.recovery_probe==key && plan.hypothesis_source==HypothesisSource::kMotion,
                 "candidate identity survives without claiming a fresh detector hypothesis");
-    expect_near(plan.search_scale,variant==1?1.5F:2.0F,1e-6F,
-                "only supported full-object verification stays local; subtarget and motion audit retain their scale");
+    expect_near(plan.search_scale,variant<=1?1.5F:2.0F,1e-6F,
+                "supported or paired full-object verification stays local; subtarget and motion audit retain their scale");
     expect_true(plan.recovery_motion_audit==(variant==3),
                 "explicit motion audit still inspects the motion hypothesis");
     expect_true(!plan.observation_valid && plan.control_source!=ControlSource::kObservation,
@@ -5784,6 +5841,7 @@ int main() {
   test_recovery_probation_cannot_learn_persistent_head_disagreement();
   test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
+  test_paired_tracker_probe_uses_local_crop_without_detector_authority();
   test_supported_probe_keeps_local_crop_after_detector_expiry();
   test_recovery_probe_does_not_amplify_provisional_scale();
   test_supported_probe_keeps_verified_shape_after_detector_expiry();

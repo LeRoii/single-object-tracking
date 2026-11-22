@@ -67,6 +67,7 @@ struct SearchPlan {
   std::optional<RecoveryCandidateKey> recovery_probe;
   bool recovery_motion_audit = false;
   bool recovery_probe_shape_held = false;
+  bool recovery_paired_tracker_probe = false;
   // Present only when this frame plans an unlocked subtarget offset.
   std::optional<bool> subtarget_probe_is_final;
   TemplateRunMode template_run_mode = TemplateRunMode::kRecentOnly;

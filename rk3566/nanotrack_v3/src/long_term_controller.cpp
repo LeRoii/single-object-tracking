@@ -425,6 +425,29 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
        search_reacquisition_eligible(timestamp_ms));
   const RecoveryCandidate* probe = can_plan_probe ? recovery_candidates_.select_probe() : nullptr;
   bool detector_anchored_probe = false;
+  const bool paired_tracker_probe = [&] {
+    if (!probe || probe->subtarget_carrier || probe->has_detector_supported_hit() ||
+        probe->key.source == RecoveryCandidateSource::kDetector ||
+        target_class_.status == TargetClassStatus::kUnknown ||
+        config_.detector_target_mode != DetectorTargetMode::kFullObject ||
+        recovery_candidates_.size() != 1 || recovery_candidates_.detector_count() != 0 ||
+        recovery_candidates_.conflicted() || probe->hits() == 0) return false;
+    const auto& recent = probe->from(RecoveryCandidateSource::kRecent);
+    const auto& safe = probe->from(RecoveryCandidateSource::kSafe);
+    if (!recent || !safe || !recent->tracker_verified || !safe->tracker_verified ||
+        recent->frame_id + 1 != frame_id || safe->frame_id != recent->frame_id ||
+        safe->timestamp_ms != recent->timestamp_ms || timestamp_ms <= recent->timestamp_ms ||
+        timestamp_ms - recent->timestamp_ms > config_.motion_max_dt_ms ||
+        touches_image_boundary(recent->bbox, frame_size_) ||
+        touches_image_boundary(safe->bbox, frame_size_) ||
+        !recovery_candidates_.geometry_consistent(recent->bbox, safe->bbox)) return false;
+    const auto near_motion = [&](const BBox& box) {
+      return std::hypot(box.x + .5F * box.width - motion_predicted.x - .5F * motion_predicted.width,
+                        box.y + .5F * box.height - motion_predicted.y - .5F * motion_predicted.height)
+          <= .5F * std::hypot(motion_predicted.width, motion_predicted.height);
+    };
+    return near_motion(recent->bbox) && near_motion(safe->bbox);
+  }();
   if (probe) {
     const auto& detector = probe->from(RecoveryCandidateSource::kDetector);
     const auto& tracker = probe->from(RecoveryCandidateSource::kRecent);
@@ -453,7 +476,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     predicted = anchor_detector ? detector->bbox : probe->preferred_evidence().bbox;
     if (!anchor_detector && !probe->subtarget_carrier &&
         config_.detector_target_mode == DetectorTargetMode::kFullObject &&
-        probe->has_detector_supported_hit()) {
+        (probe->has_detector_supported_hit() || paired_tracker_probe)) {
       const auto first_hit = std::find_if(probe->verifications.begin(),
           probe->verifications.end(), [](const auto& hit) { return hit.has_value(); });
       if (first_hit != probe->verifications.end() &&
@@ -569,7 +592,13 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       config_.detector_target_mode == DetectorTargetMode::kFullObject &&
       !plan.recovery_motion_audit && !recovery_candidates_.conflicted() &&
       probe->has_detector_supported_hit();
-  plan.search_scale = source == HypothesisSource::kDetector || verified_local_probe
+  // A unique current tracker pair has already localized a provisional object.
+  // Verify it locally while awaiting detector evidence; enlarging that crop
+  // can feed decoded scale growth back into the next search. This grants no
+  // detector support, identity confirmation, or observation authorization.
+  plan.recovery_paired_tracker_probe = paired_tracker_probe && !plan.recovery_motion_audit;
+  plan.search_scale = source == HypothesisSource::kDetector || verified_local_probe ||
+                          plan.recovery_paired_tracker_probe
                           ? config_.detector_search_scale
                           : search_scale_for(mode_, timestamp_ms);
   plan.hypothesis_source = source;
