@@ -3,6 +3,16 @@
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
 
+
+## 2026-11-22T18:36:00+08:00 当前双头几何门官方三轮完成，实际拦住003偏高恢复，整体仍未通过
+
+- 实测e0f1bd225ac0454f090bda96c8d580acb8487146，板端 `/home/neardi/Project/SOT/nt-ten-car-recovery-head-agreement-e0f1bd2`；source archive两端SHA45560333421af81651b218978497708d9125b08ffde1261cf75ad77c08939449，binary SHA7b3b2a4c759168dd063072fe2d4c1e5785fd6a59a67c24d834d57b31a35717cb。原生26/26（13.30s），主机25/25（7.31s）。同一冻结profile9c1d6c…、smoke/官方模型/manifest/labels/输入再次input-verification通过，board-identity/run.log记录Linux6.1.84/RKNN2.1.0/driver0.9.8。
+- build-run-recovery-head-agreement.sh实际PID105653已结束，REPEATS_COMPLETE，官方首GT/class2/initdet0/30FPS/camera true三轮30次exit0/271帧。collect/scp、verify-recovery-head-agreement.py、summarize-three-rounds.py recovery-head-agreement、初始化/输出中心/可见交集/占位/异步核对均执行。150文本SHA、初框协议通过，最大初框差0.000038px；archive两端SHA53a7883359d40824f1b53e55cac9bf05c12741c87dd21f2380fa58d9cbfc0051。板端runs/recovery-head-agreement-20261122，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-recovery-head-agreement-20261122`；未保存视频、未跑g5000。131可见交集/152出画占位通过，无真值可见控制关闭，异步覆盖0/让出37。
+- 新门实际只触发第三轮003的146：与旧df795e7错误运行及4947be2确认期回退运行的146相比，21项Recent/Safe原始框/指标/template_iou全部相同。此次hits3但accepted0、template_action NONE；147新候选使原确认归零，148/149/150累计后150恢复原深色车，153COMMIT，187仍正确，216停止接受，241后不接受邻车。failure-review.jpg已查看；head-agreement-events.json与car003-head-agreement-comparison.json保留原始行和比对字段。真实异步运行不同，不能声称整段逐位一致；此门确实避免了相同当前双头矛盾下的偏高建模。正确稳定恢复150相对前一同形态163提前13帧，仍比139真值可见晚11帧。
+- 全30无可见accepted_far或出画accepted，control可见超半GT对角线3点，等权平均误差2.804px。正式canonical三轮均4/10，full_object均5/10，不修改评分标准。重捕001188/188/188、002232/232/229、003144/146/150、004150/147/145、005187/187/186、006220/218/221（另133/134/134）、007232/233/230、008261/257/257、009无；010第一轮170恢复，后两轮169稳定可见但遮挡前已在136/134恢复，遮挡内持续错误接受。
+- 剩余明确反例：005三轮172；006第一轮199；010第二轮158～159、162～168和第三轮158～168全遮挡accepted。第三轮010逐帧图显示桥面响应被接纳，非原车可见检测。156/157进入暂定、PSR下降30.4%/35.8%；158 PSR仍低24.3%、APCE低13.7%、peak_margin低0.217，但现有joint_response_not_recovered仅同时检查PSR/APCE半阈值（12.5%/15%），APCE略越过恢复边界即回到accepted并学习降低基线。保留car010-occlusion-rows.json；下一步检查恢复迟滞是否应一致处理两项独立响应退化，不重新引入已否决的全局基线冻结。
+- 保留e0f1bd2为实验候选，main/Debug/手动启动器未改，无push或生产handoff。目标仍active，无后台任务或外部阻塞；不把本批无可见accepted_far当作全部稳定验收。
+
 ## 2026-11-22T18:25:41+08:00 已知全目标恢复等待当前可用双头几何一致，主机验证通过
 
 - 从干净b71a06c5c114940d7209246f4447ea8775c02808继续同一实验分支/worktree。上一轮完成50次诊断/回归并实际阻止003确认期漂移，属于进展；本轮无旧后台任务。只官方、首GT/car2、不保存视频。
