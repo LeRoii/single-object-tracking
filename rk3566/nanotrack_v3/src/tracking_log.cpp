@@ -1324,6 +1324,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "DETECTOR_TRACKING_SIZE_CONFIRMED";
   }
+  if (output.recovery_supported_center_fused) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_SUPPORTED_CENTER_FUSED";
+  }
   if (output.recovery_detector_center_fused) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_DETECTOR_CENTER_FUSED";

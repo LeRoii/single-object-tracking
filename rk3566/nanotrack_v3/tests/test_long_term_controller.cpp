@@ -4538,6 +4538,73 @@ void test_verified_recovery_blends_fresh_detector_center() {
   }
 }
 
+void test_verified_support_center_survives_detector_metadata_expiry() {
+  using namespace nanotrack;
+  for (int variant=0; variant<10; ++variant) {
+    ControllerConfig config;
+    config.motion_search_enabled=true;
+    config.search_reacquisition_min_age_ms=0;
+    config.detector_target_mode=variant==2 ? DetectorTargetMode::kSubtarget
+                                         : DetectorTargetMode::kFullObject;
+    config.recovery_requires_detector_support=true;
+    config.recovery_confirmation_required=3;
+    config.detector_stale_ms=150;
+    config.max_center_distance=10.F;
+    config.max_area_log_change=10.F;
+    config.max_aspect_log_change=10.F;
+    ResolvedControllerFixture controller(config);
+    const BBox detection{variant==8?0.F:100.F,100,40,40};
+    controller.initialize(detection,0,0,{400,300},variant==1
+        ?make_unknown_target_class(TargetClassReason::kNoMatch):make_fixed_target_class(2,true));
+    reject_frame(controller,1,40);
+    ControllerOutput output;
+    BBox final_box{};
+    for (std::uint64_t f=2; f<=4; ++f) {
+      auto plan=controller.begin_frame(f,f==2?80:f==3?160:variant==9?500:200,false);
+      if (f==2 && variant!=3) controller.recovery_candidates_.observe(
+          RecoveryCandidateSource::kDetector,detection,.9F,0,2,false);
+      if (f==4 && variant==4) plan.motion_predicted_bbox.y+=8.F;
+      BBox measured=f==2?detection:f==3?BBox{98.75F,92,42.5F,42.5F}:
+          BBox{97.5F,variant==4?92.F:variant==5?95.5F:84.F,45,45};
+      if (variant==8) measured.x=0;
+      final_box=measured;
+      if (f==4 && variant==6) {
+        controller.recovery_candidates_.mark_identity_conflict();
+      }
+      auto safe=reliable_observation(plan,TemplateKind::kSafe,measured,f);
+      if (f==4 && variant==7) safe.bbox.x+=30.F;
+      output=controller.finish_frame(plan,
+          {reliable_observation(plan,TemplateKind::kRecent,measured,f),safe},std::nullopt);
+      if (f<4) expect_true(!output.accepted && !output.recovery_detector_center_fused,
+                           "detector support cannot bypass the original three-hit recovery gate");
+      if (f==3 && variant==0) {
+        const auto* candidate=controller.recovery_candidates_.select_probe();
+        expect_true(candidate && !candidate->from(RecoveryCandidateSource::kDetector) &&
+                        candidate->has_detector_supported_hit(),
+                    "fixture retains verified support after detector metadata expires");
+      }
+    }
+    const bool fused=variant==0 || variant==4;
+    expect_true(output.recovery_detector_center_fused==fused,
+                "only a confirmed known full object uses the live bounded support center");
+    if (fused) {
+      expect_true(output.accepted && output.reacquired && output.recovery_support_reference &&
+                      output.selected_observation_bbox,
+                  "support-center correction follows recovery authorization and preserves the raw box");
+      expect_near(output.tracking_bbox.y+.5F*output.tracking_bbox.height,
+                  variant==4?121.25F:113.25F,.001F,
+                  "bounded support corrects the high center with independent motion translation");
+      expect_near(output.tracking_bbox.width,final_box.width,.001F,
+                  "center fusion does not replace tracker dimensions");
+      expect_near(output.control_bbox.y,output.tracking_bbox.y,.001F,
+                  "control and tracking use the same verified corrected center");
+    }
+    if (variant==3 || variant==6 || variant==7 || variant==9)
+      expect_true(!output.accepted && !output.reacquired,
+                  "missing support or conflicting heads cannot be rescued by center fusion");
+  }
+}
+
 void test_unknown_response_grace() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5849,6 +5916,7 @@ int main() {
   test_tracker_pair_can_admit_off_motion_detector();
   test_motion_gate_grows_without_authorizing_recovery();
   test_verified_recovery_blends_fresh_detector_center();
+  test_verified_support_center_survives_detector_metadata_expiry();
   test_subtarget_probe_abort_does_not_advance_cursor();
   test_atomic_search_reacquisition_and_template_probation();
   test_off_center_recovery_motion_audit();

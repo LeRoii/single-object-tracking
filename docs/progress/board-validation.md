@@ -18,6 +18,16 @@
 
 
 
+
+## 2026-11-22T21:49:00+08:00 有效detector支持中心参与已确认恢复，主机验证通过，待官方十目标板测
+
+- 从cb80f25d4d05c770eda872a5c1dde60700a94432继续codex/rk3588-ten-car-trajectory、同一工作树。工作区原干净；main8614477/Debugb693910/数据集6b927bc/交叉编译3fffd20/det实验742b1f2与上次一致，本次没有消费新上游结果。上轮为实质进展，当前无阻塞。
+- 诊断边界：f9f6c46补充第4次003148的raw接受中心与运动补偿支持中心距离16.510px、归一化0.334643（原最终支持门0.35内），但投影参考与当前框IoU0.460205（低于原同时框关联0.50）。现有融合还要求candidate.from(Detector)仍新鲜；身份确认则允许已绑定NanoTrack hit的支持戳延续到三帧确认窗口。历史日志不能完整还原当帧候选的全部detector metadata，不能仅凭Safe来源断言具体短路原因；单测已实证“raw metadata到期、真实支持hit仍有效”会恢复却不修中心。
+- 变更只在原已确认重捕路径：known FullObject、真实支持hit仍在原窗口、原RECOVERY_SUPPORT_CENTER门已通过，选择已有supported_geometry_reference（随独立motion平移），不取临时tracker漂移中心；边缘裁剪不使用此新路径。沿用已有0.5权重及0.5×center_tolerance deadband，只修中心、保留NanoTrack尺寸；不新增支持、不延长寿命、不提前确认、不放宽身份/双头/支持门。Unknown及无投影参考仍保留原fresh detector融合行为；Subtarget不融合。新增RECOVERY_SUPPORTED_CENTER_FUSED与已有RECOVERY_SUPPORT_REFERENCE、原raw头并列记录。
+- 10路径测试覆盖metadata过期但支持有效、运动投影、Unknown/Subtarget、无支持、小偏差deadband、冲突、两头不一致、裁剪边缘、时间跳变导致支持失效。旧实现4断言实际失败，修正主机CTest25/25（7.47s）；补时间跳变用例后controller专项通过（0.10s），git diff --check通过。原fresh-detector融合等既有断言不变。证据artifacts/board-validation/verified-support-center-host-20261122。
+- 固定规则离线算术检查上轮40次中未融合且有真实reference的5项：可见中心均误差9.391→假设6.247px；00314820.24→12.12、00315614.67→9.01、0031456.34→1.72；007228两项3.00→4.22、2.71→4.17。明确有小幅负例，不能概称全面改善；未用GT选阈值/权重。此仅输出中心算术，不是闭环tracker/candidate重放；实际目标模板/下一帧裁剪影响须板测。
+- 下一步独立原生build/CTest及官方十目标三轮，重点003首次框和后续试用/007退化/身份错误；原评估标准保留。未改main/Debug/手动启动器，不push/不晋级；只官方、不保存视频，目标active。
+
 ## 2026-11-22T21:40:52+08:00 回退日志修正版完成官方003五次，当前无后台任务；下一步定位首次恢复偏高
 
 - 实测8051788fe88a0dcf416079029f6c688f910bfe19，仅tracking_log.cpp及对应测试/进度相对f9f6c46改变，controller/runtime算法字节未改变。板端/home/neardi/Project/SOT/nt-ten-car-recovery-rollback-trace-8051788，source archive两端SHA0e97b6305295360e507ebc47f7e15d426ae5449e6e3025de882d9177b0f040e6，binary SHA24b0dc3cb6f45b6d03654a7e4a59588982cedcfb9d0c917d8da5ba03c01f6060；原生26/26（13.19s）、主机25/25（7.44s）。冻结官方模型/输入清单及profile9c1d6c…、板端Linux/RKNN/librknnrt身份均复核留档。

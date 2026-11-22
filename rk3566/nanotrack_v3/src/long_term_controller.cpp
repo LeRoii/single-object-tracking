@@ -2374,32 +2374,49 @@ void LongTermController::defer_recovery_acceptance(
                           BBox{0.0F, 0.0F, bbox.width, restored_height}, frame_size_);
     }
   }
-  // A detector-supported candidate has already passed the independent
-  // NanoTrack confirmation gate. Use its recent full-object center as one
-  // measurement of the confirmed object when the centers differ materially,
-  // while retaining NanoTrack's size. A small correction needlessly changes
-  // the next tracker crop; half the existing confirmation center tolerance
-  // provides the scale-aware deadband.
+  // Recovery has already passed all tracker, identity and support gates.
+  // The bounded support reference remains attached to a live verified hit
+  // after raw detector metadata expires. Its center is translated by the
+  // independent motion hypothesis; it must not follow tentative tracker drift.
+  // Fuse centers only, preserving the existing half-tolerance deadband and
+  // equal weighting. A clipped detector envelope is not a full-object center.
   if (config_.detector_target_mode == DetectorTargetMode::kFullObject &&
       output.recovery_candidate_key) {
     const auto* candidate = recovery_candidates_.find(*output.recovery_candidate_key);
-    const auto* detector = candidate &&
-        candidate->from(RecoveryCandidateSource::kDetector)
-        ? &*candidate->from(RecoveryCandidateSource::kDetector) : nullptr;
-    if (candidate && candidate->has_detector_supported_hit() && detector &&
-        detector->frame_id <= plan.frame_id &&
-        detector->timestamp_ms <= plan.timestamp_ms &&
-        plan.timestamp_ms - detector->timestamp_ms <= config_.detector_stale_ms &&
-        recovery_candidates_.geometry_consistent(bbox, detector->bbox) &&
-        normalized_center_distance(bbox, detector->bbox) >=
+    std::optional<BBox> center_reference;
+    bool verified_support_reference = false;
+    if (target_class_.status != TargetClassStatus::kUnknown && candidate &&
+        candidate->has_detector_supported_hit() && output.recovery_support_reference &&
+        !touches_image_boundary(*output.recovery_support_reference, frame_size_) &&
+        !touches_image_boundary(bbox, frame_size_) &&
+        normalized_center_distance(bbox, *output.recovery_support_reference) <=
+            config_.detector_confirmation_center_distance) {
+      center_reference = output.recovery_support_reference;
+      verified_support_reference = true;
+    } else {
+      // Preserve the original fresh-detector path for existing callers,
+      // including UNKNOWN sessions without a projected support reference.
+      const auto* detector = candidate &&
+          candidate->from(RecoveryCandidateSource::kDetector)
+          ? &*candidate->from(RecoveryCandidateSource::kDetector) : nullptr;
+      if (candidate && candidate->has_detector_supported_hit() && detector &&
+          detector->frame_id <= plan.frame_id &&
+          detector->timestamp_ms <= plan.timestamp_ms &&
+          plan.timestamp_ms - detector->timestamp_ms <= config_.detector_stale_ms &&
+          recovery_candidates_.geometry_consistent(bbox, detector->bbox)) {
+        center_reference = detector->bbox;
+      }
+    }
+    if (center_reference && normalized_center_distance(bbox, *center_reference) >=
             0.5F * config_.detector_confirmation_center_distance) {
       const float tracker_cx = bbox.x + 0.5F * bbox.width;
       const float tracker_cy = bbox.y + 0.5F * bbox.height;
-      const float detector_cx = detector->bbox.x + 0.5F * detector->bbox.width;
-      const float detector_cy = detector->bbox.y + 0.5F * detector->bbox.height;
+      const float detector_cx = center_reference->x + 0.5F * center_reference->width;
+      const float detector_cy = center_reference->y + 0.5F * center_reference->height;
       bbox = centered_box(0.5F * (tracker_cx + detector_cx),
                           0.5F * (tracker_cy + detector_cy), bbox, frame_size_);
       output.recovery_detector_center_fused = true;
+      output.recovery_supported_center_fused = verified_support_reference;
     }
   }
   recovery->bbox = bbox;
