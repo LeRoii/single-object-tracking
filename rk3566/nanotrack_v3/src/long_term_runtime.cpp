@@ -1405,7 +1405,23 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         });
     result.camera_history_clipped = camera && camera->valid &&
         (clipped(controller_.current_bbox()) || raw_clipped);
-    if (!result.camera_history_clipped &&
+    // Identity can remain reliable while a partial view shifts the measured
+    // center. Require a stable response for camera-relative velocity training,
+    // without changing this frame's observation acceptance or trusted state.
+    // These deltas refer to Recent only; do not apply them to another template.
+    const auto& config = controller_.config();
+    const auto dropped = [](const std::optional<float>& delta, float threshold) {
+      return delta && *delta < -0.5F * threshold;
+    };
+    const int response_drops =
+        int(dropped(result.output.response_psr_relative_delta, config.response_psr_drop_ratio)) +
+        int(dropped(result.output.response_apce_relative_delta, config.response_apce_drop_ratio)) +
+        int(dropped(result.output.response_peak_margin_absolute_delta, config.occlusion_peak_margin_drop));
+    result.camera_history_response_held = camera && camera->valid &&
+        std::isfinite(camera->x) && std::isfinite(camera->y) &&
+        result.output.selected_template == TemplateKind::kRecent &&
+        result.output.trusted_response_reference && response_drops >= 2;
+    if (!result.camera_history_clipped && !result.camera_history_response_held &&
         next_camera_motion.observe(controller_.current_bbox())) {
       result.camera_history_sample_bbox = controller_.current_bbox();
     }

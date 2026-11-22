@@ -1176,6 +1176,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += trace.str();
   }
+  if (result.camera_history_response_held) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "CAMERA_HISTORY_RESPONSE_HELD";
+  }
   if (result.camera_history_clipped) {
     if (!row.note.empty()) row.note += ";";
     row.note += "CAMERA_HISTORY_CLIPPED";

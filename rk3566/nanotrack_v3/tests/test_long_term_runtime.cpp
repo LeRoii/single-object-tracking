@@ -2861,6 +2861,63 @@ void test_camera_history_transaction_and_reset() {
   expect_true(!reset.plan.camera_motion_applied, "reinitialization clears camera-derived target history");
 }
 
+void test_camera_history_requires_stable_recent_response() {
+  using namespace nanotrack;
+  for (int condition = 0; condition < 12; ++condition) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.recent_update_interval_ms = 10000;
+    if (condition==8) {
+      config.response_psr_drop_ratio=.40F;
+      config.response_apce_drop_ratio=.60F;
+      config.occlusion_peak_margin_drop=.04F;
+    }
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    LongTermRuntime runtime(config, tracker, detector);
+    std::vector<std::uint8_t> data(640*480*3, 0);
+    ImageView image{data.data(), 640, 480, 640*3, 3};
+    runtime.initialize(image, {100,100,20,20}, 0, 0);
+    const int warm_frames = condition == 7 ? 2 : 12;
+    for (int i=1; i<=warm_frames; ++i) {
+      tracker.reliable_bbox = BBox{100+float(i),100,20,20};
+      runtime.process_frame(image,i,i*40,false,CameraTranslation{1,double(i),0,true});
+    }
+    const auto frame = static_cast<std::uint64_t>(warm_frames+1);
+    const auto time = static_cast<std::int64_t>(frame*40);
+    const BBox box{100+float(frame),100,20,20};
+    ResponseMetrics metrics{.92F,.90F,10.F,12.F,.20F};
+    // Each reduction is below the ordinary entry threshold, but above its
+    // existing half-threshold recovery band. Two votes affect history only.
+    if (condition==0 || condition==2 || condition==3 || condition>=7) metrics.psr=8.5F;
+    if (condition==1 || condition==2 || condition==4) metrics.apce=9.6F;
+    if (condition==0 || condition==1 || condition==5 || condition>=7) metrics.peak_margin=.185F;
+    tracker.observation_override = std::vector<TrackerObservation>{
+        {frame,time,box,metrics,TemplateKind::kRecent,frame}};
+    std::optional<CameraTranslation> camera=CameraTranslation{1,double(frame),0,true};
+    if (condition==9) camera.reset();
+    if (condition==10) camera->valid=false;
+    if (condition==11) camera->x=std::numeric_limits<double>::quiet_NaN();
+    const auto r=runtime.process_frame(image,frame,time,false,camera);
+    expect_true(r.output.accepted && r.output.motion_update_valid &&
+                    r.output.tracking_phase==TrackingPhase::kTracking &&
+                    std::abs(runtime.controller().current_bbox().x-box.x)<.01F,
+                "response history filter leaves ordinary accepted state and motion authorization intact");
+    const bool held=condition<3;
+    const bool admitted=!held && condition<9;
+    expect_true(r.camera_history_response_held==held,
+                "motion-only response hold is explicit in runtime telemetry");
+    expect_true((make_tracking_log_row(r).note.find("CAMERA_HISTORY_RESPONSE_HELD")!=std::string::npos)==held,
+                "motion-only response hold reaches saved frame logs");
+    expect_true(r.camera_history_sample_bbox.has_value()==admitted,
+                "two softened response metrics pause camera history; one metric or absent baseline does not");
+    const auto note=make_tracking_log_row(r).note;
+    expect_true((note.find("CAMERA_SAMPLE(bbox=")!=std::string::npos)==admitted,
+                "frame trace reports only actually admitted camera samples");
+  }
+}
+
 void test_camera_search_publishes_visible_extent() {
   using namespace nanotrack;
   for (int edge = 0; edge < 4; ++edge) {
@@ -3015,6 +3072,7 @@ void test_failed_acceptance_preserves_search_wait_credit() {
 
 int main() {
   test_failed_acceptance_preserves_search_wait_credit();
+  test_camera_history_requires_stable_recent_response();
   test_camera_search_publishes_visible_extent();
   test_camera_history_ignores_censored_centers();
   test_camera_history_transaction_and_reset();

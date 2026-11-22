@@ -15,6 +15,17 @@
 
 
 
+## 2026-11-22T20:38:58+08:00 官方诊断十目标完成并精确复现运动预测；运动历史响应筛选候选主机通过
+
+- 诊断源码70b0f24，板端 `/home/neardi/Project/SOT/nt-ten-car-camera-trace-70b0f24`，source archive两端SHA0fe62a8589c2acf27e4e86bff3b068c46d3045058e13a2fcde1ee3a7b5b9a00b；binary SHAd0e7ed7f7679ae0109c11cf2a58a835f6924e2b12ba16c7a3d95b6f945367ea5。原生26/26（13.21s）；冻结profile9c1d6c…、官方模型/manifest/labels/video清单及板端runtime身份按原脚本再次校验。真实PID121839结束、ps无残留、REPEATS_COMPLETE。官方首GT/car2/30FPS/camera true各一次十目标，均exit0/271帧，无视频/g5000。
+- collect/scp/verify-camera-trace.py/summarize-one-round.py camera-trace及五项核对执行；50文本SHA、10初始化协议（最大初框差0.000038px）通过。适配10次的校验脚本曾误将FPS断言30一并替换为10，已修正回30并实际重跑通过，不能将该脚本错误称为程序失败。40可见交集/53出画占位通过、无真值可见control_invalid、异步0覆盖/7让出。archive两端SHAaeab18ee2822b8dac617eb90ad77cd93119c3a575b943515e370d29f9a9b4043。主机artifacts/board-validation/ten-car-camera-trace-20261122，板端runs/camera-trace-20261122；静态图已查看，003147接受中心仍偏高，未声称全达标。正式canonical3/10、full_object5/10；control超半对角线2点、等权均误差2.931px。
+- analyze-camera-trace.py用实际2700个相机输入、2218个真正入样的controller bbox，喂给包含原CameraSearchMotion头文件的独立C++ replay，235个CAMERA_SEARCH_EXTENT全部逐坐标相符，最大差0.0000005px，仅记录6位小数舍入。输入TSV/输出/源码/摘要保存；这是相机模型精确复现，不是整条异步detector/NanoTrack重放。
+- 固定同一实际历史、GT仅事后评分，离线比较59个可见且未接受的相机预测帧：原均16.443px/max30.477；仿射均16.035/max31.141，008/010回退；最后样本作起点均21.260/max37.358；半秒历史只有51共同帧（缺8，含004早期稀疏history），均23.956/max49.622，对应原15.553/max29.099。均不进入运行时。artifacts/board-validation/camera-exact-model-diagnostic-20261122保存模型/事件/脚本/配对覆盖与边界。
+- 另一个仅训练输入的试算：已被接受的Recent若PSR/APCE/margin相对现有基线中至少两项超过现有阈值的一半，则本帧不进入camera history，原状态接受不变。59帧全覆盖，均15.229px；006五个可见预测帧均27.662→19.757px；001/003改善，005/007/010轻微增加，004/008不变。该数值只是固定历史离线证据，不能提前声称板端收益。
+- 新候选只在原本具备训练资格的Runtime分支检查Recent已有delta及config三项阈值；无新增GT/车型/帧号条件、未改模型拟合、裁剪、controller接受、可信状态更新或状态机。两项退化则CAMERA_HISTORY_RESPONSE_HELD、无CAMERA_SAMPLE；单项退化/缺基线继续原训练，其他模板不套用Recent基线，无有效有限camera不虚报。拒绝的是运动历史采样，不是这帧跟踪输出；这与已撤回8c976a3修改恢复接受判定不同。
+- 新测试旧实现实际6断言失败；增加三种指标配对、三种单项、健康帧、冷启动、配置阈值改变、缺camera/invalid/nonfinite共12条件，并验证accepted/motion_update_valid/可信中心照旧和日志实际入样。最终主机25/25（7.82s）、diff check通过，artifacts/board-validation/camera-history-response-host-20261122。下一步独立板端原生26项及官方十目标三轮，核对实际held事件、可见预测偏差和重捕获延迟/错误接受，不把离线改善当最终结果。
+- 目标active，无外部阻塞；main/Debug/手动启动器未改，不push、不生产handoff；只官方、不保存视频范围继续。
+
 ## 2026-11-22T20:27:35+08:00 支持中心官方三轮完成；增加相机运动原始输入诊断
 
 - 工作树 `.worktrees/rk3588-official-g5000-gt`、分支codex/rk3588-ten-car-trajectory，基线8fb7770f；本次算法实测源码84f04fb743a42f30407ca9d5999eee4779c0df8c。板端 `/home/neardi/Project/SOT/nt-ten-car-support-center-84f04fb` 原生26/26（13.65s），binary SHAf518027adc57306bc51b68d19a57fceec44fd4ea6ec0ae1c2e1bbb5b259b7fc8；source archive两端SHA8d9e06e8b1c8a30d0e6010eb1092863d3234118fdc17677d6cfb804cf4adea12。冻结profile9c1d6c…、官方模型/manifest/labels/video校验通过，board-identity/run.log保存Linux6.1.84/RKNN2.1.0/driver0.9.8/runtime hash。
