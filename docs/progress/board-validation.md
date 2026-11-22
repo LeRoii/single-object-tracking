@@ -2,6 +2,12 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-11-22T16:44:28+08:00 最新占位框修正已启动官方完整回归（运行中）
+
+- 源码4ca057cacfe5c2b87e5daa39faabc8b1ba46690e已提交且工作树干净，source archive两端SHA 5e10a89eee480b9df51e9d8a3b95d22cf47848f7d9d33b5c868ee2e423e65506。
+- 已实际执行`setsid nohup bash /tmp/build-run-offscreen-hold.sh > /tmp/nt-offscreen-hold-build-run.log 2>&1 < /dev/null &`。ps现场确认**真实PID88529仍存活**（前台启动器88528退出不表示工作结束），build.log进度40%。板端目录`/home/neardi/Project/SOT/nt-ten-car-offscreen-hold-4ca057c`，将顺序原生build/CTest和官方首GT/car2/30FPS/camera true三轮10目标，输出runs/offscreen-hold-20261122；未保存视频，无g5000尾段。
+- 下一轮先轮询同一PID/日志，不能因启动器Done或观察超时重启。收集脚本`/tmp/collect-offscreen-hold.sh`，主机验证`/tmp/verify-offscreen-hold.py`，分析沿用summarize-three-rounds.py offscreen-hold、analyze-visible-extent.py和compare-offscreen-hold.py。当前尚无这版的板端完成结果，目标active。
+
 ## 2026-11-22T16:43:17+08:00 可见范围输出官方三轮完成；补无效框回跳
 
 - 实测源码7607b10d32cc26e9cdeb8b6c4b9165361fe4adcd，板端`/home/neardi/Project/SOT/nt-ten-car-visible-contract-7607b10`。源码archive两端SHA 41a9a83842206f987b7134b74d12d3aeb143a8a79e61039bfaf21340fb778bfe，binary SHA 7f4fe6d2a2a42d069ca0d771bf33c645c3011c7611d9066ac5a11584dc42c8a6。原生26/26（13.32s），主机25/25（14.64s）。同profile9c1d6c…、官方模型/manifest/label/输入已再次校验，board-identity.txt/run.log记录Linux6.1.84/RKNN2.1.0/driver0.9.8。实际setsid/nohup脚本PID86401已结束，无残留。
