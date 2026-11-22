@@ -1421,6 +1421,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         std::isfinite(camera->x) && std::isfinite(camera->y) &&
         result.output.selected_template == TemplateKind::kRecent &&
         result.output.trusted_response_reference && response_drops >= 2;
+    if (result.camera_history_response_held && !result.camera_history_clipped) {
+      result.camera_history_response_held_bbox = controller_.current_bbox();
+    }
     if (!result.camera_history_clipped && !result.camera_history_response_held &&
         next_camera_motion.observe(controller_.current_bbox())) {
       result.camera_history_sample_bbox = controller_.current_bbox();

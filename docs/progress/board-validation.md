@@ -15,6 +15,11 @@
 
 
 
+## 2026-11-22T20:41:10+08:00 补齐被跳过运动样本的精确几何，部署前冻结
+
+- 在7e01e74候选上，CAMERA_HISTORY_RESPONSE_HELD追加实际controller.current_bbox的float round-trip精度记录，与CAMERA_SAMPLE实际入样明确分开；已裁剪样本不登记为可恢复的反事实输入。后续可在同一真实运行的相机输入/可信框/状态时序下只切换采样门，验证预测差异，仍不能声称重放整条detector/跟踪反馈闭环。
+- 新日志断言及主机25/25（7.46s）、diff check通过。7e01e74源包仅上传暂存，未启动构建/测试、未形成板端证据；本次将以新提交另建板端目录并重新核对包hash。已结束诊断PID121839不再等待。
+
 ## 2026-11-22T20:38:58+08:00 官方诊断十目标完成并精确复现运动预测；运动历史响应筛选候选主机通过
 
 - 诊断源码70b0f24，板端 `/home/neardi/Project/SOT/nt-ten-car-camera-trace-70b0f24`，source archive两端SHA0fe62a8589c2acf27e4e86bff3b068c46d3045058e13a2fcde1ee3a7b5b9a00b；binary SHAd0e7ed7f7679ae0109c11cf2a58a835f6924e2b12ba16c7a3d95b6f945367ea5。原生26/26（13.21s）；冻结profile9c1d6c…、官方模型/manifest/labels/video清单及板端runtime身份按原脚本再次校验。真实PID121839结束、ps无残留、REPEATS_COMPLETE。官方首GT/car2/30FPS/camera true各一次十目标，均exit0/271帧，无视频/g5000。

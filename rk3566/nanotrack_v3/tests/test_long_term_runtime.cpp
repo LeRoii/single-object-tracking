@@ -2906,6 +2906,10 @@ void test_camera_history_requires_stable_recent_response() {
                 "response history filter leaves ordinary accepted state and motion authorization intact");
     const bool held=condition<3;
     const bool admitted=!held && condition<9;
+    expect_true(r.camera_history_response_held_bbox.has_value()==held,
+                "held training geometry is separate from admitted samples for exact counterfactual replay");
+    if (held) expect_true(r.camera_history_response_held_bbox->x==runtime.controller().current_bbox().x,
+                          "held sample retains the actual committed center, not published geometry");
     expect_true(r.camera_history_response_held==held,
                 "motion-only response hold is explicit in runtime telemetry");
     expect_true((make_tracking_log_row(r).note.find("CAMERA_HISTORY_RESPONSE_HELD")!=std::string::npos)==held,

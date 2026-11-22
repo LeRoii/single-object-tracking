@@ -1179,6 +1179,14 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   if (result.camera_history_response_held) {
     if (!row.note.empty()) row.note += ";";
     row.note += "CAMERA_HISTORY_RESPONSE_HELD";
+    if (result.camera_history_response_held_bbox) {
+      const auto& box = *result.camera_history_response_held_bbox;
+      std::ostringstream trace;
+      trace << std::setprecision(std::numeric_limits<float>::max_digits10)
+            << "(bbox=" << box.x << "," << box.y << ","
+            << box.width << "," << box.height << ")";
+      row.note += trace.str();
+    }
   }
   if (result.camera_history_clipped) {
     if (!row.note.empty()) row.note += ";";
