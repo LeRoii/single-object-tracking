@@ -3,6 +3,17 @@
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
 
+## 2026-11-22T18:21:19+08:00 恢复双头分离修正完成官方40次，真实阻止003确认期漂移，恢复仍偏晚
+
+- 实测源码4947be2cae560705094db1e6392999b979652ccd，板端 `/home/neardi/Project/SOT/nt-ten-car-probation-disagreement-4947be2`；source archive两端SHA ea69d6396b7df96b8c84417ed8c2adb86962e178043884f96f48877481fcfd42，程序SHA 7e33d2efa0978818e9a3b43e28affe2bd50d2ad860061d67f0ab0b3c014ea563。原生26/26（13.98s）、主机25/25（8.00s）。profile仍9c1d6c356085291aee1b76a62a3fa5969e596dd2d93b45b484568099467e0c46，smoke/model/manifest/label/视频冻结身份再次input-verification通过，系统/运行库身份保留于board-identity.txt及run.log。
+- 实际build-run-probation-disagreement.sh真实PID103230完成；官方三轮30次exit0/271帧，首GT/car2/initdet0/30FPS/camera true。执行collect/scp、verify-probation-disagreement.py、summarize-three-rounds.py probation-disagreement、初始化/全输出中心/可见交集/占位/异步与新事件核对。150文本SHA通过，初框最大差0.000038px。archive两端SHA 76efffcdcbdd7d21a19708b3e7b6cc7cfe33cbfcead0b356ed2a72094613ee77；板端runs/probation-disagreement-20261122，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-probation-disagreement-20261122`。137可见交集、149出画占位通过，无真值可见控制关闭，异步覆盖0/让出36。无视频/g5000。
+- 30次无accepted_far、无出画accepted；control可见超半GT对角线6点，均误差的等权平均2.769px。正式canonical2/10、3/10、3/10，full_object4/10、5/10、5/10。005仍三轮172遮挡accepted，006第一轮199。重捕001188/187/187、002230/231/229、003144/148/145、004147/145/145、005187/190/187、006217/221/216（另133/134/134）、007230/233/232、008260/262/257、009无、010169/169/170。新增geometry conflict在这30次未触发，不能把与上批差异归因修正收益。
+- 随后顺序执行run-probation-disagreement-car003.sh，真实PID105304已完成且无残留；仅003同一首GT、官方权重额外10次，非扰动框。板端runs/probation-disagreement-car003-repeat-20261122，主机 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-probation-disagreement-car003-repeat-20261122`。结果archive两端SHA 5a6f610aaa7fad05a4dbdd0c2e7755654c4eb6adc2193bad070624364d1af7e3；50文本SHA、10次exit0/271帧/首GT协议通过，初框最大差0.000021px；158可见交集及397出画占位通过，无真值可见控制关闭；异步覆盖0/让出25。
+- 额外十次最终稳定正确恢复145/144/143/154/145/145/143/144/149/163。全无accepted_far、完全遮挡接受或出画接受，但全可见control仍6个超半对角线点。正式canonical及full_object均0/10，未改评分/真值，不能称整体PASS。
+- **实际执行证据**：第10次复现146恢复偏高/桥面模板，147～153共7帧RECOVERY_PROBATION_GEOMETRY_CONFLICT全部accepted0；153按原预算ROLLBACK_RECENT/SEARCHING，163重新捕获原深色车，后续到216持续正确，217遮挡停止接受，241出画control失效且不接受邻车。failure-review.jpg已查看，完整139～170行及before-after-case.json保留。与旧df795e7/on-3/car003的146/147相比，17项tracking/Recent/Staged框、PSR/APCE及模板IoU全部相同；148起旧实现accepted1、新实现accepted0。两个真实运行有异步detector差异，不能声称全链路逐位对照，但新处理确实在旧失稳形态下阻止了继续可信接受。
+- **保留本修正为实验分支候选**，仍非整体完成：第10次稳定恢复163，相对139可见晚24帧（0.8s），147～162控制仍偏高；新规则解决了无限期接受分离Staged的问题，没有修好最初146偏高恢复，也没有修好005/006遮挡判定或010重复候选延迟。后续优先检查首次恢复的观测/模板几何和失败确认期的预测连续性，再处理已明确的多重候选关联；不得用本批无错跟代替最终全部目标的稳定性验收。
+- 目标active，本轮完成诊断10次、主机修正和官方40次验证，当前无后台任务/外部阻塞。main/Debug/手动部署未改，无push/生产handoff。后续仍只官方、不保存视频。
+
 ## 2026-11-22T18:09:20+08:00 冲突定向取证发现003仍可错跟；限制恢复确认期的可靠双头分离
 
 - 诊断源码df795e75d44fab92b3cf03cf898fd964134af5b9，板端 `/home/neardi/Project/SOT/nt-ten-car-conflict-trace-df795e7`；source archive两端SHA 7d4a124d5af85cf581baebc84f67a5612f8f30688be35f817b3b9af96f8b5a7d，程序SHA fe7e69734fe75526de732f6940efe3d4c9e9277fd970ac91a7af69eff6305217。原生26/26（13.23s）、主机25/25（7.63s）。profile/model/manifest/labels/input与此前官方冻结身份一致且input-verification.txt通过，board-identity.txt/run.log记录系统和RKNN身份。
