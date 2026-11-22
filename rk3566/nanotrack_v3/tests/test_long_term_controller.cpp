@@ -2619,6 +2619,8 @@ void test_unknown_class_tracker_only_recovery() {
         const bool should_recover = id == 5 && state.status == TargetClassStatus::kUnknown;
         expect_true(output.accepted == should_recover && output.reacquired == should_recover,
                     "only UNKNOWN bypasses detector support after three tracker confirmations");
+        if (should_recover) expect_true(!controller.unaccepted_since_ms_,
+            "successful recovery transaction clears old waiting credit");
         if (should_recover)
           expect_true(output.observation_valid && output.control_valid &&
                           output.accepted_observation_path == AcceptedObservationPath::kSearchReacquisition,
@@ -4999,7 +5001,107 @@ void test_camera_search_hint_is_provisional_and_consistent() {
   controller.abort_frame();
 }
 
+void test_search_wait_includes_continuous_unaccepted_frames() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled=true;
+  config.occlusion_min_reference_samples=3;
+  config.suspicion_enter_ms=80;
+  config.suspicion_clear_ms=80;
+  config.uncertain_ms=120;
+  config.search_reacquisition_min_age_ms=400;
+  config.stable_frames_for_update=50;
+  config.recovery_requires_detector_support=true;
+  config.recovery_confirmation_required=3;
+  const BBox box{70,50,30,30};
+  const ResponseMetrics healthy{.98F,.96F,20,30,.28F};
+  const ResponseMetrics degraded{.98F,.96F,11,16,.15F};
+  auto track=[&](ResolvedControllerFixture& controller,std::uint64_t id,const ResponseMetrics& metrics) {
+    const auto plan=controller.begin_frame(id,id*40,false);
+    auto recent=reliable_observation(plan,TemplateKind::kRecent,box,id);
+    recent.metrics=metrics;
+    std::vector<TrackerObservation> observations{recent};
+    if(plan.template_run_mode==TemplateRunMode::kRecentAndSafe)
+      observations.push_back(rejected_observation(plan,TemplateKind::kSafe,box,id));
+    return controller.finish_frame(plan,observations,std::nullopt);
+  };
+  ResolvedControllerFixture controller(config);
+  controller.initialize(box,0,0,{320,240},make_fixed_target_class(2,true));
+  for(std::uint64_t id=1;id<=3;++id) expect_true(track(controller,id,healthy).accepted,
+      "wait fixture starts with accepted observations");
+  for(std::uint64_t id=4;id<=9;++id) {
+    const auto out=track(controller,id,degraded);
+    expect_true(!out.accepted && (id<9 ? out.tracking_phase==TrackingPhase::kSuspected :
+        out.tracking_phase==TrackingPhase::kSearching),"wait fixture has continuous rejection before search");
+  }
+  expect_true(!controller.search_reacquisition_eligible(559) &&
+              controller.search_reacquisition_eligible(560),
+              "400ms wait starts at the first unaccepted frame, not again at SEARCH");
+  for(std::uint64_t id=10;id<=14;++id) {
+    const auto plan=controller.begin_frame(id,id*40,false);
+    const auto out=controller.finish_frame(plan,{},std::nullopt);
+    expect_true(!out.accepted && !out.reacquired,"elapsed wait alone never accepts a target");
+    expect_true(out.recovery_wait_credit_ms==200,"diagnostic reports pre-search time only");
+  }
+  controller.initialize(box,19,760,{320,240},make_fixed_target_class(2,true));
+  reject_frame(controller,20,800);
+  expect_true(!controller.search_reacquisition_eligible(1199) &&
+              controller.search_reacquisition_eligible(1200),
+              "reinitialization and direct SEARCH retain the original 400ms wait");
+
+  ResolvedControllerFixture cleared(config);
+  cleared.initialize(box,0,0,{320,240},make_fixed_target_class(2,true));
+  for(std::uint64_t id=1;id<=3;++id) track(cleared,id,healthy);
+  for(std::uint64_t id=4;id<=6;++id) track(cleared,id,degraded);
+  for(std::uint64_t id=7;id<=9;++id) {
+    const auto out=track(cleared,id,healthy);
+    if(id==9) expect_true(out.accepted,"healthy tracking clears the tentative episode");
+  }
+  reject_frame(cleared,10,400);
+  expect_true(!cleared.search_reacquisition_eligible(799) &&
+              cleared.search_reacquisition_eligible(800),
+              "a real accepted observation clears all earlier waiting credit");
+
+  for (bool apply : {false,true}) {
+    LongTermController staged(config);
+    staged.initialize(box,0,0,{320,240});
+    ControllerOutput out;
+    for(std::uint64_t id=1;id<=16;++id) {
+      const auto plan=staged.begin_frame(id,id*40,false);
+      std::vector<TrackerObservation> observations;
+      if(id<=9) {
+        auto recent=reliable_observation(plan,TemplateKind::kRecent,box,id);
+        recent.metrics=id<=3?healthy:degraded;
+        observations.push_back(recent);
+      } else if(id>=14) {
+        observations={reliable_observation(plan,TemplateKind::kRecent,box,id),
+                      reliable_observation(plan,TemplateKind::kSafe,box,id)};
+      }
+      out=staged.finish_frame(plan,observations,std::nullopt);
+    }
+    expect_true(out.template_transition && out.reacquired,
+                "credit fixture reaches a pending recovery transaction");
+    expect_true(staged.publish_template_transition(out,apply ? TemplateTransitionResult::kApplied :
+                      TemplateTransitionResult::kPrepareFailed),"fixture resolves recovery transaction");
+    expect_true(apply ? !staged.unaccepted_since_ms_ : staged.search_reacquisition_eligible(640),
+                "only successful recovery clears waiting credit; failed prepare retains it");
+  }
+
+  for(int variant=0;variant<3;++variant) {
+    ResolvedControllerFixture gap(config);
+    gap.initialize(box,0,0,{320,240},make_fixed_target_class(2,true));
+    for(std::uint64_t id=1;id<=3;++id) track(gap,id,healthy);
+    for(std::uint64_t id=4;id<=9;++id) track(gap,id,degraded);
+    const auto plan=gap.begin_frame(variant==1 ? 11 : 10,
+        variant==2 ? 360+config.motion_max_dt_ms+1 : 400,false);
+    gap.abort_frame();
+    expect_true(gap.search_reacquisition_eligible(560)==(variant==0),
+                "ordinary abort retains completed evidence; frame/time gaps discard only extra credit");
+  }
+}
+
 int main() {
+  test_search_wait_includes_continuous_unaccepted_frames();
   test_camera_search_hint_is_provisional_and_consistent();
   test_recognized_response_entry_threshold();
   test_unknown_three_metric_entry_and_recovery();

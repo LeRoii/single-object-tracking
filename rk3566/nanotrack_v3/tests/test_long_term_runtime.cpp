@@ -2812,7 +2812,50 @@ void test_camera_history_ignores_censored_centers() {
   }
 }
 
+void test_failed_acceptance_preserves_search_wait_credit() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled=true;
+  config.occlusion_min_reference_samples=3;
+  config.suspicion_enter_ms=80;
+  config.suspicion_clear_ms=80;
+  config.uncertain_ms=120;
+  config.search_reacquisition_min_age_ms=400;
+  config.stable_frames_for_update=50;
+  FakeTracker tracker; tracker.emit_recent_safe_roles=true;
+  FakeDetector detector;
+  LongTermRuntime runtime(config,tracker,detector,{2,9,{}});
+  std::vector<std::uint8_t> data(320*240*3,0);
+  const ImageView image{data.data(),320,240,320*3,3};
+  const BBox box{70,50,30,30};
+  const ResponseMetrics healthy{.98F,.96F,20,30,.28F};
+  const ResponseMetrics degraded{.98F,.96F,11,16,.15F};
+  runtime.initialize(image,box,0,0);
+  const auto sample=[&](std::uint64_t id,const ResponseMetrics& metrics) {
+    tracker.observation_override=std::vector<TrackerObservation>{
+        {id,static_cast<std::int64_t>(id*40),box,metrics,TemplateKind::kRecent,id}};
+    return runtime.process_frame(image,id,id*40);
+  };
+  for(std::uint64_t id=1;id<=3;++id) sample(id,healthy);
+  for(std::uint64_t id=4;id<=6;++id) sample(id,degraded);
+  for(std::uint64_t id=7;id<=8;++id) sample(id,healthy);
+  tracker.on_commit=[] {throw std::runtime_error("injected accepted-box application failure");};
+  bool threw=false;
+  try {sample(9,healthy);} catch(const std::runtime_error&) {threw=true;}
+  expect_true(threw,"fixture fails after controller accepted the clearing observation");
+  tracker.on_commit={};
+  tracker.observation_override=std::vector<TrackerObservation>{};
+  for(std::uint64_t id=9;id<=14;++id) {
+    const auto out=runtime.process_frame(image,id,id*40).output;
+    expect_true(!out.accepted && !out.reacquired && out.recovery_wait_credit_ms==200,
+                "failed acceptance cannot erase completed tentative waiting history");
+    if(id==14) expect_true(std::string(out.recovery_reason)!="SEARCH_MIN_AGE",
+                         "retry reaches eligibility without repeating the waiting budget");
+  }
+}
+
 int main() {
+  test_failed_acceptance_preserves_search_wait_credit();
   test_camera_history_ignores_censored_centers();
   test_camera_history_transaction_and_reset();
   using namespace nanotrack;

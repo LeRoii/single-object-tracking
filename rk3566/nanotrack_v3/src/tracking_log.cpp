@@ -1127,6 +1127,11 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
         ";search_ms=" + std::to_string(result.plan.motion_search_age_ms) +
         ";confident=" + std::to_string(result.plan.motion_prediction_confident ? 1 : 0) + ")";
   }
+  if (output.recovery_wait_credit_ms > 0) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_WAIT_CREDIT(ms=" +
+        std::to_string(output.recovery_wait_credit_ms) + ")";
+  }
   if (result.camera_history_clipped) {
     if (!row.note.empty()) row.note += ";";
     row.note += "CAMERA_HISTORY_CLIPPED";

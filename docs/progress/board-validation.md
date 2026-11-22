@@ -1,5 +1,15 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-11-22T14:39:30+08:00 SEARCH等待计入此前连续未接受观测时间，主机验证通过
+
+- 从干净5182da0d02e5bc17e15bd486130346d0eb016f92继续同实验分支/工作树。上一轮30次板测和失败定位属于实质进展；本轮已核对开发板没有旧推理/build任务。模型、真值、控制profile和相机开关不变，无外部阻塞。
+- 先用已知car2的真实controller流复现：前三帧正常接受，160ms起持续未接受/SUSPECTED，360ms才SEARCH。旧search_reacquisition_eligible(560)为false，强制等到760ms；新增“总等待400ms从160算”的断言旧实现实际失败。不是把全局search_reacquisition_min_age_ms设为0。
+- 新增连续已完成未接受帧的起点：SUSPECTED/SEARCHING累积，实际接受或初始化清零；SEARCH资格使用该起点与loss_start较早者，保留原400ms总等待。帧号/时间断点只丢弃额外的前置等待抵扣，原SEARCH时钟不改。新增RECOVERY_WAIT_CREDIT(ms=...)记录实际抵扣量；仍需相同新帧确认、响应、几何和身份门，不由时间单独授权。
+- 事务边界另外验证：先确认候选但模板尚未应用时不清除等待；成功apply_recovery_acceptance才清零。失败prepare的fixture在未加该保护时实际失败1项，修后通过。runtime注入一次接受框提交失败，回滚后相同帧转SEARCH仍保留此前200ms，不能把失败提交当成真实新观测。
+- 覆盖连续拒绝、总等待到期但无观测不授权、诊断抵扣值、直接SEARCH原期限、真实接受清零、初始化、正常abort、跳帧/时间断点、恢复成功/失败和runtime应用异常回滚。主机build/CTest25/25（11.03s）、diff check通过；日志`artifacts/board-validation/search-wait-host-20261122`。下一步隔离原生build/CTest及官方/首GT/固定car2/30FPS/相机true三轮十车，无视频。
+- 尚无本修改板端效果证据，不把时钟语义和主机测试当作稳定性通过。目标active，main/Debug/手动程序未改，不push，不发布handoff。
+
+
 ## 2026-11-22T14:32:21+08:00 边缘历史版三轮完成：未重现出画误捕，仍有恢复延迟及遮挡边界接受
 
 - 实测源码caf41c907303ec64cce2567c3e019ca5d762dd5d，板端`/home/neardi/Project/SOT/nt-ten-car-camera-edge-caf41c9`。源码archive两端SHA 968c706b2e300b28133492f7b7060e85bcb6702d37f296315a4f20d048c15d78，程序SHA c8c6cb66cc15eefffffc268288b1c70b8667982cd619e4c502f39d858bb8a255，profile仍9c1d6c…。原编译PID63576遭SIGHUP退出，SSH会话消失后重新登录，明确核对原PID和全部编译/推理进程均已不存在；保留原build.log，没有因观察超时直接重启。`setsid nohup bash /tmp/resume-camera-edge.sh`续编，实际任务PID67336；原生build/CTest26/26（13.09s）、模型/输入哈希通过，全部跑完后PID已不存在、日志REPEATS_COMPLETE。

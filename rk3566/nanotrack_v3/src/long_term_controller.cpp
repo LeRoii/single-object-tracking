@@ -153,6 +153,7 @@ void LongTermController::initialize(const BBox& initial_bbox,
   legacy_anchor_observations_ = false;
   recent_safe_observations_ = false;
   loss_start_ms_.reset();
+  unaccepted_since_ms_.reset();
   recovery_conflict_seen_ = false;
   conflict_detector_refresh_sent_ = false;
   last_detector_request_ms_.reset();
@@ -245,6 +246,12 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     throw std::invalid_argument(frame_id <= last_frame_id_
         ? "frame id must be strictly increasing"
         : "frame timestamp must be strictly increasing");
+  }
+  // Missing frames cannot supply the extra pre-search waiting credit. The
+  // existing SEARCH timer still follows its own elapsed-time contract.
+  if (frame_id - last_frame_id_ > 1 ||
+      timestamp_ms - last_timestamp_ms_ > config_.motion_max_dt_ms) {
+    unaccepted_since_ms_.reset();
   }
   if (unknown_grace_since_ms_ &&
       timestamp_ms - last_timestamp_ms_ > config_.motion_max_dt_ms) {
@@ -904,6 +911,21 @@ void LongTermController::complete_frame(const SearchPlan& plan,
     last_output_phase_ = output.tracking_phase;
   }
   if (output.recovery_conflict) recovery_conflict_seen_ = true;
+  // A pending recovery is provisional until the tracker applies its template.
+  // Keep the elapsed waiting time if preparation/commit subsequently fails.
+  if (!pending_recovery_acceptance_) {
+    if (output.accepted ||
+        (output.tracking_phase != TrackingPhase::kSuspected &&
+         output.tracking_phase != TrackingPhase::kSearching)) {
+      unaccepted_since_ms_.reset();
+    } else if (!unaccepted_since_ms_) {
+      unaccepted_since_ms_ = plan.timestamp_ms;
+    }
+  }
+  if (loss_start_ms_ && unaccepted_since_ms_) {
+    output.recovery_wait_credit_ms = std::max<std::int64_t>(
+        0, *loss_start_ms_ - *unaccepted_since_ms_);
+  }
   prediction_checkpoint_.reset();
   last_frame_id_ = plan.frame_id;
   last_timestamp_ms_ = plan.timestamp_ms;
@@ -1493,8 +1515,10 @@ bool LongTermController::uses_unified_recovery() const noexcept {
 
 bool LongTermController::search_reacquisition_eligible(
     std::int64_t timestamp_ms) const noexcept {
-  return loss_start_ms_ && !rollback_pending_ &&
-         timestamp_ms - *loss_start_ms_ >= config_.search_reacquisition_min_age_ms;
+  if (!loss_start_ms_ || rollback_pending_) return false;
+  const auto waiting_since = std::min(
+      *loss_start_ms_, unaccepted_since_ms_.value_or(*loss_start_ms_));
+  return timestamp_ms - waiting_since >= config_.search_reacquisition_min_age_ms;
 }
 
 void LongTermController::invalidate_unified_recovery() noexcept {
@@ -2156,6 +2180,7 @@ void LongTermController::apply_recovery_acceptance() noexcept {
   current_bbox_ = recovery.bbox;
   display_bbox_ = recovery.display_bbox;
   last_trusted_timestamp_ms_ = last_timestamp_ms_;
+  unaccepted_since_ms_.reset();
   motion_search_active_ = false;
   loss_start_ms_.reset();
   recovery_conflict_seen_ = false;

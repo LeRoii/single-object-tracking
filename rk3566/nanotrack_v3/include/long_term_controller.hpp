@@ -109,6 +109,7 @@ struct ControllerOutput {
   bool control_valid = false;
   bool accepted = false;
   bool reacquired = false;
+  std::int64_t recovery_wait_credit_ms = 0;
   bool motion_update_valid = false;
   bool motion_correction_applied = false;
   bool motion_input_frozen = false;
@@ -512,6 +513,9 @@ class LongTermController {
   TrackingMode last_output_mode_ = TrackingMode::kTracking;
   TrackingPhase last_output_phase_ = TrackingPhase::kTracking;
   std::optional<std::int64_t> loss_start_ms_;
+  // Continuous completed frames without an accepted observation, including
+  // tentative/SUSPECTED frames before the formal search transition.
+  std::optional<std::int64_t> unaccepted_since_ms_;
   std::optional<std::int64_t> last_detector_request_ms_;
   std::optional<std::uint64_t> last_detector_request_frame_;
   std::optional<BBox> last_detector_request_motion_bbox_;
