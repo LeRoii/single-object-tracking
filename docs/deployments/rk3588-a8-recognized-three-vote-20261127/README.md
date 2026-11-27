@@ -18,7 +18,11 @@ This isolated candidate uses committed source `codex/rk3588-recognized-display@f
 
 ## Manual pod test
 
-The package has **not** been installed or started on the pod in this task. It is intended for the separate directory `/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/` on `192.168.2.119`. After transfer and extraction, the package can be checked without starting the program:
+The package was installed on `192.168.2.119` in the separate directory `/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/` at `2026-11-27T11:23:00+08:00`. The transferred tar SHA-256 was `0739a32623f549943b5fcb7b5900c9fc1b4f7bf53de3dbd3900b8decad739123`. On the pod, both `sha256sum -c payload.sha256` and `sha256sum -c models.sha256` passed. `sh start-test.sh --check` returned `CHECK OK; program not started`, with preflight logs under `/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/log/preflight-limit-0-3708-26929/`. `input-check.log` SHA-256 was `a3d1e7d91d1d2c30c9a11deb99984d2e9e6030e88b4e0f240ebcba79adb924aa`; `video-preflight.log` SHA-256 was `fc8149040e8142ecfa77009b4c459c9ce1933e72165658a7c34d462a67782632`. No `viewlink_app` process was running at the final check. The original `/app/bin/viewlink_app` SHA-256 remained `46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70`.
+
+The pod SSH host key differed from the WSL machine's older record. A fresh ED25519 key with fingerprint `SHA256:ukCnmiyhU3GFmsFCdm99JvNqe7dh+rFD0xlKiyGTt7w` was pinned in an isolated known-hosts file; the host identified as `ok3588`, and its original and previous candidate executable hashes matched the prior records before transfer. The older WSL known-hosts file was not changed.
+
+The installed package can be checked again without starting the program:
 
 ```sh
 cd /app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127
@@ -34,4 +38,4 @@ sh /app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/start-test.sh
 sh /app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/stop-test.sh
 ```
 
-Host tests passed 25/25. There is no new development-board run or pod visual acceptance for this source.
+Host tests passed 25/25. There is no new development-board run or pod visual acceptance for this source; pod execution and click testing await the user.

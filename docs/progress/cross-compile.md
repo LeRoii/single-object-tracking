@@ -1,10 +1,20 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`recognized_response_three_vote_a8_candidate_built_manual_pod_test_pending`
-- 最近核对：`2026-11-27T11:16:13+08:00`
+- 任务状态：`recognized_response_three_vote_a8_pod_preflight_pass_manual_test_pending`
+- 最近核对：`2026-11-27T11:23:00+08:00`
 - 核对分支/工作树：`codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`
 - 核对基线：本轮实际消费本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；本节结果为所在提交，尚未集成或批准生产 handoff。
 - 责任边界：确认能够取得协调对话指定的最新开发板验证结果，并使用现有交叉编译流程成功生成生产产物。
+
+## 2026-11-27T11:23:00+08:00 用户授权的吊舱独立安装和静态预检
+
+- 用户本轮明确要求安装并提供启动命令。任务分支 `codex/rk3588-recognized-display`，工作树 `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`，本轮起点 `bcc78e555da80d7a1945041ef54dde550c17d4ea`，实际消费算法源码 `fe7aa10bce7080955321c6102a83b8045a53b5f0` 和已记录的独立 A8 包；没有消费其他任务新提交。共享契约最新生产 handoff 仍为 `available=false`。
+- WSL 编译机 `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/deploy.tar` SHA-256 `0739a32623f549943b5fcb7b5900c9fc1b4f7bf53de3dbd3900b8decad739123`，经 WSL 传至吊舱 `192.168.2.119:/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127.tar`，吊舱上哈希一致后解包到独立目录 `/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/`。原 `/app/bin/viewlink_app` 哈希保持 `46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70`；新程序哈希 `5c5d6bfdc3716f906374c0c15bf1f30bd9650d654be0f555c94de733d635bb26`。吊舱执行 `sha256sum -c payload.sha256` 和 `sha256sum -c models.sha256` 全通过，七项模型/manifest/labels 身份匹配。运行 `sh start-test.sh --check` 返回 `CHECK OK; program not started`；预检目录 `/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/log/preflight-limit-0-3708-26929/`，其中 `input-check.log` SHA-256 `a3d1e7d91d1d2c30c9a11deb99984d2e9e6030e88b4e0f240ebcba79adb924aa`，`video-preflight.log` SHA-256 `fc8149040e8142ecfa77009b4c459c9ce1933e72165658a7c34d462a67782632`。最终检查没有运行中的 `viewlink_app`。
+- 吊舱 SSH ED25519 指纹与 WSL 旧记录不同；新指纹 `SHA256:ukCnmiyhU3GFmsFCdm99JvNqe7dh+rFD0xlKiyGTt7w` 固定在本轮隔离的 `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/pod-known_hosts`，未覆盖旧记录。传输前吊舱主机名 `ok3588`、原程序和上轮候选程序的 SHA-256 与已记录身份一致。没有启动程序或进行目标点选，本次仅证明安装和静态预检通过。
+
+### Handoff
+
+- 请协调和 Debug 对话接收本轮安装记录提交；候选目录和手动启动命令见 `docs/deployments/rk3588-a8-recognized-three-vote-20261127/README.md`。共享 `STATUS.md`/`integration-contract.yaml` 未更新，不能把静态预检当成吊舱运行或人工效果验收。等待用户自行启动并反馈可识别目标显示与跟踪表现。
 
 ## 2026-11-27T11:16:13+08:00 三项改动 A8 独立候选已编译、未部署
 
