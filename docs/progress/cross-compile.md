@@ -1,10 +1,20 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`recognized_response_three_vote_a8_pod_preflight_pass_manual_test_pending`
-- 最近核对：`2026-11-27T11:23:00+08:00`
-- 核对分支/工作树：`codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`
-- 核对基线：本轮实际消费本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；本节结果为所在提交，尚未集成或批准生产 handoff。
+- 任务状态：`recognized_three_vote_merged_main_host_pass_pod_reboot_unresolved`
+- 最近核对：`2026-11-27T11:45:45+08:00`
+- 核对分支/工作树：`main` / `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration`
+- 核对基线：本轮实际消费 `codex/rk3588-recognized-display@5d9162e6c5f29c2cfc8ef8435861f1c186b0afde`，快进合入本地 `main`（原基线 `a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`）；生产 handoff 尚未批准。
 - 责任边界：确认能够取得协调对话指定的最新开发板验证结果，并使用现有交叉编译流程成功生成生产产物。
+
+## 2026-11-27T11:45:45+08:00 用户要求合并当前候选到 main
+
+- `main` 工作树 `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration` 合并前干净且位于 `a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；本轮实际消费 `codex/rk3588-recognized-display@5d9162e6c5f29c2cfc8ef8435861f1c186b0afde`，通过 `git merge --ff-only codex/rk3588-recognized-display` 快进到同一提交。算法源码身份 `fe7aa10bce7080955321c6102a83b8045a53b5f0`；没有消费其他任务未集成候选。任务进度本节与合并后验证记录同一提交，结果提交以 Git 身份为准。
+- 在合并后的 `main` 实际执行 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-merge-recognized-main -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build /tmp/nt-merge-recognized-main -j4`、`ctest --test-dir /tmp/nt-merge-recognized-main --output-on-failure -j4`：**25/25 PASS**。配置、构建和 CTest 日志 `/tmp/nt-merge-recognized-main-{configure,build,ctest}.log` SHA-256 分别为 `cea48f6e5af9433a9c72b2d8caa6ad6b56c4e45c816c3ae46ac16fe31973d310`、`b2a721ee5d9ed4bcac7ae220b24074aa065680b4935aed0cd8ff8351`、`7c45ce36c847e2f59de3994f710b8a96df17c00793252fc257bc288ba82164ba`。此处只证实主机合并与回归；没有新开发板验证。
+- 用户随后报告该候选吊舱测试中整机重启两次。本任务只读取两份运行日志：一次约运行 27 秒，一次约 211 秒，均在输出中突然截止，第二次截止前跟踪回调仍正常；重启原因尚未确定，不能把此次源码合并视为吊舱功能验收或生产批准。协调契约 `latest_handoff.available=false`，`STATUS.md`/`integration-contract.yaml` 未改，且没有推送远端。
+
+### Handoff
+
+- 请协调和 Debug 对话接收 `main` 此项合并及验证记录，评审已识别目标三项响应判定与显示过渡；另需在下次吊舱复测前补齐能够跨重启保留的内核/串口供电证据。吊舱两次重启仍为开放问题，不得据 `main` 合并推断板端或吊舱通过。
 
 ## 2026-11-27T11:23:00+08:00 用户授权的吊舱独立安装和静态预检
 
