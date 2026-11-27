@@ -1,10 +1,20 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`recognized_detector_display_host_candidate_pass_a8_pending`
-- 最近核对：`2026-11-27T10:28:07+08:00`
+- 任务状态：`recognized_detector_display_a8_pod_candidate_preflight_pass_human_test_pending`
+- 最近核对：`2026-11-27T10:38:14+08:00`
 - 核对分支/工作树：`codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`
 - 核对基线：本轮实际消费本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；本节结果为所在提交，尚未集成或批准生产 handoff。
 - 责任边界：确认能够取得协调对话指定的最新开发板验证结果，并使用现有交叉编译流程成功生成生产产物。
+
+## 2026-11-27T10:38:14+08:00 A8 交叉编译和吊舱静态预检
+
+- 分支/工作树 `codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`；本轮实际消费已提交源码 `fdf6ba2ee510ddf75736c35caaa661b75687de2e`（基线 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`），没有消费其他任务未集成候选。配套 A8 AI 接口源码、配置、脚本和部署说明位于 `docs/deployments/rk3588-a8-recognized-display-20261127/`，随本节结果提交。A8 接口在初始化时将算法检测显示框交给 `rect[1]`、`rect_show`；`rect[0]` 仍为点选控制框；A8 库及串口协议未修改。库 `A8_libs/libviewlink.a` SHA-256 `fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040`，AI 适配源码 SHA-256 `863c7b15527f980497c83b0cfa2c5ca2f0605b784007cdff36190811d0af24f6`。
+- WSL 编译机 `192.168.1.105:2222` 上用仓库提交源码和适配源码组装 `/home/wjm/a8-recognized-display-fdf6ba2-20261127/input/`，输入 tar SHA-256 `dd5dc088ba9a5992477678e5cb4d94b6ccd09637466aa93338e9262d94951a9f`。执行 `flock -n /tmp/codex-a8-build.lock bash /home/wjm/a8-recognized-display-fdf6ba2-20261127/input/build-wsl.sh` 成功，日志 `/home/wjm/a8-recognized-display-fdf6ba2-20261127/build.log` SHA-256 `da5f8836dee5e0397757d2935963d6e71bd21c5566aeb880426a8ad43a8d3ea8`；AArch64 程序 `/home/wjm/a8-recognized-display-fdf6ba2-20261127/viewlink_app` SHA-256 `f3671802b6b3f428ac12c54e36a177670789fc6db82e29ce319af347449838e6`。WSL 原有四项源码和程序哈希在构建后恢复，恢复清单 SHA-256 `f11dd9db0c784c63aa5e08215aae0f577d02d478f6e4a0b7aef2b211f827b40e`。大型输入、部署包、二进制和日志另存于本工作树忽略目录 `artifacts/recognized-display-a8-20261127/`；哈希清单已入 Git。
+- 部署 tar SHA-256 `f9e2afc10d8039f329a36564f4b333ee7492d5f27ccd9a2170711bb8c6d5ff3d`，已安装到吊舱 `192.168.2.119:/app/nanotrack_rk3588_recognized_display_fdf6ba2_20261127/`。吊舱实际执行 `sha256sum -c payload.sha256`、`sha256sum -c models.sha256` 全部通过，七个模型/manifest/labels 文件均匹配；执行 `sh start-test.sh --check` 得到 `CHECK OK; program not started`。本次预检日志 `/app/nanotrack_rk3588_recognized_display_fdf6ba2_20261127/log/preflight-limit-0-979-7851/`；其中 `input-check.log` SHA-256 `a3d1e7d91d1d2c30c9a11deb99984d2e9e6030e88b4e0f240ebcba79adb924aa`、`video-preflight.log` SHA-256 `f40b92b611c389c6d9dcb5914841589f444415b11e2619e3ac3764ae3fb22885`。原 `/app/bin/viewlink_app` SHA-256 `46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70` 未变。候选未启动，尚无吊舱视觉/跟踪效果证据。手动启动和停止命令、运行日志位置见部署 README。配置默认 `AI_CONTROL_LIMIT=0`、`AI_DEBUG_IMAGES=0`，未改 UNKNOWN 策略或几何门槛。
+
+### Handoff
+
+- 请协调和 Debug 对话接收本次结果提交及 `fdf6ba2` 源码候选，评审已识别目标的检测显示框、保留平滑门槛和 A8 初始化输出语义。共享 `STATUS.md`、`integration-contract.yaml` 未修改；本次是用户要求的隔离吊舱试测候选，没有协调认可的生产 handoff 或开发板新验收。等待用户手动点选白车/黑车等目标报告显示贴合和抖动情况后再判断效果；不以静态预检代替人工验收。
 
 ## 2026-11-27T10:28:07+08:00 可识别目标检测框显示主机候选
 
