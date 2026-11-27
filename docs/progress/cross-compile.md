@@ -1,10 +1,20 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`unknown_two_metric_recovery_integrated_locally_human_test_pending`
-- 最近核对：`2026-11-20T11:47:16+08:00`
-- 核对分支/工作树：`main` / `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration`；`Debug` / `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`
-- 核对基线：本轮 `main@80fa51e02a9692136e1f69c17d804eba681dc9e7`；通用源码实际消费 `e91a490910952efdaf7878d6b51db693d0597b70`，结果为本节所在提交。
+- 任务状态：`recognized_detector_display_host_candidate_pass_a8_pending`
+- 最近核对：`2026-11-27T10:28:07+08:00`
+- 核对分支/工作树：`codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`
+- 核对基线：本轮实际消费本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；本节结果为所在提交，尚未集成或批准生产 handoff。
 - 责任边界：确认能够取得协调对话指定的最新开发板验证结果，并使用现有交叉编译流程成功生成生产产物。
+
+## 2026-11-27T10:28:07+08:00 可识别目标检测框显示主机候选
+
+- 用户在分析吊舱 `manual-limit-0-1502-14754` 的白车/黑车两次点选后要求：可识别目标使用检测框显示，但保持稳定。分支/工作树 `codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`，干净起点及实际消费本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；`Debug@18f2673fbb65e2a27acf93241afb9b3e8bebf0ec` 只核对、未消费。源码差异仅 `AdaptiveDisplayBox`、RK3588 显式配置和对应单测，不改控制框、串口协议、A8 库或 UNKNOWN 显示路径。协调契约 `latest_handoff.available=false`，此项仍是隔离候选。
+- 现移除车辆检测框强制重定心至 NanoTrack 中心以及后续检测修正的零中心偏移；初始化显示框使用裁剪后的检测框，确认后的检测框同时提供显示中心和尺寸，保留零额外留边。RK3588 配置 `display_detector_blend_alpha=1.00`，表示确认框是平滑目标；原有两次一致检测确认、类别/几何/竞争候选过滤、三帧中位与死区平滑、每帧 5% 尺寸步长继续约束实际显示输出。配置 SHA-256 `e2ad5128093875d52ae5ea8776e7ebc388f0e81dc6954b8d83ff3e3a8659be96`。初始点选控制框仍是点击框，不能因显示框调整而改变伺服输入。
+- 实际 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-recognized-display-host -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-recognized-display-host -j4`、`ctest --test-dir /tmp/nt-recognized-display-host --output-on-failure -j4`：**25/25 PASS**。最终 build/CTest 日志 SHA-256 `bb80cdcf0722200dfc00eb58d3d1db998a60b50ebeb8fa448347efed5852afd7` / `634daedb7c8fa203a74f044843252a481bd3d436344ea0d050e45ef9fb97cce8`；测试覆盖车框初始和持续检测中心、尺寸、同类邻车拒绝、交替检测抖动及持续中心修正。`git diff --check` 通过。无 RK3588 板端或吊舱画面实测，不以主机测试声称视觉效果验收。
+
+### Handoff
+
+- 请协调和 Debug 对话接收本节结果提交，评审类 2 车辆显示中心从跟踪器改为检测器确认框的语义；共享 STATUS 和 integration-contract 未修改。下一步补 A8 算法接口的初始化显示输出，交叉编译独立程序，做吊舱静态预检后由用户手动启动、点选测试。A8 候选和人工效果另行记录，不把本条主机候选视为板端交付。
 
 ## 2026-11-20T11:47:16+08:00 UNKNOWN 两项策略及恢复/搜索连续性集成
 
