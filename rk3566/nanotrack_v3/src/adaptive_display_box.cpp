@@ -75,6 +75,7 @@ void AdaptiveDisplayBox::initialize(const BBox& tracking_bbox,
   stability_pending_jump_.reset();
   stability_motion_hold_frames_ = 0;
   stability_warmup_frames_ = 0;
+  recognized_return_blend_frames_ = 0;
   static_anchor_pixels_.clear();
   static_anchor_same_frames_ = 0;
   static_anchor_changed_frames_ = 0;
@@ -522,6 +523,17 @@ BBox AdaptiveDisplayBox::update(const ControllerOutput& output,
   }
 
   BBox target = projected(output.tracking_bbox);
+  const bool recognized_display = class_id_ &&
+      target_class.status != TargetClassStatus::kUnknown &&
+      target_class.target_class_id == class_id_;
+  if (output.reacquired || output.tracking_phase == TrackingPhase::kSearching)
+    recognized_return_blend_frames_ = 0;
+  if (recognized_display && output.tracking_phase == TrackingPhase::kSuspected)
+    recognized_return_blend_frames_ = 3;
+  const bool transition_smoothing = recognized_display &&
+      (output.tracking_phase == TrackingPhase::kSuspected ||
+       (output.tracking_phase == TrackingPhase::kTracking &&
+        recognized_return_blend_frames_ > 0));
   // SEARCHING publishes a motion prediction. Preserve its historical
   // smoothing; TRACKING and SUSPECTED can still contain a visible moving box.
   float center_alpha = output.tracking_phase == TrackingPhase::kSearching
@@ -534,8 +546,12 @@ BBox AdaptiveDisplayBox::update(const ControllerOutput& output,
     target = clip_bbox(target, frame_size_.width, frame_size_.height);
     diagnostics.source = DisplayBoxSource::kSearchPredicted;
   } else if (output.tracking_phase == TrackingPhase::kSuspected) {
-    target = BBox{center_x(output.control_bbox) - 0.5F * last_trusted_bbox_.width,
-                  center_y(output.control_bbox) - 0.5F * last_trusted_bbox_.height,
+    const float cx = center_x(output.control_bbox) +
+        (recognized_display ? transform_.offset_x * output.tracking_bbox.width : 0.0F);
+    const float cy = center_y(output.control_bbox) +
+        (recognized_display ? transform_.offset_y * output.tracking_bbox.height : 0.0F);
+    target = BBox{cx - 0.5F * last_trusted_bbox_.width,
+                  cy - 0.5F * last_trusted_bbox_.height,
                   last_trusted_bbox_.width, last_trusted_bbox_.height};
     target = clip_bbox(target, frame_size_.width, frame_size_.height);
     diagnostics.source = DisplayBoxSource::kSuspectedFrozen;
@@ -556,6 +572,8 @@ BBox AdaptiveDisplayBox::update(const ControllerOutput& output,
           : DisplayBoxSource::kTrackerPropagated;
     }
   }
+  if (transition_smoothing)
+    center_alpha = std::min(center_alpha, config_.display_stability_center_alpha);
 
   if (config_.display_stability_enabled &&
       output.tracking_phase == TrackingPhase::kTracking && output.accepted) {
@@ -634,6 +652,24 @@ BBox AdaptiveDisplayBox::update(const ControllerOutput& output,
           next.width, next.height}, frame_size_.width, frame_size_.height);
     }
   }
+  if (transition_smoothing) {
+    const float dx = center_x(next) - center_x(display_bbox_);
+    const float dy = center_y(next) - center_y(display_bbox_);
+    const float distance = std::hypot(dx, dy);
+    const float max_step = config_.display_suspected_max_center_step_ratio *
+        std::max({display_bbox_.width, display_bbox_.height,
+                  next.width, next.height});
+    if (distance > max_step) {
+      const float scale = max_step / distance;
+      next = clip_bbox(BBox{
+          center_x(display_bbox_) + dx * scale - 0.5F * next.width,
+          center_y(display_bbox_) + dy * scale - 0.5F * next.height,
+          next.width, next.height}, frame_size_.width, frame_size_.height);
+    }
+  }
+  if (recognized_display && output.tracking_phase == TrackingPhase::kTracking &&
+      recognized_return_blend_frames_ > 0)
+    --recognized_return_blend_frames_;
   display_bbox_ = next;
   if (output.tracking_phase == TrackingPhase::kTracking && output.accepted) {
     last_trusted_bbox_ = display_bbox_;

@@ -80,6 +80,7 @@ class AdaptiveDisplayBox {
   std::optional<BBox> stability_pending_jump_;
   int stability_motion_hold_frames_ = 0;
   int stability_warmup_frames_ = 0;
+  int recognized_return_blend_frames_ = 0;
   struct AnchorPixel {
     int x = 0;
     int y = 0;

@@ -5492,6 +5492,8 @@ void test_4768_response_events_search_location() {
 
 void test_recognized_response_entry_threshold() {
   using namespace nanotrack;
+  expect_true(default_controller_config("visible").recognized_suspect_min_failed_metrics == 3,
+              "recognized targets use three distinct response failures by default");
   const BBox box{100, 80, 30, 30};
   const ResponseMetrics clean{0.95F, 0.94F, 8.0F, 18.0F, 0.30F};
   const auto step = [&](ResolvedControllerFixture& c, int id,
@@ -5553,9 +5555,15 @@ void test_recognized_response_entry_threshold() {
       for (int i = 1; i < cfg.occlusion_reference_window; ++i)
         c.response_baseline_.observe_trusted(clean);
       auto relative = step(c, 31, two, box);
-      expect_true(!relative.accepted &&
-                      relative.tracking_phase == TrackingPhase::kSuspected,
-                  "relative response decline remains an independent trigger");
+      expect_true(relative.accepted &&
+                      relative.tracking_phase == TrackingPhase::kTracking &&
+                      c.stable_frames_ == 0,
+                  "two absolute/relative failures remain direct but pause learning");
+      auto three = two; three.peak_margin = 0.03F;
+      auto entered = step(c, 32, three, box);
+      expect_true(!entered.accepted &&
+                      entered.tracking_phase == TrackingPhase::kSuspected,
+                  "three distinct response failures enter SUSPECTED");
       c.initialize(box, 0, 0, {400, 300}, make_fixed_target_class(2, true));
       auto weak_floor = one; weak_floor.raw_score = 0.54F;
       expect_true(!step(c, 1, weak_floor, box).accepted,
@@ -5565,6 +5573,46 @@ void test_recognized_response_entry_threshold() {
                   "geometry rejection cannot be bypassed by recognized vote count");
     }
   }
+}
+
+void test_recognized_apce_only_acute_dip_and_9323_metrics() {
+  using namespace nanotrack;
+  ControllerConfig cfg;
+  cfg.recognized_suspect_min_failed_metrics = 3;
+  const BBox box{100, 80, 30, 30};
+  const ResponseMetrics clean{0.999F, 0.97F, 8.2F, 18.5F, 0.47F};
+  const auto run = [&](ResponseMetrics metrics) {
+    ResolvedControllerFixture c(cfg);
+    c.initialize(box, 0, 0, {400, 300}, make_fixed_target_class(2, true));
+    for (int i = 0; i < cfg.occlusion_min_reference_samples; ++i)
+      c.response_baseline_.observe_trusted(clean);
+    const auto plan = c.begin_frame(1, 40, false);
+    auto observation = reliable_observation(plan, TemplateKind::kRecent, box, 1);
+    observation.metrics = metrics;
+    const auto result = c.finish_frame(plan, {observation}, std::nullopt);
+    return std::make_pair(result, c.stable_frames_);
+  };
+  const auto margin_dip = run({0.999684F, 0.970609F, 5.949154F,
+                               17.131416F, 0.009363F});
+  expect_true(margin_dip.first.accepted &&
+                  margin_dip.first.tracking_phase == TrackingPhase::kTracking &&
+                  margin_dip.first.quality == QualityLevel::kWeak &&
+                  margin_dip.second == 0,
+              "9323 PSR plus margin drop retains recognized target without learning");
+  const auto psr_dip = run({0.999F, 0.97F, 3.5F, 18.5F, 0.47F});
+  expect_true(psr_dip.first.accepted && psr_dip.second == 0,
+              "single acute PSR dip does not enter SUSPECTED");
+  const auto apce_floor = run({0.999F, 0.97F, 8.2F, 3.5F, 0.47F});
+  expect_true(!apce_floor.first.accepted &&
+                  apce_floor.first.tracking_phase == TrackingPhase::kSuspected,
+              "single APCE floor failure remains an acute SUSPECTED trigger");
+  const auto apce_relative = run({0.999F, 0.97F, 8.2F, 12.0F, 0.47F});
+  expect_true(!apce_relative.first.accepted &&
+                  apce_relative.first.tracking_phase == TrackingPhase::kSuspected,
+              "single severe APCE relative drop remains an acute SUSPECTED trigger");
+  const auto score_floor = run({0.50F, 0.50F, 8.2F, 18.5F, 0.47F});
+  expect_true(!score_floor.first.accepted,
+              "raw-score floor remains a hard failure");
 }
 
 void test_unknown_three_metric_entry_and_recovery() {
@@ -5838,6 +5886,7 @@ int main() {
   test_search_wait_includes_continuous_unaccepted_frames();
   test_camera_search_hint_is_provisional_and_consistent();
   test_recognized_response_entry_threshold();
+  test_recognized_apce_only_acute_dip_and_9323_metrics();
   test_unknown_three_metric_entry_and_recovery();
   test_4768_response_events_search_location();
   test_unknown_two_metric_recovery_and_search_continuity();

@@ -70,6 +70,9 @@ struct ControllerConfig {
   float display_stability_size_alpha = 0.25F;
   float display_stability_max_center_step_ratio = 0.75F;
   float display_stability_max_center_lag_ratio = 1.0F;
+  // Recognized targets retain the detector offset during tentative frames.
+  // Bound their visible center step while entering and leaving SUSPECTED.
+  float display_suspected_max_center_step_ratio = 0.15F;
   float display_detection_consistency_iou = 0.50F;
   int display_detection_confirmations = 2;
   int display_reacquisition_blend_frames = 5;
@@ -86,9 +89,9 @@ struct ControllerConfig {
   // Candidate defaults pending calibration.
   std::int64_t suspicion_enter_ms = 100;
   std::int64_t suspicion_clear_ms = 100;
-  // Recognized targets: distinct absolute response failures needed to enter SUSPECTED.
-  // One preserves the existing behavior; UNKNOWN uses its separate threshold.
-  std::int64_t recognized_suspect_min_failed_metrics = 1;
+  // Recognized targets: distinct absolute/relative response failures needed
+  // to enter SUSPECTED. UNKNOWN uses its separate threshold.
+  std::int64_t recognized_suspect_min_failed_metrics = 3;
   // Zero preserves the ordinary response-quality search policy.
   // 1 preserves legacy entry; 2 counts distinct absolute/relative failures.
   std::int64_t unknown_suspect_min_failed_metrics = 1;

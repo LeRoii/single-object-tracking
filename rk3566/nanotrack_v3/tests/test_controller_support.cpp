@@ -135,6 +135,8 @@ int main() {
   using namespace nanotrack;
 
   const ControllerConfig default_visible = default_controller_config("visible");
+  expect_true(default_visible.recognized_suspect_min_failed_metrics == 3,
+              "recognized response vote defaults to three metrics");
   expect_true(default_visible.template_policy == TemplatePolicy::kRecentSafeV1 &&
                   default_visible.recovery_policy ==
                       RecoveryPolicy::kUnifiedCandidatesV1,
@@ -430,6 +432,7 @@ int main() {
              "display_stability_size_alpha=0.25\n"
              "display_stability_max_center_step_ratio=0.75\n"
              "display_stability_max_center_lag_ratio=1.0\n"
+             "display_suspected_max_center_step_ratio=0.12\n"
              "accepted_center_max_correction_ratio=0.30\n"
              "max_reacquisition_center_distance=0.80\n"
              "uncertain_ms=200\n"
@@ -459,6 +462,8 @@ int main() {
   expect_occlusion_defaults(visible, "configuration with omitted occlusion keys");
   expect_true(visible.sensor == "visible" && !visible.calibrated,
               "visible config identity and calibration marker");
+  expect_near(visible.display_suspected_max_center_step_ratio, 0.12F, 1e-6F,
+              "recognized tentative display step limit parses explicitly");
   expect_true(visible.detector_target_mode == DetectorTargetMode::kSubtarget,
               "subtarget detector mode parses explicitly");
   expect_near(visible.detector_search_scale, 1.6F, 1e-6F,

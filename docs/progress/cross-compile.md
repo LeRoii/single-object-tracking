@@ -1,10 +1,20 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`recognized_detector_display_a8_pod_candidate_preflight_pass_human_test_pending`
-- 最近核对：`2026-11-27T10:38:14+08:00`
+- 任务状态：`recognized_response_three_vote_display_transition_host_pass_a8_candidate_pending`
+- 最近核对：`2026-11-27T11:12:00+08:00`
 - 核对分支/工作树：`codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`
 - 核对基线：本轮实际消费本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；本节结果为所在提交，尚未集成或批准生产 handoff。
 - 责任边界：确认能够取得协调对话指定的最新开发板验证结果，并使用现有交叉编译流程成功生成生产产物。
+
+## 2026-11-27T11:12:00+08:00 已识别目标三项响应判定及显示切换主机候选
+
+- 分支/工作树 `codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`；本轮实际消费本分支已提交候选 `07edbaa8ec5984f87d95e96ebf4b0f7154a004bb`，其基础为本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`。重新核对 `Debug@18f2673fbb65e2a27acf93241afb9b3e8bebf0ec`、A8 编译任务 `23ec614b198380033ce21947970adbe922831968` 等分支头，没有消费未集成内容；`integration-contract.yaml` SHA-256 `df76f965a63143b73b4fb65168eccb01fc2cc876ba5dddb39d33691cd7a7c095`，仍无协调批准的最新板端 handoff。本节源码及测试与进度记录同一提交，确切结果提交以 Git 提交身份为准。
+- 用户要求的三项修改：已识别目标 `recognized_suspect_min_failed_metrics` 默认及 RK3588 候选配置均为 `3`；去重计算绝对/相对响应失败，PSR 与峰值区分度单项急跌不再独自触发 `SUSPECTED`，APCE 单项急跌仍可触发。原始分数底线、几何及其他安全检查不变；低于三项但出现响应下降的可靠/弱观测暂停模板学习。`SUSPECTED` 显示框保持检测器得到的相对中心偏移，临时中心每帧最多移动显示框较大边的 15%；恢复 `TRACKING` 后从当前显示位置再平滑 3 帧。控制框及 A8 库、串口协议未改。配置文件 `rk3566/nanotrack_v3/config/rk3588-ten-car-identity.conf` SHA-256 `5758d443899e52c42698ad638587f52ecb67a6548087b129c546445ed7de0931`。
+- 主机实际执行 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-recognized-suspect-3-host -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build /tmp/nt-recognized-suspect-3-host -j4`、`ctest --test-dir /tmp/nt-recognized-suspect-3-host --output-on-failure -j4`，观察到 **25/25 PASS**。构建日志 `/tmp/nt-recognized-suspect-3-build.log` SHA-256 `bfa255d751dd146695646a0b1516d060df1659cf040ab41c5fe42e3ad1c92682`；测试日志 `/tmp/nt-recognized-suspect-3-ctest.log` SHA-256 `027ebd1e5cc9edf6ede37ddeed2f2fb574c6260742c68a1c581bc5de65ae3c8d`。新增测试覆盖 9323 类似 PSR/峰值区分度下降、APCE 单项急跌、三项进入、几何/分数底线、显示中心偏移及切换步长；历史检测器守护测试显式沿用旧阈值 1，确保其原有守护断言仍有效。主机合成事件不代表吊舱图像回放或人工视觉验收。
+
+### Handoff
+
+- 请协调和 Debug 对话接收本轮结果提交并评审：识别目标响应门槛变为三项及显示框进入/离开 `SUSPECTED` 时的平滑；`STATUS.md` 和共享契约尚未修改。本轮是用户要求的独立吊舱候选，不是生产批准或新开发板验收。后续 A8 编译和独立包身份将追加记录，人工测试结果需由用户回报。
 
 ## 2026-11-27T10:38:14+08:00 A8 交叉编译和吊舱静态预检
 

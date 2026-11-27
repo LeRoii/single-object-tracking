@@ -1618,6 +1618,7 @@ void test_suspected_inference_retry_restores_prediction() {
 void test_visual_suspect_gate() {
   using namespace nanotrack;
   ControllerConfig config;
+  config.recognized_suspect_min_failed_metrics = 1;
   config.suspicion_enter_ms = 1;
   config.uncertain_ms = 1000;
   config.local_recovery_ms = 2000;
@@ -1827,6 +1828,7 @@ void test_recovery_probation_keeps_staged_head_during_suspicion() {
   using namespace nanotrack;
   for (int scenario = 0; scenario < 2; ++scenario) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
     config.local_recovery_ms = 2000;
@@ -1907,6 +1909,7 @@ void test_display_refresh_counts_on_suspicion_entry() {
     const bool enabled = variant!=0;
     const bool initially_normal = variant==2;
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = enabled;
     config.suspected_detector_guard_required_hits = 2;
     config.reliable_psr = 5.0F;
@@ -1965,6 +1968,7 @@ void test_visual_probe_preserves_pending_guard_detection() {
   using namespace nanotrack;
   for (int variant=0;variant<3;++variant) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = true;
     config.detector_interval_ms = 40;
     config.suspicion_enter_ms = 1;
@@ -2037,6 +2041,7 @@ void test_guarded_visual_miss_revocation() {
   using namespace nanotrack;
   const auto run = [](bool guard_enabled) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = guard_enabled;
     config.suspected_detector_guard_required_hits = 2;
     config.detector_interval_ms = 40;
@@ -2163,6 +2168,7 @@ void test_delayed_display_guard_on_moving_target(const nanotrack::ImageView& ima
   using namespace nanotrack;
   const auto run = [&](bool broken_trace, bool missing_trace, bool wrong_class) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = true;
     config.suspected_detector_guard_required_hits = 2;
     config.stable_frames_for_update = 99;
@@ -2229,6 +2235,7 @@ void test_guard_confirmation_waits_one_frame_for_reliable_tracker(
   using namespace nanotrack;
   for (int variant = 0; variant < 10; ++variant) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = true;
     config.suspected_detector_guard_required_hits = 2;
     config.detector_stale_ms = 150;
@@ -2298,6 +2305,7 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                        float* internal_width = nullptr,
                        float* committed_width = nullptr) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = enabled;
     config.suspected_detector_guard_min_confidence = 0.35F;
     config.suspected_detector_guard_min_iou = 0.50F;
@@ -2420,6 +2428,7 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
                        bool detector_dropout = false,
                        bool degrade_third = false) {
     ControllerConfig config;
+    if (degrade_third) config.recognized_suspect_min_failed_metrics = 1;
     config.adaptive_display_enabled = true;
     config.display_detector_refresh_enabled = true;
     config.display_detector_min_interval_ms = 40;
