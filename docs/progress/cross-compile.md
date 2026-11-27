@@ -1,10 +1,20 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`recognized_response_three_vote_display_transition_host_pass_a8_candidate_pending`
-- 最近核对：`2026-11-27T11:12:00+08:00`
+- 任务状态：`recognized_response_three_vote_a8_candidate_built_manual_pod_test_pending`
+- 最近核对：`2026-11-27T11:16:13+08:00`
 - 核对分支/工作树：`codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`
 - 核对基线：本轮实际消费本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；本节结果为所在提交，尚未集成或批准生产 handoff。
 - 责任边界：确认能够取得协调对话指定的最新开发板验证结果，并使用现有交叉编译流程成功生成生产产物。
+
+## 2026-11-27T11:16:13+08:00 三项改动 A8 独立候选已编译、未部署
+
+- 实际消费已提交源码 `fe7aa10bce7080955321c6102a83b8045a53b5f0`，基线仍为 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；未消费其他任务的新候选。分支/工作树 `codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`。A8 库 `A8_libs/libviewlink.a` SHA-256 `fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040`；AI 适配源码 SHA-256 `863c7b15527f980497c83b0cfa2c5ca2f0605b784007cdff36190811d0af24f6`，两者未修改。
+- WSL 编译机 `192.168.1.105:2222` 输入 tar `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/input.tar` SHA-256 `4e78a369bda502355503820913c643dffd3653c2b7df344e84442d0eafb04a2d`；实际执行 `flock -n /tmp/codex-a8-build.lock bash /home/wjm/a8-recognized-three-vote-fe7aa10-20261127/input/build-wsl.sh` 成功。构建日志 `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/build.log` SHA-256 `b518b952eaffde4c1f1e1d9ecfba3aa07f0c84e1984abc777529107c86d2073f`；AArch64 程序 `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/viewlink_app` SHA-256 `5c5d6bfdc3716f906374c0c15bf1f30bd9650d654be0f555c94de733d635bb26`。编译机原有四项源码/程序恢复清单 SHA-256 `f11dd9db0c784c63aa5e08215aae0f577d02d478f6e4a0b7aef2b211f827b40e`，与上轮相同。
+- 独立交付包与说明位于 `docs/deployments/rk3588-a8-recognized-three-vote-20261127/`；大型工件在忽略目录 `artifacts/recognized-three-vote-a8-20261127/`。部署 tar SHA-256 `0739a32623f549943b5fcb7b5900c9fc1b4f7bf53de3dbd3900b8decad739123`，程序、配置、模型、启动/停止脚本的包内哈希本地 `sha256sum -c payload.sha256` 和 `sha256sum -c models.sha256` 全通过；脚本 `sh -n` 通过。模型清单 SHA-256 `1ff2ad62b3ac7090bc650ff66d677b19a6d5249b89da4c6007abd71caabf5508`，配置 SHA-256 `5758d443899e52c42698ad638587f52ecb67a6548087b129c546445ed7de0931`。本轮未在开发板原生运行，未安装或运行于吊舱；吊舱视觉效果及交互控制尚待人工检验。
+
+### Handoff
+
+- 请协调和 Debug 对话接收源码 `fe7aa10bce7080955321c6102a83b8045a53b5f0` 和本轮交付记录；独立候选程序与包已就绪，但共享 `STATUS.md`/`integration-contract.yaml` 未更新，也没有协调认可的生产 handoff。旧 `fdf6ba2` 吊舱候选保持原状，人工安装和点选测试后再评估三项改动是否达到目标。
 
 ## 2026-11-27T11:12:00+08:00 已识别目标三项响应判定及显示切换主机候选
 
