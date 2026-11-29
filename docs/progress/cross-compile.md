@@ -1,10 +1,22 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`a8_camera_adapter_host_pass_return_contract_preserved_not_deployed`
-- 最近核对：`2026-11-29T23:28:09+08:00`
+- 任务状态：`a8_camera_adapter_integrated_main_host_pass_not_deployed`
+- 最近核对：`2026-11-29T23:29:46+08:00`
 - 核对分支/工作树：`codex/a8-camera-seed-validity` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
 - 核对基线及实际消费：`main@69edd22b6e23ee42466729a013d58fae9d7da3df`；本节与源码/测试同一结果提交，提交身份由 Git 查询。
-- 责任边界：用户要求完成 A8 源码接线与测试，暂不部署；无新的生产 handoff。
+- 责任边界：用户授权将 A8 源码接线合入本地 main，暂不部署；无新的生产 handoff。
+
+## 2026-11-29T23:29:46+08:00 A8 适配层合入本地 main
+
+- 用户明确要求将本次 A8 适配层改动合入 main，先不部署。实际消费 `codex/a8-camera-seed-validity@02dc189c3b94f89e12a3f7b1c93ffa3aea0e049b`；目标工作树 `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration` 合并前干净，分支 main，基线 `69edd22b6e23ee42466729a013d58fae9d7da3df`。本节记录与集成一并进入 main，最终结果提交以包含本节的 Git 提交为准。
+- 重新核验 `docs/experiments/rk3588-a8-camera-adapter-20261129/manifest.json` 中全部源码、SDK 头、主机测试二进制及保留日志 SHA-256，一致。复用该源码实际 **26/26 PASS** 回归结果；本轮只增加合并记录，算法及适配源码与已测 `02dc189` 完全相同，不重复运行同一套测试。测试程序 SHA-256 `bc523e27d3af7e72880e60282e2d5635f49a042b7f336f5fd9101973542ef4d8`，CTest 日志 SHA-256 `25b7c93ddc1c644b4e3dfc980f15da5d66034719a0dc8538dbd7691f4270046e`，完整路径及其他哈希见 manifest。
+- `git diff 69edd22 02dc189 -- rk3566/nanotrack_v3/src rk3566/nanotrack_v3/include` 为空；改动为 A8 适配源码、配套日志/说明及测试构建入口。保持 INIT 成功=true、TRACKING/SUSPECTED=true、SEARCHING=false；初始化验证标志不额外改变返回值或控制框。采用 `git merge --ff-only codex/a8-camera-seed-validity`，合并后检查 HEAD 与源分支一致、工作树干净。
+- 已重新核对开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`、数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`、实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c`、交叉编译 `23ec614b198380033ce21947970adbe922831968`；没有消费其新候选。没有新模型、生产二进制、实机测试、交叉编译或吊舱部署，不推送远端、不修改 Debug，生产 handoff 仍未批准。
+
+### Handoff
+
+- 请协调及 Debug 对话接收包含本节的 main 提交：前三项算法改进和 A8 相机输入适配均已在本地 main；返回值保持用户既定语义。STATUS/契约仍由协调对话更新，本任务未改写。
+- 适配说明和前一节中“未合入 main”是当时的交付状态，现由本节更新；实机/生产验证边界仍有效。后续部署需另行统一包路径、核对 SDK/库身份并保留实机证据；本轮不启动这些操作。
 
 ## 2026-11-29T23:28:09+08:00 A8 相机位移接线，保留原返回值逻辑
 
