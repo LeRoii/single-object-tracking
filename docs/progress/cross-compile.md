@@ -1,10 +1,24 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`three_improvements_selective_main_integration_host_pass`
-- 最近核对：`2026-11-29T23:05:46+08:00`
-- 核对分支/工作树：`codex/integrate-three-tracking-improvements` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
-- 核对基线：`main@54013be6687cc5953b41267c3e5fbf04477d2735`；用户授权只合并前三项，结果提交以本节同一 Git 提交身份为准；生产 handoff 未批准。
-- 责任边界：本轮仅本地源码集成，不恢复已暂停的开发板优化任务。
+- 任务状态：`a8_camera_adapter_host_pass_return_contract_preserved_not_deployed`
+- 最近核对：`2026-11-29T23:28:09+08:00`
+- 核对分支/工作树：`codex/a8-camera-seed-validity` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 核对基线及实际消费：`main@69edd22b6e23ee42466729a013d58fae9d7da3df`；本节与源码/测试同一结果提交，提交身份由 Git 查询。
+- 责任边界：用户要求完成 A8 源码接线与测试，暂不部署；无新的生产 handoff。
+
+## 2026-11-29T23:28:09+08:00 A8 相机位移接线，保留原返回值逻辑
+
+- 继续已暂停的本任务工作树修改，没有消费其他任务未提交内容。实际取用 `69edd22b6e23ee42466729a013d58fae9d7da3df` 中已记录的 `docs/deployments/rk3588-a8-recognized-three-vote-20261127/native-lib_impl.cpp`（SHA-256 `863c7b15527f980497c83b0cfa2c5ca2f0605b784007cdff36190811d0af24f6`），在 `rk3566/nanotrack_v3/adapters/a8/` 建立可维护源码候选，保留历史部署快照。新增相机参考管理、宿主返回值帮助函数、适配说明及实际 C 回调主机测试。
+- **用户明确修正了上节 Handoff 的返回值要求**：不把初始化验证标志或内部 `control_valid` 作为 A8 的额外返回值门槛。初始化成功仍返回 true，DO_TRACK 只按 TRACKING/SUSPECTED=true、SEARCHING=false；标志只在适配层日志中展示，不清空或改变 `rect[0]`。核心既有初始化标志及内部输出语义不改。本项取代此前“生产适配必须检查该标志来改变返回值”的建议，不能再照旧建议接线。
+- 相机输入复用 `PhaseCameraMotion`。在配置开启 `tracking_instance_guide_enabled` 时默认启用，可用 `AI_CAMERA_MOTION=0` 对照；从 BGR 帧估计累计原图像素平移，分别传给 initialize 和 process_frame。取消、红外切换、无效输入、异常清除连续性；新点选、超过 motion_max_dt_ms、重复/倒退时间及尺寸变化重建参考，断点样本无效。AI_CAMERA 记录有效性、epoch、位移、响应、update耗时、失效原因、种子验证标志、实际返回值及 guide 应用/检测源年龄。不新增图像落盘。算法输出限幅默认保持关闭，库及串口不改。
+- 主机实际构建及串行 CTest **26/26 PASS，7.97 秒**（适配回调测试 0.53 秒）。`test_a8_adapter` 直接编译实际 native-lib_impl.cpp 与本地保留的 SDK ABI 头，使用 tracker/detector 测试实现，执行真实 runtime/controller 和 OpenCV；未调用 RKNN 模型加载函数由链接器剔除。测试覆盖位移方向、原图尺度、参考帧不借用宿主指针、中断/时间/尺寸/纹理失效、取图提示实际生效、取消/再初始化/切红外/异常、UNKNOWN、12 组状态与验证/控制标志组合，以及标志不改控制显示框。不是 NPU/真实图像身份或伺服闭环测试。
+- 主机测试程序 `/tmp/nt-a8-camera-host/test_a8_adapter` SHA-256 `bc523e27d3af7e72880e60282e2d5635f49a042b7f336f5fd9101973542ef4d8`；日志 `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-adapter-20261129/ctest.log` SHA-256 `25b7c93ddc1c644b4e3dfc980f15da5d66034719a0dc8538dbd7691f4270046e`，逐回调输出保存在 `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-adapter-20261129/callbacks-and-regression.log`。native-lib.h SHA-256 `32be8b05a8bf008701679de793135f2adbb5452841441bde34d2cedf49dca38f`，rknn_api.h `c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a`；全部源码/输入头/日志哈希和实际复现命令见 `docs/experiments/rk3588-a8-camera-adapter-20261129/manifest.json`。没有新增模型或生产程序，不将测试程序哈希当作 viewlink_app。
+- 核对上游头：开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`、数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`、实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c`、交叉编译 `23ec614b198380033ce21947970adbe922831968`；本轮无新增模型/算法工件消费。仅借用留存 SDK 头进行主机编译并重新哈希，不宣称它是新板端交付。共享 STATUS/契约未改，latest_handoff.available=false。
+
+### Handoff
+
+- 协调及 Debug 对话应接收本节同一提交，重点接收用户最终确认的 phase-only 返回值契约，撤销旧的初始化标志返回值门槛建议。候选尚未自动合入 main，未推送、未生产交叉编译、未部署或启动吊舱。
+- A8 接收方需用本目录 native-lib_impl.cpp 与同提交核心源，优先包含本目录帮助头并使用自身 SDK ABI 头；候选配置/日志根路径预留在源码中，未创建部署目录，构建交付前必须与实际包统一。后续原生/生产构建、SDK 库身份、相机实时耗时及真实效果需单独验证。宿主初始化覆盖框的既有限制仍保留。
 
 ## 2026-11-29T23:05:46+08:00 前三项改动选择性集成
 

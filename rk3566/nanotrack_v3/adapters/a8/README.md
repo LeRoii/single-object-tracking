@@ -1,0 +1,69 @@
+# A8 相机位移适配源码候选
+
+基于 `main@69edd22b6e23ee42466729a013d58fae9d7da3df`，沿用已记录的 A8
+`native-lib_impl.cpp` 接口实现，将 `PhaseCameraMotion` 的初始参考和逐帧位移
+传入 `LongTermRuntime`。这是独立源码候选；历史部署目录中的源码和工件不改写。
+
+## 接口语义
+
+- `STATE_INIT_TRACK` 初始化成功返回 `true`，表示命令执行成功。
+- `STATE_DO_TRACK` 仅按完成帧的 `tracking_phase` 返回：`TRACKING/SUSPECTED`
+  为 `true`，`SEARCHING` 为 `false`。初始化验证标志、内部 `control_valid`
+  不额外改变宿主返回值。异常、无效输入和取消仍返回 `false`。
+- `initialization_seed_unverified` 保留核心现有语义，并通过 `AI_CAMERA` 日志
+  输出；适配层不据此清空、固定或移动 `rect[0]`。初始化日志另有
+  `seed_unverified` 和 `init_ack`，区分建立模板与接口握手。
+- `rect[0]` 沿用真实跟踪框输出；可选旧限幅保持独立，默认 `AI_CONTROL_LIMIT=0`。
+  检测显示框、宿主库、串口协议和核心质量/几何门槛不改。
+- 宿主初始化后可能覆盖返回框的既有限制仍存在；本候选不保证初始化阶段制动，
+  也不将 `false` 解释成立即停止伺服。
+
+## 相机输入
+
+加载的 controller 配置需开启 `tracking_instance_guide_enabled=true`，适配层
+才启用相机估计；`AI_CAMERA_MOTION=0` 可关闭供对照，默认开启，环境值只接受 0/1。
+三个已集成功能的参考配置是 `config/rk3588-ten-car-identity.conf`。
+
+初始化对当前 BGR 图建立参考。后续从相邻图像估计累计二维平移，按原图像素尺度
+传给 runtime；仅持有缩小的灰度参考，不保存或异步持有宿主图像指针。
+取消、切换红外、无效输入或回调异常清除时间连续性。新点选重建参考；
+超过 `motion_max_dt_ms`、时间倒退/重复或分辨率变化的样本标为无效并重建参考，
+不跨中断推算位移。纹理不足、相关失败由现有相位相关实现标为无效。
+独立实例提示失效后的恢复策略仍遵循核心实现，不强行恢复关联。
+
+`AI_CAMERA` 每帧输出 enabled、valid、epoch、累计 dx/dy、相关响应、相位相关
+耗时、失效原因、初始化验证标志、实际返回值及 guide 的应用/早读/源帧年龄。
+`elapsed_ms` 只计相位相关 update，初始化/中断重建参考时为 0，不代表完整回调耗时。
+原 frames.csv schema 未改。该方法仍有大前景、视差、旋转和变焦的局限。
+
+## 主机测试
+
+需要主机 OpenCV，以及从实际 SDK 保留的 `native-lib.h` 和 `rknn_api.h`：
+
+```sh
+cmake -S rk3566/nanotrack_v3 -B /tmp/nt-a8-camera-host \
+  -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON -DBUILD_A8_ADAPTER_TESTS=ON \
+  -DA8_SDK_INCLUDE_DIR=/path/to/a8/include \
+  -DRKNN_INCLUDE_DIR=/path/to/rknn/include
+cmake --build /tmp/nt-a8-camera-host -j4
+ctest --test-dir /tmp/nt-a8-camera-host --output-on-failure
+```
+
+`test_a8_adapter` 编译实际 C 回调，注入 tracker/detector 测试实现，连接真实
+controller/runtime 和 OpenCV。未调用的 RKNN 模型加载函数由链接器剔除；
+不加载模型、不访问 NPU。覆盖位移方向与尺度、参考帧所有权、中断、重新点选、
+取消、红外切换、回调异常、UNKNOWN、控制框和返回值组合。26/26 主机测试通过
+不等价于真实模型运行、板端实时性或吊舱验收。
+
+## 后续 A8 构建接线
+
+将本目录的 `native-lib_impl.cpp` 作为 AI 接口编译源，并优先包含本目录的
+`camera_input.hpp`、`host_tracking_status.hpp`、`control_error_limiter.hpp`；
+核心 include/source 必须来自同一提交。继续使用 SDK 的 `native-lib.h`，
+连接既有 OpenCV core/imgproc 和 RK3588 runtime/算法依赖。不要同时编译旧版
+`native-lib_impl.cpp`。本目录不包含或替换 `libviewlink.a`。
+
+源文件中预留独立候选配置/日志根目录
+`/app/nanotrack_rk3588_a8_camera_seed_20261129/`，尚未创建。生成实际交付包前须
+统一配置、日志及模型路径，核对 SDK/库身份，完成对应构建和验证。
+本轮未交叉编译生产程序、未安装、未启动吊舱程序，也未自动合入 main。

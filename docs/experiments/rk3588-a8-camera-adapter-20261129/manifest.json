@@ -1,0 +1,52 @@
+{
+  "recorded_at": "2026-11-29T23:28:09+08:00",
+  "branch": "codex/a8-camera-seed-validity",
+  "worktree": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking",
+  "base_commit": "69edd22b6e23ee42466729a013d58fae9d7da3df",
+  "source_adapter": {
+    "commit": "69edd22b6e23ee42466729a013d58fae9d7da3df",
+    "path": "docs/deployments/rk3588-a8-recognized-three-vote-20261127/native-lib_impl.cpp",
+    "sha256": "863c7b15527f980497c83b0cfa2c5ca2f0605b784007cdff36190811d0af24f6"
+  },
+  "source_files": {
+    "rk3566/nanotrack_v3/adapters/a8/README.md": "14ddb3a8177e6b4d050fbc55e61f3760bb4179b114589d547a6f5920e83aee0c",
+    "rk3566/nanotrack_v3/adapters/a8/host_tracking_status.hpp": "f7f79e9344aa496720ad10fa83d569773cb5691f6c483b4b97dd2b1d4b6b24ac",
+    "rk3566/nanotrack_v3/adapters/a8/control_error_limiter.hpp": "bb287535d9b2338d9c432de3822fa84df11f44fef2c427f281f3734098fe6625",
+    "rk3566/nanotrack_v3/adapters/a8/camera_input.hpp": "7a5ed1d42fff0907240a8da032c86ead8dd6faa2eccd1243a3c75b23ec42c16c",
+    "rk3566/nanotrack_v3/adapters/a8/native-lib_impl.cpp": "afc392736d8f7e09ea2b29701eb70d58179df9f8f43b8191aee0634e6694eacc",
+    "rk3566/nanotrack_v3/tests/test_a8_adapter.cpp": "4c72c3c0e7a5541489c77f3fde83dc4366db4afaa0bc442b6007b752e5c22c7b",
+    "rk3566/nanotrack_v3/CMakeLists.txt": "56b790fe0157303c3099089cf614b09f746a94666e80cbfa55cfd57e32ada53a"
+  },
+  "host_headers": {
+    "/home/u20/.codex/worktrees/rk3588-a8-cross-compile/single-object-tracking/artifacts/direction-debug-20261119/native-lib.h": "32be8b05a8bf008701679de793135f2adbb5452841441bde34d2cedf49dca38f",
+    "/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122/rknn_api.h": "c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a"
+  },
+  "host_test_binary": {
+    "path": "/tmp/nt-a8-camera-host/test_a8_adapter",
+    "sha256": "bc523e27d3af7e72880e60282e2d5635f49a042b7f336f5fd9101973542ef4d8"
+  },
+  "commands": [
+    "cmake -S rk3566/nanotrack_v3 -B /tmp/nt-a8-camera-host -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON -DBUILD_A8_ADAPTER_TESTS=ON -DA8_SDK_INCLUDE_DIR=/home/u20/.codex/worktrees/rk3588-a8-cross-compile/single-object-tracking/artifacts/direction-debug-20261119 -DRKNN_INCLUDE_DIR=/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122",
+    "cmake --build /tmp/nt-a8-camera-host -j4",
+    "ctest --test-dir /tmp/nt-a8-camera-host --output-on-failure"
+  ],
+  "result": "26/26 PASS; 7.97 s; adapter 0.53 s",
+  "logs": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-adapter-20261129/configure.log": "645f57c3304c5065bcd8755d7da6d31bca6d63270b3390e45b0b142187e04356",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-adapter-20261129/build.log": "c4d21cf662359257a2a4e7e06f6f85b18bfb1cc36951887b1675fa3985df25d0",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-adapter-20261129/ctest.log": "25b7c93ddc1c644b4e3dfc980f15da5d66034719a0dc8538dbd7691f4270046e",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-adapter-20261129/callbacks-and-regression.log": "1ccd69393e1e4766e170328ca22bbba86922446479f76f84237f8428f06da629"
+  },
+  "boundaries": {
+    "callback_source": "Actual do_tracker_detector and output mapping compiled with the recorded SDK header; runtime/controller/OpenCV execute on host; tracker/detector outputs use fixtures. RKNN model factories discarded by linker, not executed.",
+    "api_contract": "INIT success true; DO_TRACK TRACKING/SUSPECTED true, SEARCHING false; initialization_seed_unverified is diagnostic only at A8 boundary and does not clear rect[0].",
+    "core_source_changed": false,
+    "model_artifacts_changed": false,
+    "native_board_run": false,
+    "production_cross_compile": false,
+    "pod_deployment": false,
+    "main_merged": false,
+    "remote_push": false
+  },
+  "handoff": "Supersedes earlier requirement to gate A8 availability on initialization_seed_unverified/control_valid; user explicitly retains phase-based return behavior. Coordinator/Debug can consume this candidate commit, not production acceptance."
+}
