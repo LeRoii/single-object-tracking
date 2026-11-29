@@ -764,6 +764,9 @@ int main() {
   first.frame_id = 42;
   first.timestamp_ms = 1386;
   first.original_roi = BBox{10, 20, 30, 40};
+  first.tracker_seed_bbox = BBox{8, 18, 35, 44};
+  first.detector_aligned_seed = true;
+  first.tracker_seed_reason = "UNIQUE_SAME_FRAME_CLICK";
   first.requested_class_id = -1;
   first.request_id = 91;
   first.batch = DetectorBatch{};
@@ -842,6 +845,10 @@ int main() {
                   contains(json, "\"complete_count\": 1") &&
                   contains(json, "\"error_count\": 2"),
               "metadata records requested mode, match settings, and distinct initialization counters");
+  expect_true(contains(json, "\"detector_aligned_seed\": true") &&
+                  contains(json, "\"tracker_seed_reason\": \"UNIQUE_SAME_FRAME_CLICK\"") &&
+                  contains(json, "\"tracker_seed_bbox\":"),
+              "metadata distinguishes user ROI from internal tracker seed");
   const auto history = json.find("\"target_class_initializations\": [");
   const auto first_index = json.find("\"initialization_index\": 1", history);
   const auto second_index = json.find("\"initialization_index\": 2", history);

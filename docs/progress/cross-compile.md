@@ -1,10 +1,24 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`recognized_three_vote_merged_main_host_pass_pod_reboot_unresolved`
-- 最近核对：`2026-11-27T11:45:45+08:00`
-- 核对分支/工作树：`main` / `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration`
-- 核对基线：本轮实际消费 `codex/rk3588-recognized-display@5d9162e6c5f29c2cfc8ef8435861f1c186b0afde`，快进合入本地 `main`（原基线 `a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`）；生产 handoff 尚未批准。
-- 责任边界：确认能够取得协调对话指定的最新开发板验证结果，并使用现有交叉编译流程成功生成生产产物。
+- 任务状态：`three_improvements_selective_main_integration_host_pass`
+- 最近核对：`2026-11-29T23:05:46+08:00`
+- 核对分支/工作树：`codex/integrate-three-tracking-improvements` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 核对基线：`main@54013be6687cc5953b41267c3e5fbf04477d2735`；用户授权只合并前三项，结果提交以本节同一 Git 提交身份为准；生产 handoff 未批准。
+- 责任边界：本轮仅本地源码集成，不恢复已暂停的开发板优化任务。
+
+## 2026-11-29T23:05:46+08:00 前三项改动选择性集成
+
+- 实际消费实验分支 `codex/rk3588-pod-replay-optimization@e3d439e4c816c642a8bb7ec1955a6879ea115cb2` 中的已提交部分：`6370389309329eb87f4fd20bffb4127ed46a32bb` 检测框辅助初始化；`dd680a4696e631a91ed8f5461e317e096169fcfe` 独立实例关联与取图中心提示；`62e179687605e05c4d710950fcda0b7511919920` 中心死区；`dcb5175e54633d6a57eb687698e24b1314770a7d` 局部车框拒绝；`1eb5159f6e65443096ba77586468dd6c7484e7f1` 只取新鲜度配置；`38f49bc1bb603a26456a0b40821147b38c349781` 提前读取已完成检测。没有整体合入实验分支。原工作树三个未提交响应图取证文件原样保留。
+- 控制器质量/几何门槛、NanoTrack 模型推理和搜索重捕获判定保留 main 原实现；不带入第四项搜索身份守护、尺寸收窄、分轴死区或其他前置实验。关联仅修改传给 tracker 的取图计划，控制器原计划仍参与验收；无有效初始相机位移、UNKNOWN、过期/歧义检测、进入搜索等情况不获得该提示。
+- 通用默认三个开关均为 false。`rk3588-ten-car-identity.conf` 显式开启前三项，新鲜度上限 150 ms，SHA-256 `b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b`。原生 CLI 还需 `--camera-motion true` 才具备关联的初始和逐帧相机输入；A8 适配层未接入此输入。生产适配必须检查 `initialization_seed_unverified`/`control_valid`，不能只沿用忽略该字段的旧 `host_tracking_available`；本轮未更改宿主库、串口、算法输出限幅或生产启动脚本。
+- 实际执行 manifest 中的 CMake 构建和串行 CTest：**25/25 PASS，8.14 秒**；主机 RKNN/OpenCV 头文件下的 `main.cpp` 语法检查退出 0、无诊断。覆盖三项开关/指纹、框选择与初始化验证、相机/时间中断、局部检测和歧义拒绝、取图死区、早读/晚读一次路由、UNKNOWN 回退、异常后同帧重试。日志 `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/integrate-three-20261129/ctest.log` SHA-256 `accfdf253c12dd7afc0daf7b2ee5431593c8eb57e5c2f2f7d2f007276cb0e6b7`；主机 runtime 测试程序 SHA-256 `5db9982ed935414c0f31f559c80757e6ddff14dcd4891fbaed8ad2a2280f5982`。完整输入提交、源码/配置、验证命令、日志和工件哈希见 `docs/experiments/rk3588-three-improvements-integration-20261129/manifest.json`。
+- 已重新核对上述三份既有实验 manifest 的 Git blob 与磁盘字节，以及对应结果包 SHA-256。此前大实验快照显示：检测初始化减少掉头片段早期误疑；关联提示改善白车片段连续性；早读使提议源帧年龄中位数从 150 ms 降到 100 ms。但后段仍可能混入邻车，正式多目标回归未全部通过；这些结果不能替代本次精简组合的板端/吊舱验证。没有新增模型或生产二进制，没有新开发板运行。
+- 重新核对上游分支头：开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`，数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`，实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c`，交叉编译 `23ec614b198380033ce21947970adbe922831968`，本轮不消费其新工件。共享 `STATUS.md` 与 `integration-contract.yaml` 不改，生产 handoff 仍为 false。目标 main 工作树合并前干净且为上述基线，采用 `git merge --ff-only codex/integrate-three-tracking-improvements`；最终 main 与本记录提交一致时才算合并完成。未推送远端、未修改 Debug、未部署吊舱。
+
+### Handoff
+
+- 请协调对话接收本节同一提交及 manifest，登记“前三项源码已集成、主机通过、集成快照尚无板端验证”，不要自动更新生产批准。Debug 对话如需同步，应接收该精简集成提交，而不是整体实验分支。
+- A8 后续接收此提交时需补齐初始/逐帧相机位移，以及初始化未验证时的控制有效性检查；在此之前不能声称三个开关在吊舱上均已生效。下一步验证应使用本次集成快照，单独记录模型、输入、二进制及日志身份。暂停的算法实验不因本地合并而恢复。
 
 ## 2026-11-27T11:45:45+08:00 用户要求合并当前候选到 main
 

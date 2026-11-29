@@ -612,9 +612,14 @@ int main(int argc, char** argv) {
         // Do not pump keys here: initialization must not advance playback.
         // Actual HighGUI paint timing is a board/backend observation boundary.
       }
+      std::optional<nanotrack::CameraTranslation> initial_camera;
+      if (options.camera_motion && runtime.controller().config().tracking_instance_guide_enabled) {
+        camera_motion.reset(frame);
+        initial_camera = camera_motion.reference();
+      }
       const nanotrack::TargetClassInitializationResult initialization =
-          runtime.initialize(image_view(frame), bbox, source_frame, timestamp_ms);
-      if (options.camera_motion) camera_motion.reset(frame);
+          runtime.initialize(image_view(frame), bbox, source_frame, timestamp_ms, {}, initial_camera);
+      if (options.camera_motion && !initial_camera) camera_motion.reset(frame);
       nanotrack::record_target_class_initialization(session_metadata, initialization);
       debug_telemetry.reset();
       nanotrack::ControllerOutput initial_output;
@@ -804,6 +809,24 @@ int main(int argc, char** argv) {
               controller_config.lower_band_visibility_veto &&
               runtime.last_initialization().target_class.target_class_id == 2 &&
               lower_occluding_band(frame, runtime.controller().current_bbox()), camera);
+      if (result.initialization_seed_unverified) {
+        std::cout << "INITIAL_SEED_UNVERIFIED frame=" << source_frame
+                  << " control_valid=" << result.output.control_valid << '\n';
+      }
+      if (runtime.controller().config().tracking_instance_guide_enabled) {
+        std::cout << "INSTANCE_GUIDE frame=" << source_frame
+                  << " applied=" << result.instance_guide_applied
+                  << " prefetched=" << result.instance_guide_prefetched
+                  << " source=" << result.instance_guide_source
+                  << " age_ms=" << result.instance_guide_age_ms
+                  << " reason=" << result.instance_guide_reason
+                  << " update=" << result.instance_guide_update;
+        if (result.instance_guide_proposal) {
+          const auto& b=*result.instance_guide_proposal;
+          std::cout << " proposal=" << b.x << ',' << b.y << ',' << b.width << ',' << b.height;
+        }
+        std::cout << '\n';
+      }
       if (result.detector.request_submitted) ++detector_request_count;
       if (result.detector.batch_received) {
         ++detector_complete_count;

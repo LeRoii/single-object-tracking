@@ -160,6 +160,10 @@ void set_value(ControllerConfig& config,
   else if (key == "frozen_motion_position_reanchor_enabled") config.frozen_motion_position_reanchor_enabled = parse_bool(key, value);
   else if (key == "recovery_motion_audit_enabled") config.recovery_motion_audit_enabled = parse_bool(key, value);
   else if (key == "detector_identity_enabled") config.detector_identity_enabled = parse_bool(key, value);
+  else if (key == "detector_aligned_initialization_enabled") config.detector_aligned_initialization_enabled = parse_bool(key, value);
+  else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
+  else if (key == "tracking_instance_guide_prefetch_enabled") config.tracking_instance_guide_prefetch_enabled = parse_bool(key, value);
+  else if (key == "tracking_instance_guide_max_age_ms") config.tracking_instance_guide_max_age_ms = parse_integer(key, value);
   else if (key == "suspected_detector_guard_min_confidence") config.suspected_detector_guard_min_confidence = parse_float(key, value);
   else if (key == "suspected_detector_guard_min_iou") config.suspected_detector_guard_min_iou = parse_float(key, value);
   else if (key == "suspected_detector_guard_required_hits") config.suspected_detector_guard_required_hits = parse_int(key, value);
@@ -268,6 +272,8 @@ ControllerConfig default_controller_config(const std::string& sensor) {
 }
 
 void validate_controller_config(const ControllerConfig& config) {
+  if (config.tracking_instance_guide_max_age_ms < 1 || config.tracking_instance_guide_max_age_ms > 300)
+    throw std::invalid_argument("tracking_instance_guide_max_age_ms must be in [1,300]");
   if (config.sensor != "visible" && config.sensor != "infrared") {
     throw std::invalid_argument("sensor must be visible or infrared");
   }
@@ -734,6 +740,10 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.visual_suspect_min_confidence << '|'
          << config.suspected_detector_guard_enabled << '|'
          << config.detector_identity_enabled << '|'
+         << config.detector_aligned_initialization_enabled << '|'
+         << config.tracking_instance_guide_enabled << '|'
+         << config.tracking_instance_guide_prefetch_enabled << '|'
+         << config.tracking_instance_guide_max_age_ms << '|'
          << config.recovery_motion_audit_enabled << '|'
          << config.frozen_motion_position_reanchor_enabled << '|'
          << config.recovery_confident_motion_gate_enabled << '|'

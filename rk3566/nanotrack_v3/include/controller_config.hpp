@@ -115,6 +115,10 @@ struct ControllerConfig {
   bool suspected_detector_guard_enabled = false;
   // Experimental identity evidence uses a bounded independent refresh cadence.
   bool detector_identity_enabled = false;
+  bool detector_aligned_initialization_enabled = false;
+  bool tracking_instance_guide_enabled = false;
+  bool tracking_instance_guide_prefetch_enabled = false;
+  std::int64_t tracking_instance_guide_max_age_ms = 300;
   bool recovery_motion_audit_enabled = false;
   bool frozen_motion_position_reanchor_enabled = false;
   bool recovery_confident_motion_gate_enabled = false;

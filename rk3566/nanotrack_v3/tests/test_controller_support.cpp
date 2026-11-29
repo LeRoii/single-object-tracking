@@ -325,6 +325,36 @@ int main() {
   const ControllerConfig legacy_texture_config = load_controller_config(config_path);
   write_file(config_path, "");
   const ControllerConfig current_texture_config = load_controller_config(config_path);
+  write_file(config_path,"detector_aligned_initialization_enabled=true\n");
+  const auto parsed_detector_aligned_initialization_enabled=load_controller_config(config_path);
+  expect_true(parsed_detector_aligned_initialization_enabled.detector_aligned_initialization_enabled && !ControllerConfig{}.detector_aligned_initialization_enabled &&
+      controller_config_identity(parsed_detector_aligned_initialization_enabled)!=controller_config_identity(ControllerConfig{}),
+      "detector_aligned_initialization_enabled opt-in and fingerprinted");
+  write_file(config_path,"detector_aligned_initialization_enabled=invalid\n");
+  expect_config_error(config_path,"detector_aligned_initialization_enabled");
+  write_file(config_path,"tracking_instance_guide_enabled=true\n");
+  const auto parsed_tracking_instance_guide_enabled=load_controller_config(config_path);
+  expect_true(parsed_tracking_instance_guide_enabled.tracking_instance_guide_enabled && !ControllerConfig{}.tracking_instance_guide_enabled &&
+      controller_config_identity(parsed_tracking_instance_guide_enabled)!=controller_config_identity(ControllerConfig{}),
+      "tracking_instance_guide_enabled opt-in and fingerprinted");
+  write_file(config_path,"tracking_instance_guide_enabled=invalid\n");
+  expect_config_error(config_path,"tracking_instance_guide_enabled");
+  write_file(config_path,"tracking_instance_guide_prefetch_enabled=true\n");
+  const auto parsed_tracking_instance_guide_prefetch_enabled=load_controller_config(config_path);
+  expect_true(parsed_tracking_instance_guide_prefetch_enabled.tracking_instance_guide_prefetch_enabled && !ControllerConfig{}.tracking_instance_guide_prefetch_enabled &&
+      controller_config_identity(parsed_tracking_instance_guide_prefetch_enabled)!=controller_config_identity(ControllerConfig{}),
+      "tracking_instance_guide_prefetch_enabled opt-in and fingerprinted");
+  write_file(config_path,"tracking_instance_guide_prefetch_enabled=invalid\n");
+  expect_config_error(config_path,"tracking_instance_guide_prefetch_enabled");
+  write_file(config_path,"tracking_instance_guide_max_age_ms=150\n");
+  const auto guide_age=load_controller_config(config_path);
+  expect_true(guide_age.tracking_instance_guide_max_age_ms==150 &&
+      controller_config_identity(guide_age)!=controller_config_identity(ControllerConfig{}),
+      "guide freshness parsed and fingerprinted");
+  for(int age : {0,301}) {
+    write_file(config_path,"tracking_instance_guide_max_age_ms="+std::to_string(age)+"\n");
+    expect_config_error(config_path,"tracking_instance_guide_max_age_ms");
+  }
   write_file(config_path, "detector_identity_enabled=true\n");
   const auto identity_enabled = load_controller_config(config_path);
   expect_true(identity_enabled.detector_identity_enabled &&
