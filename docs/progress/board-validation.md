@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T23:43:01+08:00 seq1 异步检测波动对照与同步校验试验源码
+
+- 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `dc9467ae79ae4682f2d72775419c7f1d74643179`，开始时干净；本节与试验源码同提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。
+- 相同 c217b02 板端程序 SHA-256 `d67452a8ec8698dbe7f8e2fddfce4733cf9df7776e656cded67b0ca8b2b691b3`、相同配置 SHA-256 `6e2c6b495cf801369d7b48b0a5ec07ed803db262383158431528b5faab107e1d` 与相同官方权重/seq1 输入重跑，命令与 2026-12-01T22:58:24 条目相同，仅输出名为 `runs/seq1-repeat.*`，无视频。CSV `/home/neardi/Project/SOT/nt-dual-c217b02/runs/seq1-repeat.csv` SHA-256 `7cf3540d5afcc6611d61d4c7b8f503edf50ebf607aae078901a5876b0a2439b4`，2877 帧中 SEARCHING **85** 帧：890–896、1072–1076、1371–1388、1450–1504；首次同程序是 31 帧。两次原始 Recent 观测到 372 帧仍相同；373 帧一次异步批次有两个匹配候选并清零守卫 hits，另一次只有一个、保持 hits=2，374 帧接受/暂定因此分叉，之后轨迹逐渐扩大。单次 PASS 形态不能代表重复稳定。
+- 新增默认关闭的 `suspected_detector_sync_enabled`，只在 SUSPECTED 守卫需新一轮检测且没有视觉阻塞探针时，以当前帧同步检测取代异步提交，并用同一原有候选/类别/几何/确认门处理；`rk3588-seq1-sync-trial.conf` 单独开启，原 profile 不变。保留搜索和 detector 错误路径。FakeDetector 单测覆盖同帧结果及异类/歧义否决；主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。同步可能增加帧耗时，需记录板端实测；没有新源码的板端效果证据，状态 HOLD。
+
+### Handoff
+
+- 仅供独立板端试验，main、Debug、生产 handoff 不变。
+
 ## 2026-12-01T23:33:57+08:00 seq1 Safe 分离佐证试验失败并撤回
 
 - 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`；待测源码 `b6912c91bfe56b1f5c34c9e23eb7b46f63402632`，本条随代码撤回提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。只将该试验的 5 个算法/单测文件恢复到 `a17c74c7961ee7038684df4c1becb713be4c3a96`；试验提交及原始证据保留。

@@ -769,8 +769,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   } else {
     guarded_visual_misses_ = 0;
   }
+  std::optional<DetectorBatch> synchronous_guard_batch;
   if (guard_stream && !visual_blocking_used &&
-      !result.plan.request_detector && result.detector.ready &&
+      !result.plan.request_detector && detector_.available() &&
       (!last_guard_request_ms_ ||
        timestamp_ms - *last_guard_request_ms_ >= guard_config.detector_interval_ms)) {
     const DetectorRequest request{frame_id, timestamp_ms,
@@ -780,10 +781,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.detector.request_frame_id = frame_id;
     result.detector.request_purpose = request.purpose;
     try {
-      detector_.submit(image, request);
-      next_identity.mark_requested(timestamp_ms);
-      result.detector.request_submitted = true;
-      last_guard_request_ms_ = timestamp_ms;
+      if (guard_config.suspected_detector_sync_enabled) {
+        const auto detected = detector_.detect_blocking(image, request);
+        last_guard_request_ms_ = timestamp_ms;
+        if (detected) synchronous_guard_batch = detected->batch;
+        result.detector.request_submitted = detected.has_value();
+      } else if (result.detector.ready) {
+        detector_.submit(image, request);
+        result.detector.request_submitted = true;
+        last_guard_request_ms_ = timestamp_ms;
+      }
+      if (result.detector.request_submitted) next_identity.mark_requested(timestamp_ms);
     } catch (const std::exception& error) {
       result.detector.error = error.what();
     }
@@ -793,7 +801,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // A blocking visual request supersedes any earlier batch as before.
   std::optional<DetectorBatch> detector_batch;
   if (!visual_blocking_used) {
-    if(prefetched_batch) {
+    if (synchronous_guard_batch) {
+      detector_batch = std::move(synchronous_guard_batch);
+    } else if(prefetched_batch) {
       detector_batch=std::move(prefetched_batch);
     } else if(detector_.available() && result.detector.error.empty()) {
       try {

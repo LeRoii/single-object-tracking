@@ -2561,10 +2561,13 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                        float* internal_width = nullptr,
                        float* committed_width = nullptr,
                        bool low_score_at_confirm = false,
-                       bool low_score_at_first_hit = false) {
+                       bool low_score_at_first_hit = false,
+                       bool synchronous = false,
+                       int* blocking_calls = nullptr) {
     ControllerConfig config;
     config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = enabled;
+    config.suspected_detector_sync_enabled = synchronous;
     config.suspected_detector_guard_min_confidence = 0.35F;
     config.suspected_detector_guard_min_iou = 0.50F;
     config.suspected_detector_guard_required_hits = 2;
@@ -2583,6 +2586,10 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
     detector.automatic_candidates = {{detection, 0.80F, class_id}};
     if (duplicate) {
       detector.automatic_candidates.push_back({detection, 0.75F, class_id});
+    }
+    if (synchronous) {
+      detector.blocking_batch.emplace();
+      detector.blocking_batch->candidates = detector.automatic_candidates;
     }
     LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
     const BBox target{40, 30, 20, 20};
@@ -2610,6 +2617,7 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
     }
     if (internal_width) *internal_width = runtime.controller().current_bbox().width;
     if (committed_width) *committed_width = tracker.committed_bbox.width;
+    if (blocking_calls) *blocking_calls = detector.blocking_calls;
     return frames;
   };
   const BBox target{40, 30, 20, 20};
@@ -2625,6 +2633,29 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                                  nullptr, nullptr, true);
   const auto supported_pending = run(true, target, 2, 0, false, false,
                                      nullptr, nullptr, false, true);
+  int synchronous_calls = 0;
+  const auto synchronous = run(true, target, 2, 0, false, false,
+                               nullptr, nullptr, false, false, true,
+                               &synchronous_calls);
+  const auto synchronous_wrong_class = run(true, target, 0, 0, false, false,
+                                           nullptr, nullptr, false, false, true);
+  const auto synchronous_ambiguous = run(true, target, 2, 0, true, false,
+                                         nullptr, nullptr, false, false, true);
+  expect_true(synchronous_calls >= 2 &&
+                  std::any_of(synchronous.begin(), synchronous.end(),
+                      [](const RuntimeFrameResult& frame) {
+                        return frame.guard_batch_received &&
+                               frame.guard_batch_fresh &&
+                               frame.detector.batch_frame_id == frame.plan.frame_id;
+                      }),
+              "synchronous guard uses same-frame detector evidence");
+  for (const auto* frames : {&synchronous_wrong_class, &synchronous_ambiguous}) {
+    expect_true(std::none_of(frames->begin(), frames->end(),
+                    [](const RuntimeFrameResult& frame) {
+                      return frame.suspected_detector_guard_applied;
+                    }),
+                "synchronous guard still rejects wrong-class and ambiguous detections");
+  }
   expect_true(supported[5].guard_batch_received && supported[5].guard_batch_fresh &&
                   supported[5].guard_source_observation_found &&
                   supported[5].guard_matching_candidates == 1 &&
