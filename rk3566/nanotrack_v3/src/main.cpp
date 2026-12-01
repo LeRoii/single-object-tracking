@@ -915,6 +915,22 @@ int main(int argc, char** argv) {
         }
         std::cout << '\n';
       }
+      if (runtime.controller().config().detector_full_object_crop_enabled &&
+          (result.full_object_crop_applied || result.full_object_crop_confirmed ||
+           result.full_object_crop_hits > 0)) {
+        std::cout << "FULL_OBJECT_CROP frame=" << source_frame
+                  << " applied=" << result.full_object_crop_applied
+                  << " confirmed=" << result.full_object_crop_confirmed
+                  << " hits=" << result.full_object_crop_hits;
+        if (result.full_object_crop_proposal) {
+          const auto& box = *result.full_object_crop_proposal;
+          std::cout << " proposal=" << box.x << ',' << box.y << ','
+                    << box.width << ',' << box.height;
+        }
+        std::cout << " accepted=" << result.output.accepted
+                  << " phase=" << nanotrack::to_string(result.output.tracking_phase)
+                  << '\n';
+      }
       if (result.guard_batch_received || result.visual_probe_ran) {
         std::cout << "SUSPECT_EVIDENCE frame=" << source_frame
                   << " guard_active=" << result.guard_stream_active

@@ -381,6 +381,11 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   confirmed_tracking_size_candidate_.reset();
   confirmed_tracking_size_source_ms_.reset();
   last_tracking_size_batch_frame_id_.reset();
+  pending_full_object_crop_.reset();
+  pending_full_object_crop_ms_.reset();
+  full_object_crop_hits_ = 0;
+  confirmed_full_object_crop_.reset();
+  last_full_object_crop_batch_frame_id_.reset();
   last_guard_confidence_.reset();
   last_display_motion_support_.reset();
   corroborated_motion_history_.clear();
@@ -558,6 +563,40 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           result.instance_guide_reason = "CENTER_AGREEMENT";
         }
       }
+    }
+    if (controller_.config().detector_full_object_crop_enabled &&
+        confirmed_full_object_crop_ &&
+        result.plan.tracking_phase == TrackingPhase::kTracking &&
+        result.plan.template_run_mode == TemplateRunMode::kRecentOnly &&
+        !result.plan.visual_occlusion_search && !controller_.recovery_probation_ &&
+        timestamp_ms >= confirmed_full_object_crop_->timestamp_ms &&
+        timestamp_ms - confirmed_full_object_crop_->timestamp_ms <= 250) {
+      const auto& support = *confirmed_full_object_crop_;
+      const auto& trusted = result.plan.predicted_bbox;
+      const float trusted_cx = trusted.x + 0.5F * trusted.width;
+      const float trusted_cy = trusted.y + 0.5F * trusted.height;
+      const float detector_cx = support.detector_bbox.x +
+          0.5F * support.detector_bbox.width;
+      const float detector_cy = support.detector_bbox.y +
+          0.5F * support.detector_bbox.height;
+      const float tracker_cx = support.tracker_bbox.x +
+          0.5F * support.tracker_bbox.width;
+      const float tracker_cy = support.tracker_bbox.y +
+          0.5F * support.tracker_bbox.height;
+      const float crop_cx = trusted_cx + detector_cx - tracker_cx;
+      const float crop_cy = trusted_cy + detector_cy - tracker_cy;
+      const float crop_width = std::min(support.detector_bbox.width,
+                                        2.5F * trusted.width);
+      const float crop_height = std::min(support.detector_bbox.height,
+                                         2.5F * trusted.height);
+      result.full_object_crop_proposal = clip_bbox(
+          {crop_cx - 0.5F * crop_width, crop_cy - 0.5F * crop_height,
+           crop_width, crop_height}, image.width, image.height);
+      inference_plan.predicted_bbox = *result.full_object_crop_proposal;
+      inference_plan.tentative_visual_crop.reset();
+      inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+      result.full_object_crop_inference = inference_plan.predicted_bbox;
+      result.full_object_crop_applied = true;
     }
     if (controller_.config().visual_probe_tracker_recovery_enabled &&
         verified_visual_crop_ &&
@@ -1336,6 +1375,78 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       pending_tracking_size_candidate_.reset();
       tracking_size_candidate_hits_ = 0;
     }
+  }
+  // Keep full-object crop evidence separate from the visual display box and
+  // from the stricter tracking-size gate. A tracker patch fully inside the
+  // same detected object can be much smaller and off-center as the object
+  // approaches the camera. Two unique detector batches may only redirect the
+  // next NanoTrack inference crop; they never supply an accepted observation.
+  if (controller_.config().detector_full_object_crop_enabled) {
+    if (!result.output.accepted || result.output.reacquired ||
+        result.output.tracking_phase != TrackingPhase::kTracking ||
+        result.output.selected_template != TemplateKind::kRecent) {
+      pending_full_object_crop_.reset();
+      pending_full_object_crop_ms_.reset();
+      full_object_crop_hits_ = 0;
+      confirmed_full_object_crop_.reset();
+    } else if (display_batch && result.target_class.target_class_id &&
+               result.output.quality == QualityLevel::kReliable &&
+               (!last_full_object_crop_batch_frame_id_ ||
+                display_batch->source_frame_id >
+                    *last_full_object_crop_batch_frame_id_)) {
+      last_full_object_crop_batch_frame_id_ = display_batch->source_frame_id;
+      const auto age = timestamp_ms - display_batch->source_timestamp_ms;
+      std::optional<BBox> unique;
+      bool ambiguous = false;
+      const auto source = std::find_if(guard_observations_.begin(),
+          guard_observations_.end(), [&](const GuardObservation& observation) {
+            return observation.frame_id == display_batch->source_frame_id;
+          });
+      if (source != guard_observations_.end() && recent != result.observations.end() &&
+          age >= 0 && age <= controller_.config().detector_stale_ms) {
+        const auto& source_box = source->recent_bbox;
+        const float source_cx = source_box.x + 0.5F * source_box.width;
+        const float source_cy = source_box.y + 0.5F * source_box.height;
+        for (const auto& candidate : display_batch->candidates) {
+          const auto& box = candidate.bbox;
+          if (candidate.class_id != *result.target_class.target_class_id ||
+              !std::isfinite(candidate.confidence) ||
+              candidate.confidence < 0.60F ||
+              !std::isfinite(box.x) || !std::isfinite(box.y) ||
+              !std::isfinite(box.width) || !std::isfinite(box.height) ||
+              box.width <= 0.0F || box.height <= 0.0F ||
+              box.width < 1.3F * source_box.width ||
+              box.height < 1.3F * source_box.height ||
+              source_cx < box.x || source_cx > box.x + box.width ||
+              source_cy < box.y || source_cy > box.y + box.height ||
+              bbox_iou(source_box, box) < 0.15F) continue;
+          const auto aligned = align_guard_box(box, display_batch->source_frame_id);
+          if (!aligned ||
+              bbox_iou(*aligned, result.output.tracking_bbox) < 0.12F) continue;
+          if (unique) { ambiguous = true; break; }
+          unique = *aligned;
+        }
+      }
+      if (!unique || ambiguous) {
+        pending_full_object_crop_.reset();
+        pending_full_object_crop_ms_.reset();
+        full_object_crop_hits_ = 0;
+      } else {
+        full_object_crop_hits_ = pending_full_object_crop_ &&
+            pending_full_object_crop_ms_ &&
+            timestamp_ms - *pending_full_object_crop_ms_ <= 400 &&
+            bbox_iou(*pending_full_object_crop_, *unique) >= 0.35F
+            ? std::min(full_object_crop_hits_ + 1, 2) : 1;
+        pending_full_object_crop_ = unique;
+        pending_full_object_crop_ms_ = timestamp_ms;
+        if (full_object_crop_hits_ >= 2) {
+          confirmed_full_object_crop_ = FullObjectCropSupport{
+              *unique, result.output.tracking_bbox, timestamp_ms};
+          result.full_object_crop_confirmed = true;
+        }
+      }
+    }
+    result.full_object_crop_hits = full_object_crop_hits_;
   }
   // Two detector-confirmed display updates bound a tracker displacement
   // without adding detector requests or feeding detector box size into motion.

@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T06:35:53+08:00 双批完整车体检测引导推理裁剪试验源码
+
+- 起点 `codex/visible-target-guard@eaba5d142201f5f4b188123d0c07f023e2e4b434`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。上一异步回放在 1396/1404/1411/1418/1425 帧多次有完整车体检测确认，NanoTrack 框却持续缩至右侧局部；第 1428 帧跟踪原始框约 `(739.6,496.1,33.6,40.4)`，显示的完整车框约 `(674.7,484.2,84.6,105.4)`，随后第 1432 帧开始长搜索。参考的精确板端 CSV SHA-256 `df7cbb766d146022be6bca2e58ad0445f4b19996d296e77cebe5399a92a15939`，原帧截图 SHA-256 `81437acc377c4795f9fa331e65d880c044dde6ba4c6e9d1254c1896c4bce94e0`。
+- 新增默认关闭的 `detector_full_object_crop_enabled`，只在 seq1 试验配置打开。直接从 detector 原始批次找同类、唯一、源帧连续且包含小 NanoTrack 框的较大候选；两批空间一致且当前 Recent 仍可靠时，短时保存完整车体提议。下一帧仅把推理裁剪移到完整车体中心并扩大到检测尺寸上限 `2.5×` 当前可信框，同时运行 Recent/Safe 两头；`result.plan` 和控制器原有几何/质量门不变，检测/显示框不作为跟踪观测或控制输出。搜索、重捕、无 NanoTrack 接受或候选歧义都会清空提议。`FULL_OBJECT_CROP` 日志记录命中、确认、应用和裁剪框。这是试验，并不预设全车跟踪能由局部模板自行恢复。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`：25/25 PASS；`git diff --check` PASS。配置解析测试覆盖默认关闭、开启指纹及非法值；运行时测试覆盖两批确认后的推理裁剪、错类/歧义拒绝及仅检测而没有 NanoTrack 观测时不接受。主机 RKNN-off 构建不覆盖板端 `main.cpp`，尚无此源码板端结果，目标仍 HOLD。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，用官方权重默认异步完整 seq1 回放，核查 `FULL_OBJECT_CROP` 实际触发、原始 NanoTrack 框、1418–1432 帧身份及全段 SEARCHING；失败版仅留档，不合 main/Debug。
+
 ## 2026-12-02T06:29:36+08:00 普通模板 PSR 试验板端异步回放仍失败
 
 - 试验源码 `codex/visible-target-guard@3b7b7442f47c269c3ae9f25a6ede401fe554b8f0`，源码包 `/tmp/nt-probation-3b7b744.tar.gz` SHA-256 `305ac4d459a89160a97334125dcec0d9903474c59045996cfee8132a3afe4034`，构建脚本 `/tmp/nt-probation-3b7b744-board.sh` SHA-256 `7f1423ffcde40a73e6182a6360029235f534078fd12b343f1e657e4a5ea656fb`；RK3588 新隔离目录 `/home/neardi/Project/SOT/nt-probation-3b7b744` 原生 CTest 26/26 PASS。程序 SHA-256 `73c805478db26db11c38234f89dc1092f8d0edf993aa3c98f2fdee9430bc0d8c`；回放/交互/试验配置 SHA-256 `51b4d4c1b483008c7605993dbe8f9fbb749c5f45d2573b1f13ef01f6c7a45666` / `59626bcd450a446fb06c53add306b52f4f1a5a2039e5510abb5d965453469924` / `ba444737e4db37a8f4ad278eb41baa2b63bc9e19ecbf821586ca1bc54b1a3385`，交互脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方模型 manifest、RKNN runtime、视频 SHA-256 与上节相同，未切权重、未保存视频；RKNN runtime 2.1.0，驱动版本本轮未独立重查（先前同板为 0.9.8）。

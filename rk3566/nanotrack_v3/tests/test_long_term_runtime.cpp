@@ -1413,6 +1413,60 @@ void test_continuous_instance_guide(const nanotrack::ImageView& image) {
               "two independent detector confirmations restore only the tracker-bound crop guide");
 }
 
+void test_detector_full_object_crop(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](bool wrong_class, bool ambiguous, bool missing_tracker = false) {
+    ControllerConfig config;
+    config.detector_full_object_crop_enabled = true;
+    config.stable_frames_for_update = 999;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    tracker.reliable_bbox = BBox{60, 30, 20, 20};
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.ready = false;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, BBox{60, 30, 20, 20}, 0, 0);
+    const auto first = runtime.process_frame(image, 1, 40);
+    expect_true(first.output.accepted, "full-object crop fixture has an accepted source frame");
+    for (std::uint64_t frame = 2; frame <= 3; ++frame) {
+      DetectorBatch batch;
+      batch.source_frame_id = frame - 1;
+      batch.source_timestamp_ms = static_cast<std::int64_t>((frame - 1) * 40);
+      batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      batch.candidates = {{BBox{30, 20, 50, 50}, 0.9F,
+                           wrong_class ? 0 : 2}};
+      if (ambiguous) batch.candidates.push_back(batch.candidates.front());
+      detector.ready = false;
+      detector.next_batch = batch;
+      runtime.process_frame(image, frame, frame * 40);
+    }
+    if (missing_tracker) tracker.emit_reliable = false;
+    const auto guided = runtime.process_frame(image, 4, 160);
+    return std::pair{guided, tracker.inferred_plans.back()};
+  };
+  const auto [guided, inference] = run(false, false);
+  expect_true(guided.full_object_crop_applied &&
+                  guided.plan.predicted_bbox.width == 20.0F &&
+                  inference.predicted_bbox.width == 50.0F &&
+                  inference.predicted_bbox.x == 30.0F &&
+                  inference.template_run_mode == TemplateRunMode::kRecentAndSafe &&
+                  guided.output.accepted,
+              "two unique full-object detections enlarge only NanoTrack inference crop");
+  const auto [wrong, wrong_inference] = run(true, false);
+  const auto [split, split_inference] = run(false, true);
+  const auto [missing, missing_inference] = run(false, false, true);
+  expect_true(!wrong.full_object_crop_applied &&
+                  !split.full_object_crop_applied &&
+                  wrong_inference.predicted_bbox.width == 20.0F &&
+                  split_inference.predicted_bbox.width == 20.0F,
+              "wrong class and ambiguous detections cannot redirect NanoTrack crop");
+  expect_true(missing.full_object_crop_applied &&
+                  missing_inference.predicted_bbox.width == 50.0F &&
+                  !missing.output.accepted && !missing.output.observation_valid,
+              "confirmed detector crop alone cannot authorize a missing tracker observation");
+}
+
 void test_instance_guide_prefetch(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const BBox whole{40,30,20,20};
@@ -3982,6 +4036,7 @@ int main() {
   test_tracking_size_detector_evidence(image);
   test_detector_aligned_initialization(image);
   test_continuous_instance_guide(image);
+  test_detector_full_object_crop(image);
   test_instance_guide_prefetch(image);
   test_target_class_initialization(image);
   test_click_initialization_class_modes(image);

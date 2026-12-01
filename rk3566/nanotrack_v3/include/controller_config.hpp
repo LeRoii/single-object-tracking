@@ -122,6 +122,7 @@ struct ControllerConfig {
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
   std::int64_t tracking_instance_guide_max_age_ms = 300;
+  bool detector_full_object_crop_enabled = false;
   bool recovery_motion_audit_enabled = false;
   bool frozen_motion_position_reanchor_enabled = false;
   bool recovery_confident_motion_gate_enabled = false;
