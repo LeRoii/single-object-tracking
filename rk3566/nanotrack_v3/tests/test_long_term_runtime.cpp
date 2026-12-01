@@ -1309,6 +1309,25 @@ void test_continuous_instance_guide(const nanotrack::ImageView& image) {
   tracker.emit_reliable=true;
   const auto reset=runtime.process_frame(image,11,550,false,CameraTranslation{3,5,0,true});
   expect_true(!reset.instance_guide_applied,"new unknown click clears prior instance guide");
+
+  ControllerConfig delayed_config;
+  delayed_config.tracking_instance_guide_enabled = true;
+  delayed_config.stable_frames_for_update = 999;
+  FakeTracker delayed_tracker;
+  FakeDetector delayed_detector;
+  delayed_detector.enabled = true;
+  delayed_detector.blocking_batch = initial;
+  LongTermRuntime delayed(delayed_config, delayed_tracker, delayed_detector,
+                          {2, 9, {}});
+  delayed.initialize(image, target, 0, 0);
+  const auto seeded = delayed.process_frame(
+      image, 1, 50, false, CameraTranslation{1, 0, 0, true});
+  const auto guided = delayed.process_frame(
+      image, 2, 100, false, CameraTranslation{1, 20, 0, true});
+  expect_true(seeded.output.accepted &&
+                  guided.instance_guide_source == 1 &&
+                  guided.instance_guide_proposal.has_value(),
+              "accepted first frame seeds detector crop guide when camera motion begins after initialization");
 }
 
 void test_instance_guide_prefetch(const nanotrack::ImageView& image) {

@@ -340,6 +340,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
           ? result.target_class.target_class_id.value_or(-1) : -1);
   detector_identity_.observe_accepted(frame_id, timestamp_ms, initial_bbox);
   instance_guide_.clear();
+  instance_guide_seed_pending_ = false;
   if (controller_.config().tracking_instance_guide_enabled) {
     auto identity_seed = result;
     auto identity_config = controller_.config();
@@ -350,6 +351,10 @@ TargetClassInitializationResult LongTermRuntime::initialize(
       instance_guide_.initialize({image.width,image.height},
           result.target_class.target_class_id.value_or(-1), identity_seed.tracker_seed_bbox,
           frame_id,timestamp_ms,initial_camera);
+    // A caller-supplied initial box can be trusted as the selected target,
+    // but the first camera translation is normally available only on frame 1.
+    instance_guide_seed_pending_ = !instance_guide_.active() &&
+        result.target_class.target_class_id.has_value();
   }
   trusted_brightness_.clear();
   if (visual_suspect_bright_ratio_ > 0.0F || lower_band_visibility_veto_)
@@ -404,6 +409,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   RuntimeFrameResult result;
   auto next_identity = detector_identity_;
   auto next_instance_guide = instance_guide_;
+  bool next_instance_guide_seed_pending = instance_guide_seed_pending_;
   auto next_camera_motion = camera_search_motion_;
   auto next_recovery_camera = recovery_camera_rollback_;
   result.target_class = last_initialization_.target_class;
@@ -1834,7 +1840,24 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   detector_identity_ = std::move(next_identity);
   if (result.output.tracking_phase == TrackingPhase::kSearching)
     next_instance_guide.clear("SEARCHING");
+  if (controller_.config().tracking_instance_guide_enabled &&
+      result.target_class.target_class_id && camera && camera->valid &&
+      result.output.accepted &&
+      result.output.tracking_phase == TrackingPhase::kTracking &&
+      (result.output.reacquired ||
+       (next_instance_guide_seed_pending &&
+        frame_id <= last_initialization_.frame_id + 3))) {
+    // A NanoTrack-accepted initialization or reacquisition is the binding.
+    // The detector can subsequently steer only the inference crop.
+    next_instance_guide.initialize({image.width, image.height},
+        *result.target_class.target_class_id, result.output.tracking_bbox,
+        frame_id, timestamp_ms, camera);
+    next_instance_guide_seed_pending = false;
+  }
+  if (frame_id > last_initialization_.frame_id + 3)
+    next_instance_guide_seed_pending = false;
   instance_guide_ = std::move(next_instance_guide);
+  instance_guide_seed_pending_ = next_instance_guide_seed_pending;
   previous_output_phase_ = result.output.tracking_phase;
   if (result.output.tracking_phase == TrackingPhase::kSuspected &&
       result.visual_local_verified) {

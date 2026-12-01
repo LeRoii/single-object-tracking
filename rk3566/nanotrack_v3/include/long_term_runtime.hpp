@@ -223,6 +223,7 @@ class LongTermRuntime {
   std::deque<GuardObservation> guard_observations_;
   DetectorTrackIdentity detector_identity_;
   ContinuousInstanceGuide instance_guide_;
+  bool instance_guide_seed_pending_ = false;
   std::optional<std::int64_t> last_guard_request_ms_;
   std::optional<std::uint64_t> last_guard_batch_frame_id_;
   std::optional<std::int64_t> last_guard_source_ms_;

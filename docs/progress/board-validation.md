@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T04:46:00+08:00 异步回放暴露引导器未初始化并准备修正
+
+- 现有 `a4fa00280d03aa7dcc944d9b0d9d1a7d8caa6638` 程序/官方权重/同一 seq1 视频，在板端 `/home/neardi/Project/SOT/nt-reanchor-extent-a4fa002` 执行与上一节相同的完整命令，仅去掉 `--synchronous-detector`，输出 `runs/seq1-async30.csv` SHA-256 `d8743becf2961133395c73f5fc72725f164593919190080b5bfb7c8a7fcb06db`。0–2876 共 2877 帧，SEARCHING **1458** 帧：896–904、1070–1076、1435–2876。第 1435 帧开始长搜索，不能用同步版 12 帧代表默认交互时序。
+- 异步第 1428、1433 帧收到了 1426、1429 帧的 detector 结果，conf 约 0.868/0.866，但 Recent 仅框白车车顶右部，尺寸约 `42×38`、`46×36`，与完整车检测框 IoU 约 0.136/0.119；Guard 拒绝。原视频与同步/异步叠框 `/tmp/nt-async1435-compare.jpg` 表明 1435 尚落车顶，1436 红框已偏到车前路面，后续运动搜索离车。异步日志显示 `INSTANCE_GUIDE reason=SEARCHING source=0`：CLI 首帧没有相机位移，旧代码只在初始化时绑定引导器，且搜索后清除不重建；因此检测实例无法引导后续裁剪。
+- 新试验代码：在 CLI 或交互目标类别已知、初始框被首个可靠 NanoTrack 帧接受、相机位移随后有效时延迟绑定引导器；另在 NanoTrack 已确认重捕后绑定。引导器仍只建议下一帧裁剪，不替代 tracker 观测、不直接授权控制。未知类别单击和未接受帧不绑定；初始化仅限最初 3 帧。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；新增首帧无相机而下一帧相机有效的单测。`git diff --check` PASS。尚无此新源码板端效果证据。
+
+### Handoff
+
+- 提交后在独立 RK3588 目录原生编译/CTest，用官方权重跑默认异步完整 seq1；确认引导器实际初始化、关联，且不会因错误候选把裁剪带离目标。随后同步/异步重复回放；零搜索及身份安全未验证前状态 HOLD，不合 main/Debug。
+
 ## 2026-12-02T04:38:00+08:00 完整尺度重锚试验回放与最新交互脚本
 
 - 源码 `codex/visible-target-guard@a4fa00280d03aa7dcc944d9b0d9d1a7d8caa6638`，源码包 `/tmp/nt-reanchor-extent-a4fa002.tar.gz` SHA-256 `f35f0e544dc17108b904dccf7e4a878f1a7b0442a05d7b5e8a2eb73b409dcafb`，板端构建脚本 `/tmp/nt-reanchor-extent-a4fa002-board.sh` SHA-256 `fe5d48b0237e0d02cf477c668bff5f8406f0f55579c4060c7981e7cab6da5dc6`。RK3588 新目录 `/home/neardi/Project/SOT/nt-reanchor-extent-a4fa002`，原生 CTest 26/26 PASS；程序 SHA-256 `5ef37fe0568cba9c7b3c71ee917e863c4b488a76d4a9840165c17d3edfa00d18`。回放/交互/试验配置 SHA-256 分别为 `5f679148d6350fcdba3f547155cb05160fe45ba3b1d606f12b098254fbee8d6a`、`c6133a42507263127fd749392045f983a5f994d56dcd935a8760b5a6b3cc67f1`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`；官方模型、detector、输入与 RKNN runtime 身份同上一试验，未换权重也未保存视频。
