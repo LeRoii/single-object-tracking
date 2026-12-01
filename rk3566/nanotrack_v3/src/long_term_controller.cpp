@@ -3498,8 +3498,25 @@ ControllerOutput LongTermController::finish_frame(
       const bool rescued_safe =
           (strong_safe_response || emergency_safe_response) && continuous &&
           size_valid && (paired || recent_response_split);
-      if (corroborated_recent || rescued_safe) {
-        selected = corroborated_recent ? recent : safe;
+      // When both independent templates keep the same adjacent visual
+      // tracklet, a small response-shape dip on each head is not evidence that
+      // the object disappeared. Require a reliable raw score on at least one
+      // head and a nontrivial shape response on both; do not learn from it.
+      const bool corroborated_pair = agreement >= 0.50F &&
+          recent_continuous && continuous && recent_size_valid && size_valid &&
+          std::max(recent_metrics.raw_score, safe_metrics.raw_score) >=
+              config_.reliable_score &&
+          recent_metrics.raw_score >= config_.weak_score &&
+          safe_metrics.raw_score >= config_.weak_score &&
+          recent_metrics.psr >= 0.75F * config_.weak_psr &&
+          safe_metrics.psr >= 0.75F * config_.weak_psr &&
+          recent_metrics.apce >= 0.90F * config_.reliable_apce &&
+          safe_metrics.apce >= 0.90F * config_.reliable_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
+      if (corroborated_recent || rescued_safe || corroborated_pair) {
+        selected = corroborated_recent ? recent : rescued_safe ? safe :
+            recent_metrics.raw_score >= safe_metrics.raw_score ? recent : safe;
         if (selected->quality == QualityLevel::kRejected)
           selected->quality = QualityLevel::kWeak;
         disposition = RecentDisposition::kTentative;

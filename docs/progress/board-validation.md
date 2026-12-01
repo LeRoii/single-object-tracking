@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:53:09+08:00 双模板连续一致的暂定跟踪试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `aaf66a4`，开始干净。上一轮第 1425 帧白车仍可见、Recent/Safe 同落车顶且各与上一暂定框连续：Recent raw 0.864/PSR 3.667/APCE 9.204，Safe raw 0.789/PSR 3.227/APCE 7.879。旧短时佐证因每头各差一个绝对可靠门而直接搜索，并在下一帧改用滞后的运动中心裁剪。试验开关下新增双模板共同暂定路径：两框 IoU≥0.50、两头分别与上一暂定框连续、尺寸有效、至少一头 raw≥可靠且另一头 raw≥弱、两头 PSR≥0.75×弱门、APCE≥0.90×可靠门、峰值 margin≥弱门；沿用现有视觉遮挡否决、模板 probation 排除和相邻帧限制。只输出 SUSPECTED 观察，不学习可信运动、尺寸或模板；任一头明显失配仍可搜索。
+- 主机实际定向构建/CTest 和完整构建/CTest，25/25 PASS；`git diff --check` PASS。单测以第 1425 帧量级构造双头正例，并以 Recent APCE 降为 7.0 的反例证实不足响应仍搜索；其余既有远处 Safe、低分、低 PSR、视觉遮挡及开关关闭反例保持通过。尚无板端效果证据，状态 HOLD。
+
+### Handoff
+
+- 精确提交后 RK3588 独立目录原生构建/CTest、官方权重完整与重复 seq1 回放；核查长时间暂定时是否仍在目标上、是否可恢复 TRACKING，以及所有 SEARCHING 区间。不合 main/Debug。
+
 ## 2026-12-02T02:50:47+08:00 边界 PSR 试验板端全段仍失败
 
 - 源码 `7f3f1e35d4f8a7a44a36800ee7b7a27a313aec7d`，源码包 `/tmp/nt-paired-psr-7f3f1e3.tar.gz` SHA-256 `6a741bd23b2691cfe5482b8e23eaa530abb0dc2851326f3b52339db45026246d`，板端脚本 `/tmp/nt-paired-psr-7f3f1e3-board.sh` SHA-256 `360bedaf39332fc0d59b12a9c009e5ee50c2e7259f36892cc1e6296006dfd0a1`。RK3588 独立根 `/home/neardi/Project/SOT/nt-paired-psr-7f3f1e3`，原生 CTest 26/26 PASS；程序 SHA-256 `d0365b53b2beed9704f0a2ab8212b3cb29cdfd190d9845dd00af5662badc7944`；回放/交互/试验 profile SHA-256 分别为 `37fb439da7081d4dc56fc5392ef7f8a646790e6e52f85f1f9f7a0354e66a14a0`、`911826c6de1ba9f5ff25ab68f26a237814a2ef0fa867b102835bf5091a14fb10`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频；未保存视频。

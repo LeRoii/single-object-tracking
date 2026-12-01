@@ -3027,7 +3027,7 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
   using namespace nanotrack;
   const BBox target{100, 80, 80, 60};
   const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
-  for (int scenario = 0; scenario < 16; ++scenario) {
+  for (int scenario = 0; scenario < 18; ++scenario) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.suspected_tracklet_hold_enabled = scenario != 0;
@@ -3036,6 +3036,7 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
     config.stable_frames_for_update = 50;
     config.reliable_psr = 4.2F;
     config.weak_psr = 4.0F;
+    config.weak_peak_margin = 0.02F;
     ResolvedControllerFixture controller(config);
     controller.initialize(target, 0, 0, {400, 300},
                           make_fixed_target_class(2, true));
@@ -3066,7 +3067,10 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
     auto recent = reliable_observation(plan, TemplateKind::kRecent,
         scenario == 5 || (scenario >= 9 && scenario != 13)
             ? BBox{102, 82, 80, 60} : BBox{10, 190, 80, 60}, 6);
-    recent.metrics = scenario >= 14
+    recent.metrics = scenario == 16 || scenario == 17
+        ? ResponseMetrics{.864F, .84F, 3.667F,
+                          scenario == 17 ? 7.0F : 9.204F, .073F}
+        : scenario >= 14
         ? ResponseMetrics{.83F, .81F, scenario == 15 ? 2.9F : 3.11F,
                           7.82F, .084F}
         : scenario == 11 || scenario == 12
@@ -3082,7 +3086,9 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
         scenario == 2 ? BBox{260, 80, 80, 60}
         : scenario == 11 || scenario == 12 ? BBox{104, 102, 80, 60}
                       : BBox{104, 82, 80, 60}, 6);
-    safe.metrics = scenario >= 14
+    safe.metrics = scenario == 16 || scenario == 17
+        ? ResponseMetrics{.789F, .77F, 3.227F, 7.879F, .028F}
+        : scenario >= 14
         ? ResponseMetrics{.88F, .86F, 3.27F, 8.25F, .108F}
         : scenario == 11 || scenario == 12
         ? ResponseMetrics{.70F, .68F, scenario == 12 ? 3.0F : 4.1F,
@@ -3096,15 +3102,23 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
                 : ResponseMetrics{.90F, .88F, 5.0F, 13.0F, .10F};
     const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
     if (scenario == 1 || scenario == 5 || scenario == 6 ||
-        scenario == 9 || scenario == 13 || scenario == 14) {
+        scenario == 9 || scenario == 13 || scenario == 14 || scenario == 16) {
       expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
-                      output.selected_template == TemplateKind::kSafe &&
+                      output.selected_template ==
+                          (scenario == 16 ? TemplateKind::kRecent : TemplateKind::kSafe) &&
                       output.observation_present && !output.accepted &&
                       !output.trusted_for_state_update &&
                       std::string(output.motion_gate_reason) ==
                           "SUSPECTED_TRACKLET_HOLD" &&
                       controller.current_bbox().x == target.x,
-                  "continuous strong Safe head holds a split or lagging prediction provisionally");
+                  "continuous pair holds a split or lagging prediction provisionally: scenario=" +
+                      std::to_string(scenario) + " phase=" +
+                      std::to_string(static_cast<int>(output.tracking_phase)) +
+                      " selected=" +
+                      std::to_string(static_cast<int>(output.selected_template)) +
+                      " present=" + std::to_string(output.observation_present) +
+                      " accepted=" + std::to_string(output.accepted) +
+                      " reason=" + output.motion_gate_reason);
       expect_true(controller.begin_frame(7, 280, false).tentative_visual_crop.has_value(),
                   "held Safe head supplies the next provisional crop");
     } else if (scenario == 11) {
