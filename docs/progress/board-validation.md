@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T05:21:20+08:00 实例引导过期定位与受双检测确认的重建试验
+
+- 起点 `codex/visible-target-guard@2881dbe50f3daa8ef6c7adb0d770a6c0474dabfa`，工作树起初干净。相同 `752ef11` 板端程序/官方权重/同一 seq1 在 `/home/neardi/Project/SOT/nt-guide-extent-752ef11` 运行上一节完整命令，仅增加 `--synchronous-detector` 并换输出为 `runs/seq1-sync30.*`；CSV SHA-256 `622beef59024d22a955110530e0e394c3f5fe2e0e09fb85b0ec469d06900ce7a`，0–2876 共 2877 帧，SEARCHING **1139** 帧：908–912、1087–1089、1746–2876。日志 SHA-256 `ee3af3cb2d301e9b7f5e358587e5c95f961d1c70ac031654732110b8651d82bf`，`expanded=1` 零次；引导器第 1154 帧后无成功关联，第 1173 帧 `ASSOCIATION_EXPIRED`。同提交同步/异步路径均出现此过期，且搜索时段仍随时序变化。
+- 原视频帧 1157/1176/1437/1746 临时截图分别为 `/tmp/nt-seq1-review-{1,2,3,4}.jpg`，SHA-256 分别 `3beccc4e73b82526579bfc4161d071b6da4e0c73c04179667e405a995c6d0ead` / `2681d1166ad7ca73ce165ab0ff36ff1d9b52999002897c017bd99e53a0ab2efc` / `daaeafca037b439ebce5c7888a1b11a42e326fed34907857f974913aec6b4ebc` / `da77c9b3a6cf7026cd0337ab5271eef4d0d9a81b0319d03d55ff7261a68c9a42`。1157 帧白车确实约 `25×30`，引导器的 `24×28` 并非必然局部框；后续相机接近，车体快速变大。旧引导器在 500 ms 内无几何一致检测时清空，此后除重捕外不会重建；这解释本轮扩框分支零触发，但并不单独证明搜索原因。
+- 新试验仅当原引导器已无新鲜提议、当前 NanoTrack Recent 帧可靠且被接受并获运动更新、两次独立 detector 批次确认同类同位置尺寸候选、相机输入有效时，以**控制器内部已接受的 NanoTrack 框**重新绑定独立裁剪引导器。检测框只参与门控，不作为绑定框、控制或观察；日志记 `TRACKER_CORROBORATED_REBIND`。新增合成运行时测试验证初始无相机、后续双检测确认时建立裁剪引导，绑定宽度仍来自内部跟踪框。实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。代码尚未上板，无效果声明。
+
+### Handoff
+
+- 提交后新 RK3588 隔离目录原生构建/CTest，先做可重复同步全段，再做默认异步重复全段。逐段核查重建事件、新鲜提议、裁剪范围、目标身份和 SEARCHING；未达零搜索之前 HOLD，不合 main/Debug。
+
 ## 2026-12-02T05:10:00+08:00 疑似状态扩大裁剪板端失败，交互脚本已核对
 
 - 源码 `codex/visible-target-guard@752ef1194cb6bc1e4f9f16fa4f5313e03e8ed039`，源码包 `/tmp/nt-guide-extent-752ef11.tar.gz` SHA-256 `606ac706d5dd7d7effa3d23b1756c04c74feb9f6c5654202fcfc183b26d839aa`，板端构建脚本 `/tmp/nt-guide-extent-752ef11-board.sh` SHA-256 `4d88490730d6690fa9d3069933cb2d05e0840d79a626ef4652353b24c913be2c`。RK3588 新目录 `/home/neardi/Project/SOT/nt-guide-extent-752ef11` 原生 CTest 26/26 PASS，程序 SHA-256 `6d0913db4bbbb82c1c4aaa5ed64f5d766bac22b3b1d629d3916ab83e1274d2e6`；回放/交互/试验配置 SHA-256 分别 `2a29ce963da83343cb518a70673e307ae5926bcfbe9deabd56a02ceae6f29c43` / `2a0f4e728f1e29170d4b8841bc414fdc0264ca12865c7f4bc78c077448a43168` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。官方权重和同一 seq1 输入，无视频输出。实际命令为 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`。

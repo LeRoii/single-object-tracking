@@ -1328,6 +1328,47 @@ void test_continuous_instance_guide(const nanotrack::ImageView& image) {
                   guided.instance_guide_source == 1 &&
                   guided.instance_guide_proposal.has_value(),
               "accepted first frame seeds detector crop guide when camera motion begins after initialization");
+
+  ControllerConfig rebound_config;
+  rebound_config.tracking_instance_guide_enabled = true;
+  rebound_config.adaptive_display_enabled = true;
+  rebound_config.display_detector_refresh_enabled = true;
+  rebound_config.display_detector_min_interval_ms = 40;
+  rebound_config.display_detector_initial_interval_ms = 40;
+  rebound_config.confirmation_required = 2;
+  rebound_config.stable_frames_for_update = 999;
+  FakeTracker rebound_tracker;
+  rebound_tracker.reliable_bbox = target;
+  rebound_tracker.on_infer = [&] {
+    const auto& plan = rebound_tracker.inferred_plans.back();
+    rebound_tracker.observation_override = std::vector<TrackerObservation>{
+        TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
+                           ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F},
+                           TemplateKind::kRecent,
+                           rebound_tracker.search_token + 1}};
+  };
+  FakeDetector rebound_detector;
+  rebound_detector.enabled = true;
+  rebound_detector.complete_immediately = true;
+  rebound_detector.automatic_candidates = {{BBox{38, 28, 24, 24}, 0.9F, 2}};
+  LongTermRuntime rebound(rebound_config, rebound_tracker, rebound_detector,
+                          {2, 9, {}});
+  rebound.initialize(image, target, 0, 0);
+  for (int frame = 1; frame <= 4; ++frame)
+    rebound.process_frame(image, frame, frame * 40);
+  const auto rebound_frame = rebound.process_frame(
+      image, 5, 200, false, CameraTranslation{1, 0, 0, true});
+  const auto after_rebound = rebound.process_frame(
+      image, 6, 240, false, CameraTranslation{1, 0, 0, true});
+  expect_true(rebound_frame.detector_tracking_size_confirmed &&
+                  rebound_frame.output.accepted &&
+                  std::string(rebound_frame.instance_guide_update) ==
+                      "TRACKER_CORROBORATED_REBIND" &&
+                  after_rebound.instance_guide_source == 5 &&
+                  after_rebound.instance_guide_proposal.has_value() &&
+                  std::abs(after_rebound.instance_guide_proposal->width -
+                           rebound.controller().current_bbox().width) < 5.0F,
+              "two independent detector confirmations restore only the tracker-bound crop guide");
 }
 
 void test_instance_guide_prefetch(const nanotrack::ImageView& image) {

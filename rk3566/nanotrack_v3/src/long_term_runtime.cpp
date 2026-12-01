@@ -1856,19 +1856,32 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   detector_identity_ = std::move(next_identity);
   if (result.output.tracking_phase == TrackingPhase::kSearching)
     next_instance_guide.clear("SEARCHING");
+  const bool detector_corroborated_rebind =
+      result.detector_tracking_size_confirmed &&
+      result.output.quality == QualityLevel::kReliable &&
+      result.output.selected_template == TemplateKind::kRecent &&
+      result.output.motion_update_valid &&
+      !next_instance_guide.proposal(
+          timestamp_ms, controller_.config().tracking_instance_guide_max_age_ms);
   if (controller_.config().tracking_instance_guide_enabled &&
       result.target_class.target_class_id && camera && camera->valid &&
       result.output.accepted &&
       result.output.tracking_phase == TrackingPhase::kTracking &&
       (result.output.reacquired ||
        (next_instance_guide_seed_pending &&
-        frame_id <= last_initialization_.frame_id + 3))) {
-    // A NanoTrack-accepted initialization or reacquisition is the binding.
-    // The detector can subsequently steer only the inference crop.
+        frame_id <= last_initialization_.frame_id + 3) ||
+       detector_corroborated_rebind)) {
+    // A NanoTrack-accepted box remains the binding. Two independent detector
+    // confirmations may restore a stale crop guide, but never supply its box
+    // or authorize tracking/control on their own.
+    const BBox& binding_box = detector_corroborated_rebind
+        ? controller_.current_bbox() : result.output.tracking_bbox;
     next_instance_guide.initialize({image.width, image.height},
-        *result.target_class.target_class_id, result.output.tracking_bbox,
+        *result.target_class.target_class_id, binding_box,
         frame_id, timestamp_ms, camera);
     next_instance_guide_seed_pending = false;
+    if (detector_corroborated_rebind && !result.output.reacquired)
+      result.instance_guide_update = "TRACKER_CORROBORATED_REBIND";
   }
   if (frame_id > last_initialization_.frame_id + 3)
     next_instance_guide_seed_pending = false;
