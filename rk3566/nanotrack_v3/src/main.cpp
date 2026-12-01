@@ -915,6 +915,30 @@ int main(int argc, char** argv) {
         }
         std::cout << '\n';
       }
+      if (result.guard_batch_received || result.visual_probe_ran) {
+        std::cout << "SUSPECT_EVIDENCE frame=" << source_frame
+                  << " guard_active=" << result.guard_stream_active
+                  << " guard_batch=" << result.guard_batch_received
+                  << " guard_fresh=" << result.guard_batch_fresh
+                  << " source_found=" << result.guard_source_observation_found
+                  << " trace=" << result.guard_trace_continuous
+                  << " matches=" << result.guard_matching_candidates
+                  << " source_iou=" << result.guard_best_source_iou.value_or(-1.0F)
+                  << " current_iou=" << result.guard_best_current_iou.value_or(-1.0F)
+                  << " aligned_iou=" << result.guard_best_aligned_iou.value_or(-1.0F)
+                  << " confidence=" << result.guard_best_confidence.value_or(-1.0F)
+                  << " hits=" << result.suspected_detector_guard_hits
+                  << " applied=" << result.suspected_detector_guard_applied
+                  << " visual_probe=" << result.visual_probe_ran
+                  << " visual_hit=" << result.visual_probe_hit
+                  << " visual_candidates=" << result.visual_probe_nearby_candidates
+                  << " visual_iou=" << result.visual_probe_nearest_iou_recent.value_or(-1.0F)
+                  << " visual_confidence=" << result.visual_probe_nearest_confidence.value_or(-1.0F)
+                  << " visual_corrob=" << result.visual_probe_target_corrob
+                  << " decoded_pair=" << result.visual_probe_decoded_pair_corrob
+                  << " accepted=" << result.output.accepted
+                  << " reason=" << result.output.state_change_reason << '\n';
+      }
       if (result.detector.request_submitted) ++detector_request_count;
       if (result.detector.batch_received) {
         ++detector_complete_count;

@@ -2,6 +2,14 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T05:52:27+08:00 首次异步分叉的只读判定日志
+
+- 以上轮 `4ff08ff6f61e6a9346b738bec4b6e780f6c505cb` 为起点，仅在 `main.cpp` 的现有控制台诊断中增加 `SUSPECT_EVIDENCE`，当 guard 收到检测批次或遮挡视觉探针运行时打印：源帧连续性、同类候选数、源/当前/对齐 IoU、置信度、确认命中和视觉佐证结论，以及本帧接受/状态原因。算法判定、配置和模型不变；`git diff --check` PASS。主机 RKNN-off 构建不覆盖此板端入口，本条不声称构建通过或行为改变。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建，使用同官方模型及关闭实例引导的诊断配置，跑到第 700 帧左右读取 f645–698 的具体拦截门；再决定针对哪条门做最小可验证修正。零搜索目标仍 FAIL/HOLD。
+
 ## 2026-12-02T05:51:09+08:00 同程序关闭实例引导的同步/异步对照
 
 - 隔离源码 `codex/visible-target-guard@0352734102472de95402d93169fc1c543a2ff5d5`，源码包 `/tmp/nt-guide-rebind-only-0352734.tar.gz` SHA-256 `d5803528ee132435f538de5a2a8310dba527b6f9ad8d23ab98777c12f93f61cc`，板端脚本 `/tmp/nt-guide-rebind-only-0352734-board.sh` SHA-256 `42e6a0e3d66fd77fad7f19be16d1420ceb181b9ffbc762aae3c90383c58d3cb9`。板端新目录 `/home/neardi/Project/SOT/nt-guide-rebind-only-0352734` 原生 CTest 26/26 PASS，程序 SHA-256 `70439af02195c5e61d4f2735b3f4b2e98feaf33c075a5425fc2170eb4f0e799b`。回放/交互/原试验配置 SHA-256 `918bf75e46fd8a9c98a260d28789b439a56fbd469029c03eeaf7206727786cc3` / `73463bdfcf74adda5e8c4a73c511c5082b186423ae9fa6b2b368bbaceb4d973b` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方权重、同一 seq1 输入，无视频输出。
