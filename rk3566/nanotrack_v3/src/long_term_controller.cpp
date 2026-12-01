@@ -1280,17 +1280,14 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
       recognized_response_failures < config_.recognized_suspect_min_failed_metrics &&
       recent.quality == QualityLevel::kWeak;
   // Two independent detector hits can preserve a geometrically sound Recent
-  // observation while its score dips. Keep it tentative: the detector does not
-  // authorize a trusted motion or template update.
-  const bool detector_supported_low_score = plan.suspected_detector_guard &&
+  // observation while its response dips. Keep it tentative: the detector does
+  // not authorize a trusted motion or template update.
+  const bool detector_supported_tentative = plan.suspected_detector_guard &&
       recognized && !output.recovery_probation_geometry_conflict &&
       !plan.visual_occlusion_search &&
-      metrics.raw_score < config_.weak_score &&
-      metrics.psr >= config_.reliable_psr &&
-      metrics.apce >= config_.reliable_apce &&
-      metrics.peak_margin >= config_.reliable_peak_margin &&
+      recent.quality != QualityLevel::kReliable &&
       recent.center_gate && recent.area_gate && recent.aspect_gate;
-  if (detector_supported_low_score) {
+  if (detector_supported_tentative) {
     response_clean_since_ms_.reset();
     if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
     if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
@@ -1711,11 +1708,8 @@ void LongTermController::publish_tentative(
   const bool crop_eligible = !recent_probation_ &&
       recent.observation.template_kind == TemplateKind::kRecent &&
       (recent.quality == QualityLevel::kReliable ||
-       (plan.suspected_detector_guard &&
-        recent.observation.metrics.raw_score < config_.weak_score &&
-        recent.observation.metrics.psr >= config_.reliable_psr &&
-        recent.observation.metrics.apce >= config_.reliable_apce &&
-        recent.observation.metrics.peak_margin >= config_.reliable_peak_margin)) &&
+       (plan.suspected_detector_guard && recent.center_gate &&
+        recent.area_gate && recent.aspect_gate)) &&
       recovery_candidates_.temporally_consistent(crop_reference, bbox);
   std::vector<TentativeMotionSample> motion_trace;
   if (continues_episode) motion_trace = tentative_control_->motion_trace;
