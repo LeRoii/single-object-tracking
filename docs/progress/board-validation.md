@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:12:49+08:00 单次检测短时留存板端回放与最新试验启动脚本
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `40693062d4d1216d4511554cf08d4b3a013bb486`；源码包 `/tmp/nt-entry-hit-4069306.tar.gz` SHA-256 `a15c10ff00c45355df78145b7b2e60e18520102dbb8929372c505a4cef7b1cf9`，板端脚本 `/tmp/nt-entry-hit-4069306-board.sh` SHA-256 `6ef52af638d2d05105b57d04452988ee34d631484dd69d5eb41eab1646a3b3b0`。独立板端目录 `/home/neardi/Project/SOT/nt-entry-hit-4069306`，RK3588 原生 CTest 26/26 PASS；程序 SHA-256 `a3640bd0f3ebe09ce45f4631a660976f376e115698e26f4547895a7352efe179`、回放配置 `d7e36e440ed425dbf2d98052d752243e2bb8bfd7922084ea11ff440e5380491a`、交互配置 `c5b9878847953385c27f917b230f43d4909d12a39cd9d67b4b26ff13e87ecb64`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。
+- 官方 NanoTrack/原 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。实际全段命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。CSV `/home/neardi/Project/SOT/nt-entry-hit-4069306/runs/seq1-paced30.csv` SHA-256 `21ac115b3da67bec03ee58c36b7b210c0f01c0f08f9744b6d14ed93aea57429a`；2877 帧，SEARCHING **1494** 帧，区间 888–891、1068–1073、1393–2876。第 645 帧保持 SUSPECTED，647 帧已有两次检测命中，但没有可信接管；`SUSPECTED_TRACKLET_HOLD` 仍 0。相邻试验的异步检测时序不同，不能直接把搜索帧数差异都归因此补丁。目标仍 FAIL/HOLD。
+- 同源码手动入口 `/home/neardi/Project/SOT/nt-entry-hit-4069306/run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。`bash -n`、`--help` PASS；`timeout 18s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh'` 到达 `interactive_ready playing=0 initialized=0`，日志 `runs/launcher-smoke.log` SHA-256 `a4ebc39973032829996f9f7ab115b4df9b6cd11731fdeb303c51d243aaff0450`，无人点击后超时 124。运行命令 `cd /home/neardi/Project/SOT/nt-entry-hit-4069306 && ./run-experimental.sh`；每次建立 `runs/trial-*`，保存 CSV、session、日志和输入哈希，显式不保存视频。交互烟测不证明人工跟踪通过。
+
+### Handoff
+
+- 继续分析 888、1068、1393 后的搜索与可见目标身份；本候选不合 main/Debug，不作为正式生产 handoff。
+
 ## 2026-12-02T01:07:07+08:00 首次 SUSPECTED 前单次检测命中的短时留存试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `d04e82dea005e8dc84d198004202d81c0d7ee453`，开始时干净；本节与源码/测试同提交，结果提交以 Git 历史为准。`98a0eae` 板端第 643 帧显示检测得到新鲜、唯一、同类且与 Recent 重合的框，正常跟踪输出却清除了首次命中；第 644 帧进入 SUSPECTED，第 645 帧没有待确认检测而搜索。本次仅在试验开关 `suspected_tracklet_hold_enabled` 下、正常跟踪已接受 Recent 且检测源/当前框连续、新鲜、唯一并通过 IoU 门时，把该一次命中跨正常跟踪输出保留；新一帧无检测且仍正常跟踪时清除，现有过期检查和第二次独立检测确认门保留。检测不单独授权跟踪框、运动更新或控制。
