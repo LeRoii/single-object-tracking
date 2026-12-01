@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 import cv2
-from PySide6.QtCore import Qt, QRect, QPoint, QProcess, Signal
+from PySide6.QtCore import Qt, QRect, QPoint, QProcess, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
     QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider,
@@ -30,7 +30,10 @@ class Canvas(QLabel):
         self.start = None
         self.end = None
         self.scale = 1
+        self.zoom = 1.0
         self.offset = QPoint()
+        self.pan = QPoint()
+        self.pan_start = None
 
     def set_frame(self, image, boxes):
         self.frame, self.boxes = image, boxes
@@ -40,23 +43,26 @@ class Canvas(QLabel):
         if self.frame is None:
             return
         h, w = self.frame.shape[:2]
-        self.scale = min(self.width()/w, self.height()/h)
+        self.scale = min(self.width()/w, self.height()/h) * self.zoom
         sw, sh = round(w*self.scale), round(h*self.scale)
-        self.offset = QPoint((self.width()-sw)//2, (self.height()-sh)//2)
+        self.offset = QPoint((self.width()-sw)//2, (self.height()-sh)//2) + self.pan
         rgb = cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB)
         img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888).copy()
-        pix = QPixmap.fromImage(img).scaled(sw, sh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        pix = QPixmap(self.size())
+        pix.fill(QColor("#10151d"))
         p = QPainter(pix)
+        p.drawPixmap(QRect(self.offset, self.offset+QPoint(sw,sh)), QPixmap.fromImage(img))
         for box, color, label in self.boxes:
             if box is None:
                 continue
             p.setPen(QPen(QColor(color), 2))
             x, y, bw, bh = box
-            p.drawRect(QRect(round(x*self.scale), round(y*self.scale), round(bw*self.scale), round(bh*self.scale)))
-            p.drawText(round(x*self.scale), max(15, round(y*self.scale)-3), label)
+            px=self.offset.x()+round(x*self.scale); py=self.offset.y()+round(y*self.scale)
+            p.drawRect(QRect(px, py, round(bw*self.scale), round(bh*self.scale)))
+            p.drawText(px, max(15, py-3), label)
         if self.start and self.end:
             p.setPen(QPen(QColor("#00e5ff"), 2))
-            p.drawRect(QRect(self.start-self.offset, self.end-self.offset).normalized())
+            p.drawRect(QRect(self.start, self.end).normalized())
         p.end()
         self.setPixmap(pix)
 
@@ -65,16 +71,28 @@ class Canvas(QLabel):
         self.update_image()
 
     def mousePressEvent(self, event):
+        if event.button() == Qt.MiddleButton:
+            self.pan_start=event.position().toPoint()
+            return
         if event.button() == Qt.LeftButton and self.frame is not None:
             self.start = event.position().toPoint()
             self.end = self.start
 
     def mouseMoveEvent(self, event):
+        if self.pan_start is not None:
+            now=event.position().toPoint()
+            self.pan+=now-self.pan_start
+            self.pan_start=now
+            self.update_image()
+            return
         if self.start:
             self.end = event.position().toPoint()
             self.update_image()
 
     def mouseReleaseEvent(self, event):
+        if event.button()==Qt.MiddleButton:
+            self.pan_start=None
+            return
         if self.start and self.end:
             r = QRect(self.start, self.end).normalized()
             x = max(0, (r.x()-self.offset.x())/self.scale)
@@ -84,6 +102,11 @@ class Canvas(QLabel):
             if w > 2 and h > 2:
                 self.box_drawn.emit([round(x, 2), round(y, 2), round(w, 2), round(h, 2)])
         self.start = self.end = None
+        self.update_image()
+
+    def wheelEvent(self, event):
+        factor=1.2 if event.angleDelta().y()>0 else 1/1.2
+        self.zoom=max(0.5,min(8.0,self.zoom*factor))
         self.update_image()
 
 
@@ -155,6 +178,8 @@ class Window(QMainWindow):
         self.pending = b""
         self.job_revision = {}
         self.model_hash = None
+        self.play_timer=QTimer(self)
+        self.play_timer.timeout.connect(self.advance)
         outer = QWidget(); self.setCentralWidget(outer)
         base = QVBoxLayout(outer)
         top = QHBoxLayout(); base.addLayout(top)
@@ -190,6 +215,7 @@ class Window(QMainWindow):
         right.addStretch()
         controls = QHBoxLayout(); base.addLayout(controls)
         prev=QPushButton("◀"); prev.clicked.connect(lambda:self.seek(self.fid-1)); controls.addWidget(prev)
+        self.play_btn=QPushButton("播放"); self.play_btn.clicked.connect(self.toggle_play); controls.addWidget(self.play_btn)
         self.slider=QSlider(Qt.Horizontal); self.slider.valueChanged.connect(self.seek); controls.addWidget(self.slider,1)
         next_=QPushButton("▶"); next_.clicked.connect(lambda:self.seek(self.fid+1)); controls.addWidget(next_)
         self.frame_label=QLabel("0/0"); controls.addWidget(self.frame_label)
@@ -300,6 +326,20 @@ class Window(QMainWindow):
         self.slider.blockSignals(True); self.slider.setValue(self.fid); self.slider.blockSignals(False)
         self.end.setValue(self.fid)
         self.show_frame()
+
+    def toggle_play(self):
+        if not self.info: return
+        if self.play_timer.isActive():
+            self.play_timer.stop(); self.play_btn.setText("播放")
+        else:
+            self.play_timer.start(max(1,round(1000/self.info["fps"])))
+            self.play_btn.setText("暂停")
+
+    def advance(self):
+        if self.fid >= self.info["frame_count"]-1:
+            self.toggle_play()
+        else:
+            self.seek(self.fid+1)
 
     def show_frame(self):
         if not self.cap or not self.info: return

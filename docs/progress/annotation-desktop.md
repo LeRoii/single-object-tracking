@@ -11,3 +11,7 @@
 - 本机独立界面环境 `/home/u20/single-object-tracking/.venvs/annotation-desktop` 装入 PySide6 6.12.1、OpenCV contrib 5.1.0.95。实际运行单测 `4/4 PASS`；Qt offscreen 打开真实视频及 `car_002` 271 帧并定位完全遮挡帧通过；通过 Qt `QProcess` 发起 CSRT 0–3 帧推理并收到 3 帧候选；SiamABC/FEAR GPU 命令行推理完成。未声称真实桌面人工验收、跨视频泛化或开发板证据。
 - SiamABC 初始化日志改写入 stderr 后，最终协议以第 230–232 帧跑通，stdout 恰为 3 条 JSON 候选；`/tmp/annotation-siamabc-cleanstdout.jsonl` SHA-256 `ed4078785984d79930dfd0ca04af4be0b6d01b7c8b9d4509e780cbd8b017b3dc`。
 - 下游影响：此工具输出的可观测真值与估计框分开，算法评分程序应只消费 `bbox_valid=true` 的人工确认真值。当前仅在 `car_002` 单段视频比较模型，需增加形变、局部目标与不同场景人工标注后再宣称广泛优于其他模型。多人协作与 SAM 辅助列后续 TODO。
+
+## 2026-12-01T20:57:00+08:00 画布与播放操作补齐
+
+- 在同一独立工作树补齐连续播放/暂停、鼠标滚轮缩放和中键平移，画布框坐标仍映射到原视频像素。该补充将与本条记录一同提交。
