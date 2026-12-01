@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T00:19:47+08:00 seq1 局部裁剪试验回放失败；独立手动启动脚本已部署
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，本轮起点和板端源码 `494dbf1845783c25e80fac38a1aaff2509db8f39`，源码包 `/tmp/nt-local-recovery-494dbf1.tar.gz` SHA-256 `37b10c95bfb43a2bd85be51947027f0f5ab2cf6d6420f438d8db17be10274539`，RK3588 独立目录 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1`。板端原生 CTest 26/26 PASS，程序 SHA-256 `eb299dc9ee707a3ea6ce53538ba06a5857a119afa4b525a5e781dc3eb8e6ea99`，回放配置 SHA-256 `44e45dcbfcc92eff47f1c3f74958d1881fafa1394608faee3583022a72475535`。官方 NanoTrack 权重、既有 VisDrone9 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。实际运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --output-video '' --output-boxes runs/seq1-full.csv --session-metadata runs/seq1-full.json`。完整输出 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/seq1-full.csv` SHA-256 `31c9de6a33ddc1541d54f6ea24a55b719eda18531c70c887ac02334fc673339d`，2877 帧、SEARCHING 2022 帧，区间 698–704、862–2876；本次逐帧 note 中没有 `VISUAL_LOCAL_PROBE`，局部纠偏分支未介入。结果不满足 seq1 零搜索目标，算法 HOLD，不合并 main/Debug。
+- 新增脚本 `rk3566/nanotrack_v3/scripts/run_rk3588_seq1_experimental.sh`，板端安装为 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/run-experimental.sh`，两端 SHA-256 `82475999e265478584cf896474b4c99b95375a8fc607f579fe2e2a54f03d88fa`。它复制 `config/interactive.conf`，按次覆盖为试验 profile `config/rk3588-seq1-local-recovery.conf` 和官方模型目录，在 `runs/trial-*` 保留 CSV、session、日志、配置和输入哈希，显式关闭视频。主机 `bash -n`、`--help`、`git diff --check` PASS；板端 `bash -n`、`--help` PASS。
+- 板端执行 `timeout 20s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh'`，日志 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/trial-launcher-smoke.log` SHA-256 `dcd71418b9b0f352fabaeddb37de2a54f520ac27befe57c3df445f188e5da387`，报告官方模型路径、试验 profile、`video=disabled`、`interactive_ready playing=0 initialized=0`；超时退出 124 是无人点击的预期结果。该次输出 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/trial-20261201-161846-6OfV`，生成配置 SHA-256 `d82791503b0028aa74ab01ef7444a327fc2cdced48b079d0fe3f3552d04c03af`，输入哈希清单 SHA-256 `391038eec419c70379b4c87dba7322c00bbc66ab45176fa62cae743232dc3011`，无 AVI。手动运行命令：`cd /home/neardi/Project/SOT/nt-local-recovery-494dbf1 && ./run-experimental.sh`。
+
+### Handoff
+
+- 仅供独立试验交互，不是新基线或生产 handoff。下一步诊断 698/862 帧之前的异步 detector、裁剪和身份链，避免错误目标的连续跟踪；完整 seq1 零 SEARCHING 且身份正确前不得晋级。
+
 ## 2026-12-02T00:10:17+08:00 seq1 局部 NanoTrack 双模板验证暂定裁剪试验源码
 
 - 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `3bc984a96252e1a0d4b25ca315b64c085176c3b3`，开始时干净；本节与源码提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。
