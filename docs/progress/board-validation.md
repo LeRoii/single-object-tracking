@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:19:22+08:00 Recent 空间跳离时 Safe 暂定接管试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `966aa35`，开始干净。上一轮重复板端第 892 帧 Recent 框跳到车左下方路面，Safe 仍连续覆盖白车且 raw 0.934/PSR 4.516/APCE 11.868；Recent raw 0.793 使现有“低响应分叉”路径没有触发。仅在试验开关、SUSPECTED、已识别目标、相邻暂定帧、无模板 probation/视觉否决时，若 Recent 相对上一暂定框 IoU<0.15 且中心归一化距离>0.50，Safe 相对上一框 IoU≥0.30、符合原有连续/尺寸/强响应门，并比 Recent raw 高至少半个可靠-弱分数跨度，允许 Safe 只作暂定观测与下一裁剪；不更新可信运动或模板。记录 `SUSPECTED_SAFE_SPATIAL_RESCUE`。两头一起跳、Safe 不足或分差不足仍沿旧搜索出口。
+- 主机实际定向构建/CTest 与完整构建/CTest 25/25 PASS；`git diff --check` PASS。单测覆盖强 Safe 接管跳离 Recent、后续暂定裁剪，以及 Safe 优势不足仍搜索。板端尚未验证，状态 HOLD。
+
+### Handoff
+
+- 精确提交后 RK3588 独立原生构建/CTest、官方权重完整及重复 seq1；核查第 892 帧类情形是否实际触发以及是否继续贴同一白车。不合 main/Debug。
+
 ## 2026-12-02T03:16:56+08:00 弱双头暂定裁剪试验板端两次仍失败
 
 - 源码 `2a48b1eecebeca35d563013f6e5f80d77b57514f`，源码包 `/tmp/nt-paired-crop-continuity-2a48b1e.tar.gz` SHA-256 `5c9fc4492b9363ac5c1b551730c1f2cf2e721722f8c771dc72c08fdfb685ed91`，板端脚本 `/tmp/nt-paired-crop-continuity-2a48b1e-board.sh` SHA-256 `b619e750559b1ee4fbcecc9b8e6b8f9678357a034707783df5c15671a0844360`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-crop-continuity-2a48b1e`，原生 CTest 26/26 PASS；程序 SHA-256 `28d8424ea7e34ad77450d95f1a790fa0ac1fbddd63148ef0d29c2f89ae846a41`，回放/交互/试验 profile SHA-256 分别为 `efb90e255907f1fc97780928e010832253fb688b525d4e5b486d35befc427c61`、`ff68b327163e625f1a728bab55344c1c036c9b22c4567926da4bd7829bd8563e`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。

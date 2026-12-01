@@ -3449,6 +3449,7 @@ ControllerOutput LongTermController::finish_frame(
       }
     }
     bool tracklet_hold_used = false;
+    bool safe_spatial_rescue_used = false;
     // In SUSPECTED, a lagging motion model can reject a continuous tracklet.
     // The frozen Safe head may carry a collapsing Recent response, or confirm
     // a stronger Recent response on the same nearby object. Two strong but
@@ -3539,9 +3540,18 @@ ControllerOutput LongTermController::finish_frame(
           safe_metrics.psr >= 0.8F * config_.weak_psr &&
           safe_metrics.apce >= config_.reliable_apce &&
           safe_metrics.peak_margin > 0.0F;
+      // A high Recent score can still be a false peak after a sudden jump to
+      // the background. Keep a stronger Safe response on the previous visual
+      // tracklet provisional for one more frame, without accepting motion.
+      const bool recent_spatial_break =
+          bbox_iou(previous, recent_box) < 0.15F &&
+          normalized_center_distance(previous, recent_box) > 0.50F &&
+          bbox_iou(previous, safe_box) >= 0.30F &&
+          safe_metrics.raw_score - recent_metrics.raw_score >=
+              0.5F * (config_.reliable_score - config_.weak_score);
       const bool rescued_safe =
           (strong_safe_response || emergency_safe_response) && continuous &&
-          size_valid && (paired || recent_response_split);
+          size_valid && (paired || recent_response_split || recent_spatial_break);
       // When both independent templates keep the same adjacent visual
       // tracklet, a small response-shape dip on each head is not evidence that
       // the object disappeared. Require a reliable raw score on at least one
@@ -3557,6 +3567,8 @@ ControllerOutput LongTermController::finish_frame(
         disposition = RecentDisposition::kTentative;
         corroborated_visual_crop = true;
         tracklet_hold_used = true;
+        safe_spatial_rescue_used = !corroborated_recent &&
+            recent_spatial_break && !paired && !recent_response_split;
       }
     }
     if (disposition == RecentDisposition::kTentative) {
@@ -3578,7 +3590,9 @@ ControllerOutput LongTermController::finish_frame(
           aspect_log_delta(recent->observation.bbox, current_bbox_) <= 0.4F;
       publish_tentative(plan, *selected, output, corroborated_visual_crop,
                         paired_extent_verified, paired_tracklet_crop);
-      if (tracklet_hold_used)
+      if (safe_spatial_rescue_used)
+        output.motion_gate_reason = "SUSPECTED_SAFE_SPATIAL_RESCUE";
+      else if (tracklet_hold_used)
         output.motion_gate_reason = "SUSPECTED_TRACKLET_HOLD";
       else if (paired_extent_verified &&
                (recent->observation.bbox.width > current_bbox_.width ||
