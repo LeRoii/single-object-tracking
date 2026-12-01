@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T00:52:20+08:00 Safe 轨迹连续性候选板端未触发，整段失败
+
+- 源码 `e823103973d450d0db450e4134b2c8b738deeb32`，源码包 `/tmp/nt-tracklet-e823103.tar.gz` SHA-256 `1651ae4945588ed133d9d12219eaa64172c762c05172b10263b9ceea534c89e5`，构建/回放脚本 `/tmp/nt-tracklet-e823103-board.sh` SHA-256 `e00031b7d397581b8f074b8bc4e8b69112163d1df3de0e5504eaa0fc06f983b0`，板端独立目录 `/home/neardi/Project/SOT/nt-tracklet-e823103`；原生 CTest 26/26 PASS。程序 SHA-256 `bd61be8b331f524a0d03f0a033363a11301b2533df1994d3fec50b24d91bf4c7`，入口回放配置 SHA-256 `05fb2c25e9e36a7119cc550988a601c41fee05ec2b038b33ed2fd247e702cf81`，试验 profile SHA-256 `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，手动脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector、同一 seq1，完整回放命令同上节过期相机提示修正，`--replay-fps 30 --output-video ''`。
+- CSV `/home/neardi/Project/SOT/nt-tracklet-e823103/runs/seq1-paced30.csv` SHA-256 `c5f53128a4855ee11d5dc1f4044c9dedafbedb4624d9a146dc960b99f5b8789b`，2877 帧中 SEARCHING **1518** 帧，645–2162。`motion_gate_reason=SUSPECTED_TRACKLET_HOLD` 命中 **0**，`VISUAL_LOCAL_PROBE` 命中 **0**；这次结果没有检验到新分支的有效性，不能声称改善。关键第 644 帧首次输出 `tracking_phase=SUSPECTED`，但 `state=TRACKING`；下一帧仍未执行 Safe，Recent score 0.513 后直接 SEARCHING，第 646 帧才第一次执行 Safe。`begin_frame` 用内部 mode 决定模板运行方式，忽略上一帧已发布的 SUSPECTED phase，是需要先修正的计划时序缺口。
+
+### Handoff
+
+- 候选继续 HOLD。下一步在隔离分支让前一帧 SUSPECTED 即调度 Safe，保留搜索/恢复的身份门，然后重新板端跑完整 seq1 和至少一次重复；main/Debug 不变。
+
 ## 2026-12-02T00:45:47+08:00 seq1 可见目标 Safe 轨迹连续性候选源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `d4b0344d5a041238e803e87f683d973c159ee079`，起始干净；本节随源码提交，提交号以 Git 为准。只在 `SUSPECTED`、非模板试用、无视觉遮挡否决且上一帧已有暂定观测时启用默认关闭的 `suspected_tracklet_hold_enabled`。若 Safe 绝对响应强、框与上一帧目标重合且中心/尺寸连续，并且 Recent 与 Safe 重合且响应至少弱门，或 Recent 明显弱且空间跳离 Safe，则只发布 Safe 暂定观测和下一帧裁剪；可信运动、模板及已接受状态不学习。强 Recent/Safe 各指向不同位置、Safe 远离历史、尺寸塌缩、视觉遮挡或输入帧不连续仍搜索。控制输出沿用既有暂定控制限幅，新增 `motion_gate_reason=SUSPECTED_TRACKLET_HOLD` 便于识别实际触发。
