@@ -2008,7 +2008,7 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   const auto run = [](float apce, float peak_margin,
                       float detector_confidence, bool expect_corrob,
                       bool diagnostic = false, bool local_recovery = false,
-                      bool expect_local = true) {
+                      bool expect_local = true, bool extended_reuse = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2023,6 +2023,7 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     config.visual_suspect_bright_ratio = 0.90F;
     config.visual_probe_tracker_diagnostic_enabled = diagnostic;
     config.visual_probe_tracker_recovery_enabled = local_recovery;
+    config.suspected_tracklet_hold_enabled = extended_reuse;
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
     FakeDetector detector;
@@ -2090,6 +2091,18 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                       continued.output.tracking_phase == TrackingPhase::kSuspected &&
                       !continued.output.accepted,
                   "fresh verified crop supports the next tracker frame only while heads agree");
+      if (extended_reuse) {
+        const auto second = runtime.process_frame(image, 8, 310);
+        const auto third = runtime.process_frame(image, 9, 340);
+        const auto fourth = runtime.process_frame(image, 10, 370);
+        const auto expired = runtime.process_frame(image, 11, 400);
+        expect_true(second.visual_local_crop_reused &&
+                        third.visual_local_crop_reused &&
+                        fourth.visual_local_crop_reused &&
+                        fourth.visual_local_verified &&
+                        !expired.visual_local_crop_reused,
+                    "trial retains a paired local crop for the fourth fresh frame only");
+      }
       return;
     }
     if (expect_corrob) {
@@ -2115,6 +2128,7 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   run(12.0F, 0.04F, 0.8F, false);
   run(12.0F, 0.15F, 0.45F, false);
   run(12.0F, 0.04F, 0.8F, false, true, true);
+  run(12.0F, 0.04F, 0.8F, false, true, true, true, true);
   run(7.0F, 0.04F, 0.8F, false, true, true, false);
   run(12.0F, 0.04F, 0.45F, false, true, true, false);
 }

@@ -557,7 +557,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         verified_visual_crop_ &&
         previous_output_phase_ == TrackingPhase::kSuspected &&
         frame_id > verified_visual_crop_->source_frame_id &&
-        frame_id - verified_visual_crop_->source_frame_id <= 3 &&
+        frame_id - verified_visual_crop_->source_frame_id <=
+            (controller_.config().suspected_tracklet_hold_enabled ? 4U : 3U) &&
         timestamp_ms >= verified_visual_crop_->source_timestamp_ms &&
         timestamp_ms - verified_visual_crop_->source_timestamp_ms <=
             controller_.config().detector_stale_ms) {

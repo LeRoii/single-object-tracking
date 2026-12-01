@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:18:01+08:00 局部探针有效裁剪再延长一帧的试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `af0796931fced32cd4402fe083c10c33967c3580`，开始时干净；本节随源码/测试提交。`4069306` 的 1383、1389 帧，detector 上的同一白车经 Recent/Safe 局部探针确认，后三帧双模板仍可靠，第四帧恰因帧数门放弃该裁剪并回到小框，1393 帧触发 SEARCHING。试验开关 `suspected_tracklet_hold_enabled` 下把已验证局部裁剪的帧数上限从 3 增至 4，原有 `detector_stale_ms=150` 毫秒上限、双模板再次验证和其他门禁不变；非试验配置仍是 3 帧。该改动不授权 detector 独立接管。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；日志 `/tmp/nt-local-crop-4-build.log`、`/tmp/nt-local-crop-4-ctest.log` SHA-256 分别为 `764529d0971fc9e454c65f541fc8ac00718e79d7ab15de577a10c4e2afdff638`、`6f145e54c8037536174ae8fe1f7c5135466839fe6c9b48520a1efdd1f22e411c`；`git diff --check` PASS。单测覆盖第 4 帧且仍新鲜时复用和 150 毫秒过期时退出。源码尚无板端结果，仍 HOLD。
+
+### Handoff
+
+- 下一步用同源码独立 RK3588 原生构建、CTest、官方权重完整 seq1 回放；比较第 1393 帧和其他搜索区间，并核对目标身份。main/Debug 不变。
+
 ## 2026-12-02T01:12:49+08:00 单次检测短时留存板端回放与最新试验启动脚本
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `40693062d4d1216d4511554cf08d4b3a013bb486`；源码包 `/tmp/nt-entry-hit-4069306.tar.gz` SHA-256 `a15c10ff00c45355df78145b7b2e60e18520102dbb8929372c505a4cef7b1cf9`，板端脚本 `/tmp/nt-entry-hit-4069306-board.sh` SHA-256 `6ef52af638d2d05105b57d04452988ee34d631484dd69d5eb41eab1646a3b3b0`。独立板端目录 `/home/neardi/Project/SOT/nt-entry-hit-4069306`，RK3588 原生 CTest 26/26 PASS；程序 SHA-256 `a3640bd0f3ebe09ce45f4631a660976f376e115698e26f4547895a7352efe179`、回放配置 `d7e36e440ed425dbf2d98052d752243e2bb8bfd7922084ea11ff440e5380491a`、交互配置 `c5b9878847953385c27f917b230f43d4909d12a39cd9d67b4b26ff13e87ecb64`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。
