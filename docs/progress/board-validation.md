@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:53:25+08:00 连续双头重锚板端两次回放否决
+
+- 精确源码 `codex/visible-target-guard@dfbe6845a7f33dcd8c1254e023029004475c27fc`，开始工作区干净。源码包 `/tmp/nt-pair-reanchor-dfbe684.tar.gz` SHA-256 `03e5512ab73c97ec0de1ce631c2bdd91b40bcf075ca5d77e66b5bf4749738dbd`，板端构建回放脚本 `/tmp/nt-pair-reanchor-dfbe684-board.sh` SHA-256 `31d4b293df92c3106115821ce040c6814a53cad18888f4e457f7d0fd675eba84`；板端新隔离根 `/home/neardi/Project/SOT/nt-pair-reanchor-dfbe684`，原生 CTest 26/26 PASS。二进制 `bin/nanotrack_v3` SHA-256 `4861b93317cf9cd1a338714c561506a1a663ec0eabe8d21835a097a664956ab5`；`config/replay.conf` / `config/interactive.conf` / `config/rk3588-seq1-tracklet-hold.conf` SHA-256 分别为 `8e1af52fb12b25d85482b0c66446db8a9af8e9431b4b06418d8e8b206523450f` / `12645d31f027144548f2cb8208fac093d941bd352570648607bc55cdf367869b` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`；交互脚本 `run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`，不保存视频。
+- 输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。官方 NanoTrack 模型根 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models`：manifest `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261`、template/search/head RKNN 依次 `eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55` / `d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee` / `4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5`。VisDrone9 detector 的 RKNN/manifest/labels 位于同资产根的 `releases/yolov8n-visdrone9-rk3588-fp16-v1/models/`，哈希依次 `8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c` / `ac2b536c3a46761138ecc67a2be865890b8bc0bbe2fb7195c2bb8b12d34049c9` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`；RK3588 Linux 6.1.84、RKNN API 2.1.0/driver 0.9.8，`/usr/lib/librknnrt.so` SHA-256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。
+- 实际首轮命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；重复仅改输出名 `seq1-repeat30`，日志为同名前缀 `.log`，均在上述板端根的 `runs/`。两次 CSV 均覆盖 0–2876 共 2877 帧；SHA-256 首轮 `4b13d87d939303f83f6cc3d62807b64afec32d0c1152c4bdf5ffb61194c38f38`、重复 `0449a6af24ad440e47f109c32365441b865b6de8628e0b98eb07357223f9f6e1`。首轮 SEARCHING 955 帧，区间 893–896、1073–1082、1399–1523、1565–2380；`SUSPECTED_PAIRED_REANCHOR` 第 1379 帧一次。重复 SEARCHING 1983 帧，区间 894–2876，重锚 0 次。故本规则只在一条异步轨迹上触发，未达到稳定零搜索。
+- 首轮第 1524 帧 `search_reacquisition` 接受框约 `(572,602,60,59)`，原图白车约在 `(620,443)～(700,540)`，接受框在车下方路面；所用 detector 候选 id 64、class 2、confidence 0.307617，源框约 `(577,604,48,56)`，两次 tracker 确认后错误重捕。第 1565 帧跟踪框仍在车下方路面并重新搜索。原图逐帧复核 `/tmp/nt-seq1-f1524.png`、`/tmp/nt-seq1-review-03.png`；这些是主机临时截图，不是板端输出视频。
+
+### Handoff
+
+- **FAIL/HOLD**：既有 reanchor 试验不合 main/Debug，也不作为正式手测基线。下一步先建立可重复的 detector 时序对照，并针对第 1524 帧这种低置信 detector 路面候选检查身份确认条件；不得通过直接禁用 SEARCHING 掩盖错误重捕。旧板端各次记录保留，不覆盖。
+
 ## 2026-12-02T03:43:39+08:00 连续双头强响应重锚试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `9cc150777e08514ce71a809c82c24dea9245f0a8`，开始干净。既有板端回放第 1388–1392 帧 Recent/Safe 连续五帧响应强、框高度重合且仍在白车上，状态始终 SUSPECTED、可信运动框尺度滞后；第 1394 帧双头分叉后搜索。该段相对冻结响应基线的迟滞使强视觉轨迹未重新成为可信状态。
