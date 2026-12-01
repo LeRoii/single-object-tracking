@@ -1415,9 +1415,12 @@ void test_continuous_instance_guide(const nanotrack::ImageView& image) {
 
 void test_detector_full_object_crop(const nanotrack::ImageView& image) {
   using namespace nanotrack;
-  const auto run = [&](bool wrong_class, bool ambiguous, bool missing_tracker = false) {
+  const auto run = [&](bool wrong_class, bool ambiguous, bool missing_tracker = false,
+                       bool same_frame = false, bool weak_response = false) {
     ControllerConfig config;
     config.detector_full_object_crop_enabled = true;
+    config.reliable_psr = 5.0F;
+    config.weak_psr = 4.0F;
     config.stable_frames_for_update = 999;
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
@@ -1429,17 +1432,30 @@ void test_detector_full_object_crop(const nanotrack::ImageView& image) {
     runtime.initialize(image, BBox{60, 30, 20, 20}, 0, 0);
     const auto first = runtime.process_frame(image, 1, 40);
     expect_true(first.output.accepted, "full-object crop fixture has an accepted source frame");
+    tracker.on_infer = [&] {
+      tracker.observation_override.reset();
+      const auto& plan = tracker.inferred_plans.back();
+      if (!weak_response || plan.frame_id == 4) return;
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, BBox{60, 30, 20, 20},
+           ResponseMetrics{0.92F, 0.90F, 4.5F, 12.0F, 0.20F},
+           TemplateKind::kRecent, tracker.search_token + 1}};
+    };
     for (std::uint64_t frame = 2; frame <= 3; ++frame) {
       DetectorBatch batch;
-      batch.source_frame_id = frame - 1;
-      batch.source_timestamp_ms = static_cast<std::int64_t>((frame - 1) * 40);
+      batch.source_frame_id = same_frame ? frame : frame - 1;
+      batch.source_timestamp_ms = static_cast<std::int64_t>(batch.source_frame_id * 40);
       batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
       batch.candidates = {{BBox{30, 20, 50, 50}, 0.9F,
                            wrong_class ? 0 : 2}};
       if (ambiguous) batch.candidates.push_back(batch.candidates.front());
       detector.ready = false;
       detector.next_batch = batch;
-      runtime.process_frame(image, frame, frame * 40);
+      const auto current = runtime.process_frame(image, frame, frame * 40);
+      if (weak_response)
+        expect_true(current.output.accepted &&
+                        current.output.quality == QualityLevel::kWeak,
+                    "full-object crop fixture retains accepted weak NanoTrack evidence");
     }
     if (missing_tracker) tracker.emit_reliable = false;
     const auto guided = runtime.process_frame(image, 4, 160);
@@ -1465,6 +1481,14 @@ void test_detector_full_object_crop(const nanotrack::ImageView& image) {
                   missing_inference.predicted_bbox.width == 50.0F &&
                   !missing.output.accepted && !missing.output.observation_valid,
               "confirmed detector crop alone cannot authorize a missing tracker observation");
+  const auto [same_frame, same_frame_inference] = run(false, false, false, true);
+  expect_true(same_frame.full_object_crop_applied &&
+                  same_frame_inference.predicted_bbox.width == 50.0F,
+              "current-frame detector batches use the current NanoTrack source box");
+  const auto [weak, weak_inference] = run(false, false, false, false, true);
+  expect_true(weak.full_object_crop_applied &&
+                  weak_inference.predicted_bbox.width == 50.0F,
+              "accepted weak NanoTrack evidence can confirm an inference-only crop");
 }
 
 void test_full_object_tracker_reanchor(const nanotrack::ImageView& image) {

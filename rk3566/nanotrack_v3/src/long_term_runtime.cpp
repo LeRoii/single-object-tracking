@@ -1423,7 +1423,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       full_object_crop_hits_ = 0;
       confirmed_full_object_crop_.reset();
     } else if (display_batch && result.target_class.target_class_id &&
-               result.output.quality == QualityLevel::kReliable &&
+               (result.output.quality == QualityLevel::kReliable ||
+                result.output.quality == QualityLevel::kWeak) &&
                (!last_full_object_crop_batch_frame_id_ ||
                 display_batch->source_frame_id >
                     *last_full_object_crop_batch_frame_id_)) {
@@ -1431,15 +1432,21 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       const auto age = timestamp_ms - display_batch->source_timestamp_ms;
       std::optional<BBox> unique;
       bool ambiguous = false;
-      const auto source = std::find_if(guard_observations_.begin(),
-          guard_observations_.end(), [&](const GuardObservation& observation) {
-            return observation.frame_id == display_batch->source_frame_id;
-          });
-      if (source != guard_observations_.end() && recent != result.observations.end() &&
+      std::optional<BBox> source_box;
+      if (display_batch->source_frame_id == frame_id &&
+          recent != result.observations.end()) {
+        source_box = recent->bbox;
+      } else {
+        const auto source = std::find_if(guard_observations_.begin(),
+            guard_observations_.end(), [&](const GuardObservation& observation) {
+              return observation.frame_id == display_batch->source_frame_id;
+            });
+        if (source != guard_observations_.end()) source_box = source->recent_bbox;
+      }
+      if (source_box && recent != result.observations.end() &&
           age >= 0 && age <= controller_.config().detector_stale_ms) {
-        const auto& source_box = source->recent_bbox;
-        const float source_cx = source_box.x + 0.5F * source_box.width;
-        const float source_cy = source_box.y + 0.5F * source_box.height;
+        const float source_cx = source_box->x + 0.5F * source_box->width;
+        const float source_cy = source_box->y + 0.5F * source_box->height;
         for (const auto& candidate : display_batch->candidates) {
           const auto& box = candidate.bbox;
           if (candidate.class_id != *result.target_class.target_class_id ||
@@ -1448,11 +1455,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
               !std::isfinite(box.x) || !std::isfinite(box.y) ||
               !std::isfinite(box.width) || !std::isfinite(box.height) ||
               box.width <= 0.0F || box.height <= 0.0F ||
-              box.width < 1.3F * source_box.width ||
-              box.height < 1.3F * source_box.height ||
+              box.width < 1.3F * source_box->width ||
+              box.height < 1.3F * source_box->height ||
               source_cx < box.x || source_cx > box.x + box.width ||
               source_cy < box.y || source_cy > box.y + box.height ||
-              bbox_iou(source_box, box) < 0.15F) continue;
+              bbox_iou(*source_box, box) < 0.15F) continue;
           const auto aligned = align_guard_box(box, display_batch->source_frame_id);
           if (!aligned ||
               bbox_iou(*aligned, result.output.tracking_bbox) < 0.12F) continue;

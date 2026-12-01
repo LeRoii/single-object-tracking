@@ -2,6 +2,25 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T06:57:18+08:00 异步完整车体候选时序修正试验源码
+
+- 起点 `codex/visible-target-guard@03bb0ad3b5c5f3f8a72bbe9c40660acd8b8d667d`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。上次完整异步结果 `/tmp/nt-full-reanchor-03bb0ad-async30.csv` SHA-256 `147f9da3fcb19c423b2c66d70d96a7c8245b3274e8dbfdc79fa3481b2a5a987a`：1385–1395 帧 NanoTrack 观测仍被接受但质量为 WEAK，期间 1386、1390、1393 帧有异步检测批次；旧逻辑只在 RELIABLE 时累计完整车体候选，导致 `FULL_OBJECT_CROP` 零次应用。另有同帧检测批次在当前帧观察历史尚未入队前无法匹配源框。
+- 试验改为在 TRACKING、已接受 Recent 的 WEAK/RELIABLE 帧均可累计唯一、同类、包含源跟踪框且几何连续的完整车体候选；两独立批次确认后仍仅引导下一帧 NanoTrack 推理裁剪。当前帧完成的检测批次直接使用该帧 Recent 框，不依赖稍后写入的历史。检测框仍不成为控制/跟踪观测，内部重锚继续要求两路 NanoTrack 原始框可靠且一致。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS，`git diff --check` PASS；新增单测覆盖已接受弱观测和同帧检测批次。此处尚无新版本板端结论。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，用官方权重完整默认异步 seq1 回放，核查两批确认、推理裁剪、双头重锚、全段 SEARCHING 与身份；未达零搜索不合 main/Debug。
+
+## 2026-12-02T06:55:20+08:00 双解码框重锚试验板端异步失败及启动脚本核验
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，试验源码 `03bb0ad3b5c5f3f8a72bbe9c40660acd8b8d667d`。板端隔离目录 `/home/neardi/Project/SOT/nt-full-reanchor-03bb0ad`；源码包 `/tmp/nt-full-reanchor-03bb0ad.tar.gz` SHA-256 `c7ba1ed93dd64650360d5ff84719423672fbf0895df7a5a7895ff87747d67de0`，构建脚本 `/tmp/nt-full-reanchor-03bb0ad-board.sh` SHA-256 `27025c0af9c92e2fa54055c4fd1c903a6f11fe9d3c515197956cf1275fa71b74`。RK3588 原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `0f6b7904051f50a8549bddf03f1ebe54814ecfe680f4fc51ca344ce97731971c`。官方模型 manifest、输入 `seq1.mov`、RKNN runtime 身份同下节；配置 `config/replay.conf` / `config/interactive.conf` / `config/rk3588-seq1-tracklet-hold.conf` SHA-256 分别为 `840cb07926201ad68fd7e605b81f0647918c507c2fafd9a6660cff3504a141ce` / `3d18a64153870083f09004eeed76b7608cd1bf5160767b48d5e9b163a8533a97` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。
+- 实际完整默认异步命令同下节，试验目录改为本目录；exit0，0–2876 共 2877 帧。板端 `/home/neardi/Project/SOT/nt-full-reanchor-03bb0ad/runs/seq1-async30.csv` SHA-256 `147f9da3fcb19c423b2c66d70d96a7c8245b3274e8dbfdc79fa3481b2a5a987a`，日志 SHA-256 `93a018f9b7522ef47bd379131b863dc45d41b4980ac12942db1aeffb75a0a615`，主机副本 `/tmp/nt-full-reanchor-03bb0ad-async30.{csv,log}`；未保存视频。SEARCHING **1491** 帧（894–898、1071–1077、1398–2876）。本轮 `FULL_OBJECT_CROP` 应用与重锚均为 0，故该异步运行没有测到新重锚路径；第 1396 帧 SUSPECTED，第 1397 帧短暂 TRACKING，第 1398 帧开始长搜索。不能据此断言重锚规则有效或无效，目标仍 FAIL/HOLD。
+- 板端本目录已含可执行 `run-experimental.sh`，SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，实际登录执行 `bash -n run-experimental.sh` 与 `./run-experimental.sh --help` 均通过；`source-commit.txt` 核对为 `03bb0ad3b5c5f3f8a72bbe9c40660acd8b8d667d`。默认输入 `/home/neardi/Project/SOT/seq1.mov`，绑定官方权重及本目录试验配置，输出 `runs/trial-*` 中的帧记录、元数据和日志，不保存视频。人工启动 `cd /home/neardi/Project/SOT/nt-full-reanchor-03bb0ad && ./run-experimental.sh`；换视频追加 `--video /absolute/path`。脚本静态检查不构成人工 GUI 跟踪验收。
+
+### Handoff
+
+- 先处理异步 detector 批次在当前帧和 SUSPECTED 前后的证据累积时序，再以官方权重在独立目录做完整默认异步重复回放；逐帧核对双头、重锚和身份。未达全段零 SEARCHING 及身份安全前不合 main/Debug，生产 handoff 不推进。
+
 ## 2026-12-02T06:46:28+08:00 双 NanoTrack 原始完整车框恢复内部裁剪尺寸试验源码
 
 - 起点 `codex/visible-target-guard@0f47d6744f9401313c3f5e073876f858c766fee3`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。该版源码包 `/tmp/nt-full-crop-0f47d67.tar.gz` SHA-256 `b0a8c6ee7ad6dddb200f09762f2c8acc3954416a9ebdb588f61f9557c745b5c9`，板端构建脚本 `/tmp/nt-full-crop-0f47d67-board.sh` SHA-256 `4c6f3364e696cb4b3024985702e26af52fce200a2a5727622dd4c78d5b9a7f09`；RK3588 隔离目录 `/home/neardi/Project/SOT/nt-full-crop-0f47d67` 原生 CTest 26/26 PASS，程序 SHA-256 `dfe70b5d34be86ff29210f607a24ccffce4ee99e23eba10dbc6197c9a671df57`。回放/交互/试验配置 SHA-256 `a67b86f3a03614e5c9fb7a030f88f4c1fa4a9510039190819183a5aaabbb5c60` / `b4fdc75db86994605eae2ee247f9b1089524cf5a1f4211226aa53086ec7c521b` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`，官方模型、seq1 输入和 RKNN runtime/driver 边界同上一节，无视频输出。
