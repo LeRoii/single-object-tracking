@@ -21,3 +21,11 @@
 - 用户在实际桌面运行 `./.worktrees/desktop-annotation/run_annotation_desktop.sh` 时报告 Qt `xcb` 插件无法加载；检查 `ldd` 确认缺少 `libxcb-cursor.so.0`，`dpkg-query` 确认未安装 `libxcb-cursor0`。起始分支 `codex/desktop-annotation@2014810672f9e84c12ea27b9ec14e609f0e924b6`，工作树原有启动脚本可执行位修改由用户操作产生，保留该位。
 - 从 Ubuntu Jammy 镜像取得 `libxcb-cursor0_0.1.1-4ubuntu1_amd64.deb`，`/tmp/libxcb-cursor0_0.1.1-4ubuntu1_amd64.deb` SHA-256 `c9b5d1ad4af57397b1bd77e0a92750e34419def134c0282a0836ae9efc07cf64`；解压到忽略目录 `/home/u20/single-object-tracking/.venvs/annotation-desktop/xcb-libs`，其中 `usr/lib/x86_64-linux-gnu/libxcb-cursor.so.0` SHA-256 `729297e66519bdb0df3ac8d5a2950e2e09b1e8d0b9eeea33250fce57a27aafa3`。未修改系统包。启动脚本在该目录存在时设置 `LD_LIBRARY_PATH`，文档说明系统安装及本地解压两种方式。
 - 实际 `LD_LIBRARY_PATH=... ldd .../PySide6/Qt/plugins/platforms/libqxcb.so` 确认 `libxcb-cursor.so.0` 已解析；在不受限的临时 X11 显示器上执行 `xvfb-run -a timeout 6s bash run_annotation_desktop.sh`，程序运行至超时，退出码 124，期间无 `xcb` 插件错误。受限沙箱中的同命令因无法连接虚拟显示器失败，不作为应用缺陷证据。尚未取得用户真实桌面窗口的人工确认。
+
+## 2026-12-01T22:06:30+08:00 桌面逐帧卡顿修复
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `4d507485e87c162add0288241450f9cb8ab1ca94`，起始工作树干净。统一测试视频仍为 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4`，SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`，测试标注为该目录的 `ground_truth/car_002`。
+- 复现：在 PySide6 offscreen 中导入真实 271 帧标注、窗口显示后连续切换第 30–59 帧，`seek+paint` 平均 `184.3 ms`，最大 `246.6 ms`；`cProfile` 对 10 帧显示 OpenCV `VideoCapture.set` 占 `1.183 s/10`，时间轴数据库和绘制约 `0.093 s/10`。根因是连续播放时每帧都对 MP4 执行随机定位。
+- 修复：对连续帧直接顺序解码，保留最近 12 帧供前后查看；同帧编辑复用画面；滑块拖动结束后再定位；时间轴按目标缓存状态/事件并在编辑时失效；画布缓存已转换和缩放的底图，框操作只重绘覆盖层。所有坐标仍为原视频像素，不改变候选、真值和估计的分层。
+- 实际运行 `python -m tools.annotation_desktop.benchmark_ui`（解释器 `/home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python`）：第 30–59 帧平均 `16.51 ms`、中位 `12.70 ms`、最大 `130.33 ms`，最大值为第一次随机跳到第 30 帧；`--start 0 --count 30` 连续播放第 0–29 帧平均 `13.69 ms`、最大 `21.44 ms`。独立时间轴重绘均值从约 `7.2 ms` 到 `2.7 ms`。这些是本机 offscreen 数值，不代表用户真实 X11 显示帧率。
+- 实际运行 `python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -v`，`5/5 PASS`；导航回归覆盖顺序、回看缓存和随机跳帧帧号；`python -m compileall -q tools/annotation_desktop` 通过。`xvfb-run -a timeout 5s bash run_annotation_desktop.sh` 在临时 X11 中运行至超时，退出码 124，无 Qt 插件错误。真实桌面的播放流畅度仍待用户复测。

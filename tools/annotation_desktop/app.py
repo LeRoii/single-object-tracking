@@ -2,6 +2,7 @@
 import json
 import hashlib
 import os
+from collections import OrderedDict
 from pathlib import Path
 import sys
 
@@ -34,8 +35,12 @@ class Canvas(QLabel):
         self.offset = QPoint()
         self.pan = QPoint()
         self.pan_start = None
+        self.base_key = None
+        self.base_pixmap = None
 
     def set_frame(self, image, boxes):
+        if image is not self.frame:
+            self.base_key = None
         self.frame, self.boxes = image, boxes
         self.update_image()
 
@@ -46,12 +51,20 @@ class Canvas(QLabel):
         self.scale = min(self.width()/w, self.height()/h) * self.zoom
         sw, sh = round(w*self.scale), round(h*self.scale)
         self.offset = QPoint((self.width()-sw)//2, (self.height()-sh)//2) + self.pan
-        rgb = cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB)
-        img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888).copy()
-        pix = QPixmap(self.size())
-        pix.fill(QColor("#10151d"))
+        key = (id(self.frame), self.width(), self.height(), sw, sh,
+               self.offset.x(), self.offset.y())
+        if key != self.base_key:
+            rgb = cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB)
+            img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888)
+            self.base_pixmap = QPixmap(self.size())
+            self.base_pixmap.fill(QColor("#10151d"))
+            base_painter = QPainter(self.base_pixmap)
+            base_painter.drawPixmap(QRect(self.offset, self.offset+QPoint(sw,sh)),
+                                    QPixmap.fromImage(img))
+            base_painter.end()
+            self.base_key = key
+        pix = self.base_pixmap.copy()
         p = QPainter(pix)
-        p.drawPixmap(QRect(self.offset, self.offset+QPoint(sw,sh)), QPixmap.fromImage(img))
         for box, color, label in self.boxes:
             if box is None:
                 continue
@@ -118,6 +131,35 @@ class Tracks(QWidget):
         super().__init__()
         self.owner = parent
         self.setMinimumHeight(94)
+        self.cache_eid = None
+        self.cache_rows = None
+        self.cache_events = None
+
+    def invalidate(self):
+        self.cache_eid = None
+        self.cache_rows = None
+        self.cache_events = None
+        self.update()
+
+    def load_cache(self, eid, count):
+        if self.cache_eid == eid and self.cache_rows is not None and len(self.cache_rows) == count:
+            return
+        rows = [("ambiguous", "needs_human_review") for _ in range(count)]
+        for fid, raw in self.owner.project.db.execute(
+                "SELECT frame_id,data FROM frames WHERE episode_id=?", (eid,)):
+            if 0 <= fid < count:
+                row = json.loads(raw)
+                rows[fid] = (row["target_state"], row["review_status"])
+        event_frames = set()
+        for record in self.owner.project.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,)):
+            event = json.loads(record[0])
+            start = event.get("start_frame", event.get("onset_frame", event.get("first_unobservable_frame")))
+            end = event.get("end_frame", event.get("last_unobservable_frame"))
+            if end is None and event.get("re_emergence_frames"):
+                end = event["re_emergence_frames"][-1]
+            if start is not None and end is not None:
+                event_frames.update(range(max(0, start), min(count-1, end)+1))
+        self.cache_eid, self.cache_rows, self.cache_events = eid, rows, event_frames
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -129,25 +171,17 @@ class Tracks(QWidget):
         colors = {"visible":"#52c17e", "partial_occlusion":"#e3b341", "full_occlusion":"#b95757",
                   "out_of_view":"#596779", "ambiguous":"#8968b0"}
         count = info["frame_count"]
-        rows = [self.owner.project.frame(eid, fid)[0] for fid in range(count)]
-        event_frames = set()
-        for record in self.owner.project.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,)):
-            event = json.loads(record[0])
-            start = event.get("start_frame", event.get("onset_frame", event.get("first_unobservable_frame")))
-            end = event.get("end_frame", event.get("last_unobservable_frame"))
-            if end is None and event.get("re_emergence_frames"):
-                end = event["re_emergence_frames"][-1]
-            if start is not None and end is not None:
-                event_frames.update(range(start, end+1))
+        self.load_cache(eid, count)
+        rows, event_frames = self.cache_rows, self.cache_events
         for lane, name in enumerate(names):
             y = 5 + lane*29
             p.setPen(QColor("#dce4ef")); p.drawText(4, y+16, name)
             p.fillRect(90, y, self.width()-98, 22, QColor("#353e4c"))
             for fid in range(count):
-                row = rows[fid]
-                color = (colors[row["target_state"]] if lane == 0 else
+                state, review = rows[fid]
+                color = (colors[state] if lane == 0 else
                          "#d18c42" if lane == 1 and fid in event_frames else
-                         "#52c17e" if lane == 2 and row["review_status"].startswith("manual_confirmed") else
+                         "#52c17e" if lane == 2 and review.startswith("manual_confirmed") else
                          "#627080" if lane == 2 else "#353e4c")
                 x = 90 + fid*(self.width()-98)/count
                 x2 = 90 + (fid+1)*(self.width()-98)/count
@@ -169,6 +203,8 @@ class Window(QMainWindow):
         self.project = None
         self.info = None
         self.cap = None
+        self.decode_next = 0
+        self.frame_cache = OrderedDict()
         self.fid = 0
         self.drawn = None
         self.visible_drawn = None
@@ -216,7 +252,8 @@ class Window(QMainWindow):
         controls = QHBoxLayout(); base.addLayout(controls)
         prev=QPushButton("◀"); prev.clicked.connect(lambda:self.seek(self.fid-1)); controls.addWidget(prev)
         self.play_btn=QPushButton("播放"); self.play_btn.clicked.connect(self.toggle_play); controls.addWidget(self.play_btn)
-        self.slider=QSlider(Qt.Horizontal); self.slider.valueChanged.connect(self.seek); controls.addWidget(self.slider,1)
+        self.slider=QSlider(Qt.Horizontal); self.slider.setTracking(False)
+        self.slider.valueChanged.connect(self.seek); controls.addWidget(self.slider,1)
         next_=QPushButton("▶"); next_.clicked.connect(lambda:self.seek(self.fid+1)); controls.addWidget(next_)
         self.frame_label=QLabel("0/0"); controls.addWidget(self.frame_label)
         self.tracks=Tracks(self); self.tracks.selected.connect(self.seek); base.addWidget(self.tracks)
@@ -246,6 +283,8 @@ class Window(QMainWindow):
         if self.cap: self.cap.release()
         self.cap = cv2.VideoCapture(self.info["path"])
         if not self.cap.isOpened(): return self.error("视频文件无法打开")
+        self.decode_next = 0
+        self.frame_cache.clear()
         self.slider.setMaximum(self.info["frame_count"]-1)
         self.end.setMaximum(self.info["frame_count"]-1)
         self.title.setText(Path(self.info["path"]).name + "  " + self.info["sha256"][:12])
@@ -256,6 +295,7 @@ class Window(QMainWindow):
         if self.project:
             for e in self.project.episodes(): self.episode.addItem(e["id"], e["id"])
         self.episode.blockSignals(False); self.show_frame()
+        self.tracks.invalidate()
 
     def add_episode(self):
         if not self.info or not self.drawn: return self.error("先在画布上框选目标")
@@ -284,7 +324,7 @@ class Window(QMainWindow):
         if not eid: return self.error("请先创建目标")
         try:
             self.project.add_event(eid,self.event_type.currentText(),min(self.fid,self.end.value()),max(self.fid,self.end.value()))
-            self.tracks.update()
+            self.tracks.invalidate()
         except Exception as e: self.error(e)
 
     def save_distractor(self):
@@ -308,6 +348,7 @@ class Window(QMainWindow):
             if row["review_status"] != "needs_human_review":
                 continue
             self.project.edit(eid,fid,state=state)
+        self.tracks.invalidate()
         self.show_frame()
 
     def on_box(self, box):
@@ -343,9 +384,18 @@ class Window(QMainWindow):
 
     def show_frame(self):
         if not self.cap or not self.info: return
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES,self.fid)
-        ok, image=self.cap.read()
-        if not ok: return
+        image = self.frame_cache.get(self.fid)
+        if image is None:
+            if self.fid != self.decode_next:
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES,self.fid)
+            ok, image = self.cap.read()
+            if not ok: return
+            self.decode_next = self.fid + 1
+            self.frame_cache[self.fid] = image
+            if len(self.frame_cache) > 12:
+                self.frame_cache.popitem(last=False)
+        else:
+            self.frame_cache.move_to_end(self.fid)
         boxes=[]; eid=self.episode.currentData()
         if eid:
             row,_=self.project.frame(eid,self.fid)
@@ -373,6 +423,7 @@ class Window(QMainWindow):
             self.project.edit(eid,self.fid,state=self.state.currentText(),box=box,
                               visible_box=self.visible_drawn or row["visible_bbox_xywh"])
             self.drawn=self.visible_drawn=self.estimate_drawn=None
+            self.tracks.invalidate()
             self.show_frame()
         except Exception as e: self.error(e)
 
@@ -386,16 +437,17 @@ class Window(QMainWindow):
         try:
             self.project.edit(eid,self.fid,state=state,estimate=estimate or row["estimated_bbox_xywh"])
             self.drawn=self.visible_drawn=self.estimate_drawn=None
+            self.tracks.invalidate()
             self.show_frame()
         except Exception as e: self.error(e)
 
     def undo(self):
         eid=self.episode.currentData()
-        if eid: self.project.undo(eid,self.fid); self.show_frame()
+        if eid: self.project.undo(eid,self.fid); self.tracks.invalidate(); self.show_frame()
 
     def redo(self):
         eid=self.episode.currentData()
-        if eid: self.project.redo(eid,self.fid); self.show_frame()
+        if eid: self.project.redo(eid,self.fid); self.tracks.invalidate(); self.show_frame()
 
     def propagate(self, direction):
         eid=self.episode.currentData()
