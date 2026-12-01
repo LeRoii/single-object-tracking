@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:02:49+08:00 成对弱响应试验两次板端回放未触发该路径
+
+- 源码 `8464df4a7e097e932e4d2ff961ed333f7dbf9d78`，源码包 `/tmp/nt-paired-weak-8464df4.tar.gz` SHA-256 `852e6a81f67eebaccdaa9b2a4e8efaa0f7ef24331e2e5ff40e7fcb572967163a`，板端脚本 `/tmp/nt-paired-weak-8464df4-board.sh` SHA-256 `d04f4e368e3b0934cde7cb0f7d93af558a07b49dec88b25ed2f08ff43adbe0e6`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-weak-8464df4`，原生 CTest 26/26 PASS，二进制 SHA-256 `11c4712e23609d3b32470291af6e0ac5745543f5682d06450c6f1186e2efd4c6`，回放配置 `6d3fa0c29535cc16729c72f4b8a61fa193815876d861af4eef8a5792a37ef0e3`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`；官方 NanoTrack 与既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无视频输出。
+- 实际首轮命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；重复只将输出名改为 `seq1-repeat30`。两次均覆盖 0–2876 共 2877 帧。首轮 CSV SHA-256 `f0f828fedc54ee6413d8c936580bddd4b91421a576e036e18693fded11c46d3b`，SEARCHING 78 帧：914–919、1082–1090、1369–1373、1446–1503。重复 CSV SHA-256 `2a45f362b6c5dc9a5e5dfa336db0f5639d55e090101cf8f90395bc1962a1c8ee`，SEARCHING 71 帧：904–908、1077–1086、1373–1380、1448–1495。`SUSPECTED_TRACKLET_HOLD` 两次均 0，不能把搜索减少归因于新增桥接；仍 FAIL/HOLD。
+- 对照原视频：第 914 帧 Recent 已跳到车下方道路、Safe 尚覆盖白车但框明显过大；第 1082、1369 帧 Recent 框仍邻近或覆盖白车，却因弱响应/持续疑似搜索；第 1446 帧 Recent/Safe 框都覆盖可见白车且分数约 0.9995/0.9997、IoU 0.831，局部 detector 连续没有同类候选，`guard_protection_active_` 的两次 visual miss 触发 `VISUAL_OCCLUSION_SEARCH`。此处 detector 漏检不能单独证明遮挡；需用双头位置/响应和连续性复核，而不是一味延长固定弱响应门。
+
+### Handoff
+
+- 保留两次完整失败输出；本候选不合 main/Debug。下一步移除未在板端触发的第 645 帧特化桥接，针对 Recent 离群、双头同车但形状指标下降、以及 detector 漏检时的硬搜索否决设计通用的连续轨迹佐证，再做完整回放和身份核查。
+
 ## 2026-12-02T01:54:09+08:00 双头弱响应短桥接试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `9eb40a23f1577efca86673ede1f9cf0bd2b0c898`，已有上一轮未提交控制器补丁，本次核对后补齐测试并同提交。仅在试验开关、连续暂定 Safe、Recent/Safe IoU≥0.70、Recent 原始分数处于弱门下方 0.25 个可靠-弱分数跨度内、Safe 高于弱门 0.25 个跨度且比 Recent 高至少 0.5 个跨度时，允许两头 PSR/APCE/margin 均过下限的 Safe 暂定桥接；不记为可信状态或模板更新。对应板端第 645 帧 Recent/Safe 分数 0.498/0.652，IoU 0.989，两头仍覆盖同一可见车；第 646 帧有新鲜检测。
