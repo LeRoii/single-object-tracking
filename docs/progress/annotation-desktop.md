@@ -1,0 +1,13 @@
+# 单人桌面标注工具进度
+
+## 2026-12-01T20:54:43+08:00 首版桌面闭环
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，基线 `291e62d1cb4211cf32b2dfc160ade78305774044`。该任务独立于现有板端验证和生产交叉编译；未修改协调者的 `STATUS.md` 或 `integration-contract.yaml`。
+- 新增单人 PySide6 标注界面和 SQLite 项目：导入视频、完整目标/局部目标、逐帧画框与状态、同类干扰框、连续事件、双向区间传播、候选/真值/估计分层、确认保护、撤销重做、导入既有 `frames.jsonl`、导出带哈希的逐帧包。推理进程与界面分离。SAM 不在首版依赖中。
+- 测试输入 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4`，SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`，1920×1080、30 FPS、271 帧。评测目标为现有 `ground_truth/car_002`，仅在其 `bbox_valid` 可观测帧算普通 IoU，遮挡估计框未计入。
+- 神经网络候选权重：FEAR `/home/u20/single-object-tracking/repos/fear/evaluate/checkpoints/FEAR-XS-NoEmbs.ckpt`，SHA-256 `8efe7dfd3498e385f332fd655f360a848d723f5fd77c2d433b2c084029616be5`；SiamABC `/home/u20/single-object-tracking/repos/siamabc/assets/S_Tiny/model_S_Tiny_v1.pt`，SHA-256 `556f790e13969c009d657eddbea3fdcea9ccf3c7fdf399fd56dc6f2e8f91c058`。二者实际使用宿主 GPU 运行，CSRT 是 CPU 备用后端。
+- 实际执行三种模型 0–270 帧预标注，均产生 271 帧结果。FEAR 遮挡前 0–209 帧平均 IoU `0.728`，重现后 230–270 帧 `0.686`，其中 1 帧低于 0.2；CSRT 分别 `0.726` / `0.793`，后段 0 帧低于 0.2；SiamABC 分别 `0.729` / `0.794`，后段 0 帧低于 0.2。SiamABC 以人工确认的第 230 帧重置后，第 230–270 帧平均 IoU `0.879`，0 帧低于 0.2，因此作为首版默认引擎。FEAR 同帧重置后段 IoU 仅 `0.434`，不作为默认模型。
+- 输出日志保存在 `/tmp/annotation-{fear,csrt,siamabc}-car002.jsonl`、`/tmp/annotation-{fear,siamabc}-car002-reanchor.jsonl`；SHA-256 依次为 `65aa88eba910cec5320f1991c4d12b1dff980271205bb1b58c960f7e3f8a82b2`、`087751e471edc43429d114cca1ee6e6f40d333d9b3157cfe41b04c199e0b2f`、`da982941fb01566e46f8655f7c7e20e476f2cbaa7801c615cea361e3d5269349`、`3f3c86badb251ce2830cb0242b0df7bad19b8608ba231f86d6472447c55c0b5f`、`f4952d42e8d4dd9bdcb25da9619d5f2131371c2a551c3949b8a525f691211d3d`。
+- 本机独立界面环境 `/home/u20/single-object-tracking/.venvs/annotation-desktop` 装入 PySide6 6.12.1、OpenCV contrib 5.1.0.95。实际运行单测 `4/4 PASS`；Qt offscreen 打开真实视频及 `car_002` 271 帧并定位完全遮挡帧通过；通过 Qt `QProcess` 发起 CSRT 0–3 帧推理并收到 3 帧候选；SiamABC/FEAR GPU 命令行推理完成。未声称真实桌面人工验收、跨视频泛化或开发板证据。
+- SiamABC 初始化日志改写入 stderr 后，最终协议以第 230–232 帧跑通，stdout 恰为 3 条 JSON 候选；`/tmp/annotation-siamabc-cleanstdout.jsonl` SHA-256 `ed4078785984d79930dfd0ca04af4be0b6d01b7c8b9d4509e780cbd8b017b3dc`。
+- 下游影响：此工具输出的可观测真值与估计框分开，算法评分程序应只消费 `bbox_valid=true` 的人工确认真值。当前仅在 `car_002` 单段视频比较模型，需增加形变、局部目标与不同场景人工标注后再宣称广泛优于其他模型。多人协作与 SAM 辅助列后续 TODO。

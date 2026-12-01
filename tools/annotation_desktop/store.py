@@ -1,0 +1,307 @@
+"""Durable, revisioned annotation project and ground-truth export."""
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+
+
+STATES = {"visible", "partial_occlusion", "full_occlusion", "out_of_view", "ambiguous"}
+
+
+def video_info(path):
+    import cv2
+
+    path = Path(path).resolve()
+    h = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            h.update(chunk)
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise ValueError(f"无法打开视频: {path}")
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    fps = float(cap.get(cv2.CAP_PROP_FPS))
+    count = 0
+    while cap.read()[0]:
+        count += 1
+    cap.release()
+    if not count or not width or not height or fps <= 0:
+        raise ValueError("视频元数据无效")
+    return {"path": str(path), "sha256": h.hexdigest(), "width": width,
+            "height": height, "fps": fps, "frame_count": count}
+
+
+def valid_box(box, width, height):
+    if box is None:
+        return None
+    if len(box) != 4:
+        raise ValueError("框必须是 [x,y,width,height]")
+    import math
+    x, y, w, h = map(float, box)
+    if not all(map(math.isfinite, (x, y, w, h))) or w <= 0 or h <= 0:
+        raise ValueError("框大小或坐标无效")
+    x2, y2 = min(width, x + w), min(height, y + h)
+    x, y = max(0, x), max(0, y)
+    if x2 <= x or y2 <= y:
+        raise ValueError("真值框必须在画面内")
+    return [x, y, x2 - x, y2 - y]
+
+
+class Project:
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(self.path)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS video (id INTEGER PRIMARY KEY CHECK(id=1), info TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS episodes (
+              id TEXT PRIMARY KEY, target_id TEXT NOT NULL, category TEXT NOT NULL,
+              target_scope TEXT NOT NULL, init_frame INTEGER NOT NULL, init_box TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS frames (
+              episode_id TEXT NOT NULL, frame_id INTEGER NOT NULL, data TEXT NOT NULL,
+              revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(episode_id,frame_id));
+            CREATE TABLE IF NOT EXISTS events (
+              id TEXT PRIMARY KEY, episode_id TEXT NOT NULL, data TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS history (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, episode_id TEXT NOT NULL,
+              frame_id INTEGER NOT NULL, previous TEXT NOT NULL, current TEXT NOT NULL,
+              changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, undone INTEGER NOT NULL DEFAULT 0);
+        """)
+
+    def create_video(self, path):
+        info = video_info(path)
+        row = self.db.execute("SELECT info FROM video WHERE id=1").fetchone()
+        if row and json.loads(row[0])["sha256"] != info["sha256"]:
+            raise ValueError("项目已绑定另一视频")
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO video VALUES(1,?)", (json.dumps(info),))
+        return info
+
+    def info(self):
+        row = self.db.execute("SELECT info FROM video WHERE id=1").fetchone()
+        return json.loads(row[0]) if row else None
+
+    def episodes(self):
+        return [dict(x) for x in self.db.execute("SELECT * FROM episodes ORDER BY id")]
+
+    def add_episode(self, target_id, init_frame, box, category="unknown", scope="full_object"):
+        info = self.info()
+        if not info or not 0 <= init_frame < info["frame_count"]:
+            raise ValueError("初始化帧无效")
+        box = valid_box(box, info["width"], info["height"])
+        if scope not in ("full_object", "local_part"):
+            raise ValueError("目标范围无效")
+        eid = f"{target_id}_{scope}"
+        with self.db:
+            self.db.execute("INSERT INTO episodes VALUES(?,?,?,?,?,?)",
+                            (eid, target_id, category, scope, init_frame, json.dumps(box)))
+        self.edit(eid, init_frame, state="visible", box=box)
+        return eid
+
+    def frame(self, eid, fid):
+        row = self.db.execute("SELECT data,revision FROM frames WHERE episode_id=? AND frame_id=?", (eid, fid)).fetchone()
+        return (json.loads(row[0]), row[1]) if row else (self._empty(fid), 0)
+
+    def _empty(self, fid):
+        info = self.info()
+        return {"frame_id": fid, "timestamp_us": round(fid * 1_000_000 / info["fps"]),
+                "target_state": "ambiguous", "target_bbox_xywh": None,
+                "visible_bbox_xywh": None, "bbox_valid": False,
+                "estimated_bbox_xywh": None, "candidate_bbox_xywh": None,
+                "review_status": "needs_human_review", "identity_status": "ambiguous"}
+
+    def edit(self, eid, fid, *, state, box=None, estimate=None, visible_box=None, identity="certain"):
+        info = self.info()
+        if state not in STATES or not 0 <= fid < info["frame_count"]:
+            raise ValueError("状态或帧号无效")
+        if state in ("full_occlusion", "out_of_view", "ambiguous") and box is not None:
+            raise ValueError("不可观测帧不能保存真值框")
+        box = valid_box(box, info["width"], info["height"]) if box else None
+        visible_box = valid_box(visible_box, info["width"], info["height"]) if visible_box else None
+        if state == "visible" and box is None:
+            raise ValueError("可见帧需要目标框")
+        if state == "partial_occlusion" and box is not None and visible_box is None:
+            raise ValueError("部分遮挡的真值框需要另画可见部分框")
+        if estimate is not None:
+            import math
+            if len(estimate) != 4 or not all(math.isfinite(float(v)) for v in estimate) or estimate[2] <= 0 or estimate[3] <= 0:
+                raise ValueError("估计框无效")
+            estimate = list(map(float, estimate))
+        data, rev = self.frame(eid, fid)
+        prev = json.dumps(data, ensure_ascii=False)
+        data.update(target_state=state, target_bbox_xywh=box, visible_bbox_xywh=visible_box,
+                    bbox_valid=box is not None, estimated_bbox_xywh=estimate,
+                    identity_status=identity,
+                    review_status="manual_confirmed_visible" if box else "manual_confirmed_no_bbox",
+                    bbox_source="human_confirmed" if box else "not_available")
+        self._put(eid, fid, data, rev, prev)
+
+    def candidate(self, eid, fid, box, expected_revision, source="unknown", model_sha256=None):
+        data, rev = self.frame(eid, fid)
+        if rev != expected_revision or data["review_status"] != "needs_human_review":
+            return False
+        info = self.info()
+        data["candidate_bbox_xywh"] = valid_box(box, info["width"], info["height"])
+        data["candidate_source"] = source
+        data["candidate_model_sha256"] = model_sha256
+        self._put(eid, fid, data, rev, json.dumps(self.frame(eid, fid)[0]))
+        return True
+
+    def _put(self, eid, fid, data, rev, prev):
+        cur = json.dumps(data, ensure_ascii=False)
+        with self.db:
+            self.db.execute("INSERT INTO frames VALUES(?,?,?,?) ON CONFLICT(episode_id,frame_id) DO UPDATE SET data=excluded.data,revision=excluded.revision",
+                            (eid, fid, cur, rev + 1))
+            self.db.execute("DELETE FROM history WHERE episode_id=? AND frame_id=? AND undone=1", (eid, fid))
+            self.db.execute("INSERT INTO history(episode_id,frame_id,previous,current) VALUES(?,?,?,?)",
+                            (eid, fid, prev, cur))
+
+    def undo(self, eid, fid):
+        row = self.db.execute("SELECT id,previous FROM history WHERE episode_id=? AND frame_id=? AND undone=0 ORDER BY id DESC LIMIT 1", (eid, fid)).fetchone()
+        if not row:
+            return False
+        _, rev = self.frame(eid, fid)
+        with self.db:
+            self.db.execute("UPDATE frames SET data=?,revision=? WHERE episode_id=? AND frame_id=?",
+                            (row["previous"], rev + 1, eid, fid))
+            self.db.execute("UPDATE history SET undone=1 WHERE id=?", (row["id"],))
+        return True
+
+    def redo(self, eid, fid):
+        row = self.db.execute("SELECT id,current FROM history WHERE episode_id=? AND frame_id=? AND undone=1 ORDER BY id LIMIT 1", (eid, fid)).fetchone()
+        if not row:
+            return False
+        _, rev = self.frame(eid, fid)
+        with self.db:
+            self.db.execute("UPDATE frames SET data=?,revision=? WHERE episode_id=? AND frame_id=?",
+                            (row["current"], rev + 1, eid, fid))
+            self.db.execute("UPDATE history SET undone=0 WHERE id=?", (row["id"],))
+        return True
+
+    def import_existing(self, directory):
+        """Import a reviewed episode without rewriting its original files."""
+        directory = Path(directory)
+        meta = json.loads((directory / "annotation_metadata.json").read_text())
+        episode = meta.get("episode", {})
+        video = meta.get("video", {})
+        info = self.info()
+        if video.get("sha256") != info["sha256"] or video.get("frame_count") != info["frame_count"]:
+            raise ValueError("导入数据与当前视频身份或帧数不符")
+        eid = episode.get("episode_id") or episode.get("id") or directory.name
+        target_id = episode.get("target_id", eid)
+        scope = episode.get("target_scope", "full_object")
+        init_frame = episode.get("init_frame", 0)
+        rows = [json.loads(line) for line in (directory / "frames.jsonl").read_text().splitlines() if line.strip()]
+        if len(rows) != info["frame_count"] or [r.get("frame_id") for r in rows] != list(range(info["frame_count"])):
+            raise ValueError("标注帧号不连续或帧数不符")
+        init_box = episode.get("init_bbox_xywh") or episode.get("init_box") or rows[init_frame].get("target_bbox_xywh")
+        if init_box is None:
+            raise ValueError("缺少初始化框")
+        with self.db:
+            self.db.execute("INSERT INTO episodes VALUES(?,?,?,?,?,?)",
+                            (eid, target_id, episode.get("category", "unknown"), scope,
+                             init_frame, json.dumps(valid_box(init_box, info["width"], info["height"]))))
+            for row in rows:
+                box = row.get("target_bbox_xywh")
+                if row.get("target_state") in ("full_occlusion", "out_of_view", "ambiguous") and box:
+                    raise ValueError("不可观测帧包含真值框")
+                row.setdefault("candidate_bbox_xywh", None)
+                row.setdefault("estimated_bbox_xywh", None)
+                row.setdefault("review_status", "needs_human_review")
+                row.setdefault("identity_status", "ambiguous")
+                self.db.execute("INSERT INTO frames VALUES(?,?,?,1)", (eid, row["frame_id"], json.dumps(row, ensure_ascii=False)))
+            events_path = directory / "events.json"
+            if events_path.exists():
+                for event in json.loads(events_path.read_text()).get("events", []):
+                    event_id = event.get("event_id")
+                    if event_id:
+                        self.db.execute("INSERT INTO events VALUES(?,?,?)",
+                                        (event_id, eid, json.dumps(event, ensure_ascii=False)))
+        return eid
+
+    def add_event(self, eid, event_type, start, end):
+        if event_type not in ("full_occlusion", "out_of_view_reentry", "same_class_distractor", "deformation"):
+            raise ValueError("事件类型无效")
+        if not 0 <= start <= end < self.info()["frame_count"]:
+            raise ValueError("事件帧范围无效")
+        event_id = f"{eid}_{event_type}_{start}_{end}"
+        data = {"event_id": event_id, "episode_id": eid, "type": event_type,
+                "start_frame": start, "end_frame": end}
+        if event_type in ("full_occlusion", "out_of_view_reentry"):
+            count = self.info()["frame_count"]
+            previous = next((i for i in range(start - 1, -1, -1)
+                             if self.frame(eid, i)[0]["bbox_valid"]), None)
+            first_visible = next((i for i in range(end + 1, count)
+                                  if self.frame(eid, i)[0]["target_state"] in ("visible", "partial_occlusion")), None)
+            visible = next((i for i in range(end + 1, count)
+                            if self.frame(eid, i)[0]["bbox_valid"] and
+                            self.frame(eid, i)[0]["identity_status"] == "certain"), None)
+            stable = next((i for i in range(end + 1, count - 2)
+                           if all(self.frame(eid, j)[0]["bbox_valid"] for j in range(i, i + 3))), None)
+            identity_certain = visible is not None and self.frame(eid, visible)[0]["identity_status"] == "certain"
+            usable = previous is not None and stable is not None and identity_certain
+            data.update(last_reliable_pre_event_frame=previous, first_unobservable_frame=start,
+                        last_unobservable_frame=end, first_visible_frame=first_visible,
+                        first_reliable_reappearance_frame=visible, stable_reappearance_frame=stable,
+                        identity_ambiguous_after_reappearance=not identity_certain,
+                        valid_for_recovery_evaluation=usable,
+                        invalid_reason=None if usable else "缺少已确认的遮挡前框或连续三帧可靠重现")
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO events VALUES(?,?,?)", (event_id, eid, json.dumps(data)))
+
+    def add_distractor(self, eid, fid, distractor_id, box, category="unknown"):
+        if not distractor_id.strip():
+            raise ValueError("干扰物 ID 不能为空")
+        info = self.info()
+        if not 0 <= fid < info["frame_count"]:
+            raise ValueError("帧号无效")
+        data, rev = self.frame(eid, fid)
+        previous = json.dumps(data, ensure_ascii=False)
+        items = [x for x in data.get("distractors", []) if x.get("distractor_id") != distractor_id]
+        items.append({"distractor_id": distractor_id, "category": category,
+                      "bbox_xywh": valid_box(box, info["width"], info["height"]),
+                      "same_class": True})
+        data["distractors"] = items
+        self._put(eid, fid, data, rev, previous)
+
+    def export(self, directory, eid):
+        out = Path(directory)
+        out.mkdir(parents=True, exist_ok=True)
+        episode = next(x for x in self.episodes() if x["id"] == eid)
+        info = self.info()
+        unreviewed = sum(self.frame(eid, fid)[0]["review_status"] == "needs_human_review"
+                         for fid in range(info["frame_count"]))
+        events = [json.loads(r[0]) for r in self.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,))]
+        has_unobservable = any(self.frame(eid, fid)[0]["target_state"] in ("full_occlusion", "out_of_view")
+                               for fid in range(info["frame_count"]))
+        covered = set()
+        for event in events:
+            if event.get("type") in ("full_occlusion", "out_of_view_reentry") and \
+               event.get("first_reliable_reappearance_frame") is not None and \
+               event.get("stable_reappearance_frame") is not None and \
+               event.get("valid_for_recovery_evaluation") is True:
+                start, end = event.get("start_frame"), event.get("end_frame")
+                if start is not None and end is not None:
+                    covered.update(range(start, end + 1))
+        event_complete = not has_unobservable or all(
+            fid in covered for fid in range(info["frame_count"])
+            if self.frame(eid, fid)[0]["target_state"] in ("full_occlusion", "out_of_view"))
+        formal = not unreviewed and event_complete
+        metadata = {"ground_truth_schema_version": "1.0", "video": info,
+                    "draft": not formal, "formal_evaluation_authorized": formal,
+                    "unresolved_review_count": unreviewed,
+                    "episode": {**episode, "init_box": json.loads(episode["init_box"])}}
+        (out / "annotation_metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
+        with (out / "frames.jsonl").open("w") as f:
+            for fid in range(info["frame_count"]):
+                data, _ = self.frame(eid, fid)
+                data["ground_truth_schema_version"] = "1.0"
+                f.write(json.dumps(data, ensure_ascii=False) + "\n")
+        (out / "events.json").write_text(json.dumps({"ground_truth_schema_version": "1.0", "events": events}, ensure_ascii=False, indent=2) + "\n")
+        with (out / "checksums.sha256").open("w") as f:
+            for name in ("annotation_metadata.json", "frames.jsonl", "events.json"):
+                f.write(f"{hashlib.sha256((out / name).read_bytes()).hexdigest()}  {name}\n")
+        return out

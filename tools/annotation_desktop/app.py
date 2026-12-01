@@ -1,0 +1,426 @@
+"""Single-user annotation desktop; model predictions remain unconfirmed."""
+import json
+import hashlib
+import os
+from pathlib import Path
+import sys
+
+import cv2
+from PySide6.QtCore import Qt, QRect, QPoint, QProcess, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
+    QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider,
+    QSpinBox, QVBoxLayout, QWidget)
+
+from .store import Project, STATES
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE_ROOT = ROOT if (ROOT / "repos/fear").exists() else ROOT.parents[1]
+
+
+class Canvas(QLabel):
+    box_drawn = Signal(list)
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(640, 400)
+        self.setAlignment(Qt.AlignCenter)
+        self.frame = None
+        self.boxes = []
+        self.start = None
+        self.end = None
+        self.scale = 1
+        self.offset = QPoint()
+
+    def set_frame(self, image, boxes):
+        self.frame, self.boxes = image, boxes
+        self.update_image()
+
+    def update_image(self):
+        if self.frame is None:
+            return
+        h, w = self.frame.shape[:2]
+        self.scale = min(self.width()/w, self.height()/h)
+        sw, sh = round(w*self.scale), round(h*self.scale)
+        self.offset = QPoint((self.width()-sw)//2, (self.height()-sh)//2)
+        rgb = cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB)
+        img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888).copy()
+        pix = QPixmap.fromImage(img).scaled(sw, sh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        p = QPainter(pix)
+        for box, color, label in self.boxes:
+            if box is None:
+                continue
+            p.setPen(QPen(QColor(color), 2))
+            x, y, bw, bh = box
+            p.drawRect(QRect(round(x*self.scale), round(y*self.scale), round(bw*self.scale), round(bh*self.scale)))
+            p.drawText(round(x*self.scale), max(15, round(y*self.scale)-3), label)
+        if self.start and self.end:
+            p.setPen(QPen(QColor("#00e5ff"), 2))
+            p.drawRect(QRect(self.start-self.offset, self.end-self.offset).normalized())
+        p.end()
+        self.setPixmap(pix)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_image()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.frame is not None:
+            self.start = event.position().toPoint()
+            self.end = self.start
+
+    def mouseMoveEvent(self, event):
+        if self.start:
+            self.end = event.position().toPoint()
+            self.update_image()
+
+    def mouseReleaseEvent(self, event):
+        if self.start and self.end:
+            r = QRect(self.start, self.end).normalized()
+            x = max(0, (r.x()-self.offset.x())/self.scale)
+            y = max(0, (r.y()-self.offset.y())/self.scale)
+            w = min(self.frame.shape[1]-x, r.width()/self.scale)
+            h = min(self.frame.shape[0]-y, r.height()/self.scale)
+            if w > 2 and h > 2:
+                self.box_drawn.emit([round(x, 2), round(y, 2), round(w, 2), round(h, 2)])
+        self.start = self.end = None
+        self.update_image()
+
+
+class Tracks(QWidget):
+    """Status and event lanes, independent from job progress."""
+    selected = Signal(int)
+
+    def __init__(self, parent):
+        super().__init__()
+        self.owner = parent
+        self.setMinimumHeight(94)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor("#1d2430"))
+        info, eid = self.owner.info, self.owner.episode.currentData()
+        if not info or not eid:
+            return
+        names = ("目标状态", "事件/干扰", "审核")
+        colors = {"visible":"#52c17e", "partial_occlusion":"#e3b341", "full_occlusion":"#b95757",
+                  "out_of_view":"#596779", "ambiguous":"#8968b0"}
+        count = info["frame_count"]
+        rows = [self.owner.project.frame(eid, fid)[0] for fid in range(count)]
+        event_frames = set()
+        for record in self.owner.project.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,)):
+            event = json.loads(record[0])
+            start = event.get("start_frame", event.get("onset_frame", event.get("first_unobservable_frame")))
+            end = event.get("end_frame", event.get("last_unobservable_frame"))
+            if end is None and event.get("re_emergence_frames"):
+                end = event["re_emergence_frames"][-1]
+            if start is not None and end is not None:
+                event_frames.update(range(start, end+1))
+        for lane, name in enumerate(names):
+            y = 5 + lane*29
+            p.setPen(QColor("#dce4ef")); p.drawText(4, y+16, name)
+            p.fillRect(90, y, self.width()-98, 22, QColor("#353e4c"))
+            for fid in range(count):
+                row = rows[fid]
+                color = (colors[row["target_state"]] if lane == 0 else
+                         "#d18c42" if lane == 1 and fid in event_frames else
+                         "#52c17e" if lane == 2 and row["review_status"].startswith("manual_confirmed") else
+                         "#627080" if lane == 2 else "#353e4c")
+                x = 90 + fid*(self.width()-98)/count
+                x2 = 90 + (fid+1)*(self.width()-98)/count
+                p.fillRect(round(x), y, max(1,round(x2-x)), 22, QColor(color))
+        x = 90 + self.owner.fid*(self.width()-98)/count
+        p.setPen(QPen(QColor("white"), 2)); p.drawLine(round(x), 0, round(x), 90)
+
+    def mousePressEvent(self, event):
+        if self.owner.info and self.width() > 98:
+            fid = int((event.position().x()-90)*self.owner.info["frame_count"]/(self.width()-98))
+            self.selected.emit(max(0,min(self.owner.info["frame_count"]-1,fid)))
+
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("遮挡视频标注")
+        self.resize(1350, 850)
+        self.project = None
+        self.info = None
+        self.cap = None
+        self.fid = 0
+        self.drawn = None
+        self.visible_drawn = None
+        self.estimate_drawn = None
+        self.distractor_drawn = None
+        self.process = None
+        self.pending = b""
+        self.job_revision = {}
+        self.model_hash = None
+        outer = QWidget(); self.setCentralWidget(outer)
+        base = QVBoxLayout(outer)
+        top = QHBoxLayout(); base.addLayout(top)
+        self.open_btn = QPushButton("新建/打开项目"); top.addWidget(self.open_btn); self.open_btn.clicked.connect(self.open_project)
+        self.video_btn = QPushButton("导入视频"); top.addWidget(self.video_btn); self.video_btn.clicked.connect(self.load_video)
+        self.export_btn = QPushButton("导出标注"); top.addWidget(self.export_btn); self.export_btn.clicked.connect(self.export)
+        imp = QPushButton("导入已有标注"); top.addWidget(imp); imp.clicked.connect(self.import_existing)
+        self.title = QLabel("先打开项目，再导入视频"); top.addWidget(self.title, 1)
+        main = QHBoxLayout(); base.addLayout(main, 1)
+        left = QVBoxLayout(); main.addLayout(left)
+        self.episode = QComboBox(); self.episode.currentIndexChanged.connect(self.show_frame)
+        left.addWidget(self.episode)
+        btn = QPushButton("新建目标（先画框）"); btn.clicked.connect(self.add_episode); left.addWidget(btn)
+        self.scope = QComboBox(); self.scope.addItems(["full_object", "local_part"]); left.addWidget(self.scope)
+        self.draw_mode = QComboBox(); self.draw_mode.addItems(["目标框", "可见部分框", "估计框", "干扰物框"]); left.addWidget(self.draw_mode)
+        left.addStretch()
+        self.canvas = Canvas(); self.canvas.box_drawn.connect(self.on_box); main.addWidget(self.canvas, 1)
+        right = QVBoxLayout(); main.addLayout(right)
+        self.state = QComboBox(); self.state.addItems(sorted(STATES)); right.addWidget(self.state)
+        for label, action in (("确认当前框", self.confirm), ("标为无可观测框", self.confirm_empty),
+                              ("撤销本帧", self.undo), ("重做本帧", self.redo),
+                              ("向前传播", lambda: self.propagate(-1)),
+                              ("向后传播", lambda: self.propagate(1)), ("取消推理", self.cancel)):
+            b=QPushButton(label); b.clicked.connect(action); right.addWidget(b)
+        right.addWidget(QLabel("传播到帧号"))
+        self.end = QSpinBox(); right.addWidget(self.end)
+        self.event_type=QComboBox(); self.event_type.addItems(["full_occlusion","out_of_view_reentry","same_class_distractor","deformation"]); right.addWidget(self.event_type)
+        event_btn=QPushButton("记录事件：当前帧至终点"); event_btn.clicked.connect(self.add_event); right.addWidget(event_btn)
+        distractor_btn=QPushButton("保存干扰物框"); distractor_btn.clicked.connect(self.save_distractor); right.addWidget(distractor_btn)
+        state_btn=QPushButton("标记状态区间：当前帧至终点"); state_btn.clicked.connect(self.mark_range); right.addWidget(state_btn)
+        self.engine = QComboBox(); self.engine.addItems(["SiamABC (GPU)", "FEAR (GPU)", "CSRT (备用)"]); right.addWidget(self.engine)
+        self.detail = QLabel("无标注"); self.detail.setWordWrap(True); right.addWidget(self.detail)
+        right.addStretch()
+        controls = QHBoxLayout(); base.addLayout(controls)
+        prev=QPushButton("◀"); prev.clicked.connect(lambda:self.seek(self.fid-1)); controls.addWidget(prev)
+        self.slider=QSlider(Qt.Horizontal); self.slider.valueChanged.connect(self.seek); controls.addWidget(self.slider,1)
+        next_=QPushButton("▶"); next_.clicked.connect(lambda:self.seek(self.fid+1)); controls.addWidget(next_)
+        self.frame_label=QLabel("0/0"); controls.addWidget(self.frame_label)
+        self.tracks=Tracks(self); self.tracks.selected.connect(self.seek); base.addWidget(self.tracks)
+        self.statusBar().showMessage("就绪")
+
+    def error(self, message):
+        QMessageBox.warning(self, "标注工具", str(message))
+
+    def open_project(self):
+        path, _ = QFileDialog.getSaveFileName(self, "打开或新建项目", "", "SQLite project (*.sqlite)")
+        if not path: return
+        self.project = Project(path)
+        self.info = self.project.info()
+        if self.info: self.attach_video()
+        self.refresh_episodes()
+
+    def load_video(self):
+        if not self.project: return self.error("请先打开项目")
+        path, _ = QFileDialog.getOpenFileName(self, "选择视频", "", "Video (*.mp4 *.avi *.mov *.mkv)")
+        if not path: return
+        try:
+            self.info = self.project.create_video(path)
+            self.attach_video()
+        except Exception as e: self.error(e)
+
+    def attach_video(self):
+        if self.cap: self.cap.release()
+        self.cap = cv2.VideoCapture(self.info["path"])
+        if not self.cap.isOpened(): return self.error("视频文件无法打开")
+        self.slider.setMaximum(self.info["frame_count"]-1)
+        self.end.setMaximum(self.info["frame_count"]-1)
+        self.title.setText(Path(self.info["path"]).name + "  " + self.info["sha256"][:12])
+        self.seek(0)
+
+    def refresh_episodes(self):
+        self.episode.blockSignals(True); self.episode.clear()
+        if self.project:
+            for e in self.project.episodes(): self.episode.addItem(e["id"], e["id"])
+        self.episode.blockSignals(False); self.show_frame()
+
+    def add_episode(self):
+        if not self.info or not self.drawn: return self.error("先在画布上框选目标")
+        name, ok = QInputDialog.getText(self,"目标 ID","输入目标 ID")
+        if not ok or not name.strip(): return
+        category, ok = QInputDialog.getText(self,"目标类别","输入类别（如 car / person）",text="unknown")
+        if not ok: return
+        try:
+            eid=self.project.add_episode(name.strip(),self.fid,self.drawn,
+                                         category=category.strip() or "unknown",scope=self.scope.currentText())
+            self.drawn=self.visible_drawn=self.estimate_drawn=None
+            self.refresh_episodes(); self.episode.setCurrentIndex(self.episode.findData(eid))
+        except Exception as e: self.error(e)
+
+    def import_existing(self):
+        if not self.info: return self.error("请先导入对应视频")
+        path=QFileDialog.getExistingDirectory(self,"选择含 frames.jsonl 的标注目录")
+        if not path: return
+        try:
+            eid=self.project.import_existing(path)
+            self.refresh_episodes(); self.episode.setCurrentIndex(self.episode.findData(eid))
+        except Exception as e: self.error(e)
+
+    def add_event(self):
+        eid=self.episode.currentData()
+        if not eid: return self.error("请先创建目标")
+        try:
+            self.project.add_event(eid,self.event_type.currentText(),min(self.fid,self.end.value()),max(self.fid,self.end.value()))
+            self.tracks.update()
+        except Exception as e: self.error(e)
+
+    def save_distractor(self):
+        eid=self.episode.currentData()
+        if not eid or not self.distractor_drawn: return self.error("请先选择目标并画干扰物框")
+        name,ok=QInputDialog.getText(self,"干扰物 ID","同一干扰物请使用相同 ID")
+        if not ok or not name.strip(): return
+        try:
+            self.project.add_distractor(eid,self.fid,name.strip(),self.distractor_drawn)
+            self.distractor_drawn=None; self.show_frame()
+        except Exception as e: self.error(e)
+
+    def mark_range(self):
+        eid=self.episode.currentData()
+        if not eid: return self.error("请先创建目标")
+        state=self.state.currentText()
+        if state=="visible": return self.error("可见区间需逐帧确认目标框")
+        start,end=sorted((self.fid,self.end.value()))
+        for fid in range(start,end+1):
+            row,_=self.project.frame(eid,fid)
+            if row["review_status"] != "needs_human_review":
+                continue
+            self.project.edit(eid,fid,state=state)
+        self.show_frame()
+
+    def on_box(self, box):
+        if self.draw_mode.currentIndex()==0: self.drawn=box
+        elif self.draw_mode.currentIndex()==1: self.visible_drawn=box
+        elif self.draw_mode.currentIndex()==2: self.estimate_drawn=box
+        else: self.distractor_drawn=box
+        self.show_frame()
+
+    def seek(self, fid):
+        if not self.info: return
+        next_fid=max(0,min(self.info["frame_count"]-1,int(fid)))
+        if next_fid != self.fid:
+            self.drawn=self.visible_drawn=self.estimate_drawn=self.distractor_drawn=None
+        self.fid=next_fid
+        self.slider.blockSignals(True); self.slider.setValue(self.fid); self.slider.blockSignals(False)
+        self.end.setValue(self.fid)
+        self.show_frame()
+
+    def show_frame(self):
+        if not self.cap or not self.info: return
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES,self.fid)
+        ok, image=self.cap.read()
+        if not ok: return
+        boxes=[]; eid=self.episode.currentData()
+        if eid:
+            row,_=self.project.frame(eid,self.fid)
+            boxes=[(row["candidate_bbox_xywh"],"#e3b341","候选"),
+                   (row["estimated_bbox_xywh"],"#7ea5d8","估计"),
+                   (row["target_bbox_xywh"],"#52c17e","真值")]
+            boxes.extend((d.get("bbox_xywh"),"#fa8d69",d.get("distractor_id","干扰"))
+                         for d in row.get("distractors", []))
+            self.state.blockSignals(True); self.state.setCurrentText(row["target_state"]); self.state.blockSignals(False)
+            self.detail.setText(f"审核：{row['review_status']}\n身份：{row['identity_status']}\n画框后点确认")
+        if self.drawn: boxes.append((self.drawn,"#00e5ff","当前编辑"))
+        if self.visible_drawn: boxes.append((self.visible_drawn,"#f7a8e5","可见部分"))
+        if self.estimate_drawn: boxes.append((self.estimate_drawn,"#8cabf5","当前估计"))
+        if self.distractor_drawn: boxes.append((self.distractor_drawn,"#fa8d69","当前干扰"))
+        self.canvas.set_frame(image,boxes)
+        self.frame_label.setText(f"{self.fid+1}/{self.info['frame_count']}")
+        self.tracks.update()
+
+    def confirm(self):
+        eid=self.episode.currentData()
+        if not eid: return self.error("请先创建目标")
+        row,_=self.project.frame(eid,self.fid)
+        box=self.drawn or row["candidate_bbox_xywh"] or row["target_bbox_xywh"]
+        try:
+            self.project.edit(eid,self.fid,state=self.state.currentText(),box=box,
+                              visible_box=self.visible_drawn or row["visible_bbox_xywh"])
+            self.drawn=self.visible_drawn=self.estimate_drawn=None
+            self.show_frame()
+        except Exception as e: self.error(e)
+
+    def confirm_empty(self):
+        eid=self.episode.currentData()
+        if not eid: return
+        state=self.state.currentText()
+        if state=="visible": return self.error("请先选择遮挡、出画或不确定状态")
+        row,_=self.project.frame(eid,self.fid)
+        estimate=self.estimate_drawn if state in ("full_occlusion","out_of_view","ambiguous") else None
+        try:
+            self.project.edit(eid,self.fid,state=state,estimate=estimate or row["estimated_bbox_xywh"])
+            self.drawn=self.visible_drawn=self.estimate_drawn=None
+            self.show_frame()
+        except Exception as e: self.error(e)
+
+    def undo(self):
+        eid=self.episode.currentData()
+        if eid: self.project.undo(eid,self.fid); self.show_frame()
+
+    def redo(self):
+        eid=self.episode.currentData()
+        if eid: self.project.redo(eid,self.fid); self.show_frame()
+
+    def propagate(self, direction):
+        eid=self.episode.currentData()
+        if not eid or self.process: return
+        row,_=self.project.frame(eid,self.fid)
+        box=row["target_bbox_xywh"]
+        if not box: return self.error("传播起点需要人工确认框")
+        end=self.end.value()
+        if (end-self.fid)*direction <= 0: return self.error("传播终点方向无效")
+        self.job_revision={i:self.project.frame(eid,i)[1] for i in range(min(self.fid,end),max(self.fid,end)+1)}
+        model=("siamabc","fear","csrt")[self.engine.currentIndex()]
+        python=SOURCE_ROOT/(".venvs/siamabc/bin/python" if model=="siamabc" else
+                            ".venvs/fear/bin/python" if model=="fear" else ".venvs/annotation-desktop/bin/python")
+        repo=SOURCE_ROOT/("repos/siamabc" if model=="siamabc" else "repos/fear")
+        weights=repo/("assets/S_Tiny/model_S_Tiny_v1.pt" if model=="siamabc" else
+                      "evaluate/checkpoints/FEAR-XS-NoEmbs.ckpt")
+        self.current_model = model
+        self.model_hash = hashlib.sha256(weights.read_bytes()).hexdigest() if model!="csrt" else None
+        args=["-m","tools.annotation_desktop.worker","--video",self.info["path"],"--model",model,
+              "--repo",str(repo),"--weights",str(weights),"--anchor",str(self.fid),
+              "--start",str(self.fid),"--end",str(end),"--box",*map(str,box)]
+        self.pending=b""; self.process=QProcess(self)
+        self.process.setWorkingDirectory(str(ROOT)); self.process.readyReadStandardOutput.connect(lambda:self.read_candidates(eid))
+        self.process.readyReadStandardError.connect(self.read_error)
+        self.process.finished.connect(self.finished)
+        self.process.start(str(python),args)
+        self.statusBar().showMessage("自动预标注运行中")
+
+    def read_candidates(self,eid):
+        self.pending+=bytes(self.process.readAllStandardOutput())
+        while b"\n" in self.pending:
+            line,self.pending=self.pending.split(b"\n",1)
+            try:
+                item=json.loads(line)
+                fid=item["frame_id"]
+                if item["box"] is not None:
+                    self.project.candidate(eid,fid,item["box"],self.job_revision[fid],self.current_model,self.model_hash)
+                self.statusBar().showMessage(f"已预标注帧 {fid+1}")
+            except (ValueError,KeyError) as e: self.statusBar().showMessage(f"候选被跳过：{e}")
+        self.show_frame()
+
+    def read_error(self):
+        self.statusBar().showMessage(bytes(self.process.readAllStandardError()).decode(errors="replace")[-250:])
+
+    def finished(self, code, _status):
+        self.process=None
+        self.statusBar().showMessage("预标注完成" if code==0 else f"推理退出：{code}；请检查终端/模型环境")
+        self.show_frame()
+
+    def cancel(self):
+        if self.process: self.process.kill()
+
+    def export(self):
+        eid=self.episode.currentData()
+        if not eid: return self.error("请先创建目标")
+        path=QFileDialog.getExistingDirectory(self,"选择导出目录")
+        if path:
+            self.project.export(Path(path)/eid,eid)
+            self.statusBar().showMessage("已导出："+str(Path(path)/eid))
+
+
+def main():
+    app=QApplication(sys.argv)
+    window=Window(); window.show()
+    sys.exit(app.exec())
+
+
+if __name__=="__main__": main()
