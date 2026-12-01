@@ -19,6 +19,17 @@
 
 
 
+## 2026-12-01T20:07:09+08:00 单窗口 Debug 已在 RK3588 独立部署
+
+- Debug界面提交 `22b1e1a2693cbacaff42d4ff93e73cb6bc5f0786`，基线a82bc02；公共算法文件与main@f882283逐字节一致，差异仅README及Debug交互/CLI/相关测试和脚本。源码包 `/tmp/nt-debug-22b1e1a-source.tar.gz` SHA256 `4a8d8f5eee003d78fc4ff8decf5765e38f47c0bac059386178e294fdfd13418f`，板端source.sha256一致；原生部署 `/home/neardi/Project/SOT/nt-debug-22b1e1a`。新二进制 `/home/neardi/Project/SOT/nt-debug-22b1e1a/bin/nanotrack_v3` SHA256 `69a62edab13f5938d40d45b9ac8a6755a9dec33ce7322419da8a30c10eb5b0ea`；launcher SHA256 `782ef51fc59e201dbe630c814967208093be878b2b82e2776fcf8c6ef7ef6b56`，interactive.conf SHA256 `b7bc1c9cbae2e50d08d9665b72d4e421f283e381f0f44f8a61d84b505ac53e2a`，controller profile SHA256 `b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b`。
+- 板端Linux6.1.84/aarch64、RKNN API2.1.0/driver0.9.8；librknnrt SHA256 0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d。官方NanoTrack template/search/head及tracker manifest、VisDrone9 detector RKNN/manifest/labels和输入视频通过同一冻结model-inputs.sha256清单校验；逐项记录在model-input-verification.txt。视频 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/data/occ_video_1/1.mp4` SHA256 eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d。
+- 原生命令 `cmake -S rk3566/nanotrack_v3 -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=ON -DBUILD_TESTING=ON -DRKNN_INCLUDE_DIR=/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets -DRKNN_LIBRARY=/usr/lib/librknnrt.so`、`cmake --build build -j4`、`ctest --test-dir build --output-on-failure` 均成功，CTest26/26（14.38s）。无视频两帧smoke使用旧smoke.conf、当前controller、`--camera-motion true --detector-class-id 2 --bbox 845,820,44,48 --max-frames 2 --replay-fps 30 --output-video ''`，exit0、CSV含初始化+2帧；sha256sum -c deployment.sha256五项全通过。`bash -n run-interactive.sh`和`./run-interactive.sh --help`通过；单窗口GUI颜色和按键尚待桌面人工目视确认，不能把无界面烟测当GUI验收。
+- 板端证据包 `/tmp/nt-debug-22b1e1a-evidence.tar.gz` 与主机同SHA256 `47c2403525f5765967b8931900d000bc5b9b71d2eab8ad5b54a3dc45bcec22ab`，主机路径 `/home/u20/single-object-tracking/artifacts/board-validation/debug-single-window-20261201`，含原始编译/CTest/smoke、配置和哈希。板端桌面启动：`cd /home/neardi/Project/SOT/nt-debug-22b1e1a && ./run-interactive.sh`。仅一个NanoTrack Display窗口，D在Display/Debug视图切换；SEARCHING红框；R单击选目标，Esc取消选择，Q退出。官方权重，不保存视频；旧部署保留。未push/未改main/STATUS/契约/生产handoff或吊舱。
+
+### Handoff
+
+- 交互界面结果仅作Debug板端候选；协调对话若集成到main，需单独决定main的交互范围。本任务未修改其他任务文件或共享裁决。
+
 ## 2026-12-01T20:03:58+08:00 Debug 单窗口切换与 SEARCHING 红框，待板端构建
 
 - 工作树 `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`，分支 Debug，基线 `a82bc02b75e01d986cb8c0594a9f5174e49d43e6`，开始时干净。只改Debug交互：`NanoTrack Display` 唯一窗口默认显示display_bbox，tracking_phase=SEARCHING时BGR(0,0,255)红框，其余保持白框；按D/d切换同一窗口的Display/Debug内容，不改变跟踪或控制输出。R后点击仍在此窗口，Esc取消选择、Q退出；D不改播放状态、不触发选目标。Debug内不再创建第二窗口，日志记录view_changed。更新README/脚本提示。未改main及公共算法。
