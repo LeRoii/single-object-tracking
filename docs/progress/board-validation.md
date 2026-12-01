@@ -19,6 +19,11 @@
 
 
 
+## 2026-12-01T19:44:49+08:00 main 公共算法同步至 Debug，待板端部署核验
+
+- 用户要求核对 main/Debug 算法并部署最新 Debug。当前 main `f882283293cb816630d10445acec239f1d89d1d8`、Debug 原 `18f2673fbb65e2a27acf93241afb9b3e8bebf0ec`，两工作树均干净；Debug 工作树 `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`。main 自上次同步新增 detector 对齐初始化、实例裁剪引导/预取、显示平滑、已知目标三指标响应门及 A8 相机适配。用 `git merge --no-ff --no-commit main` 消费已提交改动，冲突的 `config/rk3588-ten-car-identity.conf` 取 main 完整配置；保留 Debug 单击/双窗口/精简 detector 框的十个交互文件与启动脚本。入口 main.cpp 保留 Debug UI，同时同步 main 的相机参考初始化和实例引导诊断；公共算法、评测与配置文件逐字节对照 main，无差异。A8 适配文件仅作源码同步，不触碰吊舱。
+- 主机 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-debug-sync-dec01 -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build ... -j4`、`ctest --test-dir ... --output-on-failure` 25/25 PASS（12.87s）；评测器Python 32/32 PASS。RKNN-off不产生主程序，主机main.cpp额外语法检查因本机无rknn_api.h未完成，以板端RKNN-on原生构建为入口验证。配置SHA256 `b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b`。下一步同一提交源码包上传RK3588原生构建/CTest、保留旧部署并安装新独立目录，核对程序和模型身份；不保存视频、不测试g5000。
+
 ## 2026-11-22T22:15:31+08:00 用户授权将身份优先版合入 main / Debug，通用算法一致
 
 - 用户明确要求“把这一版合到main和Debug，保证两边算法一致”。消费已提交实验分支 `codex/rk3588-ten-car-trajectory@56c9446785bb23cbbf8b45161b5b89173832f7b4`，算法源码为 `afb78f3ba6346d4758f179217654cb7e10f18f85`；两者的算法/测试/评测代码差异为空。合并前 main=`86144774888db58da4ffb9be6d47461f6dfa2e54`、Debug=`b6939105cc1728b641d40f63dff294d4da72f7bf`，两个目标及源工作树均干净。复用 main `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration` 与 Debug `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`。两个目标均 `git merge --no-ff --no-commit 56c9446`，在各自合并提交中记录本节；最终提交从各分支HEAD及工件final-commits.json查询。

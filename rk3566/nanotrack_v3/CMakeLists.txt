@@ -10,6 +10,8 @@ find_package(Threads REQUIRED)
 
 option(ENABLE_RKNN_RUNTIME "Build the RKNN/OpenCV runtime executable" OFF)
 option(BUILD_ANNOTATION_TOOLS "Build host-only annotation tools" OFF)
+option(BUILD_A8_ADAPTER_TESTS "Build host A8 adapter tests with OpenCV and SDK headers" OFF)
+set(A8_SDK_INCLUDE_DIR "" CACHE PATH "Directory containing A8 native-lib.h")
 
 if(BUILD_ANNOTATION_TOOLS)
   find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio tracking)
@@ -111,6 +113,23 @@ target_include_directories(nanotrack_sha256 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/i
 target_compile_options(nanotrack_sha256 PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BUILD_TESTING)
+  if(BUILD_A8_ADAPTER_TESTS)
+    find_package(OpenCV REQUIRED COMPONENTS core imgproc)
+    if(NOT EXISTS "${A8_SDK_INCLUDE_DIR}/native-lib.h" OR
+       NOT EXISTS "${RKNN_INCLUDE_DIR}/rknn_api.h")
+      message(FATAL_ERROR "A8 tests require A8_SDK_INCLUDE_DIR and RKNN_INCLUDE_DIR")
+    endif()
+    add_executable(test_a8_adapter tests/test_a8_adapter.cpp)
+    target_include_directories(test_a8_adapter PRIVATE
+      adapters/a8 ${A8_SDK_INCLUDE_DIR} ${RKNN_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(test_a8_adapter PRIVATE nanotrack_controller_support ${OpenCV_LIBS})
+    # Test the actual C callback with injected tracker/detector interfaces.
+    # Uncalled production RKNN model factories are discarded, not mocked.
+    target_compile_options(test_a8_adapter PRIVATE -Wall -Wextra -Wpedantic
+      -ffunction-sections -fdata-sections)
+    target_link_options(test_a8_adapter PRIVATE -Wl,--gc-sections)
+    add_test(NAME a8_adapter COMMAND test_a8_adapter)
+  endif()
   add_executable(test_camera_search_motion tests/test_camera_search_motion.cpp)
   target_link_libraries(test_camera_search_motion PRIVATE nanotrack_controller_support)
   add_test(NAME camera_search_motion COMMAND test_camera_search_motion)

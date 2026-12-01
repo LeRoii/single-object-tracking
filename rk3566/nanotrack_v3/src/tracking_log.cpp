@@ -136,6 +136,11 @@ void append_json_initialization(std::ostream& stream,
          << ", \"timestamp_ms\": " << result.timestamp_ms
          << ", \"original_roi\": ";
   append_json_bbox(stream, result.original_roi);
+  stream << ", \"tracker_seed_bbox\": ";
+  append_json_bbox(stream, result.tracker_seed_bbox);
+  stream << ", \"detector_aligned_seed\": "
+         << (result.detector_aligned_seed ? "true" : "false")
+         << ", \"tracker_seed_reason\": \"" << json_escape(result.tracker_seed_reason) << "\"";
   stream << ", \"requested_class_id\": " << result.requested_class_id
          << ", \"request_id\": ";
   append_json_optional(stream, result.request_id);

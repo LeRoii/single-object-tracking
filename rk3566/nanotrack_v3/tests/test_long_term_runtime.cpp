@@ -1114,6 +1114,262 @@ void test_frame_lifetime(const nanotrack::ImageView& image) {
   }
 }
 
+void test_detector_aligned_initialization(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox roi{43, 33, 10, 10};
+  const BBox seed{40, 30, 20, 20};
+  TargetClassRuntimeConfig auto_config;
+  auto_config.class_count = 9;
+  for (int variant = 0; variant < 10; ++variant) {
+    ControllerConfig config;
+    config.detector_aligned_initialization_enabled = variant != 1;
+    if (variant == 8) config.detector_target_mode = DetectorTargetMode::kSubtarget;
+    auto classes = auto_config;
+    if (variant == 9) classes.requested_class_id = 2;
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = true;
+    DetectorBatch batch;
+    batch.candidates = {{seed, .9F, 2}};
+    if (variant == 2) batch.candidates.push_back({BBox{42, 32, 20, 20}, .8F, 2});
+    if (variant == 3) batch.candidates[0].confidence = .5F;
+    if (variant == 4) batch.candidates.clear();
+    // Class match is eligible via ROI overlap, but click center is outside.
+    if (variant == 5) batch.candidates[0].bbox = BBox{40, 30, 7, 20};
+    if (variant == 6) batch.candidates[0].bbox = BBox{0, 0, 200, 120};
+    detector.blocking_batch = batch;
+    LongTermRuntime runtime(config, tracker, detector, classes);
+    InitializationClassSelection selection;
+    if (variant == 7) {
+      selection.mode = InitializationClassMode::kClickedDetector;
+      batch.source_frame_id = 6;
+      batch.source_timestamp_ms = 240;
+      selection.detection = DetectorBlockingResult{9000, batch};
+    }
+    const auto initialized = runtime.initialize(image, roi, 7, 280, selection);
+    const bool aligned = variant == 0;
+    expect_true(initialized.detector_aligned_seed == aligned &&
+                    same_bbox(initialized.original_roi, roi) &&
+                    same_bbox(initialized.tracker_seed_bbox, aligned ? seed : roi) &&
+                    same_bbox(tracker.committed_bbox, aligned ? seed : roi) &&
+                    same_bbox(runtime.controller().current_bbox(), aligned ? seed : roi),
+                "unique same-frame seed or explicit fallback variant " + std::to_string(variant));
+    if (aligned) {
+      expect_true(same_bbox(initialized.display_bbox, seed),
+                  "aligned display must not retain old click-to-detector center offset");
+      tracker.emit_reliable = false;
+      const auto no_observation = runtime.process_frame(image, 8, 320);
+      expect_true(no_observation.initialization_seed_unverified &&
+                      !no_observation.output.control_valid &&
+                      !no_observation.output.motion_control_authorized &&
+                      no_observation.output.control_source == ControlSource::kNone,
+                  "initial detector hypothesis cannot authorize control without tracker verification");
+      runtime.initialize(image, roi, 9, 360);
+      tracker.emit_reliable = true;
+      tracker.on_commit = [] { throw std::runtime_error("injected seed application failure"); };
+      bool threw = false;
+      try { runtime.process_frame(image, 10, 400); }
+      catch (const std::runtime_error&) { threw = true; }
+      expect_true(threw, "seed verification must reach actual frame application");
+      tracker.on_commit = {};
+      tracker.emit_reliable = false;
+      const auto retry = runtime.process_frame(image, 10, 400);
+      expect_true(retry.initialization_seed_unverified && !retry.output.control_valid,
+                  "aborted acceptance cannot clear pending seed verification");
+      runtime.initialize(image, roi, 11, 440);
+      tracker.emit_reliable = true;
+      const auto verified = runtime.process_frame(image, 12, 480);
+      expect_true(verified.output.accepted && verified.output.observation_valid &&
+                      !verified.initialization_seed_unverified && verified.output.control_valid,
+                  "successful NanoTrack observation verifies the selected seed");
+      detector.blocking_batch->candidates.clear();
+      runtime.initialize(image, roi, 13, 520);
+      tracker.emit_reliable = false;
+      const auto reselected = runtime.process_frame(image, 14, 560);
+      expect_true(!reselected.initialization_seed_unverified,
+                  "new UNKNOWN selection clears old seed pending state");
+    }
+  }
+  // Interactive single-candidate class establishment must still see other
+  // instances in the original batch when deciding whether to change the crop.
+  FakeTracker tracker;
+  FakeDetector detector;
+  detector.enabled = true;
+  ControllerConfig config;
+  config.detector_aligned_initialization_enabled = true;
+  LongTermRuntime runtime(config, tracker, detector, auto_config);
+  InitializationClassSelection clicked;
+  clicked.mode = InitializationClassMode::kClickedDetector;
+  DetectorBatch batch;
+  batch.source_frame_id = 7; batch.source_timestamp_ms = 280;
+  batch.candidates = {{seed, .9F, 2}, {BBox{42, 32, 20, 20}, .8F, 2}};
+  clicked.detection = DetectorBlockingResult{9000, batch};
+  const auto ambiguous = runtime.initialize(image, roi, 7, 280, clicked);
+  expect_true(!ambiguous.detector_aligned_seed &&
+                  ambiguous.tracker_seed_reason == "AMBIGUOUS_CLICK_INSTANCES",
+              "clicked detector selection cannot hide same-class ambiguity");
+}
+
+void test_continuous_instance_guide(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox target{40,30,20,20};
+  ContinuousInstanceGuide guide;
+  guide.initialize({200,100},2,target,0,0,CameraTranslation{1,0,0,true});
+  guide.advance(1,50,CameraTranslation{1,50,0,true},200);
+  expect_true(guide.proposal(50) && std::abs(guide.proposal(50)->x-90)<.01F,
+              "guide projects camera motion without adopting a tracker position");
+  DetectorBatch batch;
+  batch.source_frame_id=1;batch.source_timestamp_ms=50;
+  batch.candidates={{{90,30,20,20},.9F,2},{target,.9F,2}};
+  guide.ingest(batch,50);
+  guide.advance(2,100,CameraTranslation{1,55,0,true},200);
+  expect_true(guide.proposal(100) && std::abs(guide.proposal(100)->x-95)<.01F,
+              "camera displacement is not learned as object velocity");
+  batch.source_frame_id=2;batch.source_timestamp_ms=99;
+  guide.ingest(batch,100);
+  expect_true(guide.source_frame()==1,"wrong source timestamp cannot change binding");
+  batch.source_timestamp_ms=100;
+  batch.candidates={{{93,30,20,20},.9F,2},{{97,30,20,20},.9F,2}};
+  guide.ingest(batch,100);
+  expect_true(guide.source_frame()==1 && std::string(guide.reason())=="AMBIGUOUS_INSTANCE",
+              "ambiguous overlap cannot replace the independent original");
+  guide.advance(3,150,CameraTranslation{2,0,0,true},200);
+  expect_true(!guide.proposal(150),"camera epochs cannot be joined");
+  guide.initialize({200,100},2,target,0,0,CameraTranslation{1,0,0,true});
+  guide.advance(1,50,CameraTranslation{1,0,0,true},200);
+  batch.source_frame_id=1;batch.source_timestamp_ms=50;
+  batch.candidates={{{40,30,20,12},.95F,2}};
+  guide.ingest(batch,50);
+  expect_true(guide.source_frame()==0 &&
+              std::string(guide.reason())=="PARTIAL_INSTANCE_DETECTION" &&
+              guide.proposal(50) && guide.proposal(50)->height==20,
+              "a high-overlap partial vehicle cannot shrink the independent identity");
+  guide.advance(2,100,CameraTranslation{1,0,0,true},200);
+  batch.source_frame_id=2;batch.source_timestamp_ms=100;
+  batch.candidates={{target,.9F,2}};
+  guide.ingest(batch,100);
+  expect_true(guide.source_frame()==2 && guide.proposal(100)->height==20,
+              "full detection can resume identity after a partial detection was ignored");
+  guide.initialize({200,100},2,target,0,0,CameraTranslation{1,0,0,true});
+  guide.advance(1,150,CameraTranslation{1,0,0,true},200);
+  guide.advance(2,300,CameraTranslation{1,0,0,true},200);
+  expect_true(guide.proposal(300) && !guide.proposal(300,150),
+              "shortened freshness suppresses old projection without erasing identity");
+  guide.advance(3,400,CameraTranslation{1,0,0,true},200);
+  expect_true(!guide.proposal(400),"old position is not proposed during a missed batch");
+  batch.source_frame_id=3;batch.source_timestamp_ms=400;batch.candidates={{target,.9F,2}};
+  guide.ingest(batch,400);
+  expect_true(guide.proposal(400) && guide.source_frame()==3,
+              "fresh unique detection can bridge one asynchronous missing batch");
+  guide.initialize({200,100},2,target,0,0,CameraTranslation{1,0,0,true});
+  guide.advance(1,200,CameraTranslation{1,0,0,true},200);
+  guide.advance(2,400,CameraTranslation{1,0,0,true},200);
+  guide.advance(3,550,CameraTranslation{1,0,0,true},200);
+  batch.source_frame_id=3;batch.source_timestamp_ms=550;
+  guide.ingest(batch,550);
+  expect_true(!guide.proposal(550) && std::string(guide.reason())=="ASSOCIATION_EXPIRED",
+              "a late matching detection cannot revive an expired identity");
+  guide.initialize({200,100},2,target,0,0,CameraTranslation{1,0,0,true});
+  guide.advance(1,201,CameraTranslation{1,0,0,true},200);
+  expect_true(!guide.proposal(201),"input gap clears independent association");
+
+  ControllerConfig config;
+  config.tracking_instance_guide_enabled=true;
+  config.stable_frames_for_update=999;
+  FakeTracker tracker;FakeDetector detector;detector.enabled=true;
+  DetectorBatch initial;initial.candidates={{target,.9F,2}};
+  detector.blocking_batch=initial;
+  LongTermRuntime runtime(config,tracker,detector,{-1,9,{}});
+  runtime.initialize(image,target,0,0,{},CameraTranslation{1,0,0,true});
+  const auto near=runtime.process_frame(image,1,50,false,CameraTranslation{1,5,0,true});
+  expect_true(!near.instance_guide_applied && near.output.accepted &&
+              std::abs(tracker.inferred_plans.back().predicted_bbox.x-40)<.01F &&
+              std::string(near.instance_guide_reason)=="CENTER_AGREEMENT",
+              "small detector disagreement leaves the ordinary inference crop intact");
+  runtime.initialize(image,target,0,0,{},CameraTranslation{1,0,0,true});
+  const auto first=runtime.process_frame(image,1,50,false,CameraTranslation{1,10,0,true});
+  expect_true(first.instance_guide_applied && first.output.accepted &&
+              std::abs(tracker.inferred_plans.back().predicted_bbox.x-50)<.01F &&
+              std::abs(first.plan.predicted_bbox.x-40)<.01F,
+              "guide changes inference crop while original controller geometry plan remains intact");
+  tracker.on_infer=[] {throw std::runtime_error("guide retry");};
+  try {runtime.process_frame(image,2,100,false,CameraTranslation{1,25,0,true});}
+  catch(const std::runtime_error&) {}
+  tracker.on_infer={};
+  const auto retried=runtime.process_frame(image,2,100,false,CameraTranslation{1,25,0,true});
+  expect_true(retried.instance_guide_applied && retried.output.accepted,
+              "failed inference does not commit guide history or camera epoch");
+  expect_true(tracker.initialize_calls==2 && tracker.stage_calls==0,
+              "guide does not reinitialize or write templates");
+  tracker.emit_reliable=false;
+  const auto missing=runtime.process_frame(image,3,150,false,CameraTranslation{1,15,0,true});
+  expect_true(!missing.output.accepted,"detector guide alone cannot accept a frame");
+  InitializationClassSelection unknown;unknown.mode=InitializationClassMode::kUnknown;
+  runtime.initialize(image,target,10,500,unknown,CameraTranslation{3,0,0,true});
+  tracker.emit_reliable=true;
+  const auto reset=runtime.process_frame(image,11,550,false,CameraTranslation{3,5,0,true});
+  expect_true(!reset.instance_guide_applied,"new unknown click clears prior instance guide");
+}
+
+void test_instance_guide_prefetch(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox whole{40,30,20,20};
+  for(bool enabled : {false,true}) {
+    ControllerConfig config;
+    config.tracking_instance_guide_enabled=true;
+    config.tracking_instance_guide_prefetch_enabled=enabled;
+    config.stable_frames_for_update=999;
+    FakeTracker tracker;FakeDetector detector;detector.enabled=true;
+    DetectorBatch initial;initial.candidates={{whole,.95F,2}};detector.blocking_batch=initial;
+    LongTermRuntime runtime(config,tracker,detector,{-1,9,{}});
+    runtime.initialize(image,whole,0,0,{},CameraTranslation{1,0,0,true});
+    runtime.process_frame(image,1,50,false,CameraTranslation{1,0,0,true});
+    DetectorBatch batch;batch.source_frame_id=1;batch.source_timestamp_ms=50;
+    batch.purpose=DetectorRequestPurpose::kDisplayRefresh;
+    batch.candidates={{{45,30,20,20},.95F,2}};
+    detector.next_batch=batch;
+    const int polls=detector.poll_calls;
+    const auto result=runtime.process_frame(image,2,100,false,CameraTranslation{1,0,0,true});
+    expect_true(result.instance_guide_prefetched==enabled && result.detector.batch_received &&
+                result.detector.batch_frame_id==1 && detector.poll_calls==polls+1,
+                "completed early batch is routed once, without a second poll or lost telemetry");
+    expect_true(result.instance_guide_source==(enabled?1U:0U) &&
+                result.instance_guide_age_ms==(enabled?50:100) &&
+                std::abs(tracker.inferred_plans.back().predicted_bbox.x-(enabled?47.5F:40.F))<.01F,
+                "prefetch uses current completed source for this inference instead of next frame");
+    // With no early result, one that finishes during inference still arrives.
+    tracker.on_infer=[&] {
+      DetectorBatch late=batch;late.source_frame_id=2;late.source_timestamp_ms=100;
+      detector.next_batch=late;
+    };
+    const auto late=runtime.process_frame(image,3,150,false,CameraTranslation{1,0,0,true});
+    expect_true(!late.instance_guide_prefetched && late.detector.batch_received &&
+                late.detector.batch_frame_id==2,
+                "late completion remains usable by existing post-inference dispatch");
+    tracker.on_infer={};
+    InitializationClassSelection unknown;unknown.mode=InitializationClassMode::kUnknown;
+    runtime.initialize(image,whole,10,500,unknown,CameraTranslation{2,0,0,true});
+    const int unknown_polls=detector.poll_calls;
+    const auto reset=runtime.process_frame(image,11,550,false,CameraTranslation{2,0,0,true});
+    expect_true(!reset.instance_guide_prefetched && detector.poll_calls==unknown_polls+1,
+                "unknown click clears guide and retains original single-poll schedule");
+    if(enabled) {
+      runtime.initialize(image,whole,0,0,{},CameraTranslation{3,0,0,true});
+      runtime.process_frame(image,1,50,false,CameraTranslation{3,0,0,true});
+      detector.next_batch=batch;
+      tracker.on_infer=[] {throw std::runtime_error("prefetch rollback");};
+      bool threw=false;
+      try {runtime.process_frame(image,2,100,false,CameraTranslation{3,0,0,true});}
+      catch(const std::runtime_error&) {threw=true;}
+      tracker.on_infer={};
+      const auto retry=runtime.process_frame(image,2,100,false,CameraTranslation{3,0,0,true});
+      expect_true(threw && retry.instance_guide_source==0 && retry.output.accepted &&
+                  !retry.instance_guide_prefetched,
+                  "failed inference discards prefetched identity update and allows same-frame retry");
+    }
+  }
+}
+
 void test_target_class_initialization(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   ControllerConfig config;
@@ -1618,6 +1874,7 @@ void test_suspected_inference_retry_restores_prediction() {
 void test_visual_suspect_gate() {
   using namespace nanotrack;
   ControllerConfig config;
+  config.recognized_suspect_min_failed_metrics = 1;
   config.suspicion_enter_ms = 1;
   config.uncertain_ms = 1000;
   config.local_recovery_ms = 2000;
@@ -1827,6 +2084,7 @@ void test_recovery_probation_keeps_staged_head_during_suspicion() {
   using namespace nanotrack;
   for (int scenario = 0; scenario < 2; ++scenario) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
     config.local_recovery_ms = 2000;
@@ -1907,6 +2165,7 @@ void test_display_refresh_counts_on_suspicion_entry() {
     const bool enabled = variant!=0;
     const bool initially_normal = variant==2;
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = enabled;
     config.suspected_detector_guard_required_hits = 2;
     config.reliable_psr = 5.0F;
@@ -1965,6 +2224,7 @@ void test_visual_probe_preserves_pending_guard_detection() {
   using namespace nanotrack;
   for (int variant=0;variant<3;++variant) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = true;
     config.detector_interval_ms = 40;
     config.suspicion_enter_ms = 1;
@@ -2037,6 +2297,7 @@ void test_guarded_visual_miss_revocation() {
   using namespace nanotrack;
   const auto run = [](bool guard_enabled) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = guard_enabled;
     config.suspected_detector_guard_required_hits = 2;
     config.detector_interval_ms = 40;
@@ -2163,6 +2424,7 @@ void test_delayed_display_guard_on_moving_target(const nanotrack::ImageView& ima
   using namespace nanotrack;
   const auto run = [&](bool broken_trace, bool missing_trace, bool wrong_class) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = true;
     config.suspected_detector_guard_required_hits = 2;
     config.stable_frames_for_update = 99;
@@ -2229,6 +2491,7 @@ void test_guard_confirmation_waits_one_frame_for_reliable_tracker(
   using namespace nanotrack;
   for (int variant = 0; variant < 10; ++variant) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = true;
     config.suspected_detector_guard_required_hits = 2;
     config.detector_stale_ms = 150;
@@ -2298,6 +2561,7 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                        float* internal_width = nullptr,
                        float* committed_width = nullptr) {
     ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = enabled;
     config.suspected_detector_guard_min_confidence = 0.35F;
     config.suspected_detector_guard_min_iou = 0.50F;
@@ -2420,6 +2684,7 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
                        bool detector_dropout = false,
                        bool degrade_third = false) {
     ControllerConfig config;
+    if (degrade_third) config.recognized_suspect_min_failed_metrics = 1;
     config.adaptive_display_enabled = true;
     config.display_detector_refresh_enabled = true;
     config.display_detector_min_interval_ms = 40;
@@ -3229,6 +3494,9 @@ int main() {
   test_suspected_detector_guard(image);
   test_delayed_display_guard_on_moving_target(image);
   test_tracking_size_detector_evidence(image);
+  test_detector_aligned_initialization(image);
+  test_continuous_instance_guide(image);
+  test_instance_guide_prefetch(image);
   test_target_class_initialization(image);
   test_click_initialization_class_modes(image);
   test_target_class_session_config(image);

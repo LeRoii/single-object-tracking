@@ -17,6 +17,54 @@ namespace nanotrack {
 
 namespace {
 
+void select_initial_tracker_seed(TargetClassInitializationResult& result,
+                                 FrameSize size,
+                                 const TargetClassRuntimeConfig& class_config,
+                                 const ControllerConfig& config) {
+  result.tracker_seed_bbox = result.original_roi;
+  if (!config.detector_aligned_initialization_enabled) return;
+  result.tracker_seed_reason = "NO_ESTABLISHED_MATCH";
+  if (result.target_class.status != TargetClassStatus::kEstablished ||
+      !result.target_class.selected_candidate || !result.batch) return;
+  result.tracker_seed_reason = "SUBTARGET_MODE";
+  if (config.detector_target_mode != DetectorTargetMode::kFullObject) return;
+  result.tracker_seed_reason = "STALE_DETECTION";
+  if (result.batch->source_frame_id != result.frame_id ||
+      result.batch->source_timestamp_ms != result.timestamp_ms) return;
+  const auto& match = *result.target_class.selected_candidate;
+  const auto& box = match.clipped_bbox;
+  const float cx = result.original_roi.x + result.original_roi.width * 0.5F;
+  const float cy = result.original_roi.y + result.original_roi.height * 0.5F;
+  const auto contains_click = [&](const BBox& candidate) {
+    return cx >= candidate.x && cy >= candidate.y &&
+        cx < candidate.x + candidate.width && cy < candidate.y + candidate.height;
+  };
+  const float confidence_floor = std::max(0.5F, class_config.match_config.min_confidence);
+  result.tracker_seed_reason = "WEAK_OR_OFF_CLICK_MATCH";
+  if (!match.eligible || match.candidate.confidence <= confidence_floor ||
+      match.iou < 0.20F || !contains_click(box)) return;
+
+  // Class establishment chooses among classes, not instances. Two overlapping
+  // cars can establish class CAR while leaving the clicked identity ambiguous.
+  // Inspect the complete batch even when the interactive caller selected one.
+  std::size_t instances_at_click = 0;
+  for (const auto& candidate : result.batch->candidates) {
+    const auto& b = candidate.bbox;
+    if (candidate.class_id < 0 ||
+        static_cast<std::size_t>(candidate.class_id) >= class_config.class_count ||
+        !std::isfinite(candidate.confidence) || candidate.confidence <= confidence_floor ||
+        !std::isfinite(b.x) || !std::isfinite(b.y) ||
+        !std::isfinite(b.width) || !std::isfinite(b.height) ||
+        b.width <= 0.F || b.height <= 0.F) continue;
+    if (contains_click(clip_bbox(b, size.width, size.height))) ++instances_at_click;
+  }
+  result.tracker_seed_reason = "AMBIGUOUS_CLICK_INSTANCES";
+  if (instances_at_click != 1) return;
+  result.tracker_seed_bbox = box;
+  result.detector_aligned_seed = true;
+  result.tracker_seed_reason = "UNIQUE_SAME_FRAME_CLICK";
+}
+
 float bright_fraction(const ImageView& image, const BBox& box) {
   const int left = std::clamp(static_cast<int>(std::lround(box.x)), 0, image.width - 1);
   const int top = std::clamp(static_cast<int>(std::lround(box.y)), 0, image.height - 1);
@@ -193,7 +241,8 @@ void LongTermRuntime::validate_image(const ImageView& image) {
 TargetClassInitializationResult LongTermRuntime::initialize(
     const ImageView& image, const BBox& initial_bbox,
     std::uint64_t frame_id, std::int64_t timestamp_ms,
-    InitializationClassSelection selection) {
+    InitializationClassSelection selection,
+    const std::optional<CameraTranslation>& initial_camera) {
   if (frame_open_) throw std::logic_error("cannot initialize an open runtime frame");
   if (revocation_waiting_for_ack_) throw std::logic_error("template slot revocation has not been logged");
   validate_image(image);
@@ -275,21 +324,36 @@ TargetClassInitializationResult LongTermRuntime::initialize(
     }
   }
 
+  select_initial_tracker_seed(result, FrameSize{image.width, image.height},
+                              target_class_config_, controller_.config());
+  const BBox seed = result.tracker_seed_bbox;
   initialized_ = false;
   abandon_staged_recent(TemplateSlotRevocationReason::kReinitialized);
-  controller_.initialize(initial_bbox, frame_id, timestamp_ms,
+  controller_.initialize(seed, frame_id, timestamp_ms,
                          FrameSize{image.width, image.height}, result.target_class);
-  adaptive_display_.initialize(initial_bbox, result.target_class,
+  adaptive_display_.initialize(seed, result.target_class,
                                FrameSize{image.width, image.height}, &image);
   result.display_bbox = adaptive_display_.current();
-  tracker_.initialize(image, initial_bbox);
+  tracker_.initialize(image, seed);
   detector_identity_.reset(FrameSize{image.width, image.height},
       controller_.config().detector_identity_enabled
           ? result.target_class.target_class_id.value_or(-1) : -1);
   detector_identity_.observe_accepted(frame_id, timestamp_ms, initial_bbox);
+  instance_guide_.clear();
+  if (controller_.config().tracking_instance_guide_enabled) {
+    auto identity_seed = result;
+    auto identity_config = controller_.config();
+    identity_config.detector_aligned_initialization_enabled = true;
+    select_initial_tracker_seed(identity_seed, FrameSize{image.width,image.height},
+                                target_class_config_, identity_config);
+    if (identity_seed.detector_aligned_seed)
+      instance_guide_.initialize({image.width,image.height},
+          result.target_class.target_class_id.value_or(-1), identity_seed.tracker_seed_bbox,
+          frame_id,timestamp_ms,initial_camera);
+  }
   trusted_brightness_.clear();
   if (visual_suspect_bright_ratio_ > 0.0F || lower_band_visibility_veto_)
-    trusted_brightness_.push_back(bright_fraction(image, initial_bbox));
+    trusted_brightness_.push_back(bright_fraction(image, seed));
   last_visual_hit_frame_.reset();
   visual_hit_streak_ = 0;
   visual_streak_ambiguous_ = false;
@@ -322,6 +386,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   guarded_visual_misses_ = 0;
   previous_output_phase_ = TrackingPhase::kTracking;
   last_initialization_ = result;
+  initialization_seed_pending_ = result.detector_aligned_seed;
   initialized_ = true;
   return result;
 }
@@ -337,6 +402,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   const auto total_start = std::chrono::steady_clock::now();
   RuntimeFrameResult result;
   auto next_identity = detector_identity_;
+  auto next_instance_guide = instance_guide_;
   auto next_camera_motion = camera_search_motion_;
   auto next_recovery_camera = recovery_camera_rollback_;
   result.target_class = last_initialization_.target_class;
@@ -380,8 +446,25 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       },
       [](int) noexcept {});
   validate_image(image);
-  result.detector.ready = detector_.available() && detector_.can_submit();
   result.camera_translation = camera;
+  next_instance_guide.advance(frame_id,timestamp_ms,camera,controller_.config().motion_max_dt_ms);
+  std::optional<DetectorBatch> prefetched_batch;
+  if (controller_.config().tracking_instance_guide_enabled &&
+      controller_.config().tracking_instance_guide_prefetch_enabled &&
+      next_instance_guide.active() && detector_.available()) {
+    try {
+      prefetched_batch=detector_.poll(); // nonblocking; never wait for a worker
+      if(prefetched_batch) {
+        result.instance_guide_prefetched=true;
+        if(prefetched_batch->source_frame_id<=frame_id)
+          next_instance_guide.ingest(*prefetched_batch,timestamp_ms);
+      }
+    } catch(const std::exception& error) {
+      result.detector.error=error.what();
+    }
+  }
+  // Consuming a completed result can free the worker for this frame's request.
+  result.detector.ready = detector_.available() && detector_.can_submit();
   next_camera_motion.advance(timestamp_ms, camera, controller_.config().motion_max_dt_ms);
   if (next_recovery_camera)
     next_recovery_camera->advance(timestamp_ms, camera, controller_.config().motion_max_dt_ms);
@@ -437,7 +520,41 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
 
   if (result.plan.run_tracker) {
     const auto tracker_start = std::chrono::steady_clock::now();
-    result.observations = tracker_.infer(image, result.plan, result.template_heads);
+    auto inference_plan = result.plan;
+    result.instance_guide_reason = next_instance_guide.reason();
+    result.instance_guide_source = next_instance_guide.source_frame();
+    result.instance_guide_age_ms = timestamp_ms-next_instance_guide.source_time();
+    if (controller_.config().tracking_instance_guide_enabled &&
+        result.plan.tracking_phase != TrackingPhase::kSearching &&
+        result.plan.template_run_mode != TemplateRunMode::kStagedAndRecent &&
+        !result.plan.visual_occlusion_search && !controller_.recovery_probation_) {
+      result.instance_guide_proposal = next_instance_guide.proposal(
+          timestamp_ms,controller_.config().tracking_instance_guide_max_age_ms);
+      if (result.instance_guide_proposal) {
+        const auto& b = *result.instance_guide_proposal;
+        const auto& trusted = result.plan.predicted_bbox;
+        const auto& current_crop = result.plan.tentative_visual_crop
+            ? *result.plan.tentative_visual_crop : trusted;
+        const float displacement = std::hypot(
+            b.x+b.width/2-current_crop.x-current_crop.width/2,
+            b.y+b.height/2-current_crop.y-current_crop.height/2);
+        float crop_width=trusted.width,crop_height=trusted.height;
+        // Small detector/tracker center differences are normal during turns.
+        // Do not perturb a crop that already agrees with the original instance.
+        if (displacement > .25F*std::hypot(trusted.width,trusted.height)) {
+          inference_plan.predicted_bbox = clip_bbox({b.x+b.width/2-crop_width/2,
+              b.y+b.height/2-crop_height/2,crop_width,crop_height},image.width,image.height);
+          inference_plan.tentative_visual_crop.reset();
+          result.instance_guide_crop = inference_plan.predicted_bbox;
+          result.instance_guide_applied = true;
+        } else {
+          result.instance_guide_reason = "CENTER_AGREEMENT";
+        }
+      }
+    }
+    // Keep result.plan unchanged: original geometry and quality gates still
+    // validate the observation; the detector only changes the inference crop.
+    result.observations = tracker_.infer(image, inference_plan, result.template_heads);
     result.tracker_ms = std::chrono::duration<float, std::milli>(
                             std::chrono::steady_clock::now() - tracker_start)
                             .count();
@@ -671,14 +788,19 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.detector.error = error.what();
     }
   }
-  // Poll after inference so a detector result completed while NanoTrack ran
-  // can still participate in this frame's recovery decision without waiting.
+  // Reuse the early batch exactly once. If none was ready, poll after inference
+  // so work completed during NanoTrack can still participate in this frame.
+  // A blocking visual request supersedes any earlier batch as before.
   std::optional<DetectorBatch> detector_batch;
-  if (!visual_blocking_used && detector_.available() && result.detector.error.empty()) {
-    try {
-      detector_batch = detector_.poll();
-    } catch (const std::exception& error) {
-      result.detector.error = error.what();
+  if (!visual_blocking_used) {
+    if(prefetched_batch) {
+      detector_batch=std::move(prefetched_batch);
+    } else if(detector_.available() && result.detector.error.empty()) {
+      try {
+        detector_batch = detector_.poll();
+      } catch (const std::exception& error) {
+        result.detector.error = error.what();
+      }
     }
     if (detector_batch) {
       result.detector.batch_received = true;
@@ -700,6 +822,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (detector_batch) {
     if (detector_batch->source_frame_id <= frame_id) {
       next_identity.ingest(*detector_batch, timestamp_ms);
+      next_instance_guide.ingest(*detector_batch,timestamp_ms);
+      result.instance_guide_update = next_instance_guide.reason();
     }
     if (detector_batch->purpose == DetectorRequestPurpose::kDisplayRefresh) {
       display_batch = detector_batch;
@@ -1466,11 +1590,26 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   camera_search_motion_ = std::move(next_camera_motion);
   recovery_camera_rollback_ = std::move(next_recovery_camera);
   detector_identity_ = std::move(next_identity);
+  if (result.output.tracking_phase == TrackingPhase::kSearching)
+    next_instance_guide.clear("SEARCHING");
+  instance_guide_ = std::move(next_instance_guide);
   previous_output_phase_ = result.output.tracking_phase;
   result.template_slot_revocation = pending_template_slot_revocation_;
   revocation_waiting_for_ack_ = result.template_slot_revocation.has_value();
   application_checkpoint.reset();
   bbox_restore.reset();
+  // A detector-defined crop is an initialization hypothesis. Only a successful
+  // NanoTrack acceptance can authorize its subsequent control prediction.
+  // Commit this flag after all fallible frame application callbacks so a retry
+  // after an exception cannot accidentally inherit verification.
+  if (result.output.accepted && result.output.observation_valid)
+    initialization_seed_pending_ = false;
+  result.initialization_seed_unverified = initialization_seed_pending_;
+  if (initialization_seed_pending_) {
+    result.output.control_valid = false;
+    result.output.motion_control_authorized = false;
+    result.output.control_source = ControlSource::kNone;
+  }
   completed = true;
   return result;
 }

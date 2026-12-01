@@ -1,16 +1,116 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`unknown_two_metric_recovery_integrated_locally_human_test_pending`
-- 最近核对：`2026-11-20T11:47:16+08:00`
-- 核对分支/工作树：`main` / `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration`；`Debug` / `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`
-- 核对基线：本轮 `Debug@af9e5dbbac08c07b35e8f3c8ad6917d19af0b0e2`；通用源码实际消费 `e91a490910952efdaf7878d6b51db693d0597b70`，结果为本节所在提交。
-- 责任边界：确认能够取得协调对话指定的最新开发板验证结果，并使用现有交叉编译流程成功生成生产产物。
+- 任务状态：`a8_camera_adapter_integrated_main_host_pass_not_deployed`
+- 最近核对：`2026-11-29T23:29:46+08:00`
+- 核对分支/工作树：`codex/a8-camera-seed-validity` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 核对基线及实际消费：`main@69edd22b6e23ee42466729a013d58fae9d7da3df`；本节与源码/测试同一结果提交，提交身份由 Git 查询。
+- 责任边界：用户授权将 A8 源码接线合入本地 main，暂不部署；无新的生产 handoff。
+
+## 2026-11-29T23:29:46+08:00 A8 适配层合入本地 main
+
+- 用户明确要求将本次 A8 适配层改动合入 main，先不部署。实际消费 `codex/a8-camera-seed-validity@02dc189c3b94f89e12a3f7b1c93ffa3aea0e049b`；目标工作树 `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration` 合并前干净，分支 main，基线 `69edd22b6e23ee42466729a013d58fae9d7da3df`。本节记录与集成一并进入 main，最终结果提交以包含本节的 Git 提交为准。
+- 重新核验 `docs/experiments/rk3588-a8-camera-adapter-20261129/manifest.json` 中全部源码、SDK 头、主机测试二进制及保留日志 SHA-256，一致。复用该源码实际 **26/26 PASS** 回归结果；本轮只增加合并记录，算法及适配源码与已测 `02dc189` 完全相同，不重复运行同一套测试。测试程序 SHA-256 `bc523e27d3af7e72880e60282e2d5635f49a042b7f336f5fd9101973542ef4d8`，CTest 日志 SHA-256 `25b7c93ddc1c644b4e3dfc980f15da5d66034719a0dc8538dbd7691f4270046e`，完整路径及其他哈希见 manifest。
+- `git diff 69edd22 02dc189 -- rk3566/nanotrack_v3/src rk3566/nanotrack_v3/include` 为空；改动为 A8 适配源码、配套日志/说明及测试构建入口。保持 INIT 成功=true、TRACKING/SUSPECTED=true、SEARCHING=false；初始化验证标志不额外改变返回值或控制框。采用 `git merge --ff-only codex/a8-camera-seed-validity`，合并后检查 HEAD 与源分支一致、工作树干净。
+- 已重新核对开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`、数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`、实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c`、交叉编译 `23ec614b198380033ce21947970adbe922831968`；没有消费其新候选。没有新模型、生产二进制、实机测试、交叉编译或吊舱部署，不推送远端、不修改 Debug，生产 handoff 仍未批准。
+
+### Handoff
+
+- 请协调及 Debug 对话接收包含本节的 main 提交：前三项算法改进和 A8 相机输入适配均已在本地 main；返回值保持用户既定语义。STATUS/契约仍由协调对话更新，本任务未改写。
+- 适配说明和前一节中“未合入 main”是当时的交付状态，现由本节更新；实机/生产验证边界仍有效。后续部署需另行统一包路径、核对 SDK/库身份并保留实机证据；本轮不启动这些操作。
+
+## 2026-11-29T23:28:09+08:00 A8 相机位移接线，保留原返回值逻辑
+
+- 继续已暂停的本任务工作树修改，没有消费其他任务未提交内容。实际取用 `69edd22b6e23ee42466729a013d58fae9d7da3df` 中已记录的 `docs/deployments/rk3588-a8-recognized-three-vote-20261127/native-lib_impl.cpp`（SHA-256 `863c7b15527f980497c83b0cfa2c5ca2f0605b784007cdff36190811d0af24f6`），在 `rk3566/nanotrack_v3/adapters/a8/` 建立可维护源码候选，保留历史部署快照。新增相机参考管理、宿主返回值帮助函数、适配说明及实际 C 回调主机测试。
+- **用户明确修正了上节 Handoff 的返回值要求**：不把初始化验证标志或内部 `control_valid` 作为 A8 的额外返回值门槛。初始化成功仍返回 true，DO_TRACK 只按 TRACKING/SUSPECTED=true、SEARCHING=false；标志只在适配层日志中展示，不清空或改变 `rect[0]`。核心既有初始化标志及内部输出语义不改。本项取代此前“生产适配必须检查该标志来改变返回值”的建议，不能再照旧建议接线。
+- 相机输入复用 `PhaseCameraMotion`。在配置开启 `tracking_instance_guide_enabled` 时默认启用，可用 `AI_CAMERA_MOTION=0` 对照；从 BGR 帧估计累计原图像素平移，分别传给 initialize 和 process_frame。取消、红外切换、无效输入、异常清除连续性；新点选、超过 motion_max_dt_ms、重复/倒退时间及尺寸变化重建参考，断点样本无效。AI_CAMERA 记录有效性、epoch、位移、响应、update耗时、失效原因、种子验证标志、实际返回值及 guide 应用/检测源年龄。不新增图像落盘。算法输出限幅默认保持关闭，库及串口不改。
+- 主机实际构建及串行 CTest **26/26 PASS，7.97 秒**（适配回调测试 0.53 秒）。`test_a8_adapter` 直接编译实际 native-lib_impl.cpp 与本地保留的 SDK ABI 头，使用 tracker/detector 测试实现，执行真实 runtime/controller 和 OpenCV；未调用 RKNN 模型加载函数由链接器剔除。测试覆盖位移方向、原图尺度、参考帧不借用宿主指针、中断/时间/尺寸/纹理失效、取图提示实际生效、取消/再初始化/切红外/异常、UNKNOWN、12 组状态与验证/控制标志组合，以及标志不改控制显示框。不是 NPU/真实图像身份或伺服闭环测试。
+- 主机测试程序 `/tmp/nt-a8-camera-host/test_a8_adapter` SHA-256 `bc523e27d3af7e72880e60282e2d5635f49a042b7f336f5fd9101973542ef4d8`；日志 `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-adapter-20261129/ctest.log` SHA-256 `25b7c93ddc1c644b4e3dfc980f15da5d66034719a0dc8538dbd7691f4270046e`，逐回调输出保存在 `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-adapter-20261129/callbacks-and-regression.log`。native-lib.h SHA-256 `32be8b05a8bf008701679de793135f2adbb5452841441bde34d2cedf49dca38f`，rknn_api.h `c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a`；全部源码/输入头/日志哈希和实际复现命令见 `docs/experiments/rk3588-a8-camera-adapter-20261129/manifest.json`。没有新增模型或生产程序，不将测试程序哈希当作 viewlink_app。
+- 核对上游头：开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`、数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`、实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c`、交叉编译 `23ec614b198380033ce21947970adbe922831968`；本轮无新增模型/算法工件消费。仅借用留存 SDK 头进行主机编译并重新哈希，不宣称它是新板端交付。共享 STATUS/契约未改，latest_handoff.available=false。
+
+### Handoff
+
+- 协调及 Debug 对话应接收本节同一提交，重点接收用户最终确认的 phase-only 返回值契约，撤销旧的初始化标志返回值门槛建议。候选尚未自动合入 main，未推送、未生产交叉编译、未部署或启动吊舱。
+- A8 接收方需用本目录 native-lib_impl.cpp 与同提交核心源，优先包含本目录帮助头并使用自身 SDK ABI 头；候选配置/日志根路径预留在源码中，未创建部署目录，构建交付前必须与实际包统一。后续原生/生产构建、SDK 库身份、相机实时耗时及真实效果需单独验证。宿主初始化覆盖框的既有限制仍保留。
+
+## 2026-11-29T23:05:46+08:00 前三项改动选择性集成
+
+- 实际消费实验分支 `codex/rk3588-pod-replay-optimization@e3d439e4c816c642a8bb7ec1955a6879ea115cb2` 中的已提交部分：`6370389309329eb87f4fd20bffb4127ed46a32bb` 检测框辅助初始化；`dd680a4696e631a91ed8f5461e317e096169fcfe` 独立实例关联与取图中心提示；`62e179687605e05c4d710950fcda0b7511919920` 中心死区；`dcb5175e54633d6a57eb687698e24b1314770a7d` 局部车框拒绝；`1eb5159f6e65443096ba77586468dd6c7484e7f1` 只取新鲜度配置；`38f49bc1bb603a26456a0b40821147b38c349781` 提前读取已完成检测。没有整体合入实验分支。原工作树三个未提交响应图取证文件原样保留。
+- 控制器质量/几何门槛、NanoTrack 模型推理和搜索重捕获判定保留 main 原实现；不带入第四项搜索身份守护、尺寸收窄、分轴死区或其他前置实验。关联仅修改传给 tracker 的取图计划，控制器原计划仍参与验收；无有效初始相机位移、UNKNOWN、过期/歧义检测、进入搜索等情况不获得该提示。
+- 通用默认三个开关均为 false。`rk3588-ten-car-identity.conf` 显式开启前三项，新鲜度上限 150 ms，SHA-256 `b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b`。原生 CLI 还需 `--camera-motion true` 才具备关联的初始和逐帧相机输入；A8 适配层未接入此输入。生产适配必须检查 `initialization_seed_unverified`/`control_valid`，不能只沿用忽略该字段的旧 `host_tracking_available`；本轮未更改宿主库、串口、算法输出限幅或生产启动脚本。
+- 实际执行 manifest 中的 CMake 构建和串行 CTest：**25/25 PASS，8.14 秒**；主机 RKNN/OpenCV 头文件下的 `main.cpp` 语法检查退出 0、无诊断。覆盖三项开关/指纹、框选择与初始化验证、相机/时间中断、局部检测和歧义拒绝、取图死区、早读/晚读一次路由、UNKNOWN 回退、异常后同帧重试。日志 `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/integrate-three-20261129/ctest.log` SHA-256 `accfdf253c12dd7afc0daf7b2ee5431593c8eb57e5c2f2f7d2f007276cb0e6b7`；主机 runtime 测试程序 SHA-256 `5db9982ed935414c0f31f559c80757e6ddff14dcd4891fbaed8ad2a2280f5982`。完整输入提交、源码/配置、验证命令、日志和工件哈希见 `docs/experiments/rk3588-three-improvements-integration-20261129/manifest.json`。
+- 已重新核对上述三份既有实验 manifest 的 Git blob 与磁盘字节，以及对应结果包 SHA-256。此前大实验快照显示：检测初始化减少掉头片段早期误疑；关联提示改善白车片段连续性；早读使提议源帧年龄中位数从 150 ms 降到 100 ms。但后段仍可能混入邻车，正式多目标回归未全部通过；这些结果不能替代本次精简组合的板端/吊舱验证。没有新增模型或生产二进制，没有新开发板运行。
+- 重新核对上游分支头：开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`，数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`，实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c`，交叉编译 `23ec614b198380033ce21947970adbe922831968`，本轮不消费其新工件。共享 `STATUS.md` 与 `integration-contract.yaml` 不改，生产 handoff 仍为 false。目标 main 工作树合并前干净且为上述基线，采用 `git merge --ff-only codex/integrate-three-tracking-improvements`；最终 main 与本记录提交一致时才算合并完成。未推送远端、未修改 Debug、未部署吊舱。
+
+### Handoff
+
+- 请协调对话接收本节同一提交及 manifest，登记“前三项源码已集成、主机通过、集成快照尚无板端验证”，不要自动更新生产批准。Debug 对话如需同步，应接收该精简集成提交，而不是整体实验分支。
+- A8 后续接收此提交时需补齐初始/逐帧相机位移，以及初始化未验证时的控制有效性检查；在此之前不能声称三个开关在吊舱上均已生效。下一步验证应使用本次集成快照，单独记录模型、输入、二进制及日志身份。暂停的算法实验不因本地合并而恢复。
+
+## 2026-11-27T11:45:45+08:00 用户要求合并当前候选到 main
+
+- `main` 工作树 `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration` 合并前干净且位于 `a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；本轮实际消费 `codex/rk3588-recognized-display@5d9162e6c5f29c2cfc8ef8435861f1c186b0afde`，通过 `git merge --ff-only codex/rk3588-recognized-display` 快进到同一提交。算法源码身份 `fe7aa10bce7080955321c6102a83b8045a53b5f0`；没有消费其他任务未集成候选。任务进度本节与合并后验证记录同一提交，结果提交以 Git 身份为准。
+- 在合并后的 `main` 实际执行 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-merge-recognized-main -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build /tmp/nt-merge-recognized-main -j4`、`ctest --test-dir /tmp/nt-merge-recognized-main --output-on-failure -j4`：**25/25 PASS**。配置、构建和 CTest 日志 `/tmp/nt-merge-recognized-main-{configure,build,ctest}.log` SHA-256 分别为 `cea48f6e5af9433a9c72b2d8caa6ad6b56c4e45c816c3ae46ac16fe31973d310`、`b2a721ee5d9ed4bcac7ae220b24074aa065680b4935aed0cd8ff8351`、`7c45ce36c847e2f59de3994f710b8a96df17c00793252fc257bc288ba82164ba`。此处只证实主机合并与回归；没有新开发板验证。
+- 用户随后报告该候选吊舱测试中整机重启两次。本任务只读取两份运行日志：一次约运行 27 秒，一次约 211 秒，均在输出中突然截止，第二次截止前跟踪回调仍正常；重启原因尚未确定，不能把此次源码合并视为吊舱功能验收或生产批准。协调契约 `latest_handoff.available=false`，`STATUS.md`/`integration-contract.yaml` 未改，且没有推送远端。
+
+### Handoff
+
+- 请协调和 Debug 对话接收 `main` 此项合并及验证记录，评审已识别目标三项响应判定与显示过渡；另需在下次吊舱复测前补齐能够跨重启保留的内核/串口供电证据。吊舱两次重启仍为开放问题，不得据 `main` 合并推断板端或吊舱通过。
+
+## 2026-11-27T11:23:00+08:00 用户授权的吊舱独立安装和静态预检
+
+- 用户本轮明确要求安装并提供启动命令。任务分支 `codex/rk3588-recognized-display`，工作树 `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`，本轮起点 `bcc78e555da80d7a1945041ef54dde550c17d4ea`，实际消费算法源码 `fe7aa10bce7080955321c6102a83b8045a53b5f0` 和已记录的独立 A8 包；没有消费其他任务新提交。共享契约最新生产 handoff 仍为 `available=false`。
+- WSL 编译机 `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/deploy.tar` SHA-256 `0739a32623f549943b5fcb7b5900c9fc1b4f7bf53de3dbd3900b8decad739123`，经 WSL 传至吊舱 `192.168.2.119:/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127.tar`，吊舱上哈希一致后解包到独立目录 `/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/`。原 `/app/bin/viewlink_app` 哈希保持 `46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70`；新程序哈希 `5c5d6bfdc3716f906374c0c15bf1f30bd9650d654be0f555c94de733d635bb26`。吊舱执行 `sha256sum -c payload.sha256` 和 `sha256sum -c models.sha256` 全通过，七项模型/manifest/labels 身份匹配。运行 `sh start-test.sh --check` 返回 `CHECK OK; program not started`；预检目录 `/app/nanotrack_rk3588_recognized_three_vote_fe7aa10_20261127/log/preflight-limit-0-3708-26929/`，其中 `input-check.log` SHA-256 `a3d1e7d91d1d2c30c9a11deb99984d2e9e6030e88b4e0f240ebcba79adb924aa`，`video-preflight.log` SHA-256 `fc8149040e8142ecfa77009b4c459c9ce1933e72165658a7c34d462a67782632`。最终检查没有运行中的 `viewlink_app`。
+- 吊舱 SSH ED25519 指纹与 WSL 旧记录不同；新指纹 `SHA256:ukCnmiyhU3GFmsFCdm99JvNqe7dh+rFD0xlKiyGTt7w` 固定在本轮隔离的 `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/pod-known_hosts`，未覆盖旧记录。传输前吊舱主机名 `ok3588`、原程序和上轮候选程序的 SHA-256 与已记录身份一致。没有启动程序或进行目标点选，本次仅证明安装和静态预检通过。
+
+### Handoff
+
+- 请协调和 Debug 对话接收本轮安装记录提交；候选目录和手动启动命令见 `docs/deployments/rk3588-a8-recognized-three-vote-20261127/README.md`。共享 `STATUS.md`/`integration-contract.yaml` 未更新，不能把静态预检当成吊舱运行或人工效果验收。等待用户自行启动并反馈可识别目标显示与跟踪表现。
+
+## 2026-11-27T11:16:13+08:00 三项改动 A8 独立候选已编译、未部署
+
+- 实际消费已提交源码 `fe7aa10bce7080955321c6102a83b8045a53b5f0`，基线仍为 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；未消费其他任务的新候选。分支/工作树 `codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`。A8 库 `A8_libs/libviewlink.a` SHA-256 `fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040`；AI 适配源码 SHA-256 `863c7b15527f980497c83b0cfa2c5ca2f0605b784007cdff36190811d0af24f6`，两者未修改。
+- WSL 编译机 `192.168.1.105:2222` 输入 tar `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/input.tar` SHA-256 `4e78a369bda502355503820913c643dffd3653c2b7df344e84442d0eafb04a2d`；实际执行 `flock -n /tmp/codex-a8-build.lock bash /home/wjm/a8-recognized-three-vote-fe7aa10-20261127/input/build-wsl.sh` 成功。构建日志 `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/build.log` SHA-256 `b518b952eaffde4c1f1e1d9ecfba3aa07f0c84e1984abc777529107c86d2073f`；AArch64 程序 `/home/wjm/a8-recognized-three-vote-fe7aa10-20261127/viewlink_app` SHA-256 `5c5d6bfdc3716f906374c0c15bf1f30bd9650d654be0f555c94de733d635bb26`。编译机原有四项源码/程序恢复清单 SHA-256 `f11dd9db0c784c63aa5e08215aae0f577d02d478f6e4a0b7aef2b211f827b40e`，与上轮相同。
+- 独立交付包与说明位于 `docs/deployments/rk3588-a8-recognized-three-vote-20261127/`；大型工件在忽略目录 `artifacts/recognized-three-vote-a8-20261127/`。部署 tar SHA-256 `0739a32623f549943b5fcb7b5900c9fc1b4f7bf53de3dbd3900b8decad739123`，程序、配置、模型、启动/停止脚本的包内哈希本地 `sha256sum -c payload.sha256` 和 `sha256sum -c models.sha256` 全通过；脚本 `sh -n` 通过。模型清单 SHA-256 `1ff2ad62b3ac7090bc650ff66d677b19a6d5249b89da4c6007abd71caabf5508`，配置 SHA-256 `5758d443899e52c42698ad638587f52ecb67a6548087b129c546445ed7de0931`。本轮未在开发板原生运行，未安装或运行于吊舱；吊舱视觉效果及交互控制尚待人工检验。
+
+### Handoff
+
+- 请协调和 Debug 对话接收源码 `fe7aa10bce7080955321c6102a83b8045a53b5f0` 和本轮交付记录；独立候选程序与包已就绪，但共享 `STATUS.md`/`integration-contract.yaml` 未更新，也没有协调认可的生产 handoff。旧 `fdf6ba2` 吊舱候选保持原状，人工安装和点选测试后再评估三项改动是否达到目标。
+
+## 2026-11-27T11:12:00+08:00 已识别目标三项响应判定及显示切换主机候选
+
+- 分支/工作树 `codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`；本轮实际消费本分支已提交候选 `07edbaa8ec5984f87d95e96ebf4b0f7154a004bb`，其基础为本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`。重新核对 `Debug@18f2673fbb65e2a27acf93241afb9b3e8bebf0ec`、A8 编译任务 `23ec614b198380033ce21947970adbe922831968` 等分支头，没有消费未集成内容；`integration-contract.yaml` SHA-256 `df76f965a63143b73b4fb65168eccb01fc2cc876ba5dddb39d33691cd7a7c095`，仍无协调批准的最新板端 handoff。本节源码及测试与进度记录同一提交，确切结果提交以 Git 提交身份为准。
+- 用户要求的三项修改：已识别目标 `recognized_suspect_min_failed_metrics` 默认及 RK3588 候选配置均为 `3`；去重计算绝对/相对响应失败，PSR 与峰值区分度单项急跌不再独自触发 `SUSPECTED`，APCE 单项急跌仍可触发。原始分数底线、几何及其他安全检查不变；低于三项但出现响应下降的可靠/弱观测暂停模板学习。`SUSPECTED` 显示框保持检测器得到的相对中心偏移，临时中心每帧最多移动显示框较大边的 15%；恢复 `TRACKING` 后从当前显示位置再平滑 3 帧。控制框及 A8 库、串口协议未改。配置文件 `rk3566/nanotrack_v3/config/rk3588-ten-car-identity.conf` SHA-256 `5758d443899e52c42698ad638587f52ecb67a6548087b129c546445ed7de0931`。
+- 主机实际执行 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-recognized-suspect-3-host -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build /tmp/nt-recognized-suspect-3-host -j4`、`ctest --test-dir /tmp/nt-recognized-suspect-3-host --output-on-failure -j4`，观察到 **25/25 PASS**。构建日志 `/tmp/nt-recognized-suspect-3-build.log` SHA-256 `bfa255d751dd146695646a0b1516d060df1659cf040ab41c5fe42e3ad1c92682`；测试日志 `/tmp/nt-recognized-suspect-3-ctest.log` SHA-256 `027ebd1e5cc9edf6ede37ddeed2f2fb574c6260742c68a1c581bc5de65ae3c8d`。新增测试覆盖 9323 类似 PSR/峰值区分度下降、APCE 单项急跌、三项进入、几何/分数底线、显示中心偏移及切换步长；历史检测器守护测试显式沿用旧阈值 1，确保其原有守护断言仍有效。主机合成事件不代表吊舱图像回放或人工视觉验收。
+
+### Handoff
+
+- 请协调和 Debug 对话接收本轮结果提交并评审：识别目标响应门槛变为三项及显示框进入/离开 `SUSPECTED` 时的平滑；`STATUS.md` 和共享契约尚未修改。本轮是用户要求的独立吊舱候选，不是生产批准或新开发板验收。后续 A8 编译和独立包身份将追加记录，人工测试结果需由用户回报。
+
+## 2026-11-27T10:38:14+08:00 A8 交叉编译和吊舱静态预检
+
+- 分支/工作树 `codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`；本轮实际消费已提交源码 `fdf6ba2ee510ddf75736c35caaa661b75687de2e`（基线 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`），没有消费其他任务未集成候选。配套 A8 AI 接口源码、配置、脚本和部署说明位于 `docs/deployments/rk3588-a8-recognized-display-20261127/`，随本节结果提交。A8 接口在初始化时将算法检测显示框交给 `rect[1]`、`rect_show`；`rect[0]` 仍为点选控制框；A8 库及串口协议未修改。库 `A8_libs/libviewlink.a` SHA-256 `fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040`，AI 适配源码 SHA-256 `863c7b15527f980497c83b0cfa2c5ca2f0605b784007cdff36190811d0af24f6`。
+- WSL 编译机 `192.168.1.105:2222` 上用仓库提交源码和适配源码组装 `/home/wjm/a8-recognized-display-fdf6ba2-20261127/input/`，输入 tar SHA-256 `dd5dc088ba9a5992477678e5cb4d94b6ccd09637466aa93338e9262d94951a9f`。执行 `flock -n /tmp/codex-a8-build.lock bash /home/wjm/a8-recognized-display-fdf6ba2-20261127/input/build-wsl.sh` 成功，日志 `/home/wjm/a8-recognized-display-fdf6ba2-20261127/build.log` SHA-256 `da5f8836dee5e0397757d2935963d6e71bd21c5566aeb880426a8ad43a8d3ea8`；AArch64 程序 `/home/wjm/a8-recognized-display-fdf6ba2-20261127/viewlink_app` SHA-256 `f3671802b6b3f428ac12c54e36a177670789fc6db82e29ce319af347449838e6`。WSL 原有四项源码和程序哈希在构建后恢复，恢复清单 SHA-256 `f11dd9db0c784c63aa5e08215aae0f577d02d478f6e4a0b7aef2b211f827b40e`。大型输入、部署包、二进制和日志另存于本工作树忽略目录 `artifacts/recognized-display-a8-20261127/`；哈希清单已入 Git。
+- 部署 tar SHA-256 `f9e2afc10d8039f329a36564f4b333ee7492d5f27ccd9a2170711bb8c6d5ff3d`，已安装到吊舱 `192.168.2.119:/app/nanotrack_rk3588_recognized_display_fdf6ba2_20261127/`。吊舱实际执行 `sha256sum -c payload.sha256`、`sha256sum -c models.sha256` 全部通过，七个模型/manifest/labels 文件均匹配；执行 `sh start-test.sh --check` 得到 `CHECK OK; program not started`。本次预检日志 `/app/nanotrack_rk3588_recognized_display_fdf6ba2_20261127/log/preflight-limit-0-979-7851/`；其中 `input-check.log` SHA-256 `a3d1e7d91d1d2c30c9a11deb99984d2e9e6030e88b4e0f240ebcba79adb924aa`、`video-preflight.log` SHA-256 `f40b92b611c389c6d9dcb5914841589f444415b11e2619e3ac3764ae3fb22885`。原 `/app/bin/viewlink_app` SHA-256 `46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70` 未变。候选未启动，尚无吊舱视觉/跟踪效果证据。手动启动和停止命令、运行日志位置见部署 README。配置默认 `AI_CONTROL_LIMIT=0`、`AI_DEBUG_IMAGES=0`，未改 UNKNOWN 策略或几何门槛。
+
+### Handoff
+
+- 请协调和 Debug 对话接收本次结果提交及 `fdf6ba2` 源码候选，评审已识别目标的检测显示框、保留平滑门槛和 A8 初始化输出语义。共享 `STATUS.md`、`integration-contract.yaml` 未修改；本次是用户要求的隔离吊舱试测候选，没有协调认可的生产 handoff 或开发板新验收。等待用户手动点选白车/黑车等目标报告显示贴合和抖动情况后再判断效果；不以静态预检代替人工验收。
+
+## 2026-11-27T10:28:07+08:00 可识别目标检测框显示主机候选
+
+- 用户在分析吊舱 `manual-limit-0-1502-14754` 的白车/黑车两次点选后要求：可识别目标使用检测框显示，但保持稳定。分支/工作树 `codex/rk3588-recognized-display` / `/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking`，干净起点及实际消费本地 `main@a2cdefa609ef3fd6bbcbf937f2d8eccb51377741`；`Debug@18f2673fbb65e2a27acf93241afb9b3e8bebf0ec` 只核对、未消费。源码差异仅 `AdaptiveDisplayBox`、RK3588 显式配置和对应单测，不改控制框、串口协议、A8 库或 UNKNOWN 显示路径。协调契约 `latest_handoff.available=false`，此项仍是隔离候选。
+- 现移除车辆检测框强制重定心至 NanoTrack 中心以及后续检测修正的零中心偏移；初始化显示框使用裁剪后的检测框，确认后的检测框同时提供显示中心和尺寸，保留零额外留边。RK3588 配置 `display_detector_blend_alpha=1.00`，表示确认框是平滑目标；原有两次一致检测确认、类别/几何/竞争候选过滤、三帧中位与死区平滑、每帧 5% 尺寸步长继续约束实际显示输出。配置 SHA-256 `e2ad5128093875d52ae5ea8776e7ebc388f0e81dc6954b8d83ff3e3a8659be96`。初始点选控制框仍是点击框，不能因显示框调整而改变伺服输入。
+- 实际 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-recognized-display-host -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-recognized-display-host -j4`、`ctest --test-dir /tmp/nt-recognized-display-host --output-on-failure -j4`：**25/25 PASS**。最终 build/CTest 日志 SHA-256 `bb80cdcf0722200dfc00eb58d3d1db998a60b50ebeb8fa448347efed5852afd7` / `634daedb7c8fa203a74f044843252a481bd3d436344ea0d050e45ef9fb97cce8`；测试覆盖车框初始和持续检测中心、尺寸、同类邻车拒绝、交替检测抖动及持续中心修正。`git diff --check` 通过。无 RK3588 板端或吊舱画面实测，不以主机测试声称视觉效果验收。
+
+### Handoff
+
+- 请协调和 Debug 对话接收本节结果提交，评审类 2 车辆显示中心从跟踪器改为检测器确认框的语义；共享 STATUS 和 integration-contract 未修改。下一步补 A8 算法接口的初始化显示输出，交叉编译独立程序，做吊舱静态预检后由用户手动启动、点选测试。A8 候选和人工效果另行记录，不把本条主机候选视为板端交付。
 
 ## 2026-11-20T11:47:16+08:00 UNKNOWN 两项策略及恢复/搜索连续性集成
 
-- 用户要求合并当前改动，按此前约定集成到本地main和Debug；本节目标 `Debug` / `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`，干净起点 `af9e5dbbac08c07b35e8f3c8ad6917d19af0b0e2`。实际消费跨编译已提交 `e91a490910952efdaf7878d6b51db693d0597b70`，其中算法提交 `99567634db1bfdf8cf59bbd5f5d01631e5057272` 与 `b486a8db8d6411bfc4649eaeb82a274f34c0d028`。本节随源码形成结果提交，可由本分支 `git log -1 --format=%H -- docs/progress/cross-compile.md` 查询。远端起点核对main `80fa51e02a9692136e1f69c17d804eba681dc9e7`、Debug `af9e5dbbac08c07b35e8f3c8ad6917d19af0b0e2`；开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`、数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`、实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c` 未消费。
+- 用户要求合并当前改动，按此前约定集成到本地main和Debug；本节目标 `main` / `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration`，干净起点 `80fa51e02a9692136e1f69c17d804eba681dc9e7`。实际消费跨编译已提交 `e91a490910952efdaf7878d6b51db693d0597b70`，其中算法提交 `99567634db1bfdf8cf59bbd5f5d01631e5057272` 与 `b486a8db8d6411bfc4649eaeb82a274f34c0d028`。本节随源码形成结果提交，可由本分支 `git log -1 --format=%H -- docs/progress/cross-compile.md` 查询。远端起点核对main `80fa51e02a9692136e1f69c17d804eba681dc9e7`、Debug `af9e5dbbac08c07b35e8f3c8ad6917d19af0b0e2`；开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`、数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`、实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c` 未消费。
 - 8个通用算法/配置解析/日志/测试文件精确取自已提交源码；保留两分支界面差异，Debug十个专有交互文件未变。新增 `rk3566/nanotrack_v3/config/rk3588-unknown-recovery-consistency.conf`，与已部署候选controller配置逐字节相同，SHA-256 `7adee7d651ff861f658b7b6f0bc4f212ab89da89cbcf126eec8fbbe6ff2991f6`。通过既有 `--controller-config` 入口选择该配置即可启用UNKNOWN两项失败、1500ms容忍、60ms恢复与120ms连续临时位置搜索起点；全局默认仍保持原兼容行为。单项异常跟踪但暂停学习，绝对/相对指标去重；几何和已识别目标分流保持原样。
-- `git diff e91a490 -- <8 files>` 零差异，两个分支上述9项文件一致，`git diff --cached --check`通过。实际 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-integrate-current-debug -DENABLE_RKNN_RUNTIME=OFF` 与 `cmake --build /tmp/nt-integrate-current-debug -j2`成功；两边CTests依次运行避免共用/tmp冲突，本分支 `ctest --test-dir /tmp/nt-integrate-current-debug --output-on-failure -j2` **23/23 PASS**。配置日志SHA `01e521307d39401b3d0c9713b762309e3d79750ace7f185113acd6a87824aebe`、构建日志 `e6b6a533722c2af5a6ba7eceddf4175842c8f8addb1b4f7b2b2d2eb5e0185817`、CTest日志 `96ef9c3f57f21a2527ca27b4169c5b5343c35124c832a3ea444b68551904b91d`，路径分别为 `/tmp/nt-integrate-current-debug-configure.log`、`/tmp/nt-integrate-current-debug-build.log`、`/tmp/nt-integrate-current-debug-ctest.log`；主机test_long_term_controller `658b573a4d6219eb91f3a020589c8dd880687c98d730c9c4b13d61ad9319f732`。本轮不改Python评测代码，未重复其既有回归。
+- `git diff e91a490 -- <8 files>` 零差异，两个分支上述9项文件一致，`git diff --cached --check`通过。实际 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-integrate-current-main -DENABLE_RKNN_RUNTIME=OFF` 与 `cmake --build /tmp/nt-integrate-current-main -j2`成功；两边CTests依次运行避免共用/tmp冲突，本分支 `ctest --test-dir /tmp/nt-integrate-current-main --output-on-failure -j2` **23/23 PASS**。配置日志SHA `48bb8b2a1428643b4f62eb60f533e7b0f02b5b7a26cba03f7e72d938f889fb8b`、构建日志 `19663038ae83e2623d062201be21467ad390ddf66c591086244f393722708766`、CTest日志 `29b1b13ed31dbf53e9d1a81254aa710eec2f8b1bf608054bd1d9107f0a695592`，路径分别为 `/tmp/nt-integrate-current-main-configure.log`、`/tmp/nt-integrate-current-main-build.log`、`/tmp/nt-integrate-current-main-ctest.log`；主机test_long_term_controller `36ac6819428268261f039a539b7c99440f7cc7919cbc83463c9997a936717568`。本轮不改Python评测代码，未重复其既有回归。
 - 仅源码集成；本轮未连接/改变吊舱进程、未交叉编译新二进制、未新增板端或人测验收。原部署仍绑定b486a8d、程序 `c18b5277029f79754f03d0031aa51a0fdbc7af6c5f06aa7c595d3d70be2a5e6e`，部署候选不能自动视为生产批准。本轮用户请求合并，尚未推送远端。部署专用脚本/工件记录保留跨编译分支。
 
 ### Handoff

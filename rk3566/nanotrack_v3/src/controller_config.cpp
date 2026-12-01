@@ -122,6 +122,7 @@ void set_value(ControllerConfig& config,
   else if (key == "display_stability_size_alpha") config.display_stability_size_alpha = parse_float(key, value);
   else if (key == "display_stability_max_center_step_ratio") config.display_stability_max_center_step_ratio = parse_float(key, value);
   else if (key == "display_stability_max_center_lag_ratio") config.display_stability_max_center_lag_ratio = parse_float(key, value);
+  else if (key == "display_suspected_max_center_step_ratio") config.display_suspected_max_center_step_ratio = parse_float(key, value);
   else if (key == "display_detection_consistency_iou") config.display_detection_consistency_iou = parse_float(key, value);
   else if (key == "display_detection_confirmations") config.display_detection_confirmations = parse_int(key, value);
   else if (key == "display_reacquisition_blend_frames") config.display_reacquisition_blend_frames = parse_int(key, value);
@@ -159,6 +160,10 @@ void set_value(ControllerConfig& config,
   else if (key == "frozen_motion_position_reanchor_enabled") config.frozen_motion_position_reanchor_enabled = parse_bool(key, value);
   else if (key == "recovery_motion_audit_enabled") config.recovery_motion_audit_enabled = parse_bool(key, value);
   else if (key == "detector_identity_enabled") config.detector_identity_enabled = parse_bool(key, value);
+  else if (key == "detector_aligned_initialization_enabled") config.detector_aligned_initialization_enabled = parse_bool(key, value);
+  else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
+  else if (key == "tracking_instance_guide_prefetch_enabled") config.tracking_instance_guide_prefetch_enabled = parse_bool(key, value);
+  else if (key == "tracking_instance_guide_max_age_ms") config.tracking_instance_guide_max_age_ms = parse_integer(key, value);
   else if (key == "suspected_detector_guard_min_confidence") config.suspected_detector_guard_min_confidence = parse_float(key, value);
   else if (key == "suspected_detector_guard_min_iou") config.suspected_detector_guard_min_iou = parse_float(key, value);
   else if (key == "suspected_detector_guard_required_hits") config.suspected_detector_guard_required_hits = parse_int(key, value);
@@ -267,6 +272,8 @@ ControllerConfig default_controller_config(const std::string& sensor) {
 }
 
 void validate_controller_config(const ControllerConfig& config) {
+  if (config.tracking_instance_guide_max_age_ms < 1 || config.tracking_instance_guide_max_age_ms > 300)
+    throw std::invalid_argument("tracking_instance_guide_max_age_ms must be in [1,300]");
   if (config.sensor != "visible" && config.sensor != "infrared") {
     throw std::invalid_argument("sensor must be visible or infrared");
   }
@@ -371,7 +378,8 @@ void validate_controller_config(const ControllerConfig& config) {
       config.display_stability_center_alpha,
       config.display_stability_size_alpha,
       config.display_stability_max_center_step_ratio,
-      config.display_stability_max_center_lag_ratio};
+      config.display_stability_max_center_lag_ratio,
+      config.display_suspected_max_center_step_ratio};
   for (const float value : display_ratios) {
     if (!std::isfinite(value) || value < 0.0F || value > 1.0F) {
       throw std::invalid_argument("adaptive display ratios must be in [0,1]");
@@ -383,6 +391,7 @@ void validate_controller_config(const ControllerConfig& config) {
       config.display_stability_size_alpha <= 0.0F ||
       config.display_stability_max_center_step_ratio <= 0.0F ||
       config.display_stability_max_center_lag_ratio <= 0.0F ||
+      config.display_suspected_max_center_step_ratio <= 0.0F ||
       config.display_max_size_step_ratio <= 0.0F ||
       config.display_detection_consistency_iou <= 0.0F ||
       config.display_detection_confirmations < 1 ||
@@ -660,6 +669,7 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.display_stability_size_alpha << '|'
          << config.display_stability_max_center_step_ratio << '|'
          << config.display_stability_max_center_lag_ratio << '|'
+         << config.display_suspected_max_center_step_ratio << '|'
          << config.display_detection_consistency_iou << '|'
          << config.display_detection_confirmations << '|'
          << config.display_reacquisition_blend_frames << '|'
@@ -730,6 +740,10 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.visual_suspect_min_confidence << '|'
          << config.suspected_detector_guard_enabled << '|'
          << config.detector_identity_enabled << '|'
+         << config.detector_aligned_initialization_enabled << '|'
+         << config.tracking_instance_guide_enabled << '|'
+         << config.tracking_instance_guide_prefetch_enabled << '|'
+         << config.tracking_instance_guide_max_age_ms << '|'
          << config.recovery_motion_audit_enabled << '|'
          << config.frozen_motion_position_reanchor_enabled << '|'
          << config.recovery_confident_motion_gate_enabled << '|'

@@ -1,0 +1,105 @@
+{
+  "recorded_at": "2026-11-29T23:05:46+08:00",
+  "branch": "codex/integrate-three-tracking-improvements",
+  "worktree": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking",
+  "base_main": "54013be6687cc5953b41267c3e5fbf04477d2735",
+  "source_branch_head": "e3d439e4c816c642a8bb7ec1955a6879ea115cb2",
+  "consumed_commits": [
+    {
+      "commit": "6370389309329eb87f4fd20bffb4127ed46a32bb",
+      "selection": "unique detector-aligned initialization"
+    },
+    {
+      "commit": "dd680a4696e631a91ed8f5461e317e096169fcfe",
+      "selection": "independent instance guide and initial camera reference"
+    },
+    {
+      "commit": "62e179687605e05c4d710950fcda0b7511919920",
+      "selection": "selective diagonal center deadband and association gap"
+    },
+    {
+      "commit": "dcb5175e54633d6a57eb687698e24b1314770a7d",
+      "selection": "reject partial vehicle detections"
+    },
+    {
+      "commit": "1eb5159f6e65443096ba77586468dd6c7484e7f1",
+      "selection": "only configurable proposal max age; exclude shape resizing"
+    },
+    {
+      "commit": "38f49bc1bb603a26456a0b40821147b38c349781",
+      "selection": "early nonblocking detector poll with single post-inference dispatch"
+    }
+  ],
+  "extraction": "Selective committed-source extraction onto main; not a whole experimental branch merge. No uncommitted source consumed.",
+  "excluded": [
+    "search-time independent identity veto 22193a6",
+    "shape resizing",
+    "axis-specific deadband",
+    "uncommitted response-grid observer",
+    "other experimental controller and timing changes"
+  ],
+  "source_files": {
+    "rk3566/nanotrack_v3/config/rk3588-ten-car-identity.conf": "b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b",
+    "rk3566/nanotrack_v3/include/controller_config.hpp": "b560e3c4b57494d3283f2fd5570bb700661fc1cfd7e4c5de8f9c8400b4defcc3",
+    "rk3566/nanotrack_v3/include/long_term_runtime.hpp": "11bdf3b4c32a8862ed69db771afa4d9be03b23662efa047001dbd4d04deb5a0a",
+    "rk3566/nanotrack_v3/include/phase_camera_motion.hpp": "e1b380e94a9ac2f549a5dbb7e2d04b084372cc2df529bc1f0448ada0c0788f67",
+    "rk3566/nanotrack_v3/src/controller_config.cpp": "58632c5d5f519d51591c0703b0e5303e524361165a17a9e11a51e5dec3e5b34b",
+    "rk3566/nanotrack_v3/src/long_term_runtime.cpp": "d593dd266e4b1910d9eeec0e81109cf896d58adaaf2274312a284cf5c397a936",
+    "rk3566/nanotrack_v3/src/main.cpp": "af1bb6d6323bdb1ccb54f54c999e53999aa8ecf4a7330a08141b32cbf680ed25",
+    "rk3566/nanotrack_v3/src/tracking_log.cpp": "23d7444520b911bc327f954809883d23d91e5d015a0c798888562bb744efcc95",
+    "rk3566/nanotrack_v3/tests/test_controller_support.cpp": "fbb2e04105ab24f67c7512ee62a3a804e575a27ceb29ea296cb424f13f01e7f4",
+    "rk3566/nanotrack_v3/tests/test_long_term_runtime.cpp": "cd7b15c4b5dd881fd89fdf1737aa29f875e796c5d3b1ddd9278ffb4d8de83a99",
+    "rk3566/nanotrack_v3/tests/test_tracking_log.cpp": "5d95f37b91b1ffac8c7b33b6ce5048f7c40b5f6b93c6eb4fc1e05778f75c5aef",
+    "rk3566/nanotrack_v3/include/continuous_instance_guide.hpp": "050b21c8b11d20c2a6ae887e35cd9137e8c435c5936c3d1c9c0a2ce657c8d662"
+  },
+  "previous_evidence": [
+    {
+      "manifest_ref": "e3d439e4c816c642a8bb7ec1955a6879ea115cb2:docs/experiments/rk3588-pod-replay-20261129/detector-seed-results.json",
+      "manifest_sha256": "c38e31845f9d8b067ab49646f90a1724030b683e7d62552cfbfdba48393fae34",
+      "source_commit": "6370389309329eb87f4fd20bffb4127ed46a32bb",
+      "archive_path": "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/pod-replay-optimization-20261129/nt-seed-18-runs.tgz",
+      "archive_sha256": "a6a220fbf23dda2815fb638e132eb193b70e656e1d548b6d40f0742fc07eeff2",
+      "boundary": "Larger experimental snapshot; not native acceptance of this selective integration."
+    },
+    {
+      "manifest_ref": "e3d439e4c816c642a8bb7ec1955a6879ea115cb2:docs/experiments/rk3588-pod-replay-20261129/instance-guide-partial-results.json",
+      "manifest_sha256": "d624bd9345e6d01979559aa00521354388511e49a4656207d063ad64b5551fc7",
+      "source_commit": "dcb5175e54633d6a57eb687698e24b1314770a7d",
+      "archive_path": "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/pod-replay-optimization-20261129/nt-partial-dcb5175.tgz",
+      "archive_sha256": "4b967c3db6a15af407e69b424276164e92de7d85c54af096807be45a37991de3",
+      "boundary": "Larger experimental snapshot; not native acceptance of this selective integration."
+    },
+    {
+      "manifest_ref": "e3d439e4c816c642a8bb7ec1955a6879ea115cb2:docs/experiments/rk3588-pod-replay-20261129/instance-guide-prefetch-results.json",
+      "manifest_sha256": "164bfd7d806f4b4fe5cf96c1c69de85e85cb5134e596cba46622d1d081943206",
+      "source_commit": "38f49bc1bb603a26456a0b40821147b38c349781",
+      "archive_path": "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/pod-replay-optimization-20261129/nt-prefetch-38f49bc.tgz",
+      "archive_sha256": "e646c6a8611c302265ea538217da35ef79b503449f866ea32c0f4de8a83a97ed",
+      "boundary": "Larger experimental snapshot; not native acceptance of this selective integration."
+    }
+  ],
+  "verification": {
+    "host_ctest": "25/25 PASS, 8.14 seconds",
+    "host_build_command": "cmake -S rk3566/nanotrack_v3 -B /tmp/nt-integrate-three-main -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON && cmake --build /tmp/nt-integrate-three-main -j4 && ctest --test-dir /tmp/nt-integrate-three-main --output-on-failure",
+    "native_entrypoint_host_syntax": "c++ -std=c++17 -Wall -Wextra -Wpedantic -fsyntax-only -I rk3566/nanotrack_v3/include -I /home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122 -I /usr/local/include/opencv4 rk3566/nanotrack_v3/src/main.cpp; exit 0, no diagnostics",
+    "rknn_header_sha256": "c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a",
+    "runtime_test_binary": {
+      "path": "/tmp/nt-integrate-three-main/test_long_term_runtime",
+      "sha256": "5db9982ed935414c0f31f559c80757e6ddff14dcd4891fbaed8ad2a2280f5982"
+    },
+    "logs": {
+      "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/integrate-three-20261129/ctest.log": "accfdf253c12dd7afc0daf7b2ee5431593c8eb57e5c2f2f7d2f007276cb0e6b7",
+      "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/integrate-three-20261129/main-syntax.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "board_run_of_integrated_snapshot": false,
+    "pod_deployed": false,
+    "production_handoff": false
+  },
+  "configuration": {
+    "generic_defaults": "all three feature switches false; proposal max age 300 ms",
+    "rk3588_profile": "rk3566/nanotrack_v3/config/rk3588-ten-car-identity.conf enables all three; max age 150 ms",
+    "camera_dependency": "Guide/prefetch require valid initial and per-frame CameraTranslation; native CLI supports --camera-motion true. A8 adapter has not been wired.",
+    "adapter_handoff": "Before production integration, A8 adapter must honor initialization_seed_unverified/control_valid; old host_tracking_available alone is insufficient.",
+    "logging": "session.json adds seed box/alignment/reason; existing frames.csv schema 17 remains unchanged. INSTANCE_GUIDE stdout records application, source, age and reason."
+  }
+}

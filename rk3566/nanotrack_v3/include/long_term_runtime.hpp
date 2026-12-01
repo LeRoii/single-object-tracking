@@ -2,6 +2,7 @@
 
 #include "adaptive_display_box.hpp"
 #include "corroborated_motion.hpp"
+#include "continuous_instance_guide.hpp"
 #include "detector_adapter.hpp"
 #include "detector_track_identity.hpp"
 #include "long_term_controller.hpp"
@@ -43,6 +44,9 @@ struct TargetClassInitializationResult {
   std::uint64_t frame_id = 0;
   std::int64_t timestamp_ms = 0;
   BBox original_roi{};
+  BBox tracker_seed_bbox{};
+  std::string tracker_seed_reason = "DISABLED";
+  bool detector_aligned_seed = false;
   int requested_class_id = -1;
   std::optional<std::uint64_t> request_id;
   std::optional<DetectorBatch> batch;
@@ -68,6 +72,15 @@ struct TemplateSlotRevocation {
 const char* to_string(TemplateSlotRevocationReason reason);
 
 struct RuntimeFrameResult {
+  bool instance_guide_applied = false;
+  bool instance_guide_prefetched = false;
+  std::optional<BBox> instance_guide_proposal;
+  std::optional<BBox> instance_guide_crop;
+  const char* instance_guide_reason = "DISABLED";
+  const char* instance_guide_update = "NONE";
+  std::uint64_t instance_guide_source = 0;
+  std::int64_t instance_guide_age_ms = -1;
+  bool initialization_seed_unverified = false;
   std::size_t identity_tracks = 0;
   std::size_t identity_consistent_tracks = 0;
   std::size_t identity_votes = 0;
@@ -142,7 +155,8 @@ class LongTermRuntime {
                                              const BBox& initial_bbox,
                                              std::uint64_t frame_id,
                                              std::int64_t timestamp_ms,
-                                             InitializationClassSelection selection = {});
+                                             InitializationClassSelection selection = {},
+                                             const std::optional<CameraTranslation>& initial_camera = std::nullopt);
   RuntimeFrameResult process_frame(const ImageView& image,
                                    std::uint64_t frame_id,
                                    std::int64_t timestamp_ms,
@@ -173,6 +187,7 @@ class LongTermRuntime {
   TargetClassInitializationResult last_initialization_{};
   bool detector_configured_ = false;
   bool initialized_ = false;
+  bool initialization_seed_pending_ = false;
   bool frame_open_ = false;
   std::optional<std::uint64_t> staged_template_slot_id_;
   std::optional<TemplateSlotRevocation> pending_template_slot_revocation_;
@@ -192,6 +207,7 @@ class LongTermRuntime {
   };
   std::deque<GuardObservation> guard_observations_;
   DetectorTrackIdentity detector_identity_;
+  ContinuousInstanceGuide instance_guide_;
   std::optional<std::int64_t> last_guard_request_ms_;
   std::optional<std::uint64_t> last_guard_batch_frame_id_;
   std::optional<std::int64_t> last_guard_source_ms_;

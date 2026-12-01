@@ -844,6 +844,19 @@ LongTermController::EvaluatedObservation LongTermController::evaluate(
     result.quality = QualityLevel::kRejected;
   } else if (result.score_gate) {
     result.quality = QualityLevel::kReliable;
+  } else if (observation.template_kind == TemplateKind::kRecent &&
+             (plan.mode == TrackingMode::kTracking ||
+              plan.mode == TrackingMode::kSuspected) &&
+             !loss_start_ms_ && !recent_probation_ && !recovery_probation_ &&
+             target_class_.status != TargetClassStatus::kUnknown &&
+             config_.recognized_suspect_min_failed_metrics > 1 &&
+             metrics.raw_score >= config_.reliable_score &&
+             metrics.apce >= config_.reliable_apce &&
+             (metrics.psr < config_.weak_psr ||
+              metrics.peak_margin < config_.weak_peak_margin)) {
+    // A PSR or margin collapse counts toward the recognized vote, including
+    // when both collapse. APCE and raw-score floors retain their hard gates.
+    result.quality = QualityLevel::kWeak;
   } else if (metrics.raw_score >= config_.weak_score &&
              metrics.psr >= config_.weak_psr &&
              metrics.apce >= config_.weak_apce &&
@@ -1243,12 +1256,30 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
   const bool isolated_response_dip =
       reliable_failures == 1 && weak_failures <= 1;
   const bool recognized = target_class_.status != TargetClassStatus::kUnknown;
+  const bool recognized_voting = recognized &&
+      config_.recognized_suspect_min_failed_metrics > 1;
+  const bool long_dual_drop = response_baseline_.sustained_dual_drop(metrics);
+  const int recognized_response_mask =
+      (metrics.raw_score < config_.reliable_score ? 1 : 0) |
+      (metrics.psr < config_.reliable_psr || response.psr_drop || long_dual_drop ? 2 : 0) |
+      (metrics.apce < config_.reliable_apce || response.apce_drop || long_dual_drop ? 4 : 0) |
+      (metrics.peak_margin < config_.reliable_peak_margin ||
+       response.peak_margin_drop ? 8 : 0);
+  int recognized_response_failures = 0;
+  for (int bit = 1; bit <= 8; bit <<= 1)
+    recognized_response_failures += (recognized_response_mask & bit) != 0;
+  const bool acute_apce_dip = recognized_voting &&
+      recognized_response_failures == 1 &&
+      (metrics.apce < config_.weak_apce || response.apce_drop);
+  const bool acute_isolated_dip = recognized_voting
+      ? acute_apce_dip : isolated_response_dip;
   // Only weak (not rejected) observations may continue below the configured
   // entry count. Hard quality, geometry and visual-occlusion exits stay intact.
-  const bool recognized_below_entry = recognized && reliable_failures > 0 &&
-      reliable_failures < config_.recognized_suspect_min_failed_metrics &&
+  const bool recognized_below_entry = recognized_voting &&
+      recognized_response_failures > 0 &&
+      recognized_response_failures < config_.recognized_suspect_min_failed_metrics &&
       recent.quality == QualityLevel::kWeak;
-  if (recent.quality == QualityLevel::kRejected && !isolated_response_dip) {
+  if (recent.quality == QualityLevel::kRejected && !acute_isolated_dip) {
     return RecentDisposition::kSearch;
   }
 
@@ -1322,13 +1353,11 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
     output.tentative_motion_conflict = true;
     return RecentDisposition::kSearch;
   }
-  const bool recognized_entry_failure = recognized &&
-      config_.recognized_suspect_min_failed_metrics > 1 &&
-      reliable_failures >= config_.recognized_suspect_min_failed_metrics &&
-      recent.quality == QualityLevel::kWeak;
-  const bool degraded = (isolated_response_dip && !recognized_below_entry) ||
-                        recognized_entry_failure || drops >= 2 ||
-                        response_baseline_.sustained_dual_drop(metrics) ||
+  const bool recognized_entry_failure = recognized_voting &&
+      recognized_response_failures >= config_.recognized_suspect_min_failed_metrics;
+  const bool degraded = (acute_isolated_dip && !recognized_below_entry) ||
+                        recognized_entry_failure ||
+                        (!recognized_voting && (drops >= 2 || long_dual_drop)) ||
                         partial_visibility || joint_response_not_recovered ||
                         output.recovery_probation_geometry_conflict ||
                         (motion_inconsistent && (drops > 0 || response_weak));
@@ -3226,7 +3255,8 @@ ControllerOutput LongTermController::finish_frame(
       recognized_learning_paused =
           target_class_.status != TargetClassStatus::kUnknown &&
           disposition == RecentDisposition::kDirect &&
-          recent->quality == QualityLevel::kWeak;
+          (recent->quality == QualityLevel::kWeak || response.psr_drop ||
+           response.apce_drop || response.peak_margin_drop);
     }
     if (disposition == RecentDisposition::kTentative) {
       publish_tentative(plan, *selected, output);

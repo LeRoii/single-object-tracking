@@ -25,6 +25,10 @@ float center_x(const nanotrack::BBox& bbox) {
   return bbox.x + 0.5F * bbox.width;
 }
 
+float center_y(const nanotrack::BBox& bbox) {
+  return bbox.y + 0.5F * bbox.height;
+}
+
 nanotrack::ControllerConfig config() {
   auto value = nanotrack::default_controller_config("visible");
   value.adaptive_display_enabled = true;
@@ -159,7 +163,7 @@ void test_confirmed_detector_box_has_no_extra_margin() {
               "confirmed detector correction targets the unpadded detector box");
 }
 
-void test_car_detector_changes_size_without_shifting_center() {
+void test_car_detector_center_and_size_are_display_targets() {
   using namespace nanotrack;
   auto value = config();
   value.display_detector_blend_alpha = 1.0F;
@@ -169,14 +173,16 @@ void test_car_detector_changes_size_without_shifting_center() {
   const BBox tracked{90, 85, 20, 20};
   TargetClassState target = established(2, BBox{75, 80, 40, 30});
   display.initialize(tracked, target, FrameSize{200, 200});
-  expect_true(close(center_x(display.current()), center_x(tracked)) &&
-                  close(display.current().width, 40.0F),
-              "car detector initialization supplies size while tracker supplies center");
+  expect_true(close(display.current().x, 75.0F) &&
+                  close(display.current().y, 80.0F) &&
+                  close(display.current().width, 40.0F) &&
+                  close(display.current().height, 30.0F),
+              "car initialization displays the clipped detector box, including its center");
   target.selected_candidate.reset();
   ControllerOutput output = tracking_output(tracked);
   DetectorBatch batch;
   batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
-  batch.candidates = {DetectorCandidate{BBox{75, 80, 40, 30}, 0.9F, 2}};
+  batch.candidates = {DetectorCandidate{BBox{70, 80, 40, 30}, 0.9F, 2}};
   AdaptiveDisplayDiagnostics diagnostics;
   batch.source_frame_id = 1;
   display.ingest(batch, output, target);
@@ -185,9 +191,72 @@ void test_car_detector_changes_size_without_shifting_center() {
   display.ingest(batch, output, target);
   const BBox confirmed = display.update(output, target, diagnostics);
   expect_true(diagnostics.correction_applied &&
-                  close(center_x(confirmed), center_x(tracked)) &&
-                  close(confirmed.width, 40.0F),
-              "confirmed detector refresh cannot offset the car display center");
+                  close(confirmed.x, 70.0F) &&
+                  close(confirmed.y, 80.0F) &&
+                  close(confirmed.width, 40.0F) &&
+                  close(confirmed.height, 30.0F),
+              "confirmed car refresh targets the detector box without padding");
+
+  batch.source_frame_id = 3;
+  batch.candidates = {DetectorCandidate{BBox{130, 80, 40, 30}, 0.99F, 2}};
+  display.ingest(batch, output, target);
+  display.update(output, target, diagnostics);
+  expect_true(!diagnostics.correction_applied &&
+                  close(center_x(display.current()), center_x(confirmed)),
+              "a neighboring same-class car outside the tracked center cannot jump the display");
+}
+
+void test_confirmed_detector_jitter_is_smoothed() {
+  using namespace nanotrack;
+  auto value = config();
+  value.display_detector_blend_alpha = 1.0F;
+  value.display_stability_enabled = true;
+  value.display_center_smoothing_alpha = 1.0F;
+  const BBox tracked{400, 300, 100, 100};
+  TargetClassState target = established(2, BBox{390, 295, 100, 100});
+  AdaptiveDisplayBox display(value);
+  display.initialize(tracked, target, FrameSize{1000, 800});
+  target.selected_candidate.reset();
+  ControllerOutput output = tracking_output(tracked);
+  AdaptiveDisplayDiagnostics diagnostics;
+  display.update(output, target, diagnostics);
+  float min_center = center_x(display.current());
+  float max_center = min_center;
+  float min_width = display.current().width;
+  float max_width = min_width;
+  for (int frame = 1; frame <= 60; ++frame) {
+    DetectorBatch batch;
+    batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+    batch.source_frame_id = frame;
+    const float sign = frame % 2 == 0 ? 1.0F : -1.0F;
+    batch.candidates = {DetectorCandidate{
+        BBox{390.0F + 4.0F * sign, 295.0F - 4.0F * sign,
+             100.0F + 4.0F * sign, 100.0F - 4.0F * sign}, 0.9F, 2}};
+    display.ingest(batch, output, target);
+    const BBox shown = display.update(output, target, diagnostics);
+    min_center = std::min(min_center, center_x(shown));
+    max_center = std::max(max_center, center_x(shown));
+    min_width = std::min(min_width, shown.width);
+    max_width = std::max(max_width, shown.width);
+  }
+  expect_true(max_center - min_center < 5.0F && max_width - min_width < 5.0F,
+              "alternating confirmed detector boxes remain visually stable");
+
+  AdaptiveDisplayBox corrected(value);
+  corrected.initialize(tracked, established(2, BBox{390, 295, 100, 100}),
+                       FrameSize{1000, 800});
+  corrected.update(output, target, diagnostics);
+  for (int frame = 1; frame <= 40; ++frame) {
+    DetectorBatch batch;
+    batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+    batch.source_frame_id = frame;
+    batch.candidates = {DetectorCandidate{BBox{420, 295, 100, 100}, 0.9F, 2}};
+    corrected.ingest(batch, output, target);
+    corrected.update(output, target, diagnostics);
+  }
+  expect_true(center_x(corrected.current()) > 464.0F &&
+                  center_x(corrected.current()) < 471.0F,
+              "persistent same-target detector center corrects the display without a jump");
 }
 
 void test_adaptive_cadence() {
@@ -487,6 +556,51 @@ void test_fast_motion_and_suspected_recovery_have_bounded_display_steps() {
                   " tracked=" + std::to_string(center_x(tracked)));
 }
 
+void test_recognized_suspected_retains_detector_offset() {
+  using namespace nanotrack;
+  auto value = config();
+  value.display_detector_blend_alpha = 1.0F;
+  value.display_center_smoothing_alpha = 1.0F;
+  value.display_stability_enabled = true;
+  value.display_suspected_max_center_step_ratio = 0.15F;
+  const BBox tracked{400, 300, 100, 100};
+  const auto target = established(2, BBox{390, 275, 90, 80});
+  AdaptiveDisplayBox display(value);
+  display.initialize(tracked, target, FrameSize{1000, 800});
+  AdaptiveDisplayDiagnostics diagnostics;
+  const BBox before = display.update(tracking_output(tracked), target, diagnostics);
+
+  ControllerOutput suspected = tracking_output(tracked);
+  suspected.tracking_phase = TrackingPhase::kSuspected;
+  suspected.accepted = false;
+  suspected.observation_present = true;
+  suspected.control_bbox = BBox{402, 302, 100, 100};
+  const BBox first = display.update(suspected, target, diagnostics);
+  expect_true(diagnostics.source == DisplayBoxSource::kSuspectedFrozen &&
+                  std::fabs(center_x(first) - center_x(before)) < 5.0F &&
+                  std::fabs(center_y(first) - center_y(before)) < 5.0F &&
+                  close(center_x(suspected.control_bbox), 452.0F),
+              "recognized tentative display retains detector offset without changing control");
+
+  suspected.control_bbox = BBox{422, 322, 100, 100};
+  const BBox second = display.update(suspected, target, diagnostics);
+  expect_true(std::hypot(center_x(second) - center_x(first),
+                         center_y(second) - center_y(first)) <= 15.01F,
+              "recognized tentative center motion is bounded");
+
+  ControllerOutput recovered = tracking_output(BBox{422, 322, 100, 100});
+  const BBox third = display.update(recovered, target, diagnostics);
+  expect_true(std::hypot(center_x(third) - center_x(second),
+                         center_y(third) - center_y(second)) <= 15.01F &&
+                  recovered.control_bbox.x == 422.0F,
+              "recognized display resumes from its current position after suspicion");
+  for (int i = 0; i < 8; ++i)
+    display.update(recovered, target, diagnostics);
+  expect_true(std::fabs(center_x(display.current()) - 457.0F) < 3.0F &&
+                  std::fabs(center_y(display.current()) - 337.0F) < 3.0F,
+              "recognized display converges to the detector-offset tracker position");
+}
+
 void test_narrow_tall_handle_filters_size_jitter() {
   using namespace nanotrack;
   auto value = config();
@@ -661,7 +775,8 @@ int main() {
   test_detector_envelope_and_initialization();
   test_confirmation_and_search_freeze();
   test_confirmed_detector_box_has_no_extra_margin();
-  test_car_detector_changes_size_without_shifting_center();
+  test_car_detector_center_and_size_are_display_targets();
+  test_confirmed_detector_jitter_is_smoothed();
   test_adaptive_cadence();
   test_reacquisition_rebases_display_scale();
   test_display_center_is_independent_of_tracking_smoothing();
@@ -670,6 +785,7 @@ int main() {
   test_small_moving_target_does_not_lag();
   test_persistent_large_jump_is_eventually_followed();
   test_fast_motion_and_suspected_recovery_have_bounded_display_steps();
+  test_recognized_suspected_retains_detector_offset();
   test_narrow_tall_handle_filters_size_jitter();
   test_static_image_anchor_rejects_tracker_drift_and_releases_on_change();
   test_static_image_anchor_releases_on_local_edge_motion();

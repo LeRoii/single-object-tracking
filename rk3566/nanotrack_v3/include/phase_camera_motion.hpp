@@ -25,6 +25,10 @@ class PhaseCameraMotion {
     catch (const cv::Exception& e) { error = e.what(); }
   }
 
+  CameraTranslation reference() const {
+    auto result=offset_; result.valid=!previous_.empty(); return result;
+  }
+
   CameraTranslation update(const cv::Mat& frame) {
     const auto start = std::chrono::steady_clock::now();
     response = 0.0;
