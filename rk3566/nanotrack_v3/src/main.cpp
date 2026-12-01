@@ -947,11 +947,13 @@ int main(int argc, char** argv) {
                   << " phase=" << nanotrack::to_string(result.output.tracking_phase)
                   << '\n';
       }
-      if (result.guard_batch_received || result.visual_probe_ran) {
+      if (result.guard_batch_received || result.visual_probe_ran ||
+          result.guard_short_gap_bridge) {
         std::cout << "SUSPECT_EVIDENCE frame=" << source_frame
                   << " guard_active=" << result.guard_stream_active
                   << " guard_batch=" << result.guard_batch_received
                   << " guard_fresh=" << result.guard_batch_fresh
+                  << " guard_short_gap_bridge=" << result.guard_short_gap_bridge
                   << " source_found=" << result.guard_source_observation_found
                   << " trace=" << result.guard_trace_continuous
                   << " matches=" << result.guard_matching_candidates

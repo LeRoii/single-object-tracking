@@ -1261,6 +1261,44 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   const bool guard_source_fresh = next_guard_source_ms &&
       timestamp_ms >= *next_guard_source_ms &&
       timestamp_ms - *next_guard_source_ms <= guard_config.detector_stale_ms;
+  // A completed detector batch can age past the ordinary freshness limit one
+  // frame before its asynchronous successor arrives. Carry only an already
+  // confirmed, unambiguous hit through that short gap when both independent
+  // tracker heads still cover the same object. The bridge is provisional and
+  // does not extend the lifetime of detector candidates used for recovery.
+  const auto safe = std::find_if(result.observations.begin(),
+      result.observations.end(), [](const TrackerObservation& observation) {
+        return observation.template_kind == TemplateKind::kSafe;
+      });
+  const bool guard_short_gap_bridge = [&] {
+    if (!guard_config.suspected_tracklet_hold_enabled || !guard_stream ||
+        guard_batch || !result.detector.error.empty() ||
+        result.plan.tracking_phase != TrackingPhase::kSuspected ||
+        next_guard_hits < guard_config.suspected_detector_guard_required_hits ||
+        !next_guard_source_ms || !next_guard_confidence ||
+        *next_guard_confidence < 0.60F || !guard_source_iou ||
+        *guard_source_iou < guard_config.suspected_detector_guard_min_iou ||
+        !current_guard_box || recent == result.observations.end() ||
+        safe == result.observations.end()) return false;
+    const auto age = timestamp_ms - *next_guard_source_ms;
+    if (age <= guard_config.detector_stale_ms ||
+        age > guard_config.detector_stale_ms +
+            std::min<std::int64_t>(50, guard_config.motion_max_dt_ms)) return false;
+    const auto& recent_metrics = recent->metrics;
+    const auto& safe_metrics = safe->metrics;
+    return bbox_iou(recent->bbox, safe->bbox) >= 0.70F &&
+        bbox_iou(*current_guard_box, recent->bbox) >= 0.50F &&
+        bbox_iou(*current_guard_box, safe->bbox) >= 0.50F &&
+        recent_metrics.raw_score >= 0.80F * guard_config.weak_score &&
+        safe_metrics.raw_score >= guard_config.weak_score &&
+        recent_metrics.psr >= guard_config.weak_psr &&
+        safe_metrics.psr >= guard_config.weak_psr &&
+        recent_metrics.apce >= guard_config.reliable_apce &&
+        safe_metrics.apce >= guard_config.reliable_apce &&
+        recent_metrics.peak_margin >= guard_config.weak_peak_margin &&
+        safe_metrics.peak_margin >= guard_config.weak_peak_margin;
+  }();
+  result.guard_short_gap_bridge = guard_short_gap_bridge;
   // Independently received fresh confirmations can arrive on a weak
   // tracker frame. Preserve that unconsumed decision for the immediately
   // following frame only; the source batch itself is never made fresh again.
@@ -1280,7 +1318,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   if (guard_stream && recent != result.observations.end() &&
       next_guard_hits >= guard_config.suspected_detector_guard_required_hits &&
-      next_guard_candidate_bbox && (guard_source_fresh || pending_guard_frame) &&
+      next_guard_candidate_bbox &&
+      (guard_source_fresh || pending_guard_frame || guard_short_gap_bridge) &&
       current_guard_box && bbox_iou(*current_guard_box, recent->bbox) >= 0.15F) {
     result.plan.suspected_detector_presence = true;
     result.plan.suspected_detector_guard = guard_source_iou &&

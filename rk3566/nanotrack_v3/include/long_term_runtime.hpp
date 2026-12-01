@@ -107,6 +107,7 @@ struct RuntimeFrameResult {
   bool guard_stream_active = false;
   bool guard_batch_received = false;
   bool guard_batch_fresh = false;
+  bool guard_short_gap_bridge = false;
   bool guard_reused_display = false;
   bool guard_trace_continuous = false;
   bool guard_source_observation_found = false;
