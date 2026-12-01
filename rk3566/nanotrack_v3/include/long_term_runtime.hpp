@@ -133,6 +133,10 @@ struct RuntimeFrameResult {
   std::optional<BBox> visual_probe_nearest_bbox;
   std::optional<float> visual_probe_nearest_iou_recent;
   std::optional<float> visual_probe_brightness_ratio;
+  std::optional<BBox> visual_local_probe_crop;
+  std::vector<TrackerObservation> visual_local_probe_observations;
+  float visual_local_probe_ms = 0.0F;
+  std::string visual_local_probe_error;
   int suspected_detector_guard_hits = 0;
   std::optional<float> suspected_detector_guard_confidence;
   float tracker_ms = 0.0F;

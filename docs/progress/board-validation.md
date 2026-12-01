@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T23:58:10+08:00 seq1 视觉探针后 NanoTrack 局部裁剪诊断源码
+
+- 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `ef8c87e11a8da35210d7c18b1f34f7ae2a1ad2fc`，开始时干净；本节随诊断代码提交，结果提交可用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。旧板端程序/CSV 不覆盖。
+- 新增默认关闭的 `visual_probe_tracker_diagnostic_enabled`，仅单一近邻视觉 detector 命中时，用检测中心、原预测框与 detector 两者较大的尺寸再运行一次 NanoTrack，并将局部 Recent/Safe 框、响应和耗时记录于逐帧 note 的 `VISUAL_LOCAL_PROBE`。主观测、控制器输入、可信运动、模板和搜索状态均继续使用原推理；这是诊断，不是校正。`rk3588-seq1-local-probe.conf` 单独开启；官方权重和现有 detector 不变。
+- 主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；`git diff --check` PASS。单测确认仅开启时产生独立局部观测，原 visual probe 的接受/搜索门仍运行。下一步在 RK3588 独立目录原生构建、CTest、完整 seq1 回放，重点核对 1078、1372、1433 附近局部推理能否给出完整白车框及其响应；未拿到板端诊断前状态 HOLD。
+
+### Handoff
+
+- 诊断候选不供 main/Debug 或生产集成。
+
 ## 2026-12-01T23:54:16+08:00 seq1 同步 SUSPECTED 检测试验失败并撤回
 
 - 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，试验源码 `8056ca72fa155a2ba5d31368732ca4dd6b2bddd7`，本节随代码撤回提交；结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。源码包 `/tmp/nt-sync-8056ca7.tar.gz` SHA-256 `105d83a8b27066731707462db0c6be4bd51da0f7939796ad97fb66716639810f`，板端独立目录 `/home/neardi/Project/SOT/nt-sync-8056ca7` 原生 CTest 26/26，程序 SHA-256 `4cedaef50d74f5facc4e46a1f8525efde0f69a8e68d322e4473b7d9d9461c3b9`。试验 profile SHA-256 `20db58740810956bb63f7c86c15537d74f34557f28b44dc7b49d2eaae22f2629`、入口 `config/replay.conf` SHA-256 `a0a934296b0e073a44a48e3639ecacc6fab4a94ef366cd45555065f1e2ab6ed0`，官方权重/同一 seq1 输入；完整回放命令与基线相同，显式 `--output-video ''`。

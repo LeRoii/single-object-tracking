@@ -2006,7 +2006,8 @@ void test_visual_suspect_gate() {
 void test_visual_probe_corrob_requires_reliable_tracker_response() {
   using namespace nanotrack;
   const auto run = [](float apce, float peak_margin,
-                      float detector_confidence, bool expect_corrob) {
+                      float detector_confidence, bool expect_corrob,
+                      bool diagnostic = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2019,6 +2020,7 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     config.recent_visibility_height_ratio = 0.98F;
     config.recent_visibility_center_residual = 0.04F;
     config.visual_suspect_bright_ratio = 0.90F;
+    config.visual_probe_tracker_diagnostic_enabled = diagnostic;
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
     FakeDetector detector;
@@ -2056,6 +2058,14 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     const auto probed = runtime.process_frame(image, 6, 240);
     expect_true(probed.visual_probe_hit,
                 "same-frame detector sees the tracker-sized target");
+    expect_true(diagnostic
+                    ? probed.visual_local_probe_crop.has_value() &&
+                          probed.visual_local_probe_observations.size() == 2 &&
+                          probed.visual_local_probe_error.empty() &&
+                          tracker.inferred_plans.back().tentative_visual_crop.has_value()
+                    : !probed.visual_local_probe_crop &&
+                          probed.visual_local_probe_observations.empty(),
+                "local visual tracker diagnostic uses a separate crop without replacing primary observations");
     if (expect_corrob) {
       expect_true(probed.visual_probe_target_corrob &&
                       probed.plan.suspected_detector_guard &&
@@ -2074,7 +2084,7 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                   "degraded response distinctiveness still forces search despite detector overlap");
     }
   };
-  run(12.0F, 0.15F, 0.8F, true);
+  run(12.0F, 0.15F, 0.8F, true, true);
   run(9.0F, 0.15F, 0.8F, false);
   run(12.0F, 0.04F, 0.8F, false);
   run(12.0F, 0.15F, 0.45F, false);

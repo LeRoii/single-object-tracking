@@ -688,6 +688,32 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
   }
   bool visual_target_corrob = false;
+  if (guard_config.visual_probe_tracker_diagnostic_enabled && visual_hit &&
+      !visual_ambiguous && result.visual_probe_nearest_bbox &&
+      result.visual_probe_nearby_candidates == 1) {
+    const auto& detection = *result.visual_probe_nearest_bbox;
+    const auto& original = result.plan.predicted_bbox;
+    const float width = std::max(detection.width, original.width);
+    const float height = std::max(detection.height, original.height);
+    const float center_x = detection.x + 0.5F * detection.width;
+    const float center_y = detection.y + 0.5F * detection.height;
+    result.visual_local_probe_crop = clip_bbox(
+        BBox{center_x - 0.5F * width, center_y - 0.5F * height,
+             width, height}, image.width, image.height);
+    auto probe_plan = result.plan;
+    probe_plan.tentative_visual_crop = result.visual_local_probe_crop;
+    TemplateHeadExecution probe_heads;
+    const auto probe_start = std::chrono::steady_clock::now();
+    try {
+      // Diagnostic only: keep the primary observations and plan authoritative.
+      result.visual_local_probe_observations =
+          tracker_.infer(image, probe_plan, probe_heads);
+    } catch (const std::exception& error) {
+      result.visual_local_probe_error = error.what();
+    }
+    result.visual_local_probe_ms = std::chrono::duration<float, std::milli>(
+        std::chrono::steady_clock::now() - probe_start).count();
+  }
   // Clearing a suspicion needs stronger independent evidence than merely
   // detecting a nearby object during the occlusion probe.
   if (visual_hit && !visual_ambiguous && result.visual_probe_nearest_bbox &&

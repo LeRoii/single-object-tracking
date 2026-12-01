@@ -1082,6 +1082,27 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   row.tracker_ms = result.tracker_ms;
   row.runtime_ms = result.runtime_ms;
   row.note = note;
+  if (result.visual_local_probe_crop) {
+    if (!row.note.empty()) row.note += ";";
+    const auto& crop = *result.visual_local_probe_crop;
+    row.note += "VISUAL_LOCAL_PROBE(crop=" + number(crop.x) + "," +
+        number(crop.y) + "," + number(crop.width) + "," +
+        number(crop.height) + ";ms=" + number(result.visual_local_probe_ms);
+    for (const auto& observation : result.visual_local_probe_observations) {
+      if (observation.template_kind != TemplateKind::kRecent &&
+          observation.template_kind != TemplateKind::kSafe) continue;
+      const auto& box = observation.bbox;
+      const auto& metrics = observation.metrics;
+      row.note += observation.template_kind == TemplateKind::kRecent
+          ? ";recent=" : ";safe=";
+      row.note += number(box.x) + "," + number(box.y) + "," +
+          number(box.width) + "," + number(box.height) + "," +
+          number(metrics.raw_score) + "," + number(metrics.psr) + "," +
+          number(metrics.apce) + "," + number(metrics.peak_margin);
+    }
+    row.note += ";error=" +
+        std::to_string(!result.visual_local_probe_error.empty()) + ")";
+  }
   if (result.guard_stream_active || result.guard_batch_received) {
     if (!row.note.empty()) row.note += ";";
     row.note += "SUSPECTED_GUARD(stream=" + std::to_string(result.guard_stream_active) +
