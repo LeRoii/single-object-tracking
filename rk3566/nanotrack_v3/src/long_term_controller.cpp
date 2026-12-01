@@ -1753,7 +1753,8 @@ BBox LongTermController::constrain_tentative_control(
 void LongTermController::publish_tentative(
     const SearchPlan& plan, const EvaluatedObservation& recent,
     ControllerOutput& output, bool corroborated_visual_crop,
-    bool paired_extent_verified, bool paired_tracklet_crop) {
+    bool paired_extent_verified, bool paired_tracklet_crop,
+    bool paired_strong_verified) {
   // A provisional response breaks the run of trusted frames needed before
   // extracting a new recent template, even when it never starts full search.
   stable_frames_ = 0;
@@ -1805,7 +1806,11 @@ void LongTermController::publish_tentative(
   motion_trace.push_back({bbox, plan.motion_predicted_bbox, plan.timestamp_ms});
   tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
                                         bbox, plan.frame_id, std::move(motion_trace),
-                                        crop_eligible, paired_extent_verified};
+                                        crop_eligible, paired_extent_verified,
+                                        paired_strong_verified
+                                            ? 1 + (continues_episode
+                                                ? tentative_control_->paired_strong_streak : 0)
+                                            : 0};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;
@@ -2778,12 +2783,15 @@ void LongTermController::accept_observation(
     const SearchPlan& plan, const EvaluatedObservation& selected,
     AcceptedObservationPath acceptance_path, ControllerOutput& output,
     const ResponseBaselineEvaluation& response) {
+  const bool paired_reanchor =
+      acceptance_path == AcceptedObservationPath::kPairedTrackletReanchor;
   const bool reacquired =
       acceptance_path != AcceptedObservationPath::kDirect &&
-      acceptance_path != AcceptedObservationPath::kShortConfirmation;
+      acceptance_path != AcceptedObservationPath::kShortConfirmation &&
+      !paired_reanchor;
   DimensionScaleState next_width = width_scale_state_;
   DimensionScaleState next_height = height_scale_state_;
-  if (reacquired) {
+  if (reacquired || paired_reanchor) {
     reset_scale_evidence(next_width);
     reset_scale_evidence(next_height);
   }
@@ -2811,8 +2819,9 @@ void LongTermController::accept_observation(
   occlusion_coast_age_frames_ = 0;
   coast_probe_candidate_.reset();
   frozen_scale_reference_.reset();
-  if (loss_start_ms_) response_baseline_.reset_after_recovery();
-  if (reacquired || (!legacy_anchor_observations_ && loss_start_ms_)) {
+  if (loss_start_ms_ || paired_reanchor) response_baseline_.reset_after_recovery();
+  if (reacquired || paired_reanchor ||
+      (!legacy_anchor_observations_ && loss_start_ms_)) {
     if (motion_freeze_since_ms_) {
       output.motion_freeze_cleared = true;
       output.motion_freeze_age_ms = plan.timestamp_ms - *motion_freeze_since_ms_;
@@ -3293,6 +3302,7 @@ ControllerOutput LongTermController::finish_frame(
   std::optional<EvaluatedObservation> selected;
   bool recognized_learning_paused = false;
   bool force_confirmation = false;
+  bool paired_tracklet_reanchor = false;
   if (ordinary_recent) {
     selected = recent;
     const auto& other = staged ? staged : safe;
@@ -3597,20 +3607,43 @@ ControllerOutput LongTermController::finish_frame(
                    safe->observation.bbox) >= 0.25F &&
           area_log_delta(recent->observation.bbox, current_bbox_) <= 1.1F &&
           aspect_log_delta(recent->observation.bbox, current_bbox_) <= 0.4F;
-      publish_tentative(plan, *selected, output, corroborated_visual_crop,
-                        paired_extent_verified, paired_tracklet_crop);
-      if (safe_spatial_rescue_used)
-        output.motion_gate_reason = "SUSPECTED_SAFE_SPATIAL_RESCUE";
-      else if (tracklet_hold_used)
-        output.motion_gate_reason = "SUSPECTED_TRACKLET_HOLD";
-      else if (paired_extent_verified &&
-               (recent->observation.bbox.width > current_bbox_.width ||
-                recent->observation.bbox.height > current_bbox_.height))
-        output.motion_gate_reason = "SUSPECTED_PAIRED_CROP";
-      else if (paired_tracklet_crop && corroborated_visual_crop)
-        output.motion_gate_reason = "SUSPECTED_PAIRED_TRACKLET_CROP";
-      complete_frame(plan, output);
-      return output;
+      // A frozen response reference can keep a clearly visible, continuous
+      // two-template tracklet provisional indefinitely. Three consecutive
+      // strong pairs independently confirm the same position before trusted
+      // motion and response can be anchored to it again.
+      const bool paired_strong_verified =
+          paired_extent_verified && selected &&
+          selected->observation.template_kind == TemplateKind::kRecent &&
+          bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.70F &&
+          recent->observation.metrics.raw_score >= 0.90F &&
+          safe->observation.metrics.raw_score >= 0.90F &&
+          recent->observation.metrics.psr >= config_.reliable_psr &&
+          safe->observation.metrics.psr >= config_.reliable_psr &&
+          recent->observation.metrics.apce >= 2.0F * config_.reliable_apce &&
+          safe->observation.metrics.apce >= 2.0F * config_.reliable_apce &&
+          recent->observation.metrics.peak_margin >=
+              2.0F * config_.reliable_peak_margin &&
+          safe->observation.metrics.peak_margin >=
+              2.0F * config_.reliable_peak_margin;
+      paired_tracklet_reanchor = paired_strong_verified &&
+          tentative_control_->paired_strong_streak >= 2;
+      if (!paired_tracklet_reanchor) {
+        publish_tentative(plan, *selected, output, corroborated_visual_crop,
+                          paired_extent_verified, paired_tracklet_crop,
+                          paired_strong_verified);
+        if (safe_spatial_rescue_used)
+          output.motion_gate_reason = "SUSPECTED_SAFE_SPATIAL_RESCUE";
+        else if (tracklet_hold_used)
+          output.motion_gate_reason = "SUSPECTED_TRACKLET_HOLD";
+        else if (paired_extent_verified &&
+                 (recent->observation.bbox.width > current_bbox_.width ||
+                  recent->observation.bbox.height > current_bbox_.height))
+          output.motion_gate_reason = "SUSPECTED_PAIRED_CROP";
+        else if (paired_tracklet_crop && corroborated_visual_crop)
+          output.motion_gate_reason = "SUSPECTED_PAIRED_TRACKLET_CROP";
+        complete_frame(plan, output);
+        return output;
+      }
     }
     if (disposition == RecentDisposition::kSearch && selected) {
       selected->quality = QualityLevel::kRejected;
@@ -3863,6 +3896,8 @@ ControllerOutput LongTermController::finish_frame(
     if (ordinary_recent) {
       accepted = selected->quality == QualityLevel::kReliable ||
                  output.unknown_learning_paused || recognized_learning_paused;
+      if (paired_tracklet_reanchor && accepted)
+        acceptance_path = AcceptedObservationPath::kPairedTrackletReanchor;
     } else if (!candidate_search_path && selected->quality == QualityLevel::kReliable &&
         !(config_.motion_search_enabled && occlusion_decision_.triggered) &&
         plan.hypothesis_source != HypothesisSource::kDetector) {
@@ -3944,6 +3979,8 @@ ControllerOutput LongTermController::finish_frame(
     defer_recovery_acceptance(plan, *selected, output);
   } else if (accepted) {
     accept_observation(plan, *selected, acceptance_path, output, response);
+    if (paired_tracklet_reanchor)
+      output.motion_gate_reason = "SUSPECTED_PAIRED_REANCHOR";
     if (recognized_learning_paused) stable_frames_ = 0;
     const bool response_degraded = response.psr_drop || response.apce_drop ||
                                    response.peak_margin_drop;

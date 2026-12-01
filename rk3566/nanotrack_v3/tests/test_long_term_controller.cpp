@@ -3434,6 +3434,66 @@ void test_paired_tentative_crop_recovers_lagging_scale() {
   }
 }
 
+void test_three_strong_pairs_reanchor_suspected_tracklet() {
+  using namespace nanotrack;
+  const BBox trusted{70, 50, 30, 30};
+  const BBox visual{70, 45, 45, 40};
+  const ResponseMetrics baseline{.98F, .96F, 20, 30, .50F};
+  const ResponseMetrics paired{.98F, .96F, 11, 16, .15F};
+  for (int scenario = 0; scenario != 3; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 0;
+    config.reliable_psr = 8.0F;
+    config.reliable_apce = 8.0F;
+    config.reliable_peak_margin = .04F;
+    config.uncertain_ms = 500;
+    config.stable_frames_for_update = 99;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(trusted, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, trusted, id);
+      recent.metrics = baseline;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "trusted baseline is established before paired reanchor");
+    }
+    for (std::uint64_t id = 4; id <= 7; ++id) {
+      auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, visual, id);
+      recent.metrics = paired;
+      std::vector<TrackerObservation> observations{recent};
+      if (id > 4) {
+        auto safe = reliable_observation(plan, TemplateKind::kSafe,
+            scenario == 2 && id == 7 ? BBox{180, 45, 45, 40} : visual, id);
+        safe.metrics = paired;
+        observations.push_back(safe);
+      }
+      const auto output = controller.finish_frame(plan, observations, std::nullopt);
+      if (id < 7) {
+        expect_true(!output.accepted &&
+                        output.tracking_phase == TrackingPhase::kSuspected,
+                    "fewer than three strong pairs stay provisional");
+      } else if (scenario == 1) {
+        expect_true(output.accepted && !output.reacquired &&
+                        output.tracking_phase == TrackingPhase::kTracking &&
+                        output.accepted_observation_path ==
+                            AcceptedObservationPath::kPairedTrackletReanchor &&
+                        output.motion_update_valid &&
+                        std::string(output.motion_gate_reason) ==
+                            "SUSPECTED_PAIRED_REANCHOR",
+                    "three continuous strong pairs update trusted motion");
+      } else {
+        expect_true(!output.accepted ||
+                        output.accepted_observation_path !=
+                            AcceptedObservationPath::kPairedTrackletReanchor,
+                    "disabled rule and spatially split Safe cannot reanchor");
+      }
+    }
+  }
+}
+
 void test_joint_response_recovery_needs_both_metrics() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -6267,6 +6327,7 @@ int main() {
   test_joint_response_recovery_needs_both_metrics();
   test_tentative_visual_crop_preserves_trusted_geometry();
   test_paired_tentative_crop_recovers_lagging_scale();
+  test_three_strong_pairs_reanchor_suspected_tracklet();
   test_sustained_dual_response_loss_stops_trusted_observations();
   test_car_partial_visibility_needs_shrink_and_motion();
   test_search_uses_last_clean_response_motion_trend();

@@ -89,6 +89,7 @@ enum class AcceptedObservationPath {
   kDetectorRecovery,
   kOcclusionProbeRecovery,
   kSearchReacquisition,
+  kPairedTrackletReanchor,
 };
 
 enum class TemplateTransitionResult { kNone, kPending, kApplied, kPrepareFailed, kTrackerRejected };
@@ -387,7 +388,8 @@ class LongTermController {
                          ControllerOutput& output,
                          bool corroborated_visual_crop = false,
                          bool paired_extent_verified = false,
-                         bool paired_tracklet_crop = false);
+                         bool paired_tracklet_crop = false,
+                         bool paired_strong_verified = false);
   void clear_suspicion() noexcept;
   void promote_shadow_prediction() noexcept;
   void restore_prediction_checkpoint() noexcept;
@@ -460,6 +462,7 @@ class LongTermController {
     std::vector<TentativeMotionSample> motion_trace{};
     bool crop_eligible = false;
     bool paired_extent_verified = false;
+    std::size_t paired_strong_streak = 0;
   };
 
   struct UnknownGraceTrace {

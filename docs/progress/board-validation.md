@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:43:39+08:00 连续双头强响应重锚试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `9cc150777e08514ce71a809c82c24dea9245f0a8`，开始干净。既有板端回放第 1388–1392 帧 Recent/Safe 连续五帧响应强、框高度重合且仍在白车上，状态始终 SUSPECTED、可信运动框尺度滞后；第 1394 帧双头分叉后搜索。该段相对冻结响应基线的迟滞使强视觉轨迹未重新成为可信状态。
+- 仅在试验开关 `suspected_tracklet_hold_enabled`、已识别目标、SUSPECTED、非 probation、无视觉遮挡/运动冲突，且 Recent/Safe 连续三帧均为可靠、框 IoU≥0.70、与上一暂定框连续、raw≥0.90、PSR≥可靠门、APCE≥2×可靠门、margin≥2×可靠门时，允许从 SUSPECTED 重锚至 TRACKING。重置冻结响应基线与运动预测，保留尺寸变化上限；本次不中断、不记作丢失后重捕。若任一帧不达标，强双头计数清零并继续原暂定/搜索路径。日志路径 `paired_tracklet_reanchor`、运动原因 `SUSPECTED_PAIRED_REANCHOR`。
+- 实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS，`git diff --check` PASS。新增单测验证连续三帧、开关关闭与 Safe 空间分叉；这些是控制器合成输入，不代表 seq1 实际零搜索。
+
+### Handoff
+
+- 源码尚未上板，状态 HOLD。下一步精确提交后在新 RK3588 隔离目录原生编译/CTest，用官方权重完整及重复回放 seq1，检查重锚标记实际触发、SEARCHING 区间与可见白车身份；验证前不合 main/Debug。
+
 ## 2026-12-02T03:32:29+08:00 单 raw 跌落试验板端未触发且长段搜索
 
 - 源码 `cc00de61616de55a7b3812c79d59199720b3273a`，源码包 `/tmp/nt-raw-dip-cc00de6.tar.gz` SHA-256 `83c01cabed375cfa91493767d3f59a89b99c7f32948309b9b92bd7dae9da4062`，板端脚本 `/tmp/nt-raw-dip-cc00de6-board.sh` SHA-256 `e93b759211fe6f7fa26610b61e6d61c0fbdc9da47757c88c7ea3420cd3a6cbdf`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-raw-dip-cc00de6`，原生 CTest 26/26 PASS；程序 SHA-256 `3a243b6258923816ea57584ecab5d5052b516e7e15988cdebfe965ff8fff6fad`，回放/交互/试验 profile SHA-256 分别为 `1c81ca408be84e4722f834cb38ccc89e1f8d95acfe9bb610078991ec7317a897`、`dc569a4355da9e3807022eabd9a989ed67a71f2f3f5f15628c79aa7d5d73ac5c`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。
