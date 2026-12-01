@@ -3304,17 +3304,15 @@ ControllerOutput LongTermController::finish_frame(
           safe->aspect_gate;
       // A strong frozen template can carry a partially degraded Recent head,
       // but a deep Recent collapse or a spatially separate Safe head cannot.
-      if (disposition != RecentDisposition::kDirect && safe_geometry &&
+      if (disposition == RecentDisposition::kTentative && safe_geometry &&
           safe->quality == QualityLevel::kReliable &&
           recent->quality != QualityLevel::kReliable &&
-          (recent->observation.metrics.raw_score >= config_.weak_score ||
-           plan.suspected_detector_presence) &&
+          recent->observation.metrics.raw_score >= config_.weak_score &&
           safe->observation.metrics.raw_score -
                   recent->observation.metrics.raw_score >=
               0.5F * (config_.reliable_score - config_.weak_score) &&
           agreement >= std::max(0.5F, config_.template_agreement_iou)) {
         selected = safe;
-        disposition = RecentDisposition::kTentative;
         corroborated_visual_crop = true;
       }
       // Relative response loss alone cannot prove the target disappeared when

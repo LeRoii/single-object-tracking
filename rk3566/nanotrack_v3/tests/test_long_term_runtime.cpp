@@ -2001,6 +2001,48 @@ void test_visual_suspect_gate() {
                   crosschecked_first.output.tracking_phase == TrackingPhase::kSearching &&
                   !crosschecked_first.output.observation_present,
               "matching Recent and Safe confirm the first fresh visual hit");
+
+  FakeTracker mild_tracker;
+  mild_tracker.emit_recent_safe_roles = true;
+  FakeDetector mild_detector;
+  mild_detector.enabled = true;
+  DetectorBatch mild_batch;
+  // The local detector sees the same center but only a small part of the
+  // target. Box IoU is low, so this is presence evidence, not size evidence.
+  mild_batch.candidates.push_back(
+      DetectorCandidate{BBox{276.0F, 246.0F, 25.0F, 25.0F}, 0.80F, 2});
+  mild_detector.blocking_batch = mild_batch;
+  LongTermRuntime mild_runtime(config, mild_tracker, mild_detector, {2, 9, {}});
+  std::fill(pixels.begin(), pixels.end(), 200);
+  mild_runtime.initialize(image, BBox{40, 30, 20, 20}, 0, 0);
+  for (std::uint64_t frame = 1; frame <= 4; ++frame)
+    mild_runtime.process_frame(image, frame, static_cast<std::int64_t>(frame * 40));
+  mild_tracker.on_infer = [&] {
+    const auto& plan = mild_tracker.inferred_plans.back();
+    mild_tracker.observation_override = std::vector<TrackerObservation>{
+        TrackerObservation{plan.frame_id, plan.timestamp_ms, plan.predicted_bbox,
+                           ResponseMetrics{.92F, .90F, 10.0F, 12.0F, .04F},
+                           TemplateKind::kRecent, mild_tracker.search_token + 1},
+        TrackerObservation{plan.frame_id, plan.timestamp_ms, plan.predicted_bbox,
+                           ResponseMetrics{.90F, .88F, 9.0F, 11.0F, .04F},
+                           TemplateKind::kSafe, mild_tracker.search_token + 1}};
+  };
+  for (int y = 30; y < 50; ++y) {
+    for (int x = 40; x < 43; ++x) {
+      auto* pixel = pixels.data() + (y * 200 + x) * 3;
+      pixel[0] = pixel[1] = pixel[2] = 0;
+    }
+  }
+  const auto mild_suspect = mild_runtime.process_frame(image, 5, 200);
+  const auto mild_hit = mild_runtime.process_frame(image, 6, 240);
+  expect_true(mild_suspect.output.tracking_phase == TrackingPhase::kSuspected &&
+                  mild_hit.visual_probe_hit && mild_hit.visual_probe_presence &&
+                  !mild_hit.visual_probe_target_corrob &&
+                  mild_hit.plan.suspected_detector_presence &&
+                  !mild_hit.plan.visual_occlusion_search &&
+                  mild_hit.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !mild_hit.output.accepted && !mild_hit.output.trusted_for_state_update,
+              "mild dimming and unique center agreement preserve provisional tracking");
 }
 
 void test_visual_probe_corrob_requires_reliable_tracker_response() {

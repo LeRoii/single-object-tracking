@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T23:10:06+08:00 seq1 Safe 接管失败撤回与局部探针候选
+
+- 本轮分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `f76d17c204f8f651c3073062fbe38407f703286e`；本条随源码和单测提交，结果提交由 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。f76d17c 全源码包 `/tmp/nt-safe-f76d17c.tar.gz` SHA-256 `8cb69243528a0b2be82bd43fe8f892c1774ef47cab523c4363fcb77fc8b9eb43`，板端 `/home/neardi/Project/SOT/nt-safe-f76d17c` 原生 CTest 26/26，程序 SHA-256 `2fc761789cb92d9629a8543b5c4d51a1a7dae48fde27ea2c276eacac8ae4af7e`。沿用官方 NanoTrack、VisDrone9 detector 和同一 `seq1.mov`；命令同上一节，仅目录不同，显式 `--output-video ''`，CSV `/home/neardi/Project/SOT/nt-safe-f76d17c/runs/seq1-full.csv` SHA-256 `36b58fc758812d189a10d59765235d4444ac00bb67bad27a63c35222447f60f1`。2877 帧中 SEARCHING **561** 帧（886–1446），Safe 接管后连续改裁剪反而带离目标，明确失败；原始记录保留。
+- 同一基线 `c217b02` 的单参数亮度阈值对照（`visual_suspect_bright_ratio=0.85`）板端 profile `nt-dual-c217b02/config/rk3588-ten-car-bright85.conf` SHA-256 `e132e9498dc24cd835c7492c7c63f346fc34337a6a0dc89dcdd855b38ef1557f`、入口 `replay-bright85.conf` SHA-256 `967a04dadcd9a2ee9ca57ee3d9ae3c81a0b400ee355c9ea91cca4551f6f586de`；同命令仅改 config 和输出名，CSV `runs/seq1-bright85.csv` SHA-256 `da37575eb8cc92bdc7f956bd1676f80810e12ce13bd9c1d4827e4125e55e9fc1`，SEARCHING **75** 帧，亦未改善。视觉探针不能简单关闭或只调阈值。
+- 本次源码撤回 f76d17c 对 Safe 接管条件的放宽，恢复 c217b02 的算法与测试行为；保留历史证据。新增局部探针“存在性”路径：只有轻微亮度变化、单一近邻 detector、Recent/Safe 中心和框互相印证且响应底线满足时，允许继续 SUSPECTED，不把 detector 尺寸当成遮挡证据，也不授权可信运动或模板更新；严重变暗和多候选仍保留搜索保护。新增轻微变暗、局部小检测框的运行时单测；主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。下一步独立板端全视频验证，状态 HOLD。
+
+### Handoff
+
+- 两项 A/B 均失败；新局部探针只是待板测候选，不晋级 main/Debug 或生产。
+
 ## 2026-12-01T22:58:24+08:00 seq1 双模板板端回放与 Safe 接管修正
 
 - `codex/visible-target-guard` 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `c217b02931465f4f21cdd1dc623be711c1d4c34f`；本轮修改 Safe 暂定接管条件及对应负例单测，随本条提交，结果提交由 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。主机 `cmake --build /tmp/nt-visible-guard-build -j4` 和 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS；`git diff --check` PASS。

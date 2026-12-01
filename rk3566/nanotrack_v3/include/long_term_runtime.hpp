@@ -127,6 +127,7 @@ struct RuntimeFrameResult {
   bool visual_probe_deferred_pending_detector = false;
   bool visual_probe_hit = false;
   bool visual_probe_target_corrob = false;
+  bool visual_probe_presence = false;
   int visual_probe_nearby_candidates = 0;
   std::optional<float> visual_probe_nearest_distance_px;
   std::optional<float> visual_probe_nearest_confidence;
