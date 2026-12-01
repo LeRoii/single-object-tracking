@@ -73,7 +73,6 @@ const char* to_string(TemplateSlotRevocationReason reason);
 
 struct RuntimeFrameResult {
   bool instance_guide_applied = false;
-  bool instance_guide_extent_expanded = false;
   bool instance_guide_prefetched = false;
   std::optional<BBox> instance_guide_proposal;
   std::optional<BBox> instance_guide_crop;

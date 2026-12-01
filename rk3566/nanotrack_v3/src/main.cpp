@@ -904,7 +904,6 @@ int main(int argc, char** argv) {
       if (runtime.controller().config().tracking_instance_guide_enabled) {
         std::cout << "INSTANCE_GUIDE frame=" << source_frame
                   << " applied=" << result.instance_guide_applied
-                  << " expanded=" << result.instance_guide_extent_expanded
                   << " prefetched=" << result.instance_guide_prefetched
                   << " source=" << result.instance_guide_source
                   << " age_ms=" << result.instance_guide_age_ms

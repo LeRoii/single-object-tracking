@@ -2,6 +2,23 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T05:32:17+08:00 单独保留引导重建的隔离试验源码
+
+- 从 `bdcd4ee8cd3ac2fefd1932f1ca0fd47b67e250a8` 撤下“疑似状态用完整 detector 实例尺寸扩大 NanoTrack 推理裁剪”的实验代码和 `expanded` 日志字段，保留已通过单测的双检测确认后重建引导器。与 `6fcd4e6` 的运行算法差异仅余重建分支；被撤下试验的提交与板端结果仍保留。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。尚无此隔离变体的板端回放结果，不能推定它改善长搜索。
+
+### Handoff
+
+- 提交后在新 RK3588 目录原生构建/CTest，先同参数同步完整回放对照 1173、1422、1746 帧，再做默认异步重复与画面核对。未通过前不合 main/Debug。
+
+## 2026-12-02T05:30:58+08:00 引导重建叠加扩框的板端同步回放失败
+
+- 源码 `codex/visible-target-guard@bdcd4ee8cd3ac2fefd1932f1ca0fd47b67e250a8`，源码包 `/tmp/nt-guide-rebind-bdcd4ee.tar.gz` SHA-256 `223ee42d0d1ae39a0cf388c8e0d080037021651da97353bc2760d5558d784ef8`，板端脚本 `/tmp/nt-guide-rebind-bdcd4ee-board.sh` SHA-256 `20a62dba938cd9b1502dd063082598fad97f717e4b39506c18930b8af1cc2f00`。RK3588 新目录 `/home/neardi/Project/SOT/nt-guide-rebind-bdcd4ee` 原生 CTest 26/26 PASS，程序 SHA-256 `fd6f52896fc931c3655afad710c32916d969fd5910f11c05e4aacccd06eaeb67`；回放/交互/试验配置 SHA-256 分别 `612cc12045aa26400be7fd5b9c74f175ce250b3066c9e3e996b0e9b18d4344de` / `4f5adb5930f994895d840e8268e8c88236dea6b47ce6c4cc4f4dd4900155dbc5` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方权重、同一 seq1 输入，无视频输出。
+- 实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-sync30.csv --session-metadata runs/seq1-sync30.json`。CSV SHA-256 `14f198bcb0f47feb45945294dfaf6f5432ea9c45c83c8dc52d2bbd4ef35600e9`，0–2876 共 2877 帧，SEARCHING **1463** 帧：908–912、1087–1089、1422–2876；日志 SHA-256 `4802411f7a49eeb79d2b672efec57761a244cf1a94482aefd6eee26775ffd568`。`TRACKER_CORROBORATED_REBIND` 8 次，`expanded=1` 26 次，故两条新路径确实介入。1371–1419 帧多次扩大裁剪；1418–1420 帧 Recent/Safe PSR 升高但框仍小，1421 帧回 TRACKING，1422 帧 Recent PSR 降到约 2.76 并 `OBSERVATION_LOST`。此对照不能区分重建和扩框各自效果；不能把高 PSR 当作目标身份确认。目标 FAIL/HOLD。
+
+### Handoff
+
+- 下一试验仅撤下本轮叠加的扩大裁剪，保留有独立双检测确认的重建，按相同同步协议隔离两项影响；仍须默认异步重复与画面核验。两条路径均未获准合 main/Debug。
+
 ## 2026-12-02T05:21:20+08:00 实例引导过期定位与受双检测确认的重建试验
 
 - 起点 `codex/visible-target-guard@2881dbe50f3daa8ef6c7adb0d770a6c0474dabfa`，工作树起初干净。相同 `752ef11` 板端程序/官方权重/同一 seq1 在 `/home/neardi/Project/SOT/nt-guide-extent-752ef11` 运行上一节完整命令，仅增加 `--synchronous-detector` 并换输出为 `runs/seq1-sync30.*`；CSV SHA-256 `622beef59024d22a955110530e0e394c3f5fe2e0e09fb85b0ec469d06900ce7a`，0–2876 共 2877 帧，SEARCHING **1139** 帧：908–912、1087–1089、1746–2876。日志 SHA-256 `ee3af3cb2d301e9b7f5e358587e5c95f961d1c70ac031654732110b8651d82bf`，`expanded=1` 零次；引导器第 1154 帧后无成功关联，第 1173 帧 `ASSOCIATION_EXPIRED`。同提交同步/异步路径均出现此过期，且搜索时段仍随时序变化。
