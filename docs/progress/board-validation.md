@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:24:46+08:00 Safe 空间接管试验首轮板端未触发且仍搜索
+
+- 源码 `d68e2ac744da94b82d5e508557a37700057573e7`，源码包 `/tmp/nt-safe-spatial-d68e2ac.tar.gz` SHA-256 `c6080aaee9860f82ea803eccd29ad9a98604a8167ede38e06c4428a1695093fc`，板端脚本 `/tmp/nt-safe-spatial-d68e2ac-board.sh` SHA-256 `5ec85d4e89f8e1932c289962805071660f1ebe6f9edb80e5681fae0c5617866e`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-safe-spatial-d68e2ac`，原生 CTest 26/26 PASS；二进制 SHA-256 `ddd5779c8e4e8aa2e38099c6acfd902406d8712af4f8827e37cd8f738220fca7`，回放/交互/试验 profile SHA-256 分别为 `75a04e08b313ec591a575cca9159753aa02402ef61751bf1a9067010982a9d21`、`e27f7e351c7f958db853afa8f0cf815697ab1b5bcea0e081365211cc803f6ba2`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。
+- 实际全段 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，CSV SHA-256 `7654ca4d7461c65b363f8e398c51318cf0de854f7821659d967089ddce602c1a`，覆盖 0–2876 共 2877 帧，SEARCHING 703 帧：744–1446。`SUSPECTED_SAFE_SPATIAL_RESCUE` 0 帧，故此次结果不能归因新增规则；仍 FAIL。
+- 第 744 帧原视频白车无遮挡；Recent 原始框约 `(602,470,240,133)` 覆盖整车，与第 743 帧高度重合；raw 从 0.654 降到 0.503（低于弱门 0.55），但 PSR 5.811、APCE 15.383、margin 0.287 均强，TRACKING 只运行 Recent，直接 `OBSERVATION_LOST`。第 745 帧切到 SEARCHING 后才运行 Safe。已有单弱指标一帧复核逻辑因 raw<弱门没有承接本帧。
+
+### Handoff
+
+- 保留失败证据，不合 main/Debug。下一试验将单帧 raw 轻微越过弱门且几何连续、其他响应强的 Recent 先暂定一帧，使下一帧 Safe 复核；不能允许连续低分无独立佐证。
+
 ## 2026-12-02T03:19:22+08:00 Recent 空间跳离时 Safe 暂定接管试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `966aa35`，开始干净。上一轮重复板端第 892 帧 Recent 框跳到车左下方路面，Safe 仍连续覆盖白车且 raw 0.934/PSR 4.516/APCE 11.868；Recent raw 0.793 使现有“低响应分叉”路径没有触发。仅在试验开关、SUSPECTED、已识别目标、相邻暂定帧、无模板 probation/视觉否决时，若 Recent 相对上一暂定框 IoU<0.15 且中心归一化距离>0.50，Safe 相对上一框 IoU≥0.30、符合原有连续/尺寸/强响应门，并比 Recent raw 高至少半个可靠-弱分数跨度，允许 Safe 只作暂定观测与下一裁剪；不更新可信运动或模板。记录 `SUSPECTED_SAFE_SPATIAL_RESCUE`。两头一起跳、Safe 不足或分差不足仍沿旧搜索出口。
