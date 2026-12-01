@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T22:58:24+08:00 seq1 双模板板端回放与 Safe 接管修正
+
+- `codex/visible-target-guard` 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `c217b02931465f4f21cdd1dc623be711c1d4c34f`；本轮修改 Safe 暂定接管条件及对应负例单测，随本条提交，结果提交由 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。主机 `cmake --build /tmp/nt-visible-guard-build -j4` 和 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS；`git diff --check` PASS。
+- 基线 `c217b02` 在 RK3588 新目录 `/home/neardi/Project/SOT/nt-dual-c217b02` 用 Git archive 全量源码包 `/tmp/nt-dual-c217b02.tar.gz`（SHA-256 `8bacfdbe4c2fa67cff984bbe440036cb7f92f61796c1bcc125ae1b3e83a971d6`）原生编译，CTest 26/26 PASS；二进制 SHA-256 `d67452a8ec8698dbe7f8e2fddfce4733cf9df7776e656cded67b0ca8b2b691b3`。同一官方模型/VisDrone9 detector、`seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`），回放命令为 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --output-video '' --output-boxes runs/seq1-full.csv --session-metadata runs/seq1-full.json`。配置 SHA-256 `6e2c6b495cf801369d7b48b0a5ec07ed803db262383158431528b5faab107e1d`，CSV SHA-256 `fd0fe0a34241c8f8953efd232a9f14445096f3d5d1d8fe29e4540c42ffb77071`；2877 跟踪帧中 SEARCHING 31 帧：906–916、1078–1082、1372–1375、1433–1443。逐帧画面确认 1450–1480 仍为同一白车但框偏大；仅搜索帧数下降不构成目标达成。
+- 同二进制单独复制配置，将 `visual_suspect_bright_ratio` 从 `0.90` 设为 `0.0`（其余配置不变），试验 profile `/home/neardi/Project/SOT/nt-dual-c217b02/config/rk3588-ten-car-no-visual.conf` SHA-256 `f218a13209e962fb94a7d79f9a10f88623a288242c1cb9da3710207912c92097`、入口配置 `replay-no-visual.conf` SHA-256 `bf5e0ec1543aff810185d205b1f53d960a273bb833fbeafaf3964574f0c1246c`。同一命令仅改 `--config config/replay-no-visual.conf` 和输出名 `seq1-no-visual.*`，CSV SHA-256 `2a83619e709727b212a8001acff30d8bb981eebe816e10b22f27655a55e7706a`，SEARCHING **1499** 帧（901–907、1075–1080、1391–2876），故直接关闭视觉探针失败，保留原 profile 和全部输出。
+- 新源码仅在两次独立检测已有新鲜同类存在性佐证、Safe 头响应可靠且与 Recent 位置重叠时，允许 Safe 承接更深的 Recent 响应下降，仍只发布暂定框和裁剪；没有检测佐证的深度崩塌继续进入搜索。下一步用此源码在独立 RK3588 目录重跑完整 seq1，并核查目标身份。原 `c217b02` 的 31 帧方案与无探针对照均 HOLD；main/Debug/生产 handoff 未改。
+
+### Handoff
+
+- 本轮证据用于继续试验，不晋级。
+
 ## 2026-12-01T22:47:43+08:00 seq1 双模板暂定跟踪试验源码
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`、分支 `codex/visible-target-guard`，基线 `d2f6a94348ff01cb1c094bad162323a8d8deab04`，开始时干净；本条随试验源码和单测提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。逐帧图像与 `nt-pending-8035595/runs/seq1-full.csv` 显示：889 帧 Recent 已偏到字幕而 Safe 仍覆盖车；1370 和 1432 帧两头均落在车上，却在持续响应下降计时结束后进入 SEARCHING。输入视频及官方模型身份沿用上一节，未切换 g5000。

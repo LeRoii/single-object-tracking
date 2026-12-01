@@ -2978,7 +2978,8 @@ void test_safe_head_rescues_partial_recent_dip() {
   config.weak_peak_margin = .02F;
   const BBox target{100, 80, 80, 60};
   const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
-  for (bool deep_collapse : {false, true}) {
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    const bool deep_collapse = scenario != 0;
     ResolvedControllerFixture controller(config);
     controller.initialize(target, 0, 0, {400, 300},
                           make_fixed_target_class(2, true));
@@ -2997,7 +2998,8 @@ void test_safe_head_rescues_partial_recent_dip() {
                       TrackingPhase::kSuspected,
                   "response dip enters the provisional state");
     }
-    const auto plan = controller.begin_frame(6, 240, false);
+    auto plan = controller.begin_frame(6, 240, false);
+    plan.suspected_detector_presence = scenario == 2;
     auto recent = reliable_observation(plan, TemplateKind::kRecent, target, 6);
     recent.metrics = deep_collapse
         ? ResponseMetrics{.20F, .20F, 1.0F, 1.0F, .01F}
@@ -3006,17 +3008,17 @@ void test_safe_head_rescues_partial_recent_dip() {
                                      BBox{110, 80, 80, 60}, 6);
     safe.metrics = {.96F, .94F, 5.0F, 13.0F, .10F};
     const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
-    if (deep_collapse) {
+    if (scenario == 1) {
       expect_true(output.tracking_phase == TrackingPhase::kSearching &&
                       !output.observation_present,
-                  "deep Recent collapse cannot be masked by a Safe head");
+                  "deep Recent collapse without detector support cannot be masked by Safe");
     } else {
       expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
                       output.selected_template == TemplateKind::kSafe &&
                       output.observation_present && !output.accepted &&
                       !output.trusted_for_state_update &&
                       controller.current_bbox().x == target.x,
-                  "strong nearby Safe head carries a moderate Recent dip without learning");
+                  "strong nearby Safe carries a partial dip or detector-backed collapse without learning");
       expect_true(controller.begin_frame(7, 280, false).tentative_visual_crop.has_value(),
                   "Safe rescue follows its provisional visual box on the next frame");
     }
