@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:25:16+08:00 双头确认的暂定裁剪尺寸试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `6f06ebc`，工作区干净。重复板端回放第 1404 帧 Recent/Safe 强响应且 IoU 0.824，原始观测约 71×52，而冻结运动预测仅约 40×33；现有 `begin_frame` 即使有连续暂定目标也用 `current_bbox_` 的较小尺寸裁剪下一帧，第 1405 帧两个 NanoTrack 头遂分落车顶和车尾，框 IoU 0.000，进入搜索。新增仅在试验开关下、两个可靠头当帧 IoU≥0.5、均与上一暂定目标重合、最近观测相对可信框面积/比例不过大且无视觉否决或模板 probation 时确认下一帧暂定裁剪尺寸；裁剪宽高分别最多为可信尺寸 2 倍，中心来自暂定观测。对可信运动/尺寸、模板、输出观测是否接受均无授权；日志 `SUSPECTED_PAIRED_CROP` 标示这项裁剪证据。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，`git diff --check` PASS。新增测试复现可信框 30×30 落后于双头视觉框 45×40：仅两个可靠头能让下一裁剪使用 45×40，开关关闭或 Safe 响应弱时不建立放大裁剪，并核查可信尺度/运动不变。尚无板端效果证据，仍 HOLD。
+
+### Handoff
+
+- 下一步以精确提交在独立 RK3588 根原生编译/CTest，用官方权重完整与重复回放 seq1，观察 `SUSPECTED_PAIRED_CROP`、1405 类裁剪分叉、SEARCHING 区间及身份连续性。未达零搜索且未确认不跟错前不合 main/Debug。
+
 ## 2026-12-02T02:19:41+08:00 双模板连续性试验板端两次仍失败且重复回放长时间搜索
 
 - 源码 `0f27a5848371f21f38c0aea377e5e280d9a96946`，源码包 `/tmp/nt-corroborated-0f27a58.tar.gz` SHA-256 `818177e19606b8a680b32557315a24a0f0a3e84db5523547aed2efbf88461a3e`，板端脚本 `/tmp/nt-corroborated-0f27a58-board.sh` SHA-256 `7677cc4c97efb41cd56e433c24b23757d5133dab053de026d1fd37141c1d41b3`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-corroborated-0f27a58`，原生 CTest 26/26 PASS，二进制 SHA-256 `beaa09f1eee71efb413dac4d4ff06a5aac37e8d2fdfb74edd4e6433dca7e8032`，回放配置 `795f61cd17713db80fa7fbd20c34e519c648632ef41d67081f97ab78c1c19112`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无录像。

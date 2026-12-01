@@ -3276,6 +3276,64 @@ void test_tentative_visual_crop_preserves_trusted_geometry() {
               "reinitialization removes the previous temporary crop");
 }
 
+void test_paired_tentative_crop_recovers_lagging_scale() {
+  using namespace nanotrack;
+  const BBox trusted{70, 50, 30, 30};
+  const BBox visual{70, 45, 45, 40};
+  const ResponseMetrics healthy{.98F, .96F, 20.0F, 30.0F, .28F};
+  const ResponseMetrics degraded{.98F, .96F, 11.0F, 16.0F, .15F};
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 0;
+    config.reliable_psr = 8.0F;
+    config.weak_psr = 4.0F;
+    config.stable_frames_for_update = 99;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(trusted, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, trusted, id);
+      recent.metrics = healthy;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "paired crop fixture establishes a trusted target");
+    }
+    auto plan = controller.begin_frame(4, 160, false);
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, visual, 4);
+    recent.metrics = degraded;
+    expect_true(controller.finish_frame(plan, {recent}, std::nullopt)
+                    .tracking_phase == TrackingPhase::kSuspected,
+                "larger visual observation starts a provisional episode");
+    plan = controller.begin_frame(5, 200, false);
+    recent = reliable_observation(plan, TemplateKind::kRecent, visual, 5);
+    recent.metrics = degraded;
+    auto safe = reliable_observation(plan, TemplateKind::kSafe, visual, 5);
+    safe.metrics = scenario == 2
+        ? ResponseMetrics{.20F, .18F, 3.0F, 5.0F, .01F} : degraded;
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                    !output.accepted && !output.trusted_for_state_update,
+                "paired crop keeps the growing observation provisional");
+    expect_true((std::string(output.motion_gate_reason) ==
+                     "SUSPECTED_PAIRED_CROP") == (scenario == 1),
+                "paired crop records its source without authorizing motion");
+    const auto next = controller.begin_frame(6, 240, false);
+    expect_true(next.tentative_visual_crop.has_value() == (scenario == 1),
+                "only a reliable pair can seed a crop after a larger size step");
+    if (next.tentative_visual_crop) {
+      expect_near(next.tentative_visual_crop->width, visual.width, 1e-4F,
+                  "only two reliable heads can widen the next provisional crop");
+      expect_near(next.tentative_visual_crop->height, visual.height, 1e-4F,
+                  "paired crop applies the same bounded height rule");
+    }
+    expect_true(controller.current_bbox().width == trusted.width &&
+                    next.motion_predicted_bbox.width == trusted.width,
+                "a provisional crop never learns trusted scale or motion");
+    controller.abort_frame();
+  }
+}
+
 void test_joint_response_recovery_needs_both_metrics() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -6107,6 +6165,7 @@ int main() {
   test_recent_safe_single_metric_dip_is_tentative();
   test_joint_response_recovery_needs_both_metrics();
   test_tentative_visual_crop_preserves_trusted_geometry();
+  test_paired_tentative_crop_recovers_lagging_scale();
   test_sustained_dual_response_loss_stops_trusted_observations();
   test_car_partial_visibility_needs_shrink_and_motion();
   test_search_uses_last_clean_response_motion_trend();

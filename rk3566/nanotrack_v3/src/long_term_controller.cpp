@@ -412,9 +412,20 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       tentative_control_->frame_id + 1 == frame_id &&
       timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms) {
     const auto& visual = tentative_control_->observation_bbox;
+    BBox extent = current_bbox_;
+    if (config_.suspected_tracklet_hold_enabled &&
+        tentative_control_->paired_extent_verified) {
+      // Two independent heads agreed on this provisional size. Let the next
+      // crop see the whole object even if trusted scale has lagged behind,
+      // while capping feedback from a growing decoded box.
+      extent.width = std::min(std::max(extent.width, visual.width),
+                              2.0F * extent.width);
+      extent.height = std::min(std::max(extent.height, visual.height),
+                               2.0F * extent.height);
+    }
     plan.tentative_visual_crop = centered_box(
         visual.x + 0.5F * visual.width, visual.y + 0.5F * visual.height,
-        current_bbox_, frame_size_);
+        extent, frame_size_);
   }
   const bool can_plan_probe = unified && loss_start_ms_ &&
       (config_.detector_target_mode != DetectorTargetMode::kSubtarget ||
@@ -1709,7 +1720,8 @@ BBox LongTermController::constrain_tentative_control(
 
 void LongTermController::publish_tentative(
     const SearchPlan& plan, const EvaluatedObservation& recent,
-    ControllerOutput& output, bool corroborated_visual_crop) {
+    ControllerOutput& output, bool corroborated_visual_crop,
+    bool paired_extent_verified) {
   // A provisional response breaks the run of trusted frames needed before
   // extracting a new recent template, even when it never starts full search.
   stable_frames_ = 0;
@@ -1750,7 +1762,8 @@ void LongTermController::publish_tentative(
        corroborated_visual_crop ||
        (plan.suspected_detector_guard && recent.center_gate &&
         recent.area_gate && recent.aspect_gate)) &&
-      recovery_candidates_.temporally_consistent(crop_reference, bbox);
+      (recovery_candidates_.temporally_consistent(crop_reference, bbox) ||
+       paired_extent_verified);
   std::vector<TentativeMotionSample> motion_trace;
   if (continues_episode) motion_trace = tentative_control_->motion_trace;
   motion_trace.erase(motion_trace.begin(), std::find_if(
@@ -1760,7 +1773,7 @@ void LongTermController::publish_tentative(
   motion_trace.push_back({bbox, plan.motion_predicted_bbox, plan.timestamp_ms});
   tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
                                         bbox, plan.frame_id, std::move(motion_trace),
-                                        crop_eligible};
+                                        crop_eligible, paired_extent_verified};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;
@@ -3472,9 +3485,30 @@ ControllerOutput LongTermController::finish_frame(
       }
     }
     if (disposition == RecentDisposition::kTentative) {
-      publish_tentative(plan, *selected, output, corroborated_visual_crop);
+      const bool paired_extent_verified =
+          config_.suspected_tracklet_hold_enabled && recent && safe &&
+          selected && selected->observation.template_kind == TemplateKind::kRecent &&
+          plan.tracking_phase == TrackingPhase::kSuspected &&
+          !plan.visual_occlusion_search && !recent_probation_ &&
+          !recovery_probation_ && tentative_control_ &&
+          tentative_control_->frame_id + 1 == plan.frame_id &&
+          recent->quality == QualityLevel::kReliable &&
+          safe->quality == QualityLevel::kReliable &&
+          bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.5F &&
+          bbox_iou(tentative_control_->observation_bbox,
+                   recent->observation.bbox) >= 0.25F &&
+          bbox_iou(tentative_control_->observation_bbox,
+                   safe->observation.bbox) >= 0.25F &&
+          area_log_delta(recent->observation.bbox, current_bbox_) <= 1.1F &&
+          aspect_log_delta(recent->observation.bbox, current_bbox_) <= 0.4F;
+      publish_tentative(plan, *selected, output, corroborated_visual_crop,
+                        paired_extent_verified);
       if (tracklet_hold_used)
         output.motion_gate_reason = "SUSPECTED_TRACKLET_HOLD";
+      else if (paired_extent_verified &&
+               (recent->observation.bbox.width > current_bbox_.width ||
+                recent->observation.bbox.height > current_bbox_.height))
+        output.motion_gate_reason = "SUSPECTED_PAIRED_CROP";
       complete_frame(plan, output);
       return output;
     }

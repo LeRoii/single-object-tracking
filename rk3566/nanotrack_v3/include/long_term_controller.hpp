@@ -385,7 +385,8 @@ class LongTermController {
   void publish_tentative(const SearchPlan& plan,
                          const EvaluatedObservation& recent,
                          ControllerOutput& output,
-                         bool corroborated_visual_crop = false);
+                         bool corroborated_visual_crop = false,
+                         bool paired_extent_verified = false);
   void clear_suspicion() noexcept;
   void promote_shadow_prediction() noexcept;
   void restore_prediction_checkpoint() noexcept;
@@ -457,6 +458,7 @@ class LongTermController {
     std::uint64_t frame_id = 0;
     std::vector<TentativeMotionSample> motion_trace{};
     bool crop_eligible = false;
+    bool paired_extent_verified = false;
   };
 
   struct UnknownGraceTrace {
