@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:36:10+08:00 单个弱响应指标的入疑似一帧复核试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `43dbc6c`，开始干净。针对上一轮第二次板端回放第 754 帧：Recent 框与第 753 帧可信框高度重合，raw 0.664/PSR 5.717/APCE 17.141，峰值 margin 0.0198 刚低于弱门 0.02；TRACKING 只运行 Recent，旧代码立即 `OBSERVATION_LOST`。本试验仅在已识别目标、TRACKING、非模板 probation、一个弱指标失败、raw≥弱门、PSR≥0.75×弱门、APCE≥可靠门、margin>0，且中心/面积/宽高比与上一可信框连续时，将该帧作为 SUSPECTED 暂定并记录 `SINGLE_METRIC_ENTRY_HOLD`。下一帧执行 Safe 复核，若仍无支持则按原有规则搜索；不更新可信运动或模板。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4 --target test_long_term_controller`、针对性 CTest 和完整 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；`git diff --check` PASS。单测覆盖一帧过渡、下一帧 Safe 未提供时可搜索，以及开关关闭、位置跳变和两个弱指标失败的负例。尚未上板，仍 HOLD。
+
+### Handoff
+
+- 下一步精确提交后在 RK3588 独立目录原生编译/CTest、官方权重全段及重复回放 seq1；核查 754 类帧是否实际被一帧复核承接，并核对所有搜索区间和目标身份。不合 main/Debug。
+
 ## 2026-12-02T02:34:00+08:00 双头裁剪试验板端实际触发但零搜索仍未达
 
 - 源码 `37e1c1b98a28ce237df0584df6cd10125036ffe4`，源码包 `/tmp/nt-paired-crop-37e1c1b.tar.gz` SHA-256 `bb2775bae16ab49ebbcfbd136d9a4718d519cfbe3eff70c071ef599598152ee9`，板端脚本 `/tmp/nt-paired-crop-37e1c1b-board.sh` SHA-256 `4bbc32dcffbc58650a9ce644eaad37b93b7f9de14aeba819b283f17bd11efc83`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-crop-37e1c1b`，原生 CTest 26/26 PASS，二进制 SHA-256 `85c4f7c29a6b749ade9dca98f567095bddfb9520fc9b6315fd4cf069a2b9a01b`，回放配置 `bd64b2eee5d208343c9dd4a9163c156292c8f3ca0b20edd69f5df89c37ce66c2`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`，官方 NanoTrack/既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无视频输出。

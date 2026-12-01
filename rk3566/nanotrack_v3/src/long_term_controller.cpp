@@ -1341,6 +1341,29 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
     if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
     return RecentDisposition::kTentative;
   }
+  // A single weak response metric must not discard a spatially continuous
+  // known target before the frozen Safe head has run. Keep exactly this entry
+  // frame provisional; the next SUSPECTED frame uses the ordinary two-head
+  // gates and can still search if the target is truly gone.
+  if (config_.suspected_tracklet_hold_enabled && recognized &&
+      plan.tracking_phase == TrackingPhase::kTracking &&
+      !recent_probation_ && !recovery_probation_ &&
+      recent.quality == QualityLevel::kRejected && weak_failures == 1 &&
+      metrics.raw_score >= config_.weak_score &&
+      metrics.psr >= 0.75F * config_.weak_psr &&
+      metrics.apce >= config_.reliable_apce &&
+      metrics.peak_margin > 0.0F &&
+      recent.center_gate && recent.area_gate && recent.aspect_gate &&
+      bbox_iou(current_bbox_, observation.bbox) >= 0.50F &&
+      normalized_center_distance(current_bbox_, observation.bbox) <= 0.25F &&
+      area_log_delta(current_bbox_, observation.bbox) <= 0.30F &&
+      aspect_log_delta(current_bbox_, observation.bbox) <= 0.20F) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    output.motion_gate_reason = "SINGLE_METRIC_ENTRY_HOLD";
+    return RecentDisposition::kTentative;
+  }
   if (recent.quality == QualityLevel::kRejected && !acute_isolated_dip) {
     return RecentDisposition::kSearch;
   }

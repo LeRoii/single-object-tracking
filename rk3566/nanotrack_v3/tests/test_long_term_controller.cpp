@@ -3173,6 +3173,54 @@ void test_recent_safe_single_metric_dip_is_tentative() {
               "one healthy frame clears an isolated pre-entry response dip");
 }
 
+void test_single_weak_metric_entry_waits_for_safe() {
+  using namespace nanotrack;
+  const BBox target{70, 50, 40, 35};
+  const ResponseMetrics healthy{.98F, .96F, 8.0F, 18.0F, .25F};
+  for (int scenario = 0; scenario < 4; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 0;
+    config.stable_frames_for_update = 99;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(target, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
+      recent.metrics = healthy;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "single metric fixture establishes a trusted target");
+    }
+    const auto plan = controller.begin_frame(4, 160, false);
+    auto recent = reliable_observation(plan, TemplateKind::kRecent,
+        scenario == 2 ? BBox{145, 50, 40, 35} : target, 4);
+    recent.metrics = {.66F, .64F, scenario == 3 ? 3.5F : 5.7F,
+                      17.0F, .019F};
+    const auto output = controller.finish_frame(plan, {recent}, std::nullopt);
+    if (scenario == 1) {
+      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                      output.observation_present && !output.accepted &&
+                      !output.trusted_for_state_update &&
+                      std::string(output.motion_gate_reason) ==
+                          "SINGLE_METRIC_ENTRY_HOLD",
+                  "one weak metric with continuous geometry waits for Safe");
+      const auto next = controller.begin_frame(5, 200, false);
+      expect_true(next.template_run_mode == TemplateRunMode::kRecentAndSafe,
+                  "provisional entry schedules the independent Safe head");
+      auto still_weak = reliable_observation(next, TemplateKind::kRecent, target, 5);
+      still_weak.metrics = recent.metrics;
+      expect_true(controller.finish_frame(next, {still_weak}, std::nullopt)
+                      .tracking_phase == TrackingPhase::kSearching,
+                  "the single-frame hold cannot persist without Safe evidence");
+    } else {
+      expect_true(output.tracking_phase == TrackingPhase::kSearching &&
+                      !output.observation_present,
+                  "disabled hold, spatial jump or two weak metrics still search");
+    }
+  }
+}
+
 void test_tentative_visual_crop_preserves_trusted_geometry() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -6163,6 +6211,7 @@ int main() {
   test_safe_head_rescues_partial_recent_dip();
   test_suspected_tracklet_hold_requires_safe_continuity();
   test_recent_safe_single_metric_dip_is_tentative();
+  test_single_weak_metric_entry_waits_for_safe();
   test_joint_response_recovery_needs_both_metrics();
   test_tentative_visual_crop_preserves_trusted_geometry();
   test_paired_tentative_crop_recovers_lagging_scale();
