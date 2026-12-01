@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:04:00+08:00 Safe 调度修正的完整板端回放与交互脚本核验
+
+- 试验分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `98a0eae21c5298a86ef271133d9740fbb0bfb92a`，独立板端目录 `/home/neardi/Project/SOT/nt-safe-schedule-98a0eae`。源码包 `/tmp/nt-safe-schedule-98a0eae.tar.gz` SHA-256 `682747bbff1d4d2c556d9d8b45c3fbeecdd3e14e227a59040ec1f980b6ad48ff`，板端构建脚本 `/tmp/nt-safe-schedule-98a0eae-board.sh` SHA-256 `f24d878ef87cbb11b8b650e03fa3f72306603f287a070758ba3e0bf9ebd5c160`。RK3588 原生 CTest 26/26 PASS；程序 SHA-256 `2a30273cb28f5ec4221f7615f51622fe82a400d0652db90c0092d506cfafd5c5`，试验 profile SHA-256 `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。
+- 官方 NanoTrack 权重与既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`；完整命令为 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。CSV `/home/neardi/Project/SOT/nt-safe-schedule-98a0eae/runs/seq1-paced30.csv` SHA-256 `057d6f049458d2037e0a78f9f96e4a57a5e3dffeeee1e76321001505f768e598`；2877 帧中 SEARCHING **1576** 帧，区间 645–705、861–890、1066–1074、1401–2876。第 645 帧 Safe 已执行，证明调度修正生效，但两头原始分数分别降为 Recent `0.528`、Safe `0.685`，未达到暂定接管门；`SUSPECTED_TRACKLET_HOLD` 共 0 次。该次回放未达全段零搜索目标，仍 HOLD。
+- 板端已有同源码的 `run-experimental.sh`，SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`，入口配置 SHA-256 `3d227eedb4d6a6efe7699fde89bc82d685a98c75f7392d7c8f5664ca3837727b`。实测 `bash -n run-experimental.sh` 与 `./run-experimental.sh --help` 成功；`timeout 18s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh'` 到达 `interactive_ready playing=0 initialized=0`，报告官方模型、试验 profile 及录像关闭，退出 124 是无人点击的预期超时。真实单击/全段跟踪仍需人工，烟测不作算法验收。手动启动 `cd /home/neardi/Project/SOT/nt-safe-schedule-98a0eae && ./run-experimental.sh`，每次留存独立 CSV、会话、日志和输入哈希。
+
+### Handoff
+
+- 本版仅为试验；下一步检查第 643 帧新鲜唯一 detector 命中在 644 帧首次 SUSPECTED 前被清除的时序缺口，保持 detector 不能独立授权跟踪或控制。main、Debug 和生产 handoff 不变。
+
 ## 2026-12-02T00:53:28+08:00 SUSPECTED 下一帧 Safe 调度修正候选
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `2ee4cc537c026614958abfdba14113fe47016e8f`，起始干净；本节与源码/测试同提交。上一帧已发布 SUSPECTED 但内部计时 mode 仍是 TRACKING 时，在试验开关 `suspected_tracklet_hold_enabled` 下，下一帧立即运行 Recent+Safe，保持 `plan.mode` 原值及既有搜索/恢复门禁。非试验配置保持原调度。单测确认首次 SUSPECTED 后即有 Safe 计划、关闭开关仍只运行 Recent，且 Safe 连续暂定与远离/遮挡负例仍受门禁。
