@@ -19,6 +19,16 @@
 
 
 
+## 2026-12-01T22:06:25+08:00 试验版 RK3588 交互启动脚本
+
+- 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `c0096732dcbdb40388a8abfcc43b5a55acd21c71`，开始时工作树干净。本次仅向板端 `/home/neardi/Project/SOT/nt-visible-guard-f00cd76` 增加 `run-interactive.sh` 和 `config/interactive.conf`：从已核验 Debug 部署复制脚本及用户当前交互配置，再将 `controller_config` 指向本试验目录。程序 `bin/nanotrack_v3` SHA-256 `4a7f4143e3451b3b78ea6a4f4eb064aa842cfc19bdcbbc216334ce931936d34d` 不变，源码仍为 `f00cd76`；脚本 SHA-256 `782ef51fc59e201dbe630c814967208093be878b2b82e2776fcf8c6ef7ef6b56`，交互配置 SHA-256 `a9ed55b16428bff9cc5529047d9c8ea928d7618f12606174df8eebf2b3cc94c2`。
+- 配置读取 `video=/home/neardi/Project/SOT/seq1.mov`，该视频 SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`；官方权重目录 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models`，`interactive=true`、`max_frames=100000`、`camera_motion=true`。命令：`cd /home/neardi/Project/SOT/nt-visible-guard-f00cd76 && ./run-interactive.sh`。脚本每次建立 `runs/manual-*`，保存 frames.csv、session.json、run.log、exit_code，显式 `--output-video ''` 不录视频。`R` 单击选目标，`D` 切视图，`Esc` 取消，`Q` 退出。
+- 板端实际检查 `bash -n run-interactive.sh`、`./run-interactive.sh --help`、配置路径读取及三个工件 SHA-256 均成功。首次读取配置时尝试 `rg`，因板端未安装而退出127；随后改用 `awk` 重做并 exit0。此处是脚本与配置验证，GUI人工点击尚未执行。试验算法完整视频回归仍为 HOLD，main/Debug 未改变。
+
+### Handoff
+
+- 本次脚本只用于试验版人工测试，不改变既有生产 handoff。
+
 ## 2026-12-01T21:42:18+08:00 可见目标检测佐证试验 HOLD
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，分支 `codex/visible-target-guard`，基线 Debug@`659f65b812c80e6ae953ff7710181cd0e38d7a86`；候选代码提交 `05f9342a491f0fd0be3e9bbe8f6fa0f60d3a66ff`、`f00cd76`。改动让两个已确认检测支持下的低响应 Recent 留在 SUSPECTED 并继续围绕观察框裁剪；不更新可信运动和模板。主机 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-visible-guard-build -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build ... -j4`、`ctest --test-dir ... --output-on-failure` 均成功，25/25。
