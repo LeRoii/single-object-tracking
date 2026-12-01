@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:16:56+08:00 弱双头暂定裁剪试验板端两次仍失败
+
+- 源码 `2a48b1eecebeca35d563013f6e5f80d77b57514f`，源码包 `/tmp/nt-paired-crop-continuity-2a48b1e.tar.gz` SHA-256 `5c9fc4492b9363ac5c1b551730c1f2cf2e721722f8c771dc72c08fdfb685ed91`，板端脚本 `/tmp/nt-paired-crop-continuity-2a48b1e-board.sh` SHA-256 `b619e750559b1ee4fbcecc9b8e6b8f9678357a034707783df5c15671a0844360`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-crop-continuity-2a48b1e`，原生 CTest 26/26 PASS；程序 SHA-256 `28d8424ea7e34ad77450d95f1a790fa0ac1fbddd63148ef0d29c2f89ae846a41`，回放/交互/试验 profile SHA-256 分别为 `efb90e255907f1fc97780928e010832253fb688b525d4e5b486d35befc427c61`、`ff68b327163e625f1a728bab55344c1c036c9b22c4567926da4bd7829bd8563e`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。
+- 首轮实际 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复只改输出名为 `seq1-repeat30`；两次均覆盖 0–2876 共 2877 帧。首轮 CSV SHA-256 `5076f696887d0df7738481ca2dd333a650cf636e9b51cf3351a1560aa65f3deb`，SEARCHING 1493 帧：936–940、1108–1113、1395–2876；`SUSPECTED_PAIRED_TRACKLET_CROP` 105 帧。重复 CSV SHA-256 `dc22e4647c5345f60bb7d7ebe75f9e2d1e76f15d24bf4f6943ac58002bb4c844`，SEARCHING 1985 帧：892–2876；新标记 96 帧。两次均 FAIL，波动扩大，新增裁剪虽实际触发却没有达成目标。
+- 首轮第 1394 帧 Recent/Safe 各覆盖同一白车的不同部位，原框 IoU 0.329，并集约 68×65 更接近完整白车；但单头裁剪在下一帧回落到旧运动中心，1395 帧搜索。重复第 892 帧 Recent 突然跳到车左下路面，Safe 仍覆盖/邻近白车且与上一暂定框连续，Safe raw 0.934/PSR 4.516/APCE 11.868；旧安全接管要求 Recent 本身低分或两头重合，故未使用 Safe。逐帧原图可见这些不是实际遮挡。对白车右侧明亮路面做 `bright_fraction` 离线筛查发现它可能比车框更亮，单纯亮度门无法证明身份，不应以此放宽。
+
+### Handoff
+
+- 不合 main/Debug。下一试验分别处理 Recent 跳离而 Safe 连续的短时接管、两个头覆盖同一车不同部分的裁剪并集；需验证路面误跟反例和完整/重复回放。当前算法不能声称 seq1 零搜索或身份稳定。
+
 ## 2026-12-02T03:07:13+08:00 双头中等响应时延续暂定裁剪中心的试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `966aa3e`，开始干净。上一轮重复回放第 1403–1405 帧两个头仍落在白车局部且相互一致，但因单头 PSR 低于可靠门，原 `publish_tentative` 清除下一帧视觉裁剪资格，导致第 1406 帧裁剪回到滞后运动中心。试验开关下将中等响应双头的一致性独立用于**下一帧暂定裁剪中心**：要求相邻暂定帧、双头 IoU≥0.50、各与上一暂定框 IoU≥0.25、中心归一化距离≤0.50、面积对数变化≤1.10、宽高比对数变化≤0.40、各头尺寸有效、至少一头 raw 达可靠门且两头各过弱 raw、0.75×弱 PSR、0.90×可靠 APCE 和弱 margin。此资格不改变本帧是否接受、不更新可信运动/尺寸/模板；沿用视觉遮挡、probation 和时间间隔否决，记录 `SUSPECTED_PAIRED_TRACKLET_CROP`。
