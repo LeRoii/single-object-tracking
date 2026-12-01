@@ -1342,17 +1342,26 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
     return RecentDisposition::kTentative;
   }
   // A single weak response metric must not discard a spatially continuous
-  // known target before the frozen Safe head has run. Keep exactly this entry
-  // frame provisional; the next SUSPECTED frame uses the ordinary two-head
-  // gates and can still search if the target is truly gone.
+  // known target before the frozen Safe head has run. A small raw-score dip
+  // also qualifies when all three response-shape metrics remain reliable.
+  // Keep exactly this entry frame provisional; the next SUSPECTED frame uses
+  // the ordinary two-head gates and can still search if the target is gone.
+  const bool isolated_raw_dip =
+      metrics.raw_score < config_.weak_score &&
+      metrics.raw_score >= 0.80F * config_.weak_score &&
+      metrics.psr >= config_.reliable_psr &&
+      metrics.apce >= config_.reliable_apce &&
+      metrics.peak_margin >= config_.reliable_peak_margin;
+  const bool isolated_shape_dip =
+      metrics.raw_score >= config_.weak_score &&
+      metrics.psr >= 0.75F * config_.weak_psr &&
+      metrics.apce >= config_.reliable_apce &&
+      metrics.peak_margin > 0.0F;
   if (config_.suspected_tracklet_hold_enabled && recognized &&
       plan.tracking_phase == TrackingPhase::kTracking &&
       !recent_probation_ && !recovery_probation_ &&
       recent.quality == QualityLevel::kRejected && weak_failures == 1 &&
-      metrics.raw_score >= config_.weak_score &&
-      metrics.psr >= 0.75F * config_.weak_psr &&
-      metrics.apce >= config_.reliable_apce &&
-      metrics.peak_margin > 0.0F &&
+      (isolated_raw_dip || isolated_shape_dip) &&
       recent.center_gate && recent.area_gate && recent.aspect_gate &&
       bbox_iou(current_bbox_, observation.bbox) >= 0.50F &&
       normalized_center_distance(current_bbox_, observation.bbox) <= 0.25F &&

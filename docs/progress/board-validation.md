@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:26:30+08:00 单帧 raw 轻微越弱门时等待 Safe 复核试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `3a3021e`，开始干净。上一轮第 744 帧白车无遮挡且 Recent 框与可信框高度重合，raw 0.503 略低于弱门 0.55，而 PSR 5.811/APCE 15.383/margin 0.287 均超过可靠门。现有一帧入疑似复核规则只允许 raw≥弱门的单项弱指标，直接搜索。试验开关下新增“仅 raw 失败”的并列条件：raw≥0.8×弱门，PSR/APCE/margin 各≥可靠门；仍须恰好一个弱指标失败、已识别目标、TRACKING、非 probation、可信框与本帧中心/面积/宽高比连续且 IoU≥0.50。只暂定本帧并安排下一帧 Safe，若没有独立支持仍搜索，不更新可信运动/模板；复用 `SINGLE_METRIC_ENTRY_HOLD` 日志。
+- 主机实际定向构建/CTest 与完整构建/CTest 25/25 PASS，`git diff --check` PASS。单测以第 744 帧量级 raw 0.5025/PSR 5.81/APCE 15.38/margin 0.286 验证进入 SUSPECTED 且下一帧确实运行 Safe；raw 0.40 和原有位置跳变、两个弱指标失败、开关关闭均继续搜索。源码尚未上板，状态 HOLD。
+
+### Handoff
+
+- 精确提交后 RK3588 独立目录原生构建/CTest、官方权重完整及重复 seq1，核对单 raw 跌落是否实际触发、下一帧 Safe 所在目标，以及全部搜索区间。不合 main/Debug。
+
 ## 2026-12-02T03:24:46+08:00 Safe 空间接管试验首轮板端未触发且仍搜索
 
 - 源码 `d68e2ac744da94b82d5e508557a37700057573e7`，源码包 `/tmp/nt-safe-spatial-d68e2ac.tar.gz` SHA-256 `c6080aaee9860f82ea803eccd29ad9a98604a8167ede38e06c4428a1695093fc`，板端脚本 `/tmp/nt-safe-spatial-d68e2ac-board.sh` SHA-256 `5ec85d4e89f8e1932c289962805071660f1ebe6f9edb80e5681fae0c5617866e`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-safe-spatial-d68e2ac`，原生 CTest 26/26 PASS；二进制 SHA-256 `ddd5779c8e4e8aa2e38099c6acfd902406d8712af4f8827e37cd8f738220fca7`，回放/交互/试验 profile SHA-256 分别为 `75a04e08b313ec591a575cca9159753aa02402ef61751bf1a9067010982a9d21`、`e27f7e351c7f958db853afa8f0cf815697ab1b5bcea0e081365211cc803f6ba2`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。

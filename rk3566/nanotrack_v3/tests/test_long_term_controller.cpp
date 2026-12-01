@@ -3211,11 +3211,15 @@ void test_single_weak_metric_entry_waits_for_safe() {
   using namespace nanotrack;
   const BBox target{70, 50, 40, 35};
   const ResponseMetrics healthy{.98F, .96F, 8.0F, 18.0F, .25F};
-  for (int scenario = 0; scenario < 4; ++scenario) {
+  for (int scenario = 0; scenario < 6; ++scenario) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.suspected_tracklet_hold_enabled = scenario != 0;
     config.stable_frames_for_update = 99;
+    config.reliable_psr = 4.2F;
+    config.weak_psr = 4.0F;
+    config.reliable_peak_margin = 0.04F;
+    config.weak_peak_margin = 0.02F;
     ResolvedControllerFixture controller(config);
     controller.initialize(target, 0, 0, {320, 240},
                           make_fixed_target_class(2, true));
@@ -3229,10 +3233,13 @@ void test_single_weak_metric_entry_waits_for_safe() {
     const auto plan = controller.begin_frame(4, 160, false);
     auto recent = reliable_observation(plan, TemplateKind::kRecent,
         scenario == 2 ? BBox{145, 50, 40, 35} : target, 4);
-    recent.metrics = {.66F, .64F, scenario == 3 ? 3.5F : 5.7F,
-                      17.0F, .019F};
+    recent.metrics = scenario >= 4
+        ? ResponseMetrics{scenario == 4 ? .5025F : .40F, .48F,
+                          5.81F, 15.38F, .286F}
+        : ResponseMetrics{.66F, .64F, scenario == 3 ? 3.5F : 5.7F,
+                          17.0F, .019F};
     const auto output = controller.finish_frame(plan, {recent}, std::nullopt);
-    if (scenario == 1) {
+    if (scenario == 1 || scenario == 4) {
       expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
                       output.observation_present && !output.accepted &&
                       !output.trusted_for_state_update &&
