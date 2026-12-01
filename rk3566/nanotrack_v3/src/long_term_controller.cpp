@@ -1689,7 +1689,7 @@ BBox LongTermController::constrain_tentative_control(
 
 void LongTermController::publish_tentative(
     const SearchPlan& plan, const EvaluatedObservation& recent,
-    ControllerOutput& output) {
+    ControllerOutput& output, bool corroborated_visual_crop) {
   // A provisional response breaks the run of trusted frames needed before
   // extracting a new recent template, even when it never starts full search.
   stable_frames_ = 0;
@@ -1723,8 +1723,11 @@ void LongTermController::publish_tentative(
   const auto& crop_reference = continues_episode && tentative_control_->crop_eligible
       ? tentative_control_->observation_bbox : current_bbox_;
   const bool crop_eligible = !recent_probation_ &&
-      recent.observation.template_kind == TemplateKind::kRecent &&
+      (recent.observation.template_kind == TemplateKind::kRecent ||
+       (corroborated_visual_crop &&
+        recent.observation.template_kind == TemplateKind::kSafe)) &&
       (recent.quality == QualityLevel::kReliable ||
+       corroborated_visual_crop ||
        (plan.suspected_detector_guard && recent.center_gate &&
         recent.area_gate && recent.aspect_gate)) &&
       recovery_candidates_.temporally_consistent(crop_reference, bbox);
@@ -3291,8 +3294,62 @@ ControllerOutput LongTermController::finish_frame(
           (recent->quality == QualityLevel::kWeak || response.psr_drop ||
            response.apce_drop || response.peak_margin_drop);
     }
+    bool corroborated_visual_crop = false;
+    if (recent && safe && !recent_probation_ && !recovery_probation_ &&
+        target_class_.status != TargetClassStatus::kUnknown &&
+        !plan.visual_occlusion_search && !output.tentative_motion_conflict) {
+      const float agreement = bbox_iou(recent->observation.bbox,
+                                      safe->observation.bbox);
+      const bool safe_geometry = safe->center_gate && safe->area_gate &&
+          safe->aspect_gate;
+      // A strong frozen template can carry a partially degraded Recent head,
+      // but a deep Recent collapse or a spatially separate Safe head cannot.
+      if (disposition == RecentDisposition::kTentative && safe_geometry &&
+          safe->quality == QualityLevel::kReliable &&
+          recent->quality != QualityLevel::kReliable &&
+          recent->observation.metrics.raw_score >= config_.weak_score &&
+          safe->observation.metrics.raw_score -
+                  recent->observation.metrics.raw_score >=
+              0.5F * (config_.reliable_score - config_.weak_score) &&
+          agreement >= std::max(0.5F, config_.template_agreement_iou)) {
+        selected = safe;
+        corroborated_visual_crop = true;
+      }
+      // Relative response loss alone cannot prove the target disappeared when
+      // independent templates still agree on a strong, geometrically valid
+      // observation. Continue provisionally without learning motion/template.
+      if (disposition == RecentDisposition::kSearch && safe_geometry &&
+          recent->quality != QualityLevel::kRejected &&
+          recent->center_gate && recent->area_gate && recent->aspect_gate &&
+          agreement >= std::max(0.5F, config_.template_agreement_iou) &&
+          recent->observation.metrics.raw_score >= config_.reliable_score &&
+          recent->observation.metrics.psr >= 0.8F * config_.weak_psr &&
+          recent->observation.metrics.apce >= config_.reliable_apce &&
+          recent->observation.metrics.peak_margin >= config_.weak_peak_margin &&
+          safe->observation.metrics.raw_score >= config_.weak_score &&
+          safe->observation.metrics.psr >= 0.8F * config_.weak_psr &&
+          safe->observation.metrics.apce >= config_.reliable_apce &&
+          safe->observation.metrics.peak_margin >= config_.weak_peak_margin) {
+        const auto safe_bounded = constrain_tracker_observation_dimensions(
+            safe->observation.bbox, current_bbox_, frame_size_);
+        const bool safe_size_valid =
+            safe->observation.bbox.width >= safe_bounded.width &&
+            safe->observation.bbox.height >= safe_bounded.height;
+        const bool safe_decoded_valid = !safe->observation.decoded_bbox || [&] {
+          const auto& decoded = *safe->observation.decoded_bbox;
+          const auto bounded = constrain_tracker_observation_dimensions(
+              decoded, current_bbox_, frame_size_);
+          return decoded.width >= bounded.width &&
+                 decoded.height >= bounded.height;
+        }();
+        if (safe_size_valid && safe_decoded_valid) {
+          disposition = RecentDisposition::kTentative;
+          corroborated_visual_crop = true;
+        }
+      }
+    }
     if (disposition == RecentDisposition::kTentative) {
-      publish_tentative(plan, *selected, output);
+      publish_tentative(plan, *selected, output, corroborated_visual_crop);
       complete_frame(plan, output);
       return output;
     }

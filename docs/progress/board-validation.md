@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T22:47:43+08:00 seq1 双模板暂定跟踪试验源码
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`、分支 `codex/visible-target-guard`，基线 `d2f6a94348ff01cb1c094bad162323a8d8deab04`，开始时干净；本条随试验源码和单测提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。逐帧图像与 `nt-pending-8035595/runs/seq1-full.csv` 显示：889 帧 Recent 已偏到字幕而 Safe 仍覆盖车；1370 和 1432 帧两头均落在车上，却在持续响应下降计时结束后进入 SEARCHING。输入视频及官方模型身份沿用上一节，未切换 g5000。
+- 源码增加两种有界暂定路径：Recent 响应部分下降且 Safe 更强并与其重叠时，Safe 可暂时代替其框与下一帧裁剪；持续低响应但两个模板在位置、尺寸、分数和响应底线内互相印证时，暂缓超时搜索。两者都不把检测或暂定观测写入可信运动、响应基线和模板；真实视觉遮挡、深度响应崩塌、几何失效及暂定运动冲突仍可进入搜索。新增单测覆盖双头一致/分离、Safe 接管与深度崩塌负例。
+- 主机执行 `cmake --build /tmp/nt-visible-guard-build -j4` 与 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；`git diff --check` PASS。此处只有主机编译和合成单测，**没有**本源码的 RK3588 完整回放效果证据；下一步在独立板端目录原生构建、CTest、官方权重 seq1 全解码回放，并目视核对介入帧，未通过前状态 HOLD。main、Debug 与生产 handoff 未改。
+
+### Handoff
+
+- 候选仅供 seq1 板端试验，不晋级正式交付。
+
 ## 2026-12-01T22:37:04+08:00 seq1 当前试验版交互启动脚本
 
 - 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，分支 `codex/visible-target-guard`，源码 `8035595e5eca86eb62b71f8c377fcacf4a5b322b`；本轮开始工作树干净。RK3588 目录 `/home/neardi/Project/SOT/nt-pending-8035595` 的程序 SHA-256 `11b86b362b5a8a037a28a926f74d1a9af2e0e3ddde95949fd17d55a35be84fa6`。从已验证的 f00cd76 试验部署复制 `run-interactive.sh`，脚本 SHA-256 `782ef51fc59e201dbe630c814967208093be878b2b82e2776fcf8c6ef7ef6b56`；将交互配置中的 controller_config 改指本试验目录，配置 SHA-256 `d0fd0c9efbb888dbb03f1b7c09d62fe53621f4bf4de802444f00ff78a0b56916`。未修改程序二进制或旧部署。

@@ -381,7 +381,8 @@ class LongTermController {
   void clear_unknown_grace() noexcept;
   void publish_tentative(const SearchPlan& plan,
                          const EvaluatedObservation& recent,
-                         ControllerOutput& output);
+                         ControllerOutput& output,
+                         bool corroborated_visual_crop = false);
   void clear_suspicion() noexcept;
   void promote_shadow_prediction() noexcept;
   void restore_prediction_checkpoint() noexcept;

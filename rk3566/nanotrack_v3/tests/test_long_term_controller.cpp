@@ -2920,6 +2920,109 @@ void test_recent_safe_tentative_tracking() {
               "collapsed recent escalates even if safe is strong");
 }
 
+void test_visible_dual_head_stays_provisional() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.suspicion_enter_ms = 1;
+  config.uncertain_ms = 80;
+  config.stable_frames_for_update = 50;
+  config.reliable_psr = 4.2F;
+  config.weak_psr = 4.0F;
+  config.reliable_peak_margin = .04F;
+  config.weak_peak_margin = .02F;
+  const BBox target{100, 80, 80, 60};
+  const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
+  const ResponseMetrics lower{.98F, .96F, 4.8F, 12.0F, .12F};
+  for (bool disagree : {false, true}) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(target, 0, 0, {400, 300},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 7; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
+      recent.metrics = id <= 3 ? healthy : lower;
+      std::vector<TrackerObservation> observations{recent};
+      if (plan.template_run_mode == TemplateRunMode::kRecentAndSafe) {
+        auto safe = reliable_observation(plan, TemplateKind::kSafe,
+            disagree && id == 7 ? BBox{190, 80, 80, 60} : target, id);
+        safe.metrics = lower;
+        observations.push_back(safe);
+      }
+      const auto output = controller.finish_frame(plan, observations, std::nullopt);
+      if (id != 7) continue;
+      expect_true(disagree ? output.tracking_phase == TrackingPhase::kSearching :
+                             output.tracking_phase == TrackingPhase::kSuspected &&
+                                 output.observation_present && !output.accepted &&
+                                 !output.trusted_for_state_update,
+                  "agreed strong heads retain provisional tracking at timeout; separated heads search");
+      if (!disagree) {
+        expect_true(controller.current_bbox().x == target.x &&
+                        controller.begin_frame(8, 320, false).tentative_visual_crop.has_value(),
+                    "dual-head hold preserves trusted box and follows the visual crop");
+      }
+    }
+  }
+}
+
+void test_safe_head_rescues_partial_recent_dip() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.suspicion_enter_ms = 1;
+  config.uncertain_ms = 120;
+  config.stable_frames_for_update = 50;
+  config.reliable_psr = 4.2F;
+  config.weak_psr = 4.0F;
+  config.reliable_peak_margin = .04F;
+  config.weak_peak_margin = .02F;
+  const BBox target{100, 80, 80, 60};
+  const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
+  for (bool deep_collapse : {false, true}) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(target, 0, 0, {400, 300},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
+      recent.metrics = healthy;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "safe rescue fixture establishes a trusted target");
+    }
+    for (std::uint64_t id = 4; id <= 5; ++id) {
+      const auto dip_plan = controller.begin_frame(id, id * 40, false);
+      auto dip = reliable_observation(dip_plan, TemplateKind::kRecent, target, id);
+      dip.metrics = {.98F, .96F, 4.1F, 10.0F, .03F};
+      expect_true(controller.finish_frame(dip_plan, {dip}, std::nullopt).tracking_phase ==
+                      TrackingPhase::kSuspected,
+                  "response dip enters the provisional state");
+    }
+    const auto plan = controller.begin_frame(6, 240, false);
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, target, 6);
+    recent.metrics = deep_collapse
+        ? ResponseMetrics{.20F, .20F, 1.0F, 1.0F, .01F}
+        : ResponseMetrics{.70F, .68F, 4.0F, 10.0F, .03F};
+    auto safe = reliable_observation(plan, TemplateKind::kSafe,
+                                     BBox{110, 80, 80, 60}, 6);
+    safe.metrics = {.96F, .94F, 5.0F, 13.0F, .10F};
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    if (deep_collapse) {
+      expect_true(output.tracking_phase == TrackingPhase::kSearching &&
+                      !output.observation_present,
+                  "deep Recent collapse cannot be masked by a Safe head");
+    } else {
+      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                      output.selected_template == TemplateKind::kSafe &&
+                      output.observation_present && !output.accepted &&
+                      !output.trusted_for_state_update &&
+                      controller.current_bbox().x == target.x,
+                  "strong nearby Safe head carries a moderate Recent dip without learning");
+      expect_true(controller.begin_frame(7, 280, false).tentative_visual_crop.has_value(),
+                  "Safe rescue follows its provisional visual box on the next frame");
+    }
+  }
+}
+
 void test_recent_safe_single_metric_dip_is_tentative() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5898,6 +6001,8 @@ int main() {
   test_unknown_provisional_search_seed();
   test_unknown_grace_observed_response_patterns();
   test_recent_safe_tentative_tracking();
+  test_visible_dual_head_stays_provisional();
+  test_safe_head_rescues_partial_recent_dip();
   test_recent_safe_single_metric_dip_is_tentative();
   test_joint_response_recovery_needs_both_metrics();
   test_tentative_visual_crop_preserves_trusted_geometry();
