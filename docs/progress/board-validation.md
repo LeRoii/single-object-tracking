@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T00:53:28+08:00 SUSPECTED 下一帧 Safe 调度修正候选
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `2ee4cc537c026614958abfdba14113fe47016e8f`，起始干净；本节与源码/测试同提交。上一帧已发布 SUSPECTED 但内部计时 mode 仍是 TRACKING 时，在试验开关 `suspected_tracklet_hold_enabled` 下，下一帧立即运行 Recent+Safe，保持 `plan.mode` 原值及既有搜索/恢复门禁。非试验配置保持原调度。单测确认首次 SUSPECTED 后即有 Safe 计划、关闭开关仍只运行 Recent，且 Safe 连续暂定与远离/遮挡负例仍受门禁。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；构建/CTest 日志 `/tmp/nt-suspected-safe-host-build.log` / `/tmp/nt-suspected-safe-host-ctest.log` SHA-256 `f23eb2d3b5736b0f2220f8048f1a3bc99e19bb2f78b7de5a65aa441b3d57e39b` / `7f3166f9d510baaf06ae83fdb60b5666e3d5409c07c704856b7999b991b426f5`，`git diff --check` PASS。
+
+### Handoff
+
+- 尚无此调度修正的板端效果；下一步精确 commit 独立原生构建、CTest 和 30 FPS 完整 seq1 回放并重复，核查第 645 帧类缺头问题、实际 Safe 暂定/搜索、身份和控制。仍 HOLD，不合 main/Debug。
+
 ## 2026-12-02T00:52:20+08:00 Safe 轨迹连续性候选板端未触发，整段失败
 
 - 源码 `e823103973d450d0db450e4134b2c8b738deeb32`，源码包 `/tmp/nt-tracklet-e823103.tar.gz` SHA-256 `1651ae4945588ed133d9d12219eaa64172c762c05172b10263b9ceea534c89e5`，构建/回放脚本 `/tmp/nt-tracklet-e823103-board.sh` SHA-256 `e00031b7d397581b8f074b8bc4e8b69112163d1df3de0e5504eaa0fc06f983b0`，板端独立目录 `/home/neardi/Project/SOT/nt-tracklet-e823103`；原生 CTest 26/26 PASS。程序 SHA-256 `bd61be8b331f524a0d03f0a033363a11301b2533df1994d3fec50b24d91bf4c7`，入口回放配置 SHA-256 `05fb2c25e9e36a7119cc550988a601c41fee05ec2b038b33ed2fd247e702cf81`，试验 profile SHA-256 `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，手动脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector、同一 seq1，完整回放命令同上节过期相机提示修正，`--replay-fps 30 --output-video ''`。

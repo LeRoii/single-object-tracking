@@ -531,7 +531,14 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
   plan.frame_id = frame_id;
   plan.timestamp_ms = timestamp_ms;
   plan.mode = mode_;
-  if (mode_ == TrackingMode::kSuspected) {
+  // The output phase can become SUSPECTED one frame before the timer-driven
+  // internal mode changes. Run the frozen Safe head on that very next frame,
+  // otherwise a second response dip can enter search without any crosscheck.
+  const bool recent_suspicion_pending =
+      config_.suspected_tracklet_hold_enabled &&
+      mode_ == TrackingMode::kTracking && !motion_search_active_ &&
+      last_output_phase_ == TrackingPhase::kSuspected;
+  if (mode_ == TrackingMode::kSuspected || recent_suspicion_pending) {
     plan.tracking_phase = TrackingPhase::kSuspected;
     // Recovery probation evaluates Staged, including during a response dip.
     // Replacing it with Safe would turn the next frame into a missing-head

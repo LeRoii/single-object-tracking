@@ -3048,6 +3048,12 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
     }
     for (std::uint64_t id = 4; id <= 5; ++id) {
       const auto plan = controller.begin_frame(id, id * 40, false);
+      if (id == 5) {
+        expect_true(plan.template_run_mode ==
+                        (scenario == 0 ? TemplateRunMode::kRecentOnly
+                                       : TemplateRunMode::kRecentAndSafe),
+                    "published suspicion schedules Safe before internal mode changes");
+      }
       auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
       recent.metrics = {.98F, .96F, 4.1F, 10.0F, .03F};
       expect_true(controller.finish_frame(plan, {recent}, std::nullopt)
