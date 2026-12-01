@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:45:40+08:00 双模板一致时的边界 PSR 暂定佐证试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `a261d90`，开始干净。上一轮板端第 1403 帧白车可见，Recent/Safe 框落在同一车局部、彼此高度重合；Safe raw 0.882/PSR 3.273/APCE 8.247，Recent raw 0.833/PSR 3.110/APCE 7.823。此前成对暂定判定要求 Recent PSR≥0.8×弱门=3.2，单项边界失败；将试验开关下该项改为 0.75×弱门=3.0。Safe 强响应、双头框一致、上一暂定框连续、尺寸有效和无视觉遮挡否决等既有门槛均保留；该路径只维持 SUSPECTED 暂定框，不更新可信运动或模板。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4 --target test_long_term_controller`、`ctest --test-dir /tmp/nt-visible-guard-build -R long_term_controller --output-on-failure` 与完整构建/CTest，25/25 PASS；`git diff --check` PASS。单测新增第 1403 帧量级的双头响应正例，以及 Recent PSR 降至 2.9 的拒绝负例。源码尚未上板验证，状态 HOLD。
+
+### Handoff
+
+- 精确提交后在 RK3588 独立目录原生构建/CTest，用官方权重跑完整及重复 seq1，核对第 1403 帧后是否仍在同一白车、SEARCHING 是否为零。未通过前不合 main/Debug。
+
 ## 2026-12-02T02:42:15+08:00 最新试验版启动脚本核验与首轮全段回放
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `a38de75cebf0074c6fe8935854b38d1c0bb9f76f`；本次开始工作区干净。源码包 `/tmp/nt-entry-grace-a38de75.tar.gz` SHA-256 `07328663109c49830bda057709e243c0461068631a170f4922c41213568f74eb`；板端原生编译及回放脚本 `/tmp/nt-entry-grace-a38de75-board.sh` SHA-256 `b585a12a9b88e4d7a7dccf25fc11f7ccd5ac7b0762958445fbc2d5407ca67092`。板端独立根 `/home/neardi/Project/SOT/nt-entry-grace-a38de75`，`source-commit.txt` 指向同一源码；原生 CTest 26/26 PASS。程序 SHA-256 `6dbf4542fccdcdcdb098ad7b7121f58e352f0d82a1a4f93daca587a25ace9a16`，回放/交互/试验 profile SHA-256 依次为 `16407400a49a547ab44ef8976c8363d777dd292d1f25c535179a827d535fd14a`、`06c85dc6d64aeb506e17942df6cb9f96c50218441fdc03bc8ac6e4b53272ca36`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。

@@ -3428,7 +3428,7 @@ ControllerOutput LongTermController::finish_frame(
       const bool paired = agreement >=
               std::max(0.40F, config_.template_agreement_iou) &&
           recent_metrics.raw_score >= config_.weak_score &&
-          recent_metrics.psr >= 0.8F * config_.weak_psr &&
+          recent_metrics.psr >= 0.75F * config_.weak_psr &&
           recent_metrics.apce >= config_.weak_apce &&
           recent_metrics.peak_margin >= config_.weak_peak_margin;
       const bool recent_response_split =
