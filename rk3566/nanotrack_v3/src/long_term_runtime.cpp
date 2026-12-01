@@ -854,10 +854,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.observations.end(), [](const TrackerObservation& observation) {
         return observation.template_kind == TemplateKind::kRecent;
       });
-  const auto safe = std::find_if(result.observations.begin(),
-      result.observations.end(), [](const TrackerObservation& observation) {
-        return observation.template_kind == TemplateKind::kSafe;
-      });
   const auto align_guard_box = [&](const BBox& detection, std::uint64_t source_frame)
       -> std::optional<BBox> {
     if (recent == result.observations.end() || source_frame > frame_id) return std::nullopt;
@@ -1003,32 +999,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         bbox_iou(*current_guard_box, recent->bbox) >=
             guard_config.suspected_detector_guard_min_iou * 0.6F;
     result.guard_confirmation_continued = !guard_source_fresh && pending_guard_frame;
-  }
-  // The alignment above deliberately follows Recent. If Recent jumps away
-  // while a frozen Safe head stays on the uniquely detected object, use only
-  // the fresh source detection's center as corroboration. Never move a crop
-  // from a detector box or extend this evidence past the freshness window.
-  if (guard_stream && recent != result.observations.end() &&
-      safe != result.observations.end() &&
-      next_guard_hits >= guard_config.suspected_detector_guard_required_hits &&
-      guard_source_fresh && next_guard_candidate_bbox &&
-      next_guard_batch_frame_id &&
-      frame_id >= *next_guard_batch_frame_id &&
-      frame_id - *next_guard_batch_frame_id <= 3 &&
-      bbox_iou(recent->bbox, safe->bbox) < guard_config.template_agreement_iou) {
-    const auto& detection = *next_guard_candidate_bbox;
-    const float dx = detection.x + 0.5F * detection.width -
-                     safe->bbox.x - 0.5F * safe->bbox.width;
-    const float dy = detection.y + 0.5F * detection.height -
-                     safe->bbox.y - 0.5F * safe->bbox.height;
-    const float center_ratio = std::hypot(dx, dy) /
-        std::sqrt(std::max(1.0F, safe->bbox.width * safe->bbox.height));
-    const auto& metrics = safe->metrics;
-    result.plan.suspected_safe_detector_presence = center_ratio <= 0.45F &&
-        metrics.raw_score >= guard_config.weak_score &&
-        metrics.psr >= guard_config.weak_psr &&
-        metrics.apce >= guard_config.weak_apce &&
-        metrics.peak_margin >= guard_config.weak_peak_margin;
   }
   result.suspected_detector_guard_hits = next_guard_hits;
   result.suspected_detector_guard_confidence = next_guard_confidence;

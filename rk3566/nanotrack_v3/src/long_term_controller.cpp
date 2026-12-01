@@ -3295,27 +3295,6 @@ ControllerOutput LongTermController::finish_frame(
            response.apce_drop || response.peak_margin_drop);
     }
     bool corroborated_visual_crop = false;
-    if (disposition == RecentDisposition::kSearch && recent && safe &&
-        plan.suspected_safe_detector_presence && !recent_probation_ &&
-        !recovery_probation_ && !plan.visual_occlusion_search &&
-        !output.tentative_motion_conflict &&
-        recent->quality == QualityLevel::kRejected &&
-        safe->quality != QualityLevel::kRejected &&
-        safe->center_gate && safe->area_gate && safe->aspect_gate &&
-        bbox_iou(recent->observation.bbox, safe->observation.bbox) <
-            config_.template_agreement_iou) {
-      const auto bounded = constrain_tracker_observation_dimensions(
-          safe->observation.bbox, current_bbox_, frame_size_);
-      if (safe->observation.bbox.width >= bounded.width &&
-          safe->observation.bbox.height >= bounded.height &&
-          recovery_candidates_.temporally_consistent(
-              tentative_control_ ? tentative_control_->observation_bbox : current_bbox_,
-              safe->observation.bbox)) {
-        selected = safe;
-        disposition = RecentDisposition::kTentative;
-        corroborated_visual_crop = true;
-      }
-    }
     if (recent && safe && !recent_probation_ && !recovery_probation_ &&
         target_class_.status != TargetClassStatus::kUnknown &&
         !plan.visual_occlusion_search && !output.tentative_motion_conflict) {

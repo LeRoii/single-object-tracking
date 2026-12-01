@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T23:33:57+08:00 seq1 Safe 分离佐证试验失败并撤回
+
+- 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`；待测源码 `b6912c91bfe56b1f5c34c9e23eb7b46f63402632`，本条随代码撤回提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。只将该试验的 5 个算法/单测文件恢复到 `a17c74c7961ee7038684df4c1becb713be4c3a96`；试验提交及原始证据保留。
+- 源码包 `/tmp/nt-safe-split-b6912c9.tar.gz` SHA-256 `828903d22c2ce2f776beeb34951e8ac51f55bb2a7d462f3e644e5068f7b1f86f`；板端独立目录 `/home/neardi/Project/SOT/nt-safe-split-b6912c9` 原生 CTest 26/26，程序 SHA-256 `62ddadab8437f2f9e823575192e3e7dbd6ec4a2eba9cb890e4acc380a10a4612`、入口配置 SHA-256 `e7644511794a18699b78b18ec3600272a1cd1a185d7b25c05369b569b7a4a339`，官方 NanoTrack/原 VisDrone9 detector 和同一 seq1 输入。完整回放命令同 `c217b02`，`--output-video ''`；CSV `/home/neardi/Project/SOT/nt-safe-split-b6912c9/runs/seq1-full.csv` SHA-256 `946bfdddff8feafb2fdf54b1482a46d14b578d16c6ba6e7cb6d86ebc726a2a68`，主机分析副本 `/tmp/nt-safe-split-b6912c9.csv` 同 SHA；2877 帧中 SEARCHING **478** 帧，区间 878–920、966–1333、1430–1496。旧 c217b02 单次完整回放是 31 帧；异步 detector 时序使两次回放不能逐帧当作完全配对因果实验，但此试验明显未达目标。
+- 首次新增 Safe 佐证介入在 877 帧；该帧 Recent 跳到 `(488.70,570.86,...)`，Safe `(570.03,440.23,216.69,148.05)` 暂接管，878 帧仍转 SEARCHING。下一轮需核查守卫确认在两头切换后的连续性及 878 帧搜索门，不能只允许单帧 Safe 暂定后立即失去佐证，也不能沿用先前失败的宽松 Safe 长期接管规则。回退后主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；算法目录与 `c217b02` 逐文件一致，`git diff --check` PASS。状态 HOLD。
+
+### Handoff
+
+- b6912c9 不供下游集成；独立板端目录仍保存其失败输出。main、Debug、生产 handoff 未变。
+
 ## 2026-12-01T23:27:59+08:00 seq1 Recent 跳离目标时的 Safe 与 detector 局部佐证试验
 
 - 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `a17c74c7961ee7038684df4c1becb713be4c3a96`，开始时干净；本节随代码提交，结果提交可用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。main、Debug、正式 handoff 不变。

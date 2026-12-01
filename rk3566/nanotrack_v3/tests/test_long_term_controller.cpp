@@ -3023,67 +3023,6 @@ void test_safe_head_rescues_partial_recent_dip() {
   }
 }
 
-void test_safe_head_rescues_split_recent_with_detector() {
-  using namespace nanotrack;
-  ControllerConfig config;
-  config.motion_search_enabled = true;
-  config.suspicion_enter_ms = 1;
-  config.uncertain_ms = 120;
-  config.stable_frames_for_update = 50;
-  config.weak_psr = 4.0F;
-  config.weak_peak_margin = .02F;
-  const BBox target{100, 80, 80, 60};
-  const BBox wrong{220, 180, 80, 60};
-  const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
-  for (int scenario = 0; scenario < 3; ++scenario) {
-    ResolvedControllerFixture controller(config);
-    controller.initialize(target, 0, 0, {400, 300},
-                          make_fixed_target_class(2, true));
-    for (std::uint64_t id = 1; id <= 3; ++id) {
-      const auto plan = controller.begin_frame(id, id * 40, false);
-      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
-      recent.metrics = healthy;
-      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
-                  "safe split fixture establishes trusted target");
-    }
-    for (std::uint64_t id = 4; id <= 5; ++id) {
-      const auto plan = controller.begin_frame(id, id * 40, false);
-      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
-      recent.metrics = {.98F, .96F, 4.1F, 10.0F, .03F};
-      controller.finish_frame(plan, {recent}, std::nullopt);
-    }
-    auto plan = controller.begin_frame(6, 240, false);
-    plan.suspected_safe_detector_presence = scenario != 0;
-    auto recent = rejected_observation(plan, TemplateKind::kRecent, wrong, 6);
-    auto safe = reliable_observation(plan, TemplateKind::kSafe,
-                                     scenario == 2 ? wrong : target, 6);
-    safe.metrics = {.78F, .80F, 4.5F, 11.5F, .15F};
-    const auto safe_evaluation = controller.evaluate(safe, plan);
-    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
-    if (scenario == 1) {
-      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
-                      output.selected_template == TemplateKind::kSafe &&
-                      output.observation_present && !output.accepted &&
-                      !output.trusted_for_state_update &&
-                      controller.current_bbox().x == target.x &&
-                      controller.begin_frame(7, 280, false).tentative_visual_crop.has_value(),
-                  std::string("confirmed nearby Safe survives a split without learning trusted state phase=") +
-                      std::to_string(static_cast<int>(output.tracking_phase)) +
-                      " selected=" + std::to_string(static_cast<int>(output.selected_template)) +
-                      " quality=" + std::to_string(static_cast<int>(output.quality)));
-      expect_true(safe_evaluation.quality != QualityLevel::kRejected,
-                  "safe quality=" + std::to_string(static_cast<int>(safe_evaluation.quality)) +
-                  " center=" + std::to_string(safe_evaluation.center_gate) +
-                  " area=" + std::to_string(safe_evaluation.area_gate) +
-                  " aspect=" + std::to_string(safe_evaluation.aspect_gate));
-    } else {
-      expect_true(output.tracking_phase == TrackingPhase::kSearching &&
-                      !output.observation_present,
-                  "missing corroboration or distant Safe cannot mask split Recent");
-    }
-  }
-}
-
 void test_recent_safe_single_metric_dip_is_tentative() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -6062,7 +6001,6 @@ int main() {
   test_unknown_provisional_search_seed();
   test_unknown_grace_observed_response_patterns();
   test_recent_safe_tentative_tracking();
-  test_safe_head_rescues_split_recent_with_detector();
   test_visible_dual_head_stays_provisional();
   test_safe_head_rescues_partial_recent_dip();
   test_recent_safe_single_metric_dip_is_tentative();

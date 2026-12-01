@@ -1092,8 +1092,6 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
         ";source_found=" + std::to_string(result.guard_source_observation_found) +
         ";matches=" + std::to_string(result.guard_matching_candidates) +
         ";hits=" + std::to_string(result.suspected_detector_guard_hits) +
-        ";safe_presence=" +
-            std::to_string(result.plan.suspected_safe_detector_presence) +
         ";applied=" + std::to_string(result.suspected_detector_guard_applied);
     if (result.guard_best_source_iou) {
       row.note += ";source_iou=" + number(*result.guard_best_source_iou) +
