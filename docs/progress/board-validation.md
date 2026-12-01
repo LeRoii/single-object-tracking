@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:32:29+08:00 单 raw 跌落试验板端未触发且长段搜索
+
+- 源码 `cc00de61616de55a7b3812c79d59199720b3273a`，源码包 `/tmp/nt-raw-dip-cc00de6.tar.gz` SHA-256 `83c01cabed375cfa91493767d3f59a89b99c7f32948309b9b92bd7dae9da4062`，板端脚本 `/tmp/nt-raw-dip-cc00de6-board.sh` SHA-256 `e93b759211fe6f7fa26610b61e6d61c0fbdc9da47757c88c7ea3420cd3a6cbdf`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-raw-dip-cc00de6`，原生 CTest 26/26 PASS；程序 SHA-256 `3a243b6258923816ea57584ecab5d5052b516e7e15988cdebfe965ff8fff6fad`，回放/交互/试验 profile SHA-256 分别为 `1c81ca408be84e4722f834cb38ccc89e1f8d95acfe9bb610078991ec7317a897`、`dc569a4355da9e3807022eabd9a989ed67a71f2f3f5f15628c79aa7d5d73ac5c`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。
+- 实际全段 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，CSV SHA-256 `f1b3fbbfde1820a24c50399e12645a1a7bb25222ffa331ba83881347e7112ec2`，覆盖 0–2876 共 2877 帧；SEARCHING 1516 帧：395–440、958–963、1185–1190、1419–2876。`SINGLE_METRIC_ENTRY_HOLD`、`SUSPECTED_SAFE_SPATIAL_RESCUE` 均 0 次，新规则没有实际介入，不能归因其效果；仍 FAIL。
+
+### Handoff
+
+- 逐次异步 detector 调度使搜索首帧大幅变化；继续逐帧调微小阈值难以验证因果。先建立可重复的检测时序对照，并验证双头分落同一目标不同部位时的有界并集裁剪；本试验不合 main/Debug。
+
 ## 2026-12-02T03:26:30+08:00 单帧 raw 轻微越弱门时等待 Safe 复核试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `3a3021e`，开始干净。上一轮第 744 帧白车无遮挡且 Recent 框与可信框高度重合，raw 0.503 略低于弱门 0.55，而 PSR 5.811/APCE 15.383/margin 0.287 均超过可靠门。现有一帧入疑似复核规则只允许 raw≥弱门的单项弱指标，直接搜索。试验开关下新增“仅 raw 失败”的并列条件：raw≥0.8×弱门，PSR/APCE/margin 各≥可靠门；仍须恰好一个弱指标失败、已识别目标、TRACKING、非 probation、可信框与本帧中心/面积/宽高比连续且 IoU≥0.50。只暂定本帧并安排下一帧 Safe，若没有独立支持仍搜索，不更新可信运动/模板；复用 `SINGLE_METRIC_ENTRY_HOLD` 日志。
