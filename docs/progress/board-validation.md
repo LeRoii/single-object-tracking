@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T06:29:36+08:00 普通模板 PSR 试验板端异步回放仍失败
+
+- 试验源码 `codex/visible-target-guard@3b7b7442f47c269c3ae9f25a6ede401fe554b8f0`，源码包 `/tmp/nt-probation-3b7b744.tar.gz` SHA-256 `305ac4d459a89160a97334125dcec0d9903474c59045996cfee8132a3afe4034`，构建脚本 `/tmp/nt-probation-3b7b744-board.sh` SHA-256 `7f1423ffcde40a73e6182a6360029235f534078fd12b343f1e657e4a5ea656fb`；RK3588 新隔离目录 `/home/neardi/Project/SOT/nt-probation-3b7b744` 原生 CTest 26/26 PASS。程序 SHA-256 `73c805478db26db11c38234f89dc1092f8d0edf993aa3c98f2fdee9430bc0d8c`；回放/交互/试验配置 SHA-256 `51b4d4c1b483008c7605993dbe8f9fbb749c5f45d2573b1f13ef01f6c7a45666` / `59626bcd450a446fb06c53add306b52f4f1a5a2039e5510abb5d965453469924` / `ba444737e4db37a8f4ad278eb41baa2b63bc9e19ecbf821586ca1bc54b1a3385`，交互脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方模型 manifest、RKNN runtime、视频 SHA-256 与上节相同，未切权重、未保存视频；RKNN runtime 2.1.0，驱动版本本轮未独立重查（先前同板为 0.9.8）。
+- 实际完整默认异步命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit0，0–2876 共 2877 帧。板端 CSV SHA-256 `df7cbb766d146022be6bca2e58ad0445f4b19996d296e77cebe5399a92a15939`，日志 SHA-256 `c46cf1069aedd43956aec1860c5d53ff8e8219f17a8c9040a1b792771c03abc4`，主机 CSV 副本 `/tmp/nt-probation-3b7b744-async30.csv`。SEARCHING **1461** 帧：901–907、1074–1082、1432–2876。与上一异步运行检测调度不同，不能把第 1415 帧的 TRACKING 直接归因于新门控；本次仍 **FAIL/HOLD**，不合 main/Debug。
+- 本次第 1425 帧内部跟踪框约 `(733.9,500.9,36.7,37.7)`，同帧检测确认的显示框约 `(677.8,489.4,76.4,94.9)`；中心约差 36 像素。第 1428 帧原画面 `/tmp/nt-probation-3b7b744-f1428.jpg` SHA-256 `81437acc377c4795f9fa331e65d880c044dde6ba4c6e9d1254c1896c4bce94e0` 可见完整白车，NanoTrack 原始框约 `(739.6,496.1,33.6,40.4)` 只覆盖车顶右侧。第 1432 帧 Recent PSR `3.050563`、APCE `7.137906`，`OBSERVATION_LOST`；此前跟踪区域已持续缩至局部。检测显示框只是诊断完整车体的佐证，本轮没有把它喂回跟踪/控制。仅改模板试用期的单项 PSR 门没有解决局部漂移。
+
+### Handoff
+
+- 下一试验需要在跟踪仍有效且检测连续确认同一完整车体时，解决 NanoTrack 裁剪/模板长期只围绕车顶局部的问题，并保持检测候选不能单独授权跟踪或控制。须用独立验证和完整默认异步重复证明身份安全及零 SEARCHING；本次失败版只保留证据，不作为人工推荐版。
+
 ## 2026-12-02T06:21:38+08:00 普通模板试用期的单项 PSR 下探试验源码
 
 - 起点 `codex/visible-target-guard@c3492c5c85627af3f29f1b2574cbe110ec84cfc9`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。上一板端异步第 1412 帧进入普通模板试用期，1415 帧 Recent 原始分数 `0.964489`、PSR `4.193734`（可靠门 `4.2`、弱门 `4.0`）、APCE `10.940928`、峰边差 `0.123009`，暂存模板 PSR `7.688055`，两头 IoU `0.773799` 且连续覆盖白车。仅因试用期要求两头都可靠，当前帧跳过 `assess_recent`，回滚模板并以 `OBSERVATION_LOST` 开始长搜索。精确 CSV `/tmp/nt-safe-reanchor-3f7b0b2-async30.csv` SHA-256 `f893f2ef32a3b1cfd40ae484214ec9bc2f63b22ce611d09a00bac1db75bc45fe`。
