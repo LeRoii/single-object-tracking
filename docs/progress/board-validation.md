@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:42:14+08:00 视觉 tracklet 佐证板端两次均未介入，仍失败
+
+- 试验源码 `ed75b41a21219d71726cca36a61f19aed910af06`；源码包 `/tmp/nt-visual-pair-ed75b41.tar.gz` SHA-256 `a26b652545516c7a84a6832f8a5ff496131dc3948a8f4c3081d5480c8b2ccbe0`，板端构建脚本 `/tmp/nt-visual-pair-ed75b41-board.sh` SHA-256 `4b21eb5848a62d92fda3ae615572542261eea97e71d997ab34ba9e5cd163d3a0`。独立 RK3588 目录 `/home/neardi/Project/SOT/nt-visual-pair-ed75b41`，原生 CTest 26/26 PASS；程序 SHA-256 `42bf14fabdf2373ee2ed8bfae078db910de8fa9c348c3bcb99e52f7b98883d40`、回放配置 `7e9bc12d871d128d8ef1b4440046003c5c6edc6a68dd53631aafaab2dcc8be4f`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。
+- 实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；重复时仅改输出为 `runs/seq1-repeat30.csv` / `.json`。两次各 2877 帧，首轮 CSV `/home/neardi/Project/SOT/nt-visual-pair-ed75b41/runs/seq1-paced30.csv` SHA-256 `c82b1253998bfe910f2dc3e6d7de417ae63a630037e0763ec88e303b622ff5b5`，SEARCHING **316** 帧：914–918、1140–1398、1454–1505；重复 CSV `runs/seq1-repeat30.csv` SHA-256 `2d7f74d19a988cdc1307529bed5d4ff581dd0cc52c2757c2b67cb6e714cb9906`，SEARCHING **1985** 帧：892–2876。两次 `VISUAL_PROBE(tracklet=1)` 均为 **0**，局部探针也均为 0；这两次板端回放没有实际检验新分支，不能宣称改善。状态 FAIL/HOLD。
+- 重复回放 892 帧 Recent 原始分数 `0.010` 且跳离车，Safe `0.748`、PSR `4.089`、APCE `10.38`、margin `0.105`，Safe 框仍覆盖车且与上一暂定观测连续；现有 Safe 轨迹守卫要求 Safe 分数至少 `0.80`，所以直接搜索。首轮 914 帧相似：Recent `0.095`、Safe `0.619`、PSR `4.137`、APCE `10.90`、margin `0.051`，两个框高度重叠且在车上，却触发搜索。需要试验对 Recent 深度崩塌时仍连续的 Safe 使用弱响应下限，并以轨迹连续、双头响应差和模板身份限制，避免放宽成任意检测重捕。
+
+### Handoff
+
+- 本候选不供 main/Debug 或生产；下一步仅在试验开关下收窄 Safe 的异常接管条件并跑同一板端全段回归。保留两个失败目录和全部原始输出。
+
 ## 2026-12-02T01:32:46+08:00 视觉探针接受连续双模板佐证的试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `3556a1f375f1182c5bc1ce85338c50f53c9dc9a0`，开始时干净；本节与源码/测试同提交。`24cb5b0` 重复回放第 1409、1410 帧的唯一同类 detector 仍覆盖 Recent/Safe 的白车框，却因到旧运动预测中心分别为 30.46、30.20 像素而超出固定 30 像素门；连续视觉 miss 令第 1410 帧 `VISUAL_OCCLUSION_SEARCH`。新增仅在试验开关 `suspected_tracklet_hold_enabled` 下启用的视觉命中佐证：双头绝对响应过可靠门、彼此 IoU≥0.5、与紧邻上一暂定框连续、唯一同类检测同时与两头 IoU≥0.3，且没有落入旧运动门的候选时，可把此检测计为目标可见。保留现有局部双头验证；此路径只避免假视觉 miss，不单独授权可信运动或重捕获。日志 `VISUAL_PROBE` 增加 `tracklet` 字段。
