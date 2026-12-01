@@ -3027,7 +3027,7 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
   using namespace nanotrack;
   const BBox target{100, 80, 80, 60};
   const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
-  for (int scenario = 0; scenario < 6; ++scenario) {
+  for (int scenario = 0; scenario < 11; ++scenario) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.suspected_tracklet_hold_enabled = scenario != 0;
@@ -3064,16 +3064,25 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
     if (scenario == 4) plan.visual_occlusion_search = true;
     if (scenario == 5) plan.predicted_bbox = {270, 80, 80, 60};
     auto recent = reliable_observation(plan, TemplateKind::kRecent,
-        scenario == 5 ? BBox{102, 82, 80, 60} : BBox{10, 190, 80, 60}, 6);
+        scenario == 5 || scenario >= 9 ? BBox{102, 82, 80, 60}
+                                      : BBox{10, 190, 80, 60}, 6);
     recent.metrics = scenario == 3 || scenario == 5
         ? ResponseMetrics{.90F, .88F, 5.0F, 13.0F, .10F}
-        : ResponseMetrics{.45F, .43F, 3.0F, 7.0F, .01F};
+        : scenario >= 6 && scenario != 10
+            ? ResponseMetrics{.10F, .08F, 3.0F, 7.0F, .01F}
+            : ResponseMetrics{.45F, .43F, 3.0F, 7.0F, .01F};
     auto safe = reliable_observation(plan, TemplateKind::kSafe,
         scenario == 2 ? BBox{260, 80, 80, 60}
                       : BBox{104, 82, 80, 60}, 6);
-    safe.metrics = {.90F, .88F, 5.0F, 13.0F, .10F};
+    safe.metrics = scenario == 6 || scenario >= 9
+        ? ResponseMetrics{.65F, .63F, 4.1F, 10.0F, .05F}
+        : scenario == 7
+            ? ResponseMetrics{.50F, .48F, 4.1F, 10.0F, .05F}
+            : scenario == 8
+                ? ResponseMetrics{.65F, .63F, 3.9F, 10.0F, .05F}
+                : ResponseMetrics{.90F, .88F, 5.0F, 13.0F, .10F};
     const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
-    if (scenario == 1 || scenario == 5) {
+    if (scenario == 1 || scenario == 5 || scenario == 6 || scenario == 9) {
       expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
                       output.selected_template == TemplateKind::kSafe &&
                       output.observation_present && !output.accepted &&

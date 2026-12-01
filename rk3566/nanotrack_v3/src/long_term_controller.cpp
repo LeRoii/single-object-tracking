@@ -3396,11 +3396,21 @@ ControllerOutput LongTermController::finish_frame(
           recent_metrics.psr >= 0.8F * config_.weak_psr &&
           recent_metrics.apce >= config_.weak_apce &&
           recent_metrics.peak_margin >= config_.weak_peak_margin;
-      const bool weak_recent_split = agreement < 0.40F &&
-          recent_metrics.raw_score < config_.weak_score;
-      const bool safe_response =
+      const bool recent_response_split =
+          recent_metrics.raw_score < config_.weak_score &&
+          safe_metrics.raw_score - recent_metrics.raw_score >=
+              0.5F * (config_.reliable_score - config_.weak_score);
+      const bool strong_safe_response =
           safe_metrics.raw_score >= config_.reliable_score &&
           safe_metrics.psr >= 0.8F * config_.weak_psr &&
+          safe_metrics.apce >= config_.reliable_apce &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
+      const bool emergency_safe_response =
+          recent_metrics.raw_score < 0.5F * config_.weak_score &&
+          safe_metrics.raw_score >= config_.weak_score &&
+          safe_metrics.raw_score - recent_metrics.raw_score >=
+              config_.reliable_score - config_.weak_score &&
+          safe_metrics.psr >= config_.weak_psr &&
           safe_metrics.apce >= config_.reliable_apce &&
           safe_metrics.peak_margin >= config_.weak_peak_margin;
       const bool continuous = bbox_iou(previous, safe_box) >= 0.25F &&
@@ -3420,8 +3430,8 @@ ControllerOutput LongTermController::finish_frame(
             return decoded.width >= decoded_bound.width &&
                    decoded.height >= decoded_bound.height;
           }());
-      if (safe_response && continuous && size_valid &&
-          (paired || weak_recent_split)) {
+      if ((strong_safe_response || emergency_safe_response) && continuous &&
+          size_valid && (paired || recent_response_split)) {
         selected = safe;
         if (selected->quality == QualityLevel::kRejected)
           selected->quality = QualityLevel::kWeak;

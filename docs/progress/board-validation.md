@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:44:17+08:00 Recent 深度崩塌时连续 Safe 暂定接管试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `a4d1d3a61e66c22f4130d9dd36bc1a4e4abeba42`，开始时干净；本节与源码/测试同提交。只在默认关闭的 `suspected_tracklet_hold_enabled` 下、已有连续暂定轨迹、没有视觉遮挡否决、Recent/Safe 具备时间与空间连续性且 Recent 明显弱于 Safe 时使用。Safe 原强门保留；当 Recent 原始分数低于弱门的一半且 Safe 比 Recent 高至少可靠门与弱门之差时，允许 Safe 分数只过弱门，同时 PSR≥弱门、APCE≥可靠门、margin≥弱门。仍只发布暂定 Safe 框及下一帧裁剪，不写可信运动或模板。双头同位置但 Recent 响应崩塌时不再被“必须空间分离”门漏掉；Safe 不连续、低于弱门/PSR、视觉遮挡或强分叉 Recent 仍搜索。
+- 针对板端 `ed75b41` 第 892 帧 Recent `0.010`、Safe `0.748` 和第 914 帧 Recent `0.095`、Safe `0.619` 的可见车案例设计；主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，日志 `/tmp/nt-safe-emergency-build.log` / `/tmp/nt-safe-emergency-ctest.log` SHA-256 `34a481cde968d3fb4b925dbd286242083e0d638d19f0a6273e6b22e714a630d4` / `0bb749ae238564f914f156a7c9a4cd24bfb33e4a0dee9523e2b28e686140644e`，`git diff --check` PASS。单测覆盖空间分离和高度重合两种弱 Recent、Safe 下限、PSR 负例、远处 Safe、强分叉、开关关闭及不学习可信状态。此处尚无板端效果，仍 HOLD。
+
+### Handoff
+
+- 下一步独立 RK3588 原生构建/CTest、官方权重全段与重复 seq1 回放，检查第 892/914 类事件是否由 Safe 暂定承接且最终无搜索、不跟错。main/Debug 不变。
+
 ## 2026-12-02T01:42:14+08:00 视觉 tracklet 佐证板端两次均未介入，仍失败
 
 - 试验源码 `ed75b41a21219d71726cca36a61f19aed910af06`；源码包 `/tmp/nt-visual-pair-ed75b41.tar.gz` SHA-256 `a26b652545516c7a84a6832f8a5ff496131dc3948a8f4c3081d5480c8b2ccbe0`，板端构建脚本 `/tmp/nt-visual-pair-ed75b41-board.sh` SHA-256 `4b21eb5848a62d92fda3ae615572542261eea97e71d997ab34ba9e5cd163d3a0`。独立 RK3588 目录 `/home/neardi/Project/SOT/nt-visual-pair-ed75b41`，原生 CTest 26/26 PASS；程序 SHA-256 `42bf14fabdf2373ee2ed8bfae078db910de8fa9c348c3bcb99e52f7b98883d40`、回放配置 `7e9bc12d871d128d8ef1b4440046003c5c6edc6a68dd53631aafaab2dcc8be4f`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。
