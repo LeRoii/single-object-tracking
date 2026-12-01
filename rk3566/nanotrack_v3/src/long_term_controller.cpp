@@ -3348,6 +3348,28 @@ ControllerOutput LongTermController::finish_frame(
         output.template_iou >= config_.template_agreement_iou &&
         recovery_candidates_.geometry_consistent(
             staged->observation.bbox, recent->observation.bbox);
+    // An ordinary staged update must not turn a single near-threshold PSR
+    // dip into a lost target when the committed and staged heads still locate
+    // the same object. Keep the committed head for this frame; the trial slot
+    // is rolled back unless both heads become reliable again.
+    const bool ordinary_trial_recent_psr_grace =
+        recent_probation_ && !recovery_probation_ && recent && staged &&
+        target_class_.status != TargetClassStatus::kUnknown &&
+        plan.tracking_phase == TrackingPhase::kTracking &&
+        !plan.visual_occlusion_search &&
+        recent->quality == QualityLevel::kWeak &&
+        staged->quality == QualityLevel::kReliable &&
+        recent->center_gate && recent->area_gate && recent->aspect_gate &&
+        staged->center_gate && staged->area_gate && staged->aspect_gate &&
+        recent->observation.metrics.raw_score >= config_.reliable_score &&
+        recent->observation.metrics.psr >= config_.weak_psr &&
+        recent->observation.metrics.psr < config_.reliable_psr &&
+        recent->observation.metrics.apce >= config_.reliable_apce &&
+        recent->observation.metrics.peak_margin >= config_.reliable_peak_margin &&
+        output.template_iou >= std::max(0.70F, config_.template_agreement_iou) &&
+        bbox_iou(current_bbox_, recent->observation.bbox) >= 0.70F &&
+        recovery_candidates_.geometry_consistent(
+            staged->observation.bbox, recent->observation.bbox);
     RecentDisposition disposition = RecentDisposition::kSearch;
     if (!recent && unknown_grace_since_ms_) {
       output.unknown_grace_exit_reason = "NO_OBSERVATION";
@@ -3371,7 +3393,8 @@ ControllerOutput LongTermController::finish_frame(
       }
     } else if (recent && (probation_geometry_allows_acceptance ||
                           ordinary_trial_quality_failure ||
-                          ordinary_trial_recent_grace)) {
+                          ordinary_trial_recent_grace ||
+                          ordinary_trial_recent_psr_grace)) {
       disposition = config_.unknown_response_grace_ms > 0 &&
                             target_class_.status == TargetClassStatus::kUnknown
           ? assess_unknown_grace(plan, *recent, safe, response, output)

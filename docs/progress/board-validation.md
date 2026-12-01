@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T06:21:38+08:00 普通模板试用期的单项 PSR 下探试验源码
+
+- 起点 `codex/visible-target-guard@c3492c5c85627af3f29f1b2574cbe110ec84cfc9`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。上一板端异步第 1412 帧进入普通模板试用期，1415 帧 Recent 原始分数 `0.964489`、PSR `4.193734`（可靠门 `4.2`、弱门 `4.0`）、APCE `10.940928`、峰边差 `0.123009`，暂存模板 PSR `7.688055`，两头 IoU `0.773799` 且连续覆盖白车。仅因试用期要求两头都可靠，当前帧跳过 `assess_recent`，回滚模板并以 `OBSERVATION_LOST` 开始长搜索。精确 CSV `/tmp/nt-safe-reanchor-3f7b0b2-async30.csv` SHA-256 `f893f2ef32a3b1cfd40ae484214ec9bc2f63b22ce611d09a00bac1db75bc45fe`。
+- 新试验仅对已知类别、普通模板试用期的 **Recent 单项 PSR 低于可靠门但高于弱门**放开进入既有 `assess_recent`：其余响应指标仍须可靠，两头几何门都过，暂存头本身可靠，头间 IoU ≥0.70，Recent 对上一内部框 IoU ≥0.70，且既有候选几何一致。正常模板试用仍须双头可靠才能提交；该帧保持已提交 Recent 位置、回滚暂存槽，不把 detector/display 框作为观察。分叉头和低于弱门的 PSR 仍走原拒绝路径。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`：25/25 PASS；`git diff --check` PASS。新增运行时测试覆盖正例及分叉/低弱门反例。**尚无此源码的 RK3588 运行结果**，不因单测把零搜索目标标为通过。
+
+### Handoff
+
+- 精确提交后以官方权重在新 RK3588 隔离目录原生构建/CTest，先跑默认异步完整 seq1，检查 1415 帧及后段身份；再核查前段 914、1053 搜索。若仍有搜索，继续定位原因，不合 main/Debug。
+
 ## 2026-12-02T06:16:32+08:00 Safe 接管板端完整回放失败，试验启动脚本可用
 
 - 试验源码 `codex/visible-target-guard@3f7b0b232170a6ecc485c625d4b79bd2644b84db`，源码包 `/tmp/nt-safe-reanchor-3f7b0b2.tar.gz` SHA-256 `53dacced3a54aeae315e8e7d5eb3bc20282fede5164a2e062e0b0bace2635d71`；板端目录 `/home/neardi/Project/SOT/nt-safe-reanchor-3f7b0b2`，原生 CTest **26/26 PASS**，程序 `bin/nanotrack_v3` SHA-256 `59a62872ef7b065571b5292996085e6bfc29243fb618e0c92d98cd517b4dae8c`。板端构建脚本 `/tmp/nt-safe-reanchor-3f7b0b2-board.sh` SHA-256 `dfa7455b1228015f2ebd4f7dc640e0b5a4fb4cdb4971e54da52577b483045744`；构建/CTest 完成后其哈希步骤因漏 `cd` 失败，随后手动在正确目录核对以下哈希，未影响构建产物。官方模型 manifest SHA-256 `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261`；RKNN runtime `/usr/lib/librknnrt.so` SHA-256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`，库内版本字串 `2.1.0 (967d001cc8@2024-08-07T19:28:19)`；同板此前记录驱动版本 `0.9.8`，本轮未能从用户权限重新读取驱动版本。seq1 输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。回放/交互/试验配置 SHA-256 `ad45c164ec487416eb4242110e2bfeebacfeffccc10eeeac833e62e5e207d760` / `896ef8087e07caa8bcfbdc647fe89796d0f5b1a745433476467403db003d86a5` / `ba444737e4db37a8f4ad278eb41baa2b63bc9e19ecbf821586ca1bc54b1a3385`。

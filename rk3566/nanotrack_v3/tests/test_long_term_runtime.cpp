@@ -501,6 +501,48 @@ void test_ordinary_probation_preserves_reliable_recent(const nanotrack::ImageVie
   }
 }
 
+void test_ordinary_probation_near_psr_dip(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](const BBox& staged_box, float recent_psr) {
+    ControllerConfig config;
+    config.reliable_psr = 4.2F;
+    config.weak_psr = 4.0F;
+    config.recognized_suspect_min_failed_metrics = 3;
+    config.stable_frames_for_update = 1;
+    config.recent_update_interval_ms = 1;
+    config.recent_probation_frames = 2;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    const BBox box{40, 30, 20, 20};
+    runtime.initialize(image, box, 0, 0);
+    const auto prepared = runtime.process_frame(image, 1, 40);
+    expect_true(prepared.output.accepted && tracker.pending_template_id,
+                "probation PSR fixture stages an ordinary recent template");
+    tracker.observation_override = std::vector<TrackerObservation>{
+        {2, 80, box, {0.964489F, 0.90F, recent_psr, 10.940928F, 0.123009F},
+         TemplateKind::kRecent, 2},
+        {2, 80, staged_box, {0.999992F, 0.90F, 7.688055F, 16.0F, 0.15F},
+         TemplateKind::kStaged, 2}};
+    const auto frame = runtime.process_frame(image, 2, 80);
+    return std::pair{frame, tracker.rollback_calls};
+  };
+  const BBox box{40, 30, 20, 20};
+  const auto [aligned, aligned_rollback] = run(box, 4.193734F);
+  expect_true(aligned.output.accepted &&
+                  aligned.output.tracking_phase == TrackingPhase::kTracking &&
+                  aligned.output.selected_template == TemplateKind::kRecent &&
+                  aligned.output.template_action == TemplateAction::kRollbackRecent &&
+                  aligned_rollback == 1,
+              "aligned staged head keeps committed Recent through a single near-threshold PSR dip");
+  const auto [split, split_rollback] = run(BBox{100, 30, 20, 20}, 4.193734F);
+  const auto [collapsed, collapsed_rollback] = run(box, 3.9F);
+  expect_true(!split.output.accepted && !collapsed.output.accepted &&
+                  split_rollback == 1 && collapsed_rollback == 1,
+              "spatially split staged head or below-weak PSR cannot rescue ordinary probation");
+}
+
 void test_controller_rejects_stale_transition_acknowledgements() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -3951,6 +3993,7 @@ int main() {
   test_motion_search_detector_failure_isolation(image);
   test_runtime_atomic_search_commit(image);
   test_ordinary_probation_preserves_reliable_recent(image);
+  test_ordinary_probation_near_psr_dip(image);
   test_controller_rejects_stale_transition_acknowledgements();
   test_runtime_transition_failures(image);
   test_runtime_rolls_back_finished_frames(image);
