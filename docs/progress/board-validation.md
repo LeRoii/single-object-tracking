@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T04:38:00+08:00 完整尺度重锚试验回放与最新交互脚本
+
+- 源码 `codex/visible-target-guard@a4fa00280d03aa7dcc944d9b0d9d1a7d8caa6638`，源码包 `/tmp/nt-reanchor-extent-a4fa002.tar.gz` SHA-256 `f35f0e544dc17108b904dccf7e4a878f1a7b0442a05d7b5e8a2eb73b409dcafb`，板端构建脚本 `/tmp/nt-reanchor-extent-a4fa002-board.sh` SHA-256 `fe5d48b0237e0d02cf477c668bff5f8406f0f55579c4060c7981e7cab6da5dc6`。RK3588 新目录 `/home/neardi/Project/SOT/nt-reanchor-extent-a4fa002`，原生 CTest 26/26 PASS；程序 SHA-256 `5ef37fe0568cba9c7b3c71ee917e863c4b488a76d4a9840165c17d3edfa00d18`。回放/交互/试验配置 SHA-256 分别为 `5f679148d6350fcdba3f547155cb05160fe45ba3b1d606f12b098254fbee8d6a`、`c6133a42507263127fd749392045f983a5f994d56dcd935a8760b5a6b3cc67f1`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`；官方模型、detector、输入与 RKNN runtime 身份同上一试验，未换权重也未保存视频。
+- 实际完整命令同上一节 `--synchronous-detector --replay-fps 30` 回放，仅目录不同；CSV `/home/neardi/Project/SOT/nt-reanchor-extent-a4fa002/runs/seq1-paced30.csv` SHA-256 `3cee3f39e21b3fb4c9655e1880592cd3861d39f0aa62f7916159d86a7ee79c6b`，0–2876 共 2877 帧。SEARCHING **12** 帧：918–920、1061–1069，仍 FAIL 全程零搜索。第 1425 帧可靠双解码框支持的内部重锚约 `(668.83,492.83,100.25,97.19)`，1426 帧仍 SUSPECTED 且 Recent PSR 6.775/APCE 15.897，未触发上轮 1426 的搜索；后续采样 1450、1524、2000、2876 的框目视都仍落在同一白车上。输入帧及叠框对照 `/tmp/nt-reanchor-extent-a4fa002-review-1.jpg`、`review-2.jpg` SHA-256 分别 `ffe14fe4ea134731a6845584c96398cbce60c5b42237e1182f432e88d5222b97`、`71ba3606542a7ace027c7e01c98585b49f0f95139083f8a6e623f042a170f567`。采样核对不是全帧身份验收。
+- 剩余 918 帧白车可见，但 Recent 原始分数 0.607/PSR 2.927，Safe 与 Recent 原始框分叉，暂定框约 `238×135` 覆盖车及护栏；因连续退化进入搜索，921 帧重捕。1061 帧白车可见、Recent 原始框约 `67×69`、Safe 原始框约 `66×74`，detector 框仅约 `34×31`，旧视觉存在性门将这种尺寸差判为 `VISUAL_OCCLUSION_SEARCH`，1070 帧重捕。不能简单把这两段全放行，需区分真实目标与护栏/局部框。
+- 最新目录的 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`；板端 `bash -n`、`--help` PASS。实际以 `--video /home/neardi/Project/SOT/seq1.mov` 加 `xvfb-run` 做 15 秒无人点击烟测，记录官方模型路径、视频路径、`video=disabled`，达到 `interactive_ready playing=0 initialized=0`；timeout 返回 124。日志 `/tmp/nt-reanchor-extent-a4fa002-launcher-smoke.log` SHA-256 `effa44385eebad77c67a8bf66246e9c9bfd315fbe1ddf96c02eec4324a1b2bbd`。真实 GUI 点击仍待人工。
+
+### Handoff
+
+- 板端人工启动：`cd /home/neardi/Project/SOT/nt-reanchor-extent-a4fa002 && ./run-experimental.sh`；换视频加 `--video /absolute/path`。每次保留 `runs/trial-*` 中的 CSV/日志/元数据和输入哈希，不保存视频。算法状态 HOLD；下一步先重复同步回放并核查这两段可见车，再测默认异步交互路径，不合 main/Debug。
+
 ## 2026-12-02T04:27:00+08:00 双解码框佐证后的内部裁剪尺寸试验源码
 
 - 起点 `codex/visible-target-guard@a18dc05`，上轮板端 1425 帧通过视觉佐证并接受，但内部跟踪框受旧尺寸状态限制为约 `43×35`，1426 帧 Recent PSR 降至 2.630/APCE 6.102 后 `OBSERVATION_LOST`。新源码仅在两路可靠解码框与唯一 detector 框一致、而处理框和检测框因尺寸不同无法达到重合门时，把两路解码框均值作为**被接受的 Recent** 后续内部裁剪及控制尺寸，并重置尺寸滤波状态；没有此多重佐证时沿用现有尺寸约束。检测候选本身仍不能直接授权跟踪或重捕。
