@@ -19,6 +19,16 @@
 
 
 
+## 2026-12-01T22:21:30+08:00 seq1 检测存在性临时裁剪试验失败并撤回
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`、分支 `codex/visible-target-guard`，基线 `466565ad014a8a5a0e2eb5ac898d1d29f2a916de`。试验源码 `bb64a6263047632db2243041d9e749f403af7f2d`，板端目录 `/home/neardi/Project/SOT/nt-presence-bb64a62`，二进制 SHA-256 `0527012807606109d9fb94b7df436f15df04b4a7ed6c219c11356421cb47553b`、回放配置 SHA-256 `2caadfa4533fa1e6c85374b7f878d29bfd3d32b844ab35ee939ddf2c2fdb`。官方 NanoTrack/既有 VisDrone9 detector，视频 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。源码包 `/tmp/nt-presence-bb64a62.tar.gz` SHA-256 `18216c3b719cbfc13fda5bb8b9503a53f282d55310a8742bde8c44774a9ba4f9`。主机 CTest 25/25、RK3588 原生 CTest 26/26。
+- 板端 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --output-video '' --output-boxes runs/seq1-full.csv --session-metadata runs/seq1-full.json` exit0。CSV SHA-256 `968484c556f21156b1d4b17503c03b7061b5b2ada4ea56aa57ca4a68530dc127`，含初始化和0–2876跟踪帧；SEARCHING 636帧，区间645–705及870–1444，后者连续575帧。说明检测框直接改变下一帧临时裁剪会严重带离目标，本候选明确失败。`ffprobe` 元数据 nb_frames=2986，实际 `-count_frames` 为2877；程序处理到实际可解码末帧。
+- 已通过提交 `97179a39e6c464324a50dc8ba614e141526eb2e1` 撤回 `bb64a62`，保留试验提交和原始板端工件。下一步只用两次独立检测证明目标存在，暂缓状态升级；检测尺寸不一致时不直接改 NanoTrack 裁剪，继续检验中心/身份与完整视频。旧 Debug/main 和生产 handoff 未改变。
+
+### Handoff
+
+- 本次试验 HOLD，不交给生产。
+
 ## 2026-12-01T22:06:25+08:00 试验版 RK3588 交互启动脚本
 
 - 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `c0096732dcbdb40388a8abfcc43b5a55acd21c71`，开始时工作树干净。本次仅向板端 `/home/neardi/Project/SOT/nt-visible-guard-f00cd76` 增加 `run-interactive.sh` 和 `config/interactive.conf`：从已核验 Debug 部署复制脚本及用户当前交互配置，再将 `controller_config` 指向本试验目录。程序 `bin/nanotrack_v3` SHA-256 `4a7f4143e3451b3b78ea6a4f4eb064aa842cfc19bdcbbc216334ce931936d34d` 不变，源码仍为 `f00cd76`；脚本 SHA-256 `782ef51fc59e201dbe630c814967208093be878b2b82e2776fcf8c6ef7ef6b56`，交互配置 SHA-256 `a9ed55b16428bff9cc5529047d9c8ea928d7618f12606174df8eebf2b3cc94c2`。
