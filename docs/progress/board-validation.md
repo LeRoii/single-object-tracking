@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T07:04:00+08:00 最新试验版脚本板端启动及完整异步回放
+
+- 试验源码 `codex/visible-target-guard@21199c286505f694411ec3ebcd73ec3fb073931c`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`。源码包 `/tmp/nt-full-weak-21199c2.tar.gz` SHA-256 `596b92415e0000e5a7b28492223b66c2c8c63720d1007843789305ffa4c138ba`，构建脚本 `/tmp/nt-full-weak-21199c2-board.sh` SHA-256 `45fa6da48c1ebc9df25c8eb7f886f9e0b451744f105a90a22282272497efaac6`；板端新隔离目录 `/home/neardi/Project/SOT/nt-full-weak-21199c2`，实际执行原生构建脚本，CTest 26/26 PASS。程序 `bin/nanotrack_v3` SHA-256 `ecdb13c650835400279e507e5d9ab902223474da01926447a10b15611f06c416`；回放/交互/试验配置 SHA-256 `6d4add581e382f92644854b0e7bda2c21f3870ba2bb1537724e7117b54b92466` / `c5a5d2e011e8c91ba3dce575470a5659813629db1c6b635c51ed2b2445e42f63` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型 manifest、输入 `seq1.mov`、RKNN runtime 与驱动证据边界同下方 `03bb0ad` 记录；本轮未切权重、未保存视频。
+- 实际运行下方相同的完整默认异步命令，仅目录改为本目录；exit0，0–2876 共 2877 帧。板端 `runs/seq1-async30.csv` SHA-256 `8a931f778b8241af3db8279ee82bcc3f8a49edaaee4399cf3fcaba0d325adfc8`，日志 SHA-256 `e078a64e3dda5ec73a45e249f1c313d3ef2cdb173c5bc970ecc66a434a0f8155`，主机 CSV 副本 `/tmp/nt-full-weak-21199c2-async30.csv`。SEARCHING **55** 帧（919–922、1119–1127、1375–1380、1450–1485），仍 FAIL 全程零搜索。`FULL_OBJECT_CROP` 日志 0，说明新门控未实际触发，不能把相比另一异步运行的搜索减少归因于新代码；检测调度与轨迹在两次运行中不同。
+- 最新目录 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，构建时 `bash -n` 和 `--help` PASS。实际执行 `timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh --video /home/neardi/Project/SOT/seq1.mov'`，输出 `/tmp/nt-full-weak-21199c2-launcher-smoke.log` SHA-256 `016a4649e9ff6274c8df20ea27737a6d978c8ef745759c524635506cf457e1a6`；看到本目录试验配置、官方模型、seq1、`Video recording: disabled` 与 `interactive_ready playing=0 initialized=0`，无人点击后 timeout 退出 124。此为启动烟测，非真实 GUI 选目标验收。人工可运行 `cd /home/neardi/Project/SOT/nt-full-weak-21199c2 && ./run-experimental.sh`，换视频追加 `--video /absolute/path`；每次保存 `runs/trial-*` 的 CSV、日志和元数据，不保存视频。
+
+### Handoff
+
+- 搜索仍有四段且完整车体候选规则未触发，继续按精确批次和原始框定位候选过滤条件；零 SEARCHING 与身份安全未验证前不合 main/Debug，也不推进生产 handoff。
+
 ## 2026-12-02T06:57:18+08:00 异步完整车体候选时序修正试验源码
 
 - 起点 `codex/visible-target-guard@03bb0ad3b5c5f3f8a72bbe9c40660acd8b8d667d`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。上次完整异步结果 `/tmp/nt-full-reanchor-03bb0ad-async30.csv` SHA-256 `147f9da3fcb19c423b2c66d70d96a7c8245b3274e8dbfdc79fa3481b2a5a987a`：1385–1395 帧 NanoTrack 观测仍被接受但质量为 WEAK，期间 1386、1390、1393 帧有异步检测批次；旧逻辑只在 RELIABLE 时累计完整车体候选，导致 `FULL_OBJECT_CROP` 零次应用。另有同帧检测批次在当前帧观察历史尚未入队前无法匹配源框。
