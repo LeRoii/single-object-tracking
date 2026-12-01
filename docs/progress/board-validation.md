@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:27:41+08:00 延长局部裁剪一帧的板端两次回放仍失败
+
+- 试验源码 `24cb5b0cad34f9be236877d325d883177ee5b54e`，源码包 `/tmp/nt-local-crop-24cb5b0.tar.gz` SHA-256 `e2c1ea0ad78e1b206549d7f2368a395ef98d3ff0495d8c3e62797d1657508cd3`，板端构建脚本 `/tmp/nt-local-crop-24cb5b0-board.sh` SHA-256 `dbfdd6e48104bdfc02a01310d17911f4d73f53df6ef99532a86943b65c78ac40`；独立 RK3588 目录 `/home/neardi/Project/SOT/nt-local-crop-24cb5b0`，原生 CTest 26/26 PASS。程序 SHA-256 `dcbdde6fd8e1fb4500c657b2d3ed4211d503dc51730b64a3ea3f2b8aa6cc3242`、回放配置 `e6a3f7fbd56738752ef7abb34b55cae5df577871ddaf62ad035b9aa357771f8b`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、手动脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，输入仍为 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。
+- 实际回放命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；重复时仅将两个输出名改为 `runs/seq1-repeat30.csv` / `runs/seq1-repeat30.json`，各 2877 帧。首轮 CSV `/home/neardi/Project/SOT/nt-local-crop-24cb5b0/runs/seq1-paced30.csv` SHA-256 `c76db7290841d52807e4661f1dd4b6ac13126db832df32321da5d8bd02df0fde`，SEARCHING **361** 帧：891–916、1114–1390、1445–1502；局部探针 0 次，改动未实际介入。重复 CSV `runs/seq1-repeat30.csv` SHA-256 `95f8a6bb26704c364c9f61954a3461fb9dbaddf70ba5cc7ef788cdb9ebdfa2ca`，SEARCHING **1481** 帧：893–901、1073–1077、1410–2876；局部探针 14 次，复用 30 次。两次差异再次说明异步 detector 时序影响很大，不能把首轮低搜索数归因于一帧复用；方案未达到目标。
+- 重复回放第 1400–1408 帧，detector 的白车框和 Recent/Safe 局部探针连续重合、双头分数约 0.999；1409、1410 帧 detector 候选仍覆盖跟踪车，置信度约 0.578/0.581、与 Recent IoU 约 0.380/0.375，但候选中心到旧运动预测分别为 30.46/30.20 像素，刚越过固定 30 像素门，连续两次计为视觉 miss。第 1410 帧触发 `VISUAL_OCCLUSION_SEARCH`，尽管双头仍在可见车上。这里是固定运动中心门导致的假阴性，不是局部裁剪帧数单独能修复的事。
+
+### Handoff
+
+- 状态 FAIL/HOLD，main/Debug 和生产 handoff 不变。下一步在试验开关下仅当 Recent/Safe 两头可靠、互相重合、与上一暂定框连续、且唯一同类检测框同时重合时，允许该框对视觉探针提供目标存在性佐证；保留歧义/错误类别/弱响应的负例门。之后再板端全段及重复验证。
+
 ## 2026-12-02T01:18:01+08:00 局部探针有效裁剪再延长一帧的试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `af0796931fced32cd4402fe083c10c33967c3580`，开始时干净；本节随源码/测试提交。`4069306` 的 1383、1389 帧，detector 上的同一白车经 Recent/Safe 局部探针确认，后三帧双模板仍可靠，第四帧恰因帧数门放弃该裁剪并回到小框，1393 帧触发 SEARCHING。试验开关 `suspected_tracklet_hold_enabled` 下把已验证局部裁剪的帧数上限从 3 增至 4，原有 `detector_stale_ms=150` 毫秒上限、双模板再次验证和其他门禁不变；非试验配置仍是 3 帧。该改动不授权 detector 独立接管。
