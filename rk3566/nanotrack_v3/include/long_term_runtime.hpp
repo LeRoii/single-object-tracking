@@ -72,6 +72,9 @@ struct TemplateSlotRevocation {
 const char* to_string(TemplateSlotRevocationReason reason);
 
 struct RuntimeFrameResult {
+  bool suspected_detector_crop_applied = false;
+  bool suspected_detector_crop_confirmed = false;
+  std::optional<BBox> suspected_detector_crop_bbox;
   bool full_object_crop_applied = false;
   bool full_object_crop_confirmed = false;
   bool full_object_tracker_reanchored = false;
@@ -261,6 +264,11 @@ class LongTermRuntime {
   int full_object_crop_hits_ = 0;
   std::optional<FullObjectCropSupport> confirmed_full_object_crop_;
   std::optional<std::uint64_t> last_full_object_crop_batch_frame_id_;
+  std::optional<BBox> pending_suspected_detector_crop_;
+  std::optional<std::uint64_t> pending_suspected_detector_source_;
+  std::optional<std::int64_t> pending_suspected_detector_ms_;
+  std::optional<BBox> confirmed_suspected_detector_crop_;
+  std::optional<std::int64_t> confirmed_suspected_detector_ms_;
   std::optional<float> last_guard_confidence_;
   struct DetectorMotionSupport {
     std::int64_t timestamp_ms = 0;

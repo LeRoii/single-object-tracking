@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T07:25:31+08:00 疑似状态双批检测引导 NanoTrack 裁剪试验源码
+
+- 起点 `codex/visible-target-guard@676e72f82915d153fcc8cd3213ebac02ffaa1301`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。该旧版源码包 `/tmp/nt-pair-tracklet-676e72f.tar.gz` SHA-256 `8ea590c84dcdcdd8d538fff2e9be79b4dcb03c90aae21ea2273607bdc1840783`，板端构建脚本 SHA-256 `0bb311e201eae0458429f762907fd0b4b6be65a1e8ccb73cde472fd1cb285b55`。板端 `/home/neardi/Project/SOT/nt-pair-tracklet-676e72f` 原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `1f74ba55981897caec70ef24d11fd69ae1098b0125948d2c84f1bb077d604639`；回放/交互/试验配置 SHA-256 `ea85228a6a1822fdd72839d907ced332d14c62f8269d1cd5fed0d50b06756045` / `3c25dc1d52b1b8058757225c60e8423be7e797bcade9a251a778aa257eb4c7d8` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型/输入/RKNN 身份见下节，未录视频。
+- 完整默认异步 seq1 0–2876，exit0，CSV `/home/neardi/Project/SOT/nt-pair-tracklet-676e72f/runs/seq1-async30.csv` SHA-256 `8df88abbfa63eccbcfb6278962f558ea6bd709cb71706d7d51cbe78070ab7685`，日志 SHA-256 `d418b7a80643d542f7ffed141225dbddb0c5fff4d30540ebdd0a4375b4b42ecb`，主机 CSV 副本 `/tmp/nt-pair-tracklet-676e72f-async30.csv`。SEARCHING **729** 帧（645–919、966–1419），重锚新路径零次；轨迹在 645 帧已与上次异步运行分叉，不能把搜索数量差当作改动因果。固定检测时序诊断命令在同目录运行 `--max-frames 1600 --synchronous-detector`，其余选项同下方完整命令；exit0，0–1600 共 1601 帧，CSV `runs/seq1-sync1600.csv` SHA-256 `1e673ce3bfac7afef1ba4fa441b854aa808590e67b74f03e07b2e7a7b6bdc750`，日志 SHA-256 `5b3709653daaac5ab5132ab994ac2b279dd743cef4835272178652494bd71361`。该同步诊断有 936–938 共 3 帧 SEARCHING，新双头重锚两次；同步结果不是默认异步验收。
+- 同步 928–936 帧 Recent 分数约 `0.014–0.025`，Safe `0.43–0.70`，两路原始框约 `225–241×135–147`、均过大；939 帧通过重捕恢复到同一白车。detector 有连续同类唯一候选，但旧逻辑只按 `≥1.3×` 两维的更大完整目标框引导 TRACKING 推理裁剪，不能在 SUSPECTED 时用更小的检测候选重新聚焦。新试验在 SUSPECTED 且检测候选唯一、同类、置信度≥0.60、与源跟踪框符合既有守卫几何门时，要求**两个独立源帧批次的检测框互相 IoU≥0.35 且间隔≤400 ms**，再于下一个疑似帧临时以最近检测框作为 NanoTrack 推理裁剪；有效期仍受 `detector_stale_ms` 限制。原控制器预测与质量/重捕门不变，检测框不直接成为跟踪/控制观测；检测歧义、错类、低置信度、离开 SUSPECTED 都清空候选。`SUSPECTED_DETECTOR_CROP` 记录确认与应用及实际裁剪框。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS，`git diff --check` PASS；新增运行时单测覆盖两批确认、推理路径与控制器计划分离、关闭/错类/歧义反例。尚无本版本 RK3588 运行结论。
+
+### Handoff
+
+- 新源码精确提交后在独立 RK3588 目录原生构建/CTest，官方权重完整默认异步 seq1；确认疑似裁剪真实触发、NanoTrack 是否重新锁定白车及全段零 SEARCHING，重复运行排除异步偶然性。未满足前 HOLD，不合 main/Debug。
+
 ## 2026-12-02T07:10:47+08:00 连续双头恢复可信跟踪及 Safe 跳变救援试验源码
 
 - 起点 `codex/visible-target-guard@8637c810f9fe800ba8dbb2300749248ca5c5912d`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。精确诊断输入 `/tmp/nt-full-weak-21199c2-async30.csv` SHA-256 `8a931f778b8241af3db8279ee82bcc3f8a49edaaee4399cf3fcaba0d325adfc8`，原视频主机副本 `/tmp/nt-seq1-20261201.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。逐帧原图和框检查：900 帧两头框住白车但过大；1110 帧两头仍在白车上，连续暂存后 1119 帧 Safe 原始分数单项跌至 `0.487` 而进入搜索；1375 帧 Recent 仍指白车、Safe 偏向右侧；1449–1450 帧两头框同一白车，1450 帧 Safe PSR `2.948`/APCE `6.971` 略低于原暂存门，搜索预测框则跳至车右上方。六帧诊断蒙版 `/tmp/nt-full-weak-diagnostic.jpg` 是目视抽查，不等于整段身份验收。

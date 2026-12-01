@@ -933,6 +933,20 @@ int main(int argc, char** argv) {
                   << " phase=" << nanotrack::to_string(result.output.tracking_phase)
                   << '\n';
       }
+      if (result.suspected_detector_crop_confirmed ||
+          result.suspected_detector_crop_applied) {
+        std::cout << "SUSPECTED_DETECTOR_CROP frame=" << source_frame
+                  << " confirmed=" << result.suspected_detector_crop_confirmed
+                  << " applied=" << result.suspected_detector_crop_applied;
+        if (result.suspected_detector_crop_bbox) {
+          const auto& box = *result.suspected_detector_crop_bbox;
+          std::cout << " crop=" << box.x << ',' << box.y << ','
+                    << box.width << ',' << box.height;
+        }
+        std::cout << " accepted=" << result.output.accepted
+                  << " phase=" << nanotrack::to_string(result.output.tracking_phase)
+                  << '\n';
+      }
       if (result.guard_batch_received || result.visual_probe_ran) {
         std::cout << "SUSPECT_EVIDENCE frame=" << source_frame
                   << " guard_active=" << result.guard_stream_active

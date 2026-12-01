@@ -1491,6 +1491,88 @@ void test_detector_full_object_crop(const nanotrack::ImageView& image) {
               "accepted weak NanoTrack evidence can confirm an inference-only crop");
 }
 
+void test_suspected_detector_crop(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](bool enabled, bool wrong_class, bool ambiguous) {
+    ControllerConfig config;
+    config.detector_full_object_crop_enabled = enabled;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_tracklet_hold_enabled = true;
+    config.recognized_suspect_min_failed_metrics = 1;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 1000;
+    config.local_recovery_ms = 2000;
+    config.assisted_recovery_ms = 3000;
+    config.detector_stale_ms = 200;
+    config.reliable_psr = 5.0F;
+    config.weak_psr = 4.0F;
+    config.stable_frames_for_update = 999;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.ready = false;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    const BBox large{40, 20, 100, 80};
+    const BBox detected{45, 30, 55, 50};
+    runtime.initialize(image, large, 0, 0);
+    tracker.reliable_bbox = large;
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      tracker.observation_override.reset();
+      if (plan.frame_id < 5) return;
+      const ResponseMetrics weak{0.45F, 0.43F, 3.0F, 7.0F, 0.01F};
+      const ResponseMetrics safe{0.90F, 0.88F, 5.0F, 13.0F, 0.10F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, large,
+           plan.frame_id == 5 ? ResponseMetrics{0.98F, 0.96F, 4.1F, 10.0F, 0.03F}
+                              : weak,
+           TemplateKind::kRecent, tracker.search_token + 1},
+          {plan.frame_id, plan.timestamp_ms, large, safe,
+           TemplateKind::kSafe, tracker.search_token + 1}};
+    };
+    for (std::uint64_t frame = 1; frame <= 5; ++frame)
+      runtime.process_frame(image, frame, frame * 40);
+    bool confirmed = false;
+    for (std::uint64_t frame = 6; frame <= 7; ++frame) {
+      DetectorBatch batch;
+      batch.source_frame_id = frame;
+      batch.source_timestamp_ms = frame * 40;
+      batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      batch.candidates = {{detected, 0.90F, wrong_class ? 0 : 2}};
+      if (ambiguous) batch.candidates.push_back(batch.candidates.front());
+      detector.next_batch = batch;
+      const auto current = runtime.process_frame(image, frame, frame * 40);
+      confirmed |= current.suspected_detector_crop_confirmed;
+    }
+    const auto guided = runtime.process_frame(image, 8, 320);
+    return std::tuple{confirmed, guided, tracker.inferred_plans.back()};
+  };
+  const auto [confirmed, guided, inference] = run(true, false, false);
+  expect_true(confirmed && guided.suspected_detector_crop_applied &&
+                  guided.suspected_detector_crop_bbox &&
+                  inference.predicted_bbox.width == 55.0F &&
+                  guided.plan.predicted_bbox.width == 100.0F &&
+                  !guided.output.accepted,
+              "two unique detections only redirect the SUSPECTED NanoTrack crop: " +
+                  std::to_string(confirmed) + "/" +
+                  std::to_string(guided.suspected_detector_crop_applied) + "/" +
+                  std::to_string(inference.predicted_bbox.width) + "/" +
+                  std::to_string(guided.plan.predicted_bbox.width) + "/" +
+                  std::to_string(guided.output.accepted));
+  const auto [disabled, disabled_frame, disabled_plan] = run(false, false, false);
+  const auto [wrong, wrong_frame, wrong_plan] = run(true, true, false);
+  const auto [split, split_frame, split_plan] = run(true, false, true);
+  expect_true(!disabled && !wrong && !split &&
+                  !disabled_frame.suspected_detector_crop_applied &&
+                  !wrong_frame.suspected_detector_crop_applied &&
+                  !split_frame.suspected_detector_crop_applied &&
+                  disabled_plan.predicted_bbox.width == 100.0F &&
+                  wrong_plan.predicted_bbox.width == 100.0F &&
+                  split_plan.predicted_bbox.width == 100.0F,
+              "disabled, wrong-class, and ambiguous detection cannot guide crop");
+}
+
 void test_full_object_tracker_reanchor(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const auto run = [&](bool aligned_safe) {
@@ -4120,6 +4202,7 @@ int main() {
   test_detector_aligned_initialization(image);
   test_continuous_instance_guide(image);
   test_detector_full_object_crop(image);
+  test_suspected_detector_crop(image);
   test_full_object_tracker_reanchor(image);
   test_instance_guide_prefetch(image);
   test_target_class_initialization(image);

@@ -386,6 +386,11 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   full_object_crop_hits_ = 0;
   confirmed_full_object_crop_.reset();
   last_full_object_crop_batch_frame_id_.reset();
+  pending_suspected_detector_crop_.reset();
+  pending_suspected_detector_source_.reset();
+  pending_suspected_detector_ms_.reset();
+  confirmed_suspected_detector_crop_.reset();
+  confirmed_suspected_detector_ms_.reset();
   last_guard_confidence_.reset();
   last_display_motion_support_.reset();
   corroborated_motion_history_.clear();
@@ -609,6 +614,23 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             controller_.config().detector_stale_ms) {
       inference_plan.tentative_visual_crop = verified_visual_crop_->bbox;
       result.visual_local_crop_reused = true;
+    }
+    if (controller_.config().detector_full_object_crop_enabled &&
+        confirmed_suspected_detector_crop_ && confirmed_suspected_detector_ms_ &&
+        result.plan.tracking_phase == TrackingPhase::kSuspected &&
+        !result.visual_local_crop_reused && !result.plan.visual_occlusion_search &&
+        !controller_.recovery_probation_ && !controller_.recent_probation_ &&
+        timestamp_ms >= *confirmed_suspected_detector_ms_ &&
+        timestamp_ms - *confirmed_suspected_detector_ms_ <=
+            controller_.config().detector_stale_ms) {
+      // Only the NanoTrack inference crop changes. The controller retains its
+      // original prediction and still has to validate both tracker heads.
+      inference_plan.predicted_bbox = clip_bbox(
+          *confirmed_suspected_detector_crop_, image.width, image.height);
+      inference_plan.tentative_visual_crop.reset();
+      inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+      result.suspected_detector_crop_bbox = inference_plan.predicted_bbox;
+      result.suspected_detector_crop_applied = true;
     }
     // Keep result.plan unchanged: original geometry and quality gates still
     // validate the observation; the detector only changes the inference crop.
@@ -1663,6 +1685,42 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   pending_guard_confirmation_ = next_guard_confirmation;
   last_guard_candidate_bbox_ = next_guard_candidate_bbox;
   last_guard_confidence_ = next_guard_confidence;
+  if (controller_.config().detector_full_object_crop_enabled &&
+      result.output.tracking_phase == TrackingPhase::kSuspected &&
+      guard_batch && result.guard_batch_fresh &&
+      result.guard_matching_candidates == 1 && next_guard_candidate_bbox &&
+      next_guard_confidence && *next_guard_confidence >= 0.60F) {
+    const BBox candidate = clip_bbox(
+        *next_guard_candidate_bbox, image.width, image.height);
+    const bool consistent = pending_suspected_detector_crop_ &&
+        pending_suspected_detector_source_ &&
+        pending_suspected_detector_ms_ &&
+        guard_batch->source_frame_id > *pending_suspected_detector_source_ &&
+        timestamp_ms >= *pending_suspected_detector_ms_ &&
+        timestamp_ms - *pending_suspected_detector_ms_ <= 400 &&
+        bbox_iou(candidate, *pending_suspected_detector_crop_) >= 0.35F;
+    pending_suspected_detector_crop_ = candidate;
+    pending_suspected_detector_source_ = guard_batch->source_frame_id;
+    pending_suspected_detector_ms_ = timestamp_ms;
+    if (consistent) {
+      confirmed_suspected_detector_crop_ = candidate;
+      confirmed_suspected_detector_ms_ = timestamp_ms;
+      result.suspected_detector_crop_confirmed = true;
+      result.suspected_detector_crop_bbox = candidate;
+    } else {
+      confirmed_suspected_detector_crop_.reset();
+      confirmed_suspected_detector_ms_.reset();
+    }
+  } else if (result.output.tracking_phase != TrackingPhase::kSuspected ||
+             (guard_batch && result.guard_batch_fresh &&
+              (result.guard_matching_candidates != 1 ||
+               !next_guard_confidence || *next_guard_confidence < 0.60F))) {
+    pending_suspected_detector_crop_.reset();
+    pending_suspected_detector_source_.reset();
+    pending_suspected_detector_ms_.reset();
+    confirmed_suspected_detector_crop_.reset();
+    confirmed_suspected_detector_ms_.reset();
+  }
   // The controller and NanoTrack have already committed their own box. Only
   // the published geometry uses detector evidence corroborated by an accepted
   // Recent observation. The next search crop and visual-occlusion reference
