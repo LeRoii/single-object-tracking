@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T00:41:22+08:00 过期相机提示修正板端回放仍未达目标
+
+- 源码 `4f94bfc61c38d6fb033b56c057e0240ef38c0c2f`，源码包 `/tmp/nt-camera-age-4f94bfc.tar.gz` SHA-256 `dcd68d8a09c49a3725c33010668f5f8f8c068dfee61a91818e09f756bcad2fe8`，板端脚本 `/tmp/nt-camera-age-4f94bfc-board.sh` SHA-256 `fa3027618d0f9740a9e5610f54a06831c551f0dc1ecdec26a480a0a3887e2304`，独立目录 `/home/neardi/Project/SOT/nt-camera-age-4f94bfc`；原生 CTest 26/26 PASS，程序 SHA-256 `dc4d595f4116cec404b6a383c33f340b9ab140a97c477591387b0bf7c4d5545e`，`config/replay.conf` SHA-256 `6073a92d69f6679ca08ab51b2cf093837110cf6869300ecb8de811cac750ff02`，试验 profile SHA-256 `e22f8c9f04b0f0c0ff96cf27d806a55c7fc4ebe5945aa91cfb1df242a467685c`。官方 NanoTrack/原 detector、同一 seq1 输入，实际运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。
+- CSV `/home/neardi/Project/SOT/nt-camera-age-4f94bfc/runs/seq1-paced30.csv` SHA-256 `0086ffad807c14e02a612c386732ee18cf2dea352a875a5086d43cfe17e0cee0`，2877 帧、SEARCHING 301 帧：405–612、940–961、1401–1407、1441–1504。只触发一次 `VISUAL_LOCAL_PROBE`，没有 `RECOVERY_PROBATION_REJECTED`，故这次回放未实际覆盖长时间 recovery probation 回滚的板端路径。算法仍 FAIL/HOLD；与旧程序单次 67 帧差异不能据此归因过期提示修正，因为异步 detector 时间不同。试验脚本 `/home/neardi/Project/SOT/nt-camera-age-4f94bfc/run-experimental.sh` SHA-256 `82475999e265478584cf896474b4c99b95375a8fc607f579fe2e2a54f03d88fa`，保留独立手动入口，没有覆盖原目录。
+
+### Handoff
+
+- 过期提示在主机单测和板端 CTest 中受保护，但当前回放不证明其效果；继续处理可见车两路 NanoTrack 跟随而仅因预测门/响应计时进入搜索的问题。main/Debug 与生产 handoff 不变。
+
 ## 2026-12-02T00:34:29+08:00 seq1 不同回放时序与过期相机提示诊断
 
 - 工作线 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `b2e154f2f5f5347aa3f5f22384a3465dc13bb920`，开始时干净；本节与源码/测试同提交，结果提交以 Git 为准。沿用板端 `494dbf1` 程序 SHA-256 `eb299dc9ee707a3ea6ce53538ba06a5857a119afa4b525a5e781dc3eb8e6ea99`、官方权重和相同输入/配置。重复原无节流命令，仅换输出为 `runs/seq1-repeat.{csv,json,log}`，2877 帧中 SEARCHING 628 帧（645–705、879–1445），CSV SHA-256 `63cce3ca2cd5482dc0f3d40e2228f4ef4f42e7e0d4f180f9c7be1c7deaf6e205`；同程序首次为 2022 帧，证明异步 detector 时序导致显著变动，两次均无 `VISUAL_LOCAL_PROBE`。
