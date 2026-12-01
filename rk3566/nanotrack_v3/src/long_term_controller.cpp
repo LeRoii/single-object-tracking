@@ -3631,8 +3631,11 @@ ControllerOutput LongTermController::finish_frame(
           bbox_iou(previous, recent_box) < 0.15F &&
           normalized_center_distance(previous, recent_box) > 0.50F &&
           bbox_iou(previous, safe_box) >= 0.30F &&
-          safe_metrics.raw_score - recent_metrics.raw_score >=
-              0.5F * (config_.reliable_score - config_.weak_score);
+          (safe_metrics.raw_score - recent_metrics.raw_score >=
+               0.5F * (config_.reliable_score - config_.weak_score) ||
+           (safe_metrics.psr >= config_.reliable_psr &&
+            safe_metrics.psr - recent_metrics.psr >=
+                0.5F * config_.weak_psr));
       const bool rescued_safe =
           (strong_safe_response || emergency_safe_response) && continuous &&
           size_valid && (paired || recent_response_split || recent_spatial_break);
@@ -3699,24 +3702,23 @@ ControllerOutput LongTermController::finish_frame(
                    safe->observation.bbox) >= 0.25F &&
           area_log_delta(recent->observation.bbox, current_bbox_) <= 1.1F &&
           aspect_log_delta(recent->observation.bbox, current_bbox_) <= 0.4F;
-      // A frozen response reference can keep a clearly visible, continuous
-      // two-template tracklet provisional indefinitely. Three consecutive
-      // strong pairs independently confirm the same position before trusted
-      // motion and response can be anchored to it again.
+      // The frozen reference can remain above both heads after a sustained
+      // appearance change. A continuous Recent head with reliable absolute
+      // response and an independent, geometrically agreeing Safe head is
+      // enough to reanchor after three frames. The weaker Safe head must
+      // still pass the paired tracklet's shape and continuity floors.
       const bool paired_strong_verified =
-          paired_extent_verified && selected &&
+          paired_tracklet_crop && !plan.visual_local_verified && selected &&
           selected->observation.template_kind == TemplateKind::kRecent &&
           bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.70F &&
-          recent->observation.metrics.raw_score >= 0.90F &&
-          safe->observation.metrics.raw_score >= 0.90F &&
+          recent->quality == QualityLevel::kReliable &&
+          recent->observation.metrics.raw_score >= config_.reliable_score &&
+          safe->observation.metrics.raw_score >=
+              0.75F * config_.reliable_score &&
           recent->observation.metrics.psr >= config_.reliable_psr &&
-          safe->observation.metrics.psr >= config_.reliable_psr &&
-          recent->observation.metrics.apce >= 2.0F * config_.reliable_apce &&
-          safe->observation.metrics.apce >= 2.0F * config_.reliable_apce &&
+          recent->observation.metrics.apce >= config_.reliable_apce &&
           recent->observation.metrics.peak_margin >=
-              2.0F * config_.reliable_peak_margin &&
-          safe->observation.metrics.peak_margin >=
-              2.0F * config_.reliable_peak_margin;
+              config_.reliable_peak_margin;
       paired_tracklet_reanchor = paired_strong_verified &&
           tentative_control_->paired_strong_streak >= 2;
       if (!paired_tracklet_reanchor) {

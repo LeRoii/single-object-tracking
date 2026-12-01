@@ -3027,7 +3027,7 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
   using namespace nanotrack;
   const BBox target{100, 80, 80, 60};
   const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
-  for (int scenario = 0; scenario < 20; ++scenario) {
+  for (int scenario = 0; scenario < 21; ++scenario) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.suspected_tracklet_hold_enabled = scenario != 0;
@@ -3067,9 +3067,9 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
     auto recent = reliable_observation(plan, TemplateKind::kRecent,
         scenario == 5 || (scenario >= 9 && scenario != 13 && scenario < 18)
             ? BBox{102, 82, 80, 60} : BBox{10, 190, 80, 60}, 6);
-    recent.metrics = scenario == 18 || scenario == 19
-        ? ResponseMetrics{scenario == 18 ? .79F : .90F, .77F,
-                          4.3F, 11.7F, .15F}
+    recent.metrics = scenario == 18 || scenario == 19 || scenario == 20
+        ? ResponseMetrics{scenario == 19 ? .90F : .79F, .77F,
+                          scenario == 20 ? 3.2F : 4.3F, 11.7F, .15F}
         : scenario == 16 || scenario == 17
         ? ResponseMetrics{.864F, .84F, 3.667F,
                           scenario == 17 ? 7.0F : 9.204F, .073F}
@@ -3089,8 +3089,9 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
         scenario == 2 ? BBox{260, 80, 80, 60}
         : scenario == 11 || scenario == 12 ? BBox{104, 102, 80, 60}
                       : BBox{104, 82, 80, 60}, 6);
-    safe.metrics = scenario == 18 || scenario == 19
-        ? ResponseMetrics{.94F, .92F, 4.5F, 11.8F, .11F}
+    safe.metrics = scenario == 18 || scenario == 19 || scenario == 20
+        ? ResponseMetrics{scenario == 20 ? .85F : .94F, .92F,
+                          scenario == 20 ? 5.3F : 4.5F, 11.8F, .11F}
         : scenario == 16 || scenario == 17
         ? ResponseMetrics{.789F, .77F, 3.227F, 7.879F, .028F}
         : scenario >= 14
@@ -3126,7 +3127,7 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
                       " reason=" + output.motion_gate_reason);
       expect_true(controller.begin_frame(7, 280, false).tentative_visual_crop.has_value(),
                   "held Safe head supplies the next provisional crop");
-    } else if (scenario == 18) {
+    } else if (scenario == 18 || scenario == 20) {
       expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
                       output.selected_template == TemplateKind::kSafe &&
                       output.observation_present && !output.accepted &&
@@ -3440,7 +3441,7 @@ void test_three_strong_pairs_reanchor_suspected_tracklet() {
   const BBox visual{70, 45, 45, 40};
   const ResponseMetrics baseline{.98F, .96F, 20, 30, .50F};
   const ResponseMetrics paired{.98F, .96F, 11, 16, .15F};
-  for (int scenario = 0; scenario != 3; ++scenario) {
+  for (int scenario = 0; scenario != 5; ++scenario) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.suspected_tracklet_hold_enabled = scenario != 0;
@@ -3467,7 +3468,11 @@ void test_three_strong_pairs_reanchor_suspected_tracklet() {
       if (id > 4) {
         auto safe = reliable_observation(plan, TemplateKind::kSafe,
             scenario == 2 && id == 7 ? BBox{180, 45, 45, 40} : visual, id);
-        safe.metrics = paired;
+        safe.metrics = scenario == 3
+            ? ResponseMetrics{.75F, .74F, 4.0F, 10.0F, .08F}
+            : scenario == 4
+            ? ResponseMetrics{.50F, .48F, 2.5F, 5.0F, .01F}
+            : paired;
         observations.push_back(safe);
       }
       const auto output = controller.finish_frame(plan, observations, std::nullopt);
@@ -3475,7 +3480,7 @@ void test_three_strong_pairs_reanchor_suspected_tracklet() {
         expect_true(!output.accepted &&
                         output.tracking_phase == TrackingPhase::kSuspected,
                     "fewer than three strong pairs stay provisional");
-      } else if (scenario == 1) {
+      } else if (scenario == 1 || scenario == 3) {
         expect_true(output.accepted && !output.reacquired &&
                         output.tracking_phase == TrackingPhase::kTracking &&
                         output.accepted_observation_path ==
@@ -3483,7 +3488,7 @@ void test_three_strong_pairs_reanchor_suspected_tracklet() {
                         output.motion_update_valid &&
                         std::string(output.motion_gate_reason) ==
                             "SUSPECTED_PAIRED_REANCHOR",
-                    "three continuous strong pairs update trusted motion");
+                    "three continuous corroborated pairs update trusted motion");
       } else {
         expect_true(!output.accepted ||
                         output.accepted_observation_path !=

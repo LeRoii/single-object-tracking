@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T07:10:47+08:00 连续双头恢复可信跟踪及 Safe 跳变救援试验源码
+
+- 起点 `codex/visible-target-guard@8637c810f9fe800ba8dbb2300749248ca5c5912d`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。精确诊断输入 `/tmp/nt-full-weak-21199c2-async30.csv` SHA-256 `8a931f778b8241af3db8279ee82bcc3f8a49edaaee4399cf3fcaba0d325adfc8`，原视频主机副本 `/tmp/nt-seq1-20261201.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。逐帧原图和框检查：900 帧两头框住白车但过大；1110 帧两头仍在白车上，连续暂存后 1119 帧 Safe 原始分数单项跌至 `0.487` 而进入搜索；1375 帧 Recent 仍指白车、Safe 偏向右侧；1449–1450 帧两头框同一白车，1450 帧 Safe PSR `2.948`/APCE `6.971` 略低于原暂存门，搜索预测框则跳至车右上方。六帧诊断蒙版 `/tmp/nt-full-weak-diagnostic.jpg` 是目视抽查，不等于整段身份验收。
+- 新试验只在 SUSPECTED 的连续双头视觉轨迹通过几何、尺寸、质量门且 Recent 绝对响应可靠时，将三帧一致作为内部重锚证据；Safe 允许低于可靠门但需过双头暂存的最低响应门，视觉局部探针另有门控不混入。Safe 与前一暂存位置连续而 Recent 跳远时，允许 Safe 的明显 PSR 优势替代原分数差作为暂存依据，不直接更新可信运动。检测框没有被用作跟踪观测或控制框。主机实际执行 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS；单测覆盖较弱但连续的 Safe 正例、两头分叉、低于最低门及 Safe PSR 优势救援；`git diff --check` PASS。此处还没有本版本 RK3588 结果。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，用官方权重跑完整默认异步 seq1，逐帧核查四段搜索及身份；零搜索与身份未证明前不合 main/Debug。
+
 ## 2026-12-02T07:04:00+08:00 最新试验版脚本板端启动及完整异步回放
 
 - 试验源码 `codex/visible-target-guard@21199c286505f694411ec3ebcd73ec3fb073931c`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`。源码包 `/tmp/nt-full-weak-21199c2.tar.gz` SHA-256 `596b92415e0000e5a7b28492223b66c2c8c63720d1007843789305ffa4c138ba`，构建脚本 `/tmp/nt-full-weak-21199c2-board.sh` SHA-256 `45fa6da48c1ebc9df25c8eb7f886f9e0b451744f105a90a22282272497efaac6`；板端新隔离目录 `/home/neardi/Project/SOT/nt-full-weak-21199c2`，实际执行原生构建脚本，CTest 26/26 PASS。程序 `bin/nanotrack_v3` SHA-256 `ecdb13c650835400279e507e5d9ab902223474da01926447a10b15611f06c416`；回放/交互/试验配置 SHA-256 `6d4add581e382f92644854b0e7bda2c21f3870ba2bb1537724e7117b54b92466` / `c5a5d2e011e8c91ba3dce575470a5659813629db1c6b635c51ed2b2445e42f63` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型 manifest、输入 `seq1.mov`、RKNN runtime 与驱动证据边界同下方 `03bb0ad` 记录；本轮未切权重、未保存视频。
