@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:34:00+08:00 双头裁剪试验板端实际触发但零搜索仍未达
+
+- 源码 `37e1c1b98a28ce237df0584df6cd10125036ffe4`，源码包 `/tmp/nt-paired-crop-37e1c1b.tar.gz` SHA-256 `bb2775bae16ab49ebbcfbd136d9a4718d519cfbe3eff70c071ef599598152ee9`，板端脚本 `/tmp/nt-paired-crop-37e1c1b-board.sh` SHA-256 `4bbc32dcffbc58650a9ce644eaad37b93b7f9de14aeba819b283f17bd11efc83`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-crop-37e1c1b`，原生 CTest 26/26 PASS，二进制 SHA-256 `85c4f7c29a6b749ade9dca98f567095bddfb9520fc9b6315fd4cf069a2b9a01b`，回放配置 `bd64b2eee5d208343c9dd4a9163c156292c8f3ca0b20edd69f5df89c37ce66c2`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`，官方 NanoTrack/既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无视频输出。
+- 实际首轮 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复仅改输出为 `seq1-repeat30`。两次均覆盖 0–2876，共 2877 帧。首轮 CSV SHA-256 `a9cc862fdabcc3a6d381b983f01f3dc9b930d2ecca385897b2d30cac808cddff`，SEARCHING 704 帧：645–919、966–1331、1431–1493，`SUSPECTED_PAIRED_CROP` 仅帧 368 一次、tracklet hold 0。重复 CSV SHA-256 `dec021256287f45bc3353ed668623947b8ad4d2b0a7223e6e648e67fbe365bb0`，SEARCHING 208 帧：754–900、1442–1502，成对裁剪标记 157 帧、tracklet hold 7 帧。仍 FAIL/HOLD；异步运行的轨迹不同，不能直接以搜索总数归因新规则。
+- 重复回放第 1403–1405 帧保持 TRACKING，Recent 约 77×73 框覆盖白车，未再出现上一版同帧的两个约 40×33 局部框分裂；但该次此前曾在 754 帧直接 `OBSERVATION_LOST`。第 753 帧可信框约 240×135，754 帧 Recent 框仍邻接同一白车、raw 0.664/PSR 5.717/APCE 17.141，仅 margin 0.0198 略低于弱门 0.02，且 TRACKING 只运行 Recent，遂直接搜索 147 帧。另一段第 1442 帧两个头仍覆盖可见白车的局部，但彼此 IoU 0.149，当前固定重叠门无法给予短暂暂定期。先处理单帧响应门边界并保留身份约束。
+
+### Handoff
+
+- 保留两次失败记录；本版不合 main/Debug。下一试验考虑对 TRACKING 中位置/尺寸连续且仅一个弱响应指标失败的 Recent 先转 SUSPECTED 一帧以便 Safe 复核，不能把连续低质观测永久当可信或直接隐藏搜索状态。
+
 ## 2026-12-02T02:25:16+08:00 双头确认的暂定裁剪尺寸试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `6f06ebc`，工作区干净。重复板端回放第 1404 帧 Recent/Safe 强响应且 IoU 0.824，原始观测约 71×52，而冻结运动预测仅约 40×33；现有 `begin_frame` 即使有连续暂定目标也用 `current_bbox_` 的较小尺寸裁剪下一帧，第 1405 帧两个 NanoTrack 头遂分落车顶和车尾，框 IoU 0.000，进入搜索。新增仅在试验开关下、两个可靠头当帧 IoU≥0.5、均与上一暂定目标重合、最近观测相对可信框面积/比例不过大且无视觉否决或模板 probation 时确认下一帧暂定裁剪尺寸；裁剪宽高分别最多为可信尺寸 2 倍，中心来自暂定观测。对可信运动/尺寸、模板、输出观测是否接受均无授权；日志 `SUSPECTED_PAIRED_CROP` 标示这项裁剪证据。
