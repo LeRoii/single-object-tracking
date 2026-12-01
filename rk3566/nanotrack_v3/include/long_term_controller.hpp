@@ -54,6 +54,8 @@ struct SearchPlan {
   // A unique matching detector sequence supports target presence only. It
   // cannot directly accept the tracker box or alter the tracker crop.
   bool suspected_detector_presence = false;
+  // A confirmed target detection agrees with Safe when Recent has split away.
+  bool suspected_safe_detector_presence = false;
   // One fresh unique match allows a short wait for the independent second hit.
   bool suspected_detector_pending = false;
   // The visual probe itself corroborated a reliable, shrinking Recent box.

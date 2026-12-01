@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T23:27:59+08:00 seq1 Recent 跳离目标时的 Safe 与 detector 局部佐证试验
+
+- 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `a17c74c7961ee7038684df4c1becb713be4c3a96`，开始时干净；本节随代码提交，结果提交可用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。main、Debug、正式 handoff 不变。
+- c217b02 板端完整 seq1 记录 `runs/seq1-full.csv` 的 906 帧：Recent 跳至 `(491.84,583.23,233.76,134.73)`，Safe 仍在目标 `(599.64,439.67,220.07,144.17)`，两框 IoU `0.001226`；904 帧收到第 2 次同类唯一检测确认，906 帧 guard hits 仍为 2，但原有守卫只匹配 Recent，因其跳离而未使用 Safe。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方 NanoTrack 和现有 VisDrone9 detector 未改变。
+- 新试验只在两次独立检测仍新鲜、最近来源不超过 3 帧、Recent/Safe 明显分离、Safe 响应过弱门且与检测中心接近时设置 Safe 存在性标记。控制器再要求 Recent 已拒绝、Safe 本身质量与几何有效、与上一暂定框时序一致，才暂用 Safe 输出和下一帧裁剪；不将该帧写入可信运动或模板。守卫日志新增 `safe_presence` 字段。无 detector、过期、异类、歧义检测沿用原匹配淘汰流程；视觉遮挡搜索和运动冲突不被绕过。
+- 主机命令 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。单测覆盖无佐证/远处 Safe 的搜索负例及近邻 Safe 暂定接管、不学习可信状态。此处尚无新源码的板端效果结论；下一步独立 RK3588 原生构建、CTest 和官方权重完整 seq1 回放，核对搜索区间与目标身份，状态 HOLD。
+
+### Handoff
+
+- 本候选仅用于板端试验；未达到全程零 SEARCHING 前不得晋级。
+
 ## 2026-12-01T23:16:06+08:00 seq1 局部探针暂定路径失败并撤回
 
 - 试验分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码基线 `cfd145668da6ca496c06769835e7d697f9ac2ef9`；本轮将该提交的运行时探针放宽代码与单测恢复到 `c217b02931465f4f21cdd1dc623be711c1d4c34f` 的版本，保留提交历史和所有板端证据。恢复提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询；main、Debug 和正式 handoff 不变。
