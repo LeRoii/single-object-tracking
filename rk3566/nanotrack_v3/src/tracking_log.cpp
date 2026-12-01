@@ -1100,8 +1100,23 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
           number(metrics.raw_score) + "," + number(metrics.psr) + "," +
           number(metrics.apce) + "," + number(metrics.peak_margin);
     }
+    for (const auto& observation : result.visual_primary_observations) {
+      if (observation.template_kind != TemplateKind::kRecent &&
+          observation.template_kind != TemplateKind::kSafe) continue;
+      const auto& box = observation.bbox;
+      row.note += observation.template_kind == TemplateKind::kRecent
+          ? ";primary_recent=" : ";primary_safe=";
+      row.note += number(box.x) + "," + number(box.y) + "," +
+          number(box.width) + "," + number(box.height);
+    }
+    row.note += ";verified=" + std::to_string(result.visual_local_verified);
     row.note += ";error=" +
         std::to_string(!result.visual_local_probe_error.empty()) + ")";
+  }
+  if (result.visual_local_crop_reused) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "VISUAL_LOCAL_CROP_REUSED(verified=" +
+        std::to_string(result.visual_local_verified) + ")";
   }
   if (result.guard_stream_active || result.guard_batch_received) {
     if (!row.note.empty()) row.note += ";";

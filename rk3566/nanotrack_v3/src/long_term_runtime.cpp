@@ -357,6 +357,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_visual_hit_frame_.reset();
   visual_hit_streak_ = 0;
   visual_streak_ambiguous_ = false;
+  verified_visual_crop_.reset();
   guard_observations_.clear();
   last_guard_request_ms_.reset();
   last_guard_batch_frame_id_.reset();
@@ -552,6 +553,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         }
       }
     }
+    if (controller_.config().visual_probe_tracker_recovery_enabled &&
+        verified_visual_crop_ &&
+        previous_output_phase_ == TrackingPhase::kSuspected &&
+        frame_id > verified_visual_crop_->source_frame_id &&
+        frame_id - verified_visual_crop_->source_frame_id <= 3 &&
+        timestamp_ms >= verified_visual_crop_->source_timestamp_ms &&
+        timestamp_ms - verified_visual_crop_->source_timestamp_ms <=
+            controller_.config().detector_stale_ms) {
+      inference_plan.tentative_visual_crop = verified_visual_crop_->bbox;
+      result.visual_local_crop_reused = true;
+    }
     // Keep result.plan unchanged: original geometry and quality gates still
     // validate the observation; the detector only changes the inference crop.
     result.observations = tracker_.infer(image, inference_plan, result.template_heads);
@@ -688,7 +700,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
   }
   bool visual_target_corrob = false;
-  if (guard_config.visual_probe_tracker_diagnostic_enabled && visual_hit &&
+  if ((guard_config.visual_probe_tracker_diagnostic_enabled ||
+       guard_config.visual_probe_tracker_recovery_enabled) && visual_hit &&
       !visual_ambiguous && result.visual_probe_nearest_bbox &&
       result.visual_probe_nearby_candidates == 1) {
     const auto& detection = *result.visual_probe_nearest_bbox;
@@ -794,6 +807,77 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
   } else {
     guarded_visual_misses_ = 0;
+  }
+  const auto verified_local_pair = [&](const std::vector<TrackerObservation>& observations,
+                                       const BBox& crop) {
+    const auto find_head = [&](TemplateKind kind) {
+      return std::find_if(observations.begin(), observations.end(),
+          [&](const TrackerObservation& observation) {
+            return observation.template_kind == kind;
+          });
+    };
+    const auto recent_head = find_head(TemplateKind::kRecent);
+    const auto safe_head = find_head(TemplateKind::kSafe);
+    if (recent_head == observations.end() || safe_head == observations.end() ||
+        bbox_iou(recent_head->bbox, safe_head->bbox) < 0.5F ||
+        bbox_iou(recent_head->bbox, crop) < 0.20F) return false;
+    const float cx = crop.x + 0.5F * crop.width;
+    const float cy = crop.y + 0.5F * crop.height;
+    for (const auto* head : {&*recent_head, &*safe_head}) {
+      const auto& metrics = head->metrics;
+      const float distance = std::hypot(
+          head->bbox.x + 0.5F * head->bbox.width - cx,
+          head->bbox.y + 0.5F * head->bbox.height - cy) /
+          std::sqrt(std::max(1.0F, crop.width * crop.height));
+      if (distance > 0.45F ||
+          metrics.raw_score < guard_config.reliable_score ||
+          metrics.psr < guard_config.reliable_psr ||
+          metrics.apce < guard_config.reliable_apce ||
+          metrics.peak_margin < guard_config.reliable_peak_margin ||
+          controller_.evaluate(*head, result.plan).quality != QualityLevel::kReliable) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (guard_config.visual_probe_tracker_recovery_enabled &&
+      !controller_.recovery_probation_ && !controller_.recent_probation_ &&
+      !(guard_protection_active_ && guarded_visual_misses_ >= 2)) {
+    const bool fresh_local = visual_hit && !visual_ambiguous &&
+        result.visual_probe_nearby_candidates == 1 &&
+        result.visual_probe_nearest_confidence &&
+        *result.visual_probe_nearest_confidence >=
+            std::max(visual_suspect_min_confidence_, 0.5F) &&
+        result.visual_local_probe_crop &&
+        verified_local_pair(result.visual_local_probe_observations,
+                            *result.visual_local_probe_crop);
+    if (fresh_local) {
+      const auto local_recent = std::find_if(
+          result.visual_local_probe_observations.begin(),
+          result.visual_local_probe_observations.end(),
+          [](const TrackerObservation& observation) {
+            return observation.template_kind == TemplateKind::kRecent;
+          });
+      const bool shares_primary_target = std::any_of(
+          result.observations.begin(), result.observations.end(),
+          [&](const TrackerObservation& observation) {
+            return bbox_iou(observation.bbox, local_recent->bbox) >= 0.10F;
+          });
+      if (shares_primary_target) {
+        result.visual_primary_observations = result.observations;
+        result.observations = result.visual_local_probe_observations;
+        result.visual_local_verified = true;
+      }
+    } else if (!visual_hit && result.visual_local_crop_reused &&
+               verified_visual_crop_ &&
+               verified_local_pair(result.observations,
+                                   verified_visual_crop_->bbox)) {
+      result.visual_local_verified = true;
+    }
+    if (result.visual_local_verified) {
+      result.plan.visual_local_verified = true;
+      result.plan.visual_occlusion_search = false;
+    }
   }
   if (guard_stream && !visual_blocking_used &&
       !result.plan.request_detector && result.detector.ready &&
@@ -1646,6 +1730,15 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     next_instance_guide.clear("SEARCHING");
   instance_guide_ = std::move(next_instance_guide);
   previous_output_phase_ = result.output.tracking_phase;
+  if (result.output.tracking_phase == TrackingPhase::kSuspected &&
+      result.visual_local_verified) {
+    if (result.visual_local_probe_crop) {
+      verified_visual_crop_ = VerifiedVisualCrop{
+          *result.visual_local_probe_crop, frame_id, timestamp_ms};
+    }
+  } else {
+    verified_visual_crop_.reset();
+  }
   result.template_slot_revocation = pending_template_slot_revocation_;
   revocation_waiting_for_ack_ = result.template_slot_revocation.has_value();
   application_checkpoint.reset();

@@ -1242,6 +1242,15 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
       observation.bbox.height < bounded.height) {
     return RecentDisposition::kSearch;
   }
+  if (plan.visual_local_verified &&
+      recent.quality == QualityLevel::kReliable &&
+      recent.center_gate && recent.area_gate && recent.aspect_gate &&
+      !output.recovery_probation_geometry_conflict) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    return RecentDisposition::kTentative;
+  }
 
   const int reliable_failures =
       static_cast<int>(metrics.raw_score < config_.reliable_score) +

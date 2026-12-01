@@ -135,8 +135,11 @@ struct RuntimeFrameResult {
   std::optional<float> visual_probe_brightness_ratio;
   std::optional<BBox> visual_local_probe_crop;
   std::vector<TrackerObservation> visual_local_probe_observations;
+  std::vector<TrackerObservation> visual_primary_observations;
   float visual_local_probe_ms = 0.0F;
   std::string visual_local_probe_error;
+  bool visual_local_verified = false;
+  bool visual_local_crop_reused = false;
   int suspected_detector_guard_hits = 0;
   std::optional<float> suspected_detector_guard_confidence;
   float tracker_ms = 0.0F;
@@ -205,6 +208,12 @@ class LongTermRuntime {
   std::optional<std::uint64_t> last_visual_hit_frame_;
   int visual_hit_streak_ = 0;
   bool visual_streak_ambiguous_ = false;
+  struct VerifiedVisualCrop {
+    BBox bbox{};
+    std::uint64_t source_frame_id = 0;
+    std::int64_t source_timestamp_ms = 0;
+  };
+  std::optional<VerifiedVisualCrop> verified_visual_crop_;
   struct GuardObservation {
     std::uint64_t frame_id = 0;
     BBox recent_bbox{};

@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T00:10:17+08:00 seq1 局部 NanoTrack 双模板验证暂定裁剪试验源码
+
+- 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `3bc984a96252e1a0d4b25ca315b64c085176c3b3`，开始时干净；本节与源码提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。
+- 仅在视觉探针命中唯一近邻同类 detector，置信度至少 0.5，二次 NanoTrack Recent/Safe 均可靠、互相重叠、与检测裁剪位置一致，且与原主观测至少局部重叠时，暂将二次 NanoTrack 观测用于本帧；原主观测留在 `VISUAL_LOCAL_PROBE` 日志。控制器只发布暂定跟踪与裁剪，不更新可信运动/模板。对下一帧至多 3 帧、且不超过 detector stale 时限沿用该裁剪，每帧要求双模板可靠且一致；检测/响应/几何验证失败仍保留原搜索。单独 profile `rk3588-seq1-local-recovery.conf` SHA-256 `e22f8c9f04b0f0c0ff96cf27d806a55c7fc4ebe5945aa91cfb1df242a467685c` 开启，默认关闭，官方权重不变。
+- 主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；`git diff --check` PASS。单测覆盖唯一检测和强双模板转暂定、下一帧裁剪沿用、低 detector 置信度及低局部响应继续搜索。尚无新源码的板端效果数据；下一步独立 RK3588 原生构建、CTest 和完整 seq1 多次回放，核对身份、零搜索与时延，状态 HOLD。
+
+### Handoff
+
+- 候选不供 main/Debug 或生产集成。
+
 ## 2026-12-02T00:05:24+08:00 seq1 局部 NanoTrack 探针板端诊断
 
 - 诊断源码 `74c5817369a06f49f18f7a68ae743bb2e0214c4a`；源码包 `/tmp/nt-local-probe-74c5817.tar.gz` SHA-256 `ef7d579ee113403187960de3a78aaee19b3b0f08b2d32ed5542e1a4b59e5beda`，板端独立目录 `/home/neardi/Project/SOT/nt-local-probe-74c5817`，原生 CTest 26/26，程序 SHA-256 `19b236c443c65fa7a90d893675602368df87e942eddde788f29fe87f1de32981`、入口配置 SHA-256 `8886bbbdaeeea27bff39ce4fddc0ac8ef7c4197b25c1e72f675eaf1bdf83a2c9`、局部探针 profile 主机 SHA-256 `7851395c4dfad2818801f84cf656557d1a266b68a4cb6bedfb3fd458a863691e`。官方权重、既有 VisDrone9 detector、同一 seq1 输入；完整回放命令沿用基线，只改目录与配置，显式 `--output-video ''`。

@@ -2007,7 +2007,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   using namespace nanotrack;
   const auto run = [](float apce, float peak_margin,
                       float detector_confidence, bool expect_corrob,
-                      bool diagnostic = false) {
+                      bool diagnostic = false, bool local_recovery = false,
+                      bool expect_local = true) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2021,6 +2022,7 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     config.recent_visibility_center_residual = 0.04F;
     config.visual_suspect_bright_ratio = 0.90F;
     config.visual_probe_tracker_diagnostic_enabled = diagnostic;
+    config.visual_probe_tracker_recovery_enabled = local_recovery;
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
     FakeDetector detector;
@@ -2066,6 +2068,30 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                     : !probed.visual_local_probe_crop &&
                           probed.visual_local_probe_observations.empty(),
                 "local visual tracker diagnostic uses a separate crop without replacing primary observations");
+    if (local_recovery) {
+      if (!expect_local) {
+        expect_true(!probed.visual_local_verified &&
+                        probed.plan.visual_occlusion_search &&
+                        probed.output.tracking_phase == TrackingPhase::kSearching,
+                    "weak local response or detector confidence cannot defer search");
+        return;
+      }
+      expect_true(probed.visual_local_verified &&
+                      probed.visual_primary_observations.size() == 2 &&
+                      !probed.plan.visual_occlusion_search &&
+                      probed.output.tracking_phase == TrackingPhase::kSuspected &&
+                      !probed.output.accepted &&
+                      !probed.output.trusted_for_state_update,
+                  "unique detector and reliable local heads stay provisional without learning");
+      detector.blocking_batch.reset();
+      const auto continued = runtime.process_frame(image, 7, 280);
+      expect_true(continued.visual_local_crop_reused &&
+                      continued.visual_local_verified &&
+                      continued.output.tracking_phase == TrackingPhase::kSuspected &&
+                      !continued.output.accepted,
+                  "fresh verified crop supports the next tracker frame only while heads agree");
+      return;
+    }
     if (expect_corrob) {
       expect_true(probed.visual_probe_target_corrob &&
                       probed.plan.suspected_detector_guard &&
@@ -2088,6 +2114,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   run(9.0F, 0.15F, 0.8F, false);
   run(12.0F, 0.04F, 0.8F, false);
   run(12.0F, 0.15F, 0.45F, false);
+  run(12.0F, 0.04F, 0.8F, false, true, true);
+  run(7.0F, 0.04F, 0.8F, false, true, true, false);
+  run(12.0F, 0.04F, 0.45F, false, true, true, false);
 }
 
 void test_recovery_probation_keeps_staged_head_during_suspicion() {

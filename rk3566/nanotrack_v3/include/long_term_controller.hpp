@@ -58,6 +58,9 @@ struct SearchPlan {
   bool suspected_detector_pending = false;
   // The visual probe itself corroborated a reliable, shrinking Recent box.
   bool visual_probe_target_corrob = false;
+  // A unique visual detection and two independent NanoTrack heads verified
+  // the same target from a local crop. This frame remains provisional.
+  bool visual_local_verified = false;
   std::optional<SearchHint> search_hint;
   std::int64_t motion_search_age_ms = -1;
   std::int64_t motion_velocity_age_ms = -1;
