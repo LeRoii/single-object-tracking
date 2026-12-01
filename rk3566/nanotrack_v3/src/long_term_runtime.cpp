@@ -1249,6 +1249,35 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   result.suspected_detector_guard_hits = next_guard_hits;
   result.suspected_detector_guard_confidence = next_guard_confidence;
+  if (controller_.config().detector_full_object_crop_enabled &&
+      result.full_object_crop_applied && result.full_object_crop_proposal &&
+      result.plan.tracking_phase == TrackingPhase::kTracking &&
+      recent != result.observations.end() && recent->decoded_bbox &&
+      reliable_head(*recent)) {
+    const auto safe = std::find_if(result.observations.begin(),
+        result.observations.end(), [](const TrackerObservation& observation) {
+          return observation.template_kind == TemplateKind::kSafe;
+        });
+    if (safe != result.observations.end() && safe->decoded_bbox &&
+        reliable_head(*safe) &&
+        bbox_iou(recent->bbox, safe->bbox) >= 0.70F &&
+        bbox_iou(*recent->decoded_bbox, *safe->decoded_bbox) >= 0.75F &&
+        bbox_iou(*recent->decoded_bbox,
+                 *result.full_object_crop_proposal) >= 0.55F &&
+        bbox_iou(*safe->decoded_bbox,
+                 *result.full_object_crop_proposal) >= 0.55F &&
+        recent->decoded_bbox->width >= 1.4F * recent->bbox.width &&
+        recent->decoded_bbox->height >= 1.4F * recent->bbox.height &&
+        safe->decoded_bbox->width >= 1.4F * safe->bbox.width &&
+        safe->decoded_bbox->height >= 1.4F * safe->bbox.height) {
+      const auto& a = *recent->decoded_bbox;
+      const auto& b = *safe->decoded_bbox;
+      result.plan.full_object_tracker_reanchor_bbox = clip_bbox(
+          {0.5F * (a.x + b.x), 0.5F * (a.y + b.y),
+           0.5F * (a.width + b.width), 0.5F * (a.height + b.height)},
+          image.width, image.height);
+    }
+  }
   // The finish call updates bounded tracking state in place. Keep its input
   // state until every fallible tracker callback has completed. The controller
   // already holds the pre-prediction checkpoint for the open frame.
@@ -1273,6 +1302,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   result.output =
       controller_.finish_frame(result.plan, recovery_observations, recovery_batch);
+  result.full_object_tracker_reanchored =
+      result.output.accepted && result.plan.full_object_tracker_reanchor_bbox &&
+      std::string_view(result.output.motion_gate_reason) ==
+          "FULL_OBJECT_TRACKER_REANCHOR";
   result.suspected_detector_guard_applied =
       result.plan.suspected_detector_guard && result.output.accepted;
   if (result.plan.visual_occlusion_search &&

@@ -74,6 +74,7 @@ const char* to_string(TemplateSlotRevocationReason reason);
 struct RuntimeFrameResult {
   bool full_object_crop_applied = false;
   bool full_object_crop_confirmed = false;
+  bool full_object_tracker_reanchored = false;
   int full_object_crop_hits = 0;
   std::optional<BBox> full_object_crop_proposal;
   std::optional<BBox> full_object_crop_inference;

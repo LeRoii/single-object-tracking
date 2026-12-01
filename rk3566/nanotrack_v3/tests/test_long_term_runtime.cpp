@@ -1467,6 +1467,65 @@ void test_detector_full_object_crop(const nanotrack::ImageView& image) {
               "confirmed detector crop alone cannot authorize a missing tracker observation");
 }
 
+void test_full_object_tracker_reanchor(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](bool aligned_safe) {
+    ControllerConfig config;
+    config.detector_full_object_crop_enabled = true;
+    config.reliable_psr = 4.2F;
+    config.weak_psr = 4.0F;
+    config.stable_frames_for_update = 999;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    tracker.reliable_bbox = BBox{60, 30, 20, 20};
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.ready = false;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    const BBox small{60, 30, 20, 20};
+    const BBox whole{30, 20, 50, 50};
+    runtime.initialize(image, small, 0, 0);
+    runtime.process_frame(image, 1, 40);
+    for (std::uint64_t frame = 2; frame <= 3; ++frame) {
+      DetectorBatch batch;
+      batch.source_frame_id = frame - 1;
+      batch.source_timestamp_ms = static_cast<std::int64_t>((frame - 1) * 40);
+      batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      batch.candidates = {{whole, 0.9F, 2}};
+      detector.ready = false;
+      detector.next_batch = batch;
+      runtime.process_frame(image, frame, frame * 40);
+    }
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      if (plan.frame_id != 4) return;
+      const ResponseMetrics metrics{0.98F, 0.95F, 6.0F, 13.0F, 0.15F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {4, 160, small, metrics, TemplateKind::kRecent,
+           tracker.search_token + 1, whole},
+          {4, 160, small, metrics, TemplateKind::kSafe,
+           tracker.search_token + 1,
+           aligned_safe ? whole : BBox{105, 20, 50, 50}}};
+    };
+    const auto frame = runtime.process_frame(image, 4, 160);
+    return std::pair{frame, runtime.controller().current_bbox()};
+  };
+  const auto [aligned, aligned_state] = run(true);
+  expect_true(aligned.full_object_crop_applied &&
+                  aligned.full_object_tracker_reanchored &&
+                  aligned.output.accepted &&
+                  aligned.plan.full_object_tracker_reanchor_bbox &&
+                  same_bbox(aligned_state, BBox{30, 20, 50, 50}) &&
+                  std::string(aligned.output.motion_gate_reason) ==
+                      "FULL_OBJECT_TRACKER_REANCHOR",
+              "two aligned reliable decoded heads may restore the full NanoTrack crop");
+  const auto [split, split_state] = run(false);
+  expect_true(split.full_object_crop_applied &&
+                  !split.full_object_tracker_reanchored &&
+                  split.output.accepted && split_state.width < 30.0F,
+              "spatially split decoded heads cannot reanchor the tracker state");
+}
+
 void test_instance_guide_prefetch(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const BBox whole{40,30,20,20};
@@ -4037,6 +4096,7 @@ int main() {
   test_detector_aligned_initialization(image);
   test_continuous_instance_guide(image);
   test_detector_full_object_crop(image);
+  test_full_object_tracker_reanchor(image);
   test_instance_guide_prefetch(image);
   test_target_class_initialization(image);
   test_click_initialization_class_modes(image);

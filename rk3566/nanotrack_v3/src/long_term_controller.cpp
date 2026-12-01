@@ -2785,6 +2785,11 @@ void LongTermController::accept_observation(
     const ResponseBaselineEvaluation& response) {
   const bool paired_reanchor =
       acceptance_path == AcceptedObservationPath::kPairedTrackletReanchor;
+  const bool full_object_reanchor =
+      plan.full_object_tracker_reanchor_bbox &&
+      selected.observation.template_kind == TemplateKind::kRecent &&
+      selected.quality == QualityLevel::kReliable &&
+      acceptance_path == AcceptedObservationPath::kDirect;
   const bool reacquired =
       acceptance_path != AcceptedObservationPath::kDirect &&
       acceptance_path != AcceptedObservationPath::kShortConfirmation &&
@@ -2810,6 +2815,16 @@ void LongTermController::accept_observation(
     // Seed the next crop from that extent; keeping the old size-limited box
     // here immediately recreates the small-crop failure on the next frame.
     scaled_bbox = *plan.visual_probe_reanchor_bbox;
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
+  }
+  if (full_object_reanchor) {
+    // The confirmed detector crop exposed the complete object, but the new
+    // geometry is the mean of two reliable NanoTrack decoded heads. Release
+    // the previous small-box size limiter so the next search stays on it.
+    scaled_bbox = *plan.full_object_tracker_reanchor_bbox;
     reset_scale_evidence(next_width);
     reset_scale_evidence(next_height);
     next_width.filtered = next_width.emitted = scaled_bbox.width;
@@ -2850,7 +2865,21 @@ void LongTermController::accept_observation(
         output.tracking_bbox, output.tracking_bbox,
         selected.observation.metrics, true, false, false});
   } else {
-    if (motion_input_allows_correction(plan, selected, response, output)) {
+    if (full_object_reanchor) {
+      const MotionSnapshot trend = motion_last_clean_trend_.value_or(
+          motion_.snapshot(plan.timestamp_ms));
+      if (motion_freeze_since_ms_) {
+        output.motion_freeze_cleared = true;
+        output.motion_freeze_age_ms =
+            plan.timestamp_ms - *motion_freeze_since_ms_;
+      }
+      motion_.reanchor_preserving_velocity(output.tracking_bbox, trend,
+                                           plan.timestamp_ms);
+      reset_motion_input_gate();
+      motion_last_clean_trend_ = motion_.snapshot(plan.timestamp_ms);
+      output.motion_update_valid = true;
+      output.motion_gate_reason = "FULL_OBJECT_TRACKER_REANCHOR";
+    } else if (motion_input_allows_correction(plan, selected, response, output)) {
       motion_.correct(output.tracking_bbox, plan.timestamp_ms);
       output.motion_update_valid = true;
       output.motion_correction_applied = true;

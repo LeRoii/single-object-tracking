@@ -917,10 +917,12 @@ int main(int argc, char** argv) {
       }
       if (runtime.controller().config().detector_full_object_crop_enabled &&
           (result.full_object_crop_applied || result.full_object_crop_confirmed ||
-           result.full_object_crop_hits > 0)) {
+           result.full_object_crop_hits > 0 ||
+           result.full_object_tracker_reanchored)) {
         std::cout << "FULL_OBJECT_CROP frame=" << source_frame
                   << " applied=" << result.full_object_crop_applied
                   << " confirmed=" << result.full_object_crop_confirmed
+                  << " reanchored=" << result.full_object_tracker_reanchored
                   << " hits=" << result.full_object_crop_hits;
         if (result.full_object_crop_proposal) {
           const auto& box = *result.full_object_crop_proposal;

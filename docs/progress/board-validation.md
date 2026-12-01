@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T06:46:28+08:00 双 NanoTrack 原始完整车框恢复内部裁剪尺寸试验源码
+
+- 起点 `codex/visible-target-guard@0f47d6744f9401313c3f5e073876f858c766fee3`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。该版源码包 `/tmp/nt-full-crop-0f47d67.tar.gz` SHA-256 `b0a8c6ee7ad6dddb200f09762f2c8acc3954416a9ebdb588f61f9557c745b5c9`，板端构建脚本 `/tmp/nt-full-crop-0f47d67-board.sh` SHA-256 `4c6f3364e696cb4b3024985702e26af52fce200a2a5727622dd4c78d5b9a7f09`；RK3588 隔离目录 `/home/neardi/Project/SOT/nt-full-crop-0f47d67` 原生 CTest 26/26 PASS，程序 SHA-256 `dfe70b5d34be86ff29210f607a24ccffce4ee99e23eba10dbc6197c9a671df57`。回放/交互/试验配置 SHA-256 `a67b86f3a03614e5c9fb7a030f88f4c1fa4a9510039190819183a5aaabbb5c60` / `b4fdc75db86994605eae2ee247f9b1089524cf5a1f4211226aa53086ec7c521b` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`，官方模型、seq1 输入和 RKNN runtime/driver 边界同上一节，无视频输出。
+- 实际完整默认异步命令与上一节相同，仅目录和输出文件所在位置变化。板端 `runs/seq1-async30.csv` SHA-256 `cbf1d36fa26196da7dbb902c501bf571710919ad01cc3e35a8d4efa4264a1675`、日志 SHA-256 `1bcc7d135a790a4567dc5e997964f4751c471b03aba84dd83e27aaaa295f6215`；主机副本 `/tmp/nt-full-crop-0f47d67-async30.{csv,log}`。exit0，0–2876 共 2877 帧，SEARCHING **564** 帧（903–906、1076–1085、1435–1524、1565–2024），2025 后回 TRACKING，第 2876 帧框在原白车附近；仍 FAIL 全程零搜索。日志 `FULL_OBJECT_CROP` 应用 93 帧、双批确认 17 次。异步调度不同，不能把上一版 1461 帧与本轮 564 帧直接当成同帧因果对照。
+- 第 1425–1434 帧，裁剪提议覆盖完整车体，Recent/Safe 两路原始解码框约 `86–104 × 95–106`，相互 IoU 大多 `0.87–0.94`、PSR 约 `4.5–6.1`，仍连续框住同一白车；控制器处理/输出框却被旧尺寸状态约束在 `47–66 × 38–52`。1435 帧两路都跳到约 `(724,531,53,39)` 并 PSR 降到 `2.96/2.81`，于是 `SUSPICION_ESCALATED`，后续长搜索。仅扩大推理裁剪能看到正确完整车体，**内部尺寸限制未释放**是下一处明确断点。
+- 新试验仅当已双批确认的完整车体裁剪实际运行、Recent/Safe 原始解码框都可靠并高度重合、且各自与独立检测提议框重合时，以两路 **NanoTrack** 原始框均值恢复内部跟踪尺寸和裁剪状态；检测框只门控，不直接输出为跟踪/控制框，分叉头不生效。`FULL_OBJECT_CROP reanchored` 事件记录实际应用。输出框仍受既有每帧平滑限制，不能把输出框立刻变大误当作该门生效。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`：25/25 PASS，`git diff --check` PASS；合成运行时测试检查内部框恢复及 Safe 分叉反例。**新源码尚未上板**。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，用官方权重重复完整默认异步 seq1；逐帧检查 `reanchored`、内部裁剪/原始双头、1435 之后是否仍为同一白车，以及全段 SEARCHING。未达零搜索且身份安全前 HOLD，不合 main/Debug。
+
 ## 2026-12-02T06:35:53+08:00 双批完整车体检测引导推理裁剪试验源码
 
 - 起点 `codex/visible-target-guard@eaba5d142201f5f4b188123d0c07f023e2e4b434`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。上一异步回放在 1396/1404/1411/1418/1425 帧多次有完整车体检测确认，NanoTrack 框却持续缩至右侧局部；第 1428 帧跟踪原始框约 `(739.6,496.1,33.6,40.4)`，显示的完整车框约 `(674.7,484.2,84.6,105.4)`，随后第 1432 帧开始长搜索。参考的精确板端 CSV SHA-256 `df7cbb766d146022be6bca2e58ad0445f4b19996d296e77cebe5399a92a15939`，原帧截图 SHA-256 `81437acc377c4795f9fa331e65d880c044dde6ba4c6e9d1254c1896c4bce94e0`。

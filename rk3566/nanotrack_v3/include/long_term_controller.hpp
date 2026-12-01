@@ -61,6 +61,9 @@ struct SearchPlan {
   // Two reliable decoded tracker extents and the detector agree on the full
   // object while the size-limited observation covers only its center.
   std::optional<BBox> visual_probe_reanchor_bbox;
+  // Detector-corroborated full-object inference produced agreeing Recent and
+  // Safe decoded extents. The reanchor box comes only from those tracker heads.
+  std::optional<BBox> full_object_tracker_reanchor_bbox;
   // A unique visual detection and two independent NanoTrack heads verified
   // the same target from a local crop. This frame remains provisional.
   bool visual_local_verified = false;
