@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:42:15+08:00 最新试验版启动脚本核验与首轮全段回放
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `a38de75cebf0074c6fe8935854b38d1c0bb9f76f`；本次开始工作区干净。源码包 `/tmp/nt-entry-grace-a38de75.tar.gz` SHA-256 `07328663109c49830bda057709e243c0461068631a170f4922c41213568f74eb`；板端原生编译及回放脚本 `/tmp/nt-entry-grace-a38de75-board.sh` SHA-256 `b585a12a9b88e4d7a7dccf25fc11f7ccd5ac7b0762958445fbc2d5407ca67092`。板端独立根 `/home/neardi/Project/SOT/nt-entry-grace-a38de75`，`source-commit.txt` 指向同一源码；原生 CTest 26/26 PASS。程序 SHA-256 `6dbf4542fccdcdcdb098ad7b7121f58e352f0d82a1a4f93daca587a25ace9a16`，回放/交互/试验 profile SHA-256 依次为 `16407400a49a547ab44ef8976c8363d777dd292d1f25c535179a827d535fd14a`、`06c85dc6d64aeb506e17942df6cb9f96c50218441fdc03bc8ac6e4b53272ca36`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。
+- 官方 NanoTrack 与既有 detector；输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。实际全段命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；CSV SHA-256 `bc88954c411959f7febd208bf52b199d9d825789b7bafd1d4117445a2e1ca931`，覆盖 0–2876 共 2877 帧；`tracking_phase=SEARCHING` 1490 帧，区间 900–907、1070–1077、1403–2876，仍 FAIL。`SINGLE_METRIC_ENTRY_HOLD` 未触发；`SUSPECTED_PAIRED_CROP` 31 帧、`SUSPECTED_TRACKLET_HOLD` 5 帧。第 1403 帧 Recent/Safe 原始框高度一致但仅约 44×36，PSR 3.11/3.27，进入搜索；第 1404–1406 帧两头重新一致仍未完成重捕。异步 detector 使单次轨迹有波动，不把此次变化直接归因于单帧新规则。
+- 同源码试验交互脚本 `run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。板端实际 `bash -n run-experimental.sh`、`./run-experimental.sh --help` PASS；`timeout 18s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh'` 到达 `DEBUG_EVENT event=interactive_ready playing=0 initialized=0`，无人点击后超时 124；烟测日志 `runs/launcher-smoke.log` SHA-256 `4159de6abd3abfc1e7fcb89779aa047b0510d8b08c941e23e38c837a76d97aa6`。启动命令 `cd /home/neardi/Project/SOT/nt-entry-grace-a38de75 && ./run-experimental.sh`；每次创建 `runs/trial-*`，保存 CSV、session、日志与输入哈希，不保存视频。烟测仅证明可启动，未证明跟踪效果。
+
+### Handoff
+
+- 此试验版可供人工操作和复现；零搜索目标未达，不合 main/Debug，不作生产 handoff。下一步分析第 1403 帧前后的可信框尺度与两头裁剪，重复全段回放并核对目标身份。
+
 ## 2026-12-02T02:36:10+08:00 单个弱响应指标的入疑似一帧复核试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `43dbc6c`，开始干净。针对上一轮第二次板端回放第 754 帧：Recent 框与第 753 帧可信框高度重合，raw 0.664/PSR 5.717/APCE 17.141，峰值 margin 0.0198 刚低于弱门 0.02；TRACKING 只运行 Recent，旧代码立即 `OBSERVATION_LOST`。本试验仅在已识别目标、TRACKING、非模板 probation、一个弱指标失败、raw≥弱门、PSR≥0.75×弱门、APCE≥可靠门、margin>0，且中心/面积/宽高比与上一可信框连续时，将该帧作为 SUSPECTED 暂定并记录 `SINGLE_METRIC_ENTRY_HOLD`。下一帧执行 Safe 复核，若仍无支持则按原有规则搜索；不更新可信运动或模板。
