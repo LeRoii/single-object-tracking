@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:57:28+08:00 固定 detector 时序的 headless 对照入口
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `0cb22da9b32f937df7a2e2fad07e827dace9ba43`，开始干净。新 `--synchronous-detector` 仅允许带 detector 模型的 headless 文件回放；封装现有 YOLO adapter 的阻塞检测，使每次提交的 detector 批次在该帧内完成并经原 `poll` 交给运行时。默认异步交互和回放路径未改；此选项是因果对照协议，不能替代真实交互时序验收。`REPLAY` 日志记录该开关。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；`git diff --check` PASS。测试覆盖 CLI 限制、同步提交后结果身份、未读结果保护、单次消费与 detector 异常传播。主机 RKNN-off 构建不编译板端 `main.cpp`，板端源码/二进制/模型 SHA-256 和回放结果尚待下轮补齐。
+
+### Handoff
+
+- 精确源码提交后在独立 RK3588 目录原生编译和运行相同参数的两次完整同步 seq1 回放；若两次轨迹一致，方可用其分析第 1524 帧候选错误重捕及状态门。改动不合 main/Debug，当前正式零搜索目标未达。
+
 ## 2026-12-02T03:53:25+08:00 连续双头重锚板端两次回放否决
 
 - 精确源码 `codex/visible-target-guard@dfbe6845a7f33dcd8c1254e023029004475c27fc`，开始工作区干净。源码包 `/tmp/nt-pair-reanchor-dfbe684.tar.gz` SHA-256 `03e5512ab73c97ec0de1ce631c2bdd91b40bcf075ca5d77e66b5bf4749738dbd`，板端构建回放脚本 `/tmp/nt-pair-reanchor-dfbe684-board.sh` SHA-256 `31d4b293df92c3106115821ce040c6814a53cad18888f4e457f7d0fd675eba84`；板端新隔离根 `/home/neardi/Project/SOT/nt-pair-reanchor-dfbe684`，原生 CTest 26/26 PASS。二进制 `bin/nanotrack_v3` SHA-256 `4861b93317cf9cd1a338714c561506a1a663ec0eabe8d21835a097a664956ab5`；`config/replay.conf` / `config/interactive.conf` / `config/rk3588-seq1-tracklet-hold.conf` SHA-256 分别为 `8e1af52fb12b25d85482b0c66446db8a9af8e9431b4b06418d8e8b206523450f` / `12645d31f027144548f2cb8208fac093d941bd352570648607bc55cdf367869b` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`；交互脚本 `run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`，不保存视频。

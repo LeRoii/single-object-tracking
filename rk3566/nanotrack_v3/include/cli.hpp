@@ -41,6 +41,7 @@ struct Options {
   int click_detector_min_bbox_width = 36;
   int click_detector_min_bbox_height = 36;
   bool interactive = false;
+  bool synchronous_detector = false;
   bool has_bbox = false;
   bool help = false;
 };

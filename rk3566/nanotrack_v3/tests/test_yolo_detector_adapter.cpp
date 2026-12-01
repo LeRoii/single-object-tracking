@@ -1,4 +1,5 @@
 #include "yolo_detector_adapter.hpp"
+#include "synchronous_detector_adapter.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -406,6 +407,31 @@ int main() {
       7, 8, 9, 10, 11, 12, 88, 88};
   const ImageView padded_view{padded.data(), 2, 2, 8, 3};
   const DetectorRequest request{42, 1200, BBox{0, 0, 2, 2}, 3, 17};
+  {
+    auto state = std::make_shared<EngineState>();
+    SynchronousDetectorAdapter synchronous(
+        std::make_unique<YoloDetectorAdapter>(std::make_unique<FakeEngine>(state)));
+    expect_true(synchronous.can_submit() && !synchronous.poll(),
+                "synchronous replay starts with an empty detector slot");
+    synchronous.submit(padded_view, request);
+    expect_true(state->finished && state->calls == 1 && !synchronous.can_submit(),
+                "submit completes inference before advancing the frame");
+    expect_throws([&] { synchronous.submit(padded_view, request); }, "busy",
+                  "unread synchronous result is not overwritten");
+    auto first = synchronous.poll();
+    expect_true(first && first->source_frame_id == request.frame_id &&
+                    first->source_timestamp_ms == request.timestamp_ms &&
+                    first->generation == request.generation &&
+                    first->candidates.size() == 1 && synchronous.can_submit(),
+                "poll consumes the exact completed detector request");
+    expect_true(!synchronous.poll(), "synchronous result is consumed once");
+    state->throw_error = true;
+    expect_throws([&] { synchronous.submit(padded_view, request); },
+                  "fake engine inference stage failed",
+                  "synchronous detector propagates engine errors");
+    expect_true(!synchronous.available(),
+                "failed detector cannot silently submit another request");
+  }
   adapter.submit(padded_view, request);
   expect_true(!adapter.can_submit(),
               "pending or in-flight request closes the bounded slot");
