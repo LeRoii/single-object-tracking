@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T04:24:00+08:00 双解码框佐证试验与交互启动脚本板端记录
+
+- 源码 `codex/visible-target-guard@f3f82992d3213cb5335db1058cdebe98228f4d9e`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`；源码包 `/tmp/nt-visual-pair-f3f8299.tar.gz` SHA-256 `58936acf46945ba0c5162acc8856d8958086dd1877d10307a7117e882256ee37`，构建脚本 `/tmp/nt-visual-pair-f3f8299-board.sh` SHA-256 `67d5f2e484dcc2359e4305652e7f3034affbf50954a64e21b558b96d9b163690`。新 RK3588 独立目录 `/home/neardi/Project/SOT/nt-visual-pair-f3f8299`，原生 CTest 26/26 PASS。程序 `bin/nanotrack_v3` SHA-256 `decf06823f788f332b842e7da8a34b875528ee25da8e85a44ccba76cb993e671`；回放/交互/试验配置 SHA-256 依次 `0ce85a19b40f123d8215260b07810fb4001236ef3d46942fcf551c1140f771ac`、`045e19efc6956811c794aa638c485eabdc1a3b663960eb2ef6e190877427ea2d`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。官方模型及 VisDrone9 detector 和 RKNN runtime 哈希见下方 `dfbe684` 条目，输入 `seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，未切换模型。
+- 实际完整回放命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。CSV `/home/neardi/Project/SOT/nt-visual-pair-f3f8299/runs/seq1-paced30.csv` SHA-256 `c0e21a86b9754535d78538b06b1515e3cc05194b464df9a8f5c40edcb7e8cd06`；0–2876 共 2877 帧，SEARCHING 1463 帧：918–920、1061–1069、1426–2876。第 1425 帧双原始框佐证确实通过并 `VISUAL_TARGET_REANCHOR` 回到 TRACKING，但输出框约 `43×35`，第 1426 帧与完整车 detector 框 IoU 仅约 0.128、`OBSERVATION_LOST` 再度搜索，故零搜索目标仍 FAIL；不能只因提前一帧清除疑似就推广本规则。
+- 板端 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，绑定本目录程序、官方模型和 `rk3588-seq1-tracklet-hold.conf`，支持 `--video /absolute/path`；默认 `config/interactive.conf` 指向 `seq1.mov`。板端 `bash -n` 和 `--help` PASS。实际执行 `timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh --video /home/neardi/Project/SOT/seq1.mov'`，达到 `interactive_ready playing=0 initialized=0`，确认 RKNN API 2.1.0/driver 0.9.8 加载且无视频输出；无人点击后 timeout 返回 124。烟测日志 `/tmp/nt-visual-pair-f3f8299-launcher-smoke.log` SHA-256 `f1a058500d9e81076354a2fd67869b1eea1ccc369899d769744cbea000af4394`，本次记录目录 `runs/trial-20261201-202333-m7Av`，无残留跟踪进程。真实鼠标点击仍由人工完成。
+
+### Handoff
+
+- 交互启动：`cd /home/neardi/Project/SOT/nt-visual-pair-f3f8299 && ./run-experimental.sh`，换视频时追加 `--video /absolute/path`。每次保留 frames.csv、session.json、run.log、输入哈希和源码提交，不保存视频。算法试验保持 HOLD；下一步分析重锚后的框尺寸和下帧支持不足，完整及重复回放和身份核查通过前不合 main/Debug。
+
 ## 2026-12-02T04:15:00+08:00 同步对照定位视觉误搜索并准备新试验启动脚本
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码基线 `da319b93c48fd67585fd813ec7644c8876d530a5`，本轮开始仅有该轮视觉佐证补丁在工作区；旧试验板端目录不覆盖。基线独立 RK3588 根 `/home/neardi/Project/SOT/nt-sync-det-da319b9` 原生 CTest 26/26，程序 SHA-256 `14bc0249e2d93bf10f2a7dbc8186acc3bdde9fb4ebc98cb10e21d030fb5e6e1a`，输入仍是官方 NanoTrack、VisDrone9 detector 和 `/home/neardi/Project/SOT/seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`）。
