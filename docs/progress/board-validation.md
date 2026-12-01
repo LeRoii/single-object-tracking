@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:50:47+08:00 边界 PSR 试验板端全段仍失败
+
+- 源码 `7f3f1e35d4f8a7a44a36800ee7b7a27a313aec7d`，源码包 `/tmp/nt-paired-psr-7f3f1e3.tar.gz` SHA-256 `6a741bd23b2691cfe5482b8e23eaa530abb0dc2851326f3b52339db45026246d`，板端脚本 `/tmp/nt-paired-psr-7f3f1e3-board.sh` SHA-256 `360bedaf39332fc0d59b12a9c009e5ee50c2e7259f36892cc1e6296006dfd0a1`。RK3588 独立根 `/home/neardi/Project/SOT/nt-paired-psr-7f3f1e3`，原生 CTest 26/26 PASS；程序 SHA-256 `d0365b53b2beed9704f0a2ab8212b3cb29cdfd190d9845dd00af5662badc7944`；回放/交互/试验 profile SHA-256 分别为 `37fb439da7081d4dc56fc5392ef7f8a646790e6e52f85f1f9f7a0354e66a14a0`、`911826c6de1ba9f5ff25ab68f26a237814a2ef0fa867b102835bf5091a14fb10`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频；未保存视频。
+- 实际执行与上一轮同参数的完整命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。CSV SHA-256 `67c5d8d28308f07993d78aeed50d45b6c309bd567725b4ff3d9e3f2c1c93c00d`，0–2876 共 2877 帧；SEARCHING 1500 帧：399–433、943–947、1183–1190、1425–2876。双模板暂定标记 13 帧，成对裁剪 78 帧；新边界第 1403 帧未复现，不能把变化归因本补丁，仍 FAIL。
+- 第 1425 帧原视频白车清楚可见；Recent/Safe 两框仍落在白车顶部、尺寸约 46×41、IoU 高，但可信运动框停在白车后下部。Recent raw 0.864/PSR 3.667/APCE 9.204，Safe raw 0.789/PSR 3.227/APCE 7.879；现有佐证要求 Safe raw≥可靠 0.8 且 APCE≥可靠 8.0，而 Recent PSR≥弱 4.0，因多项门槛仅略低而转 SEARCHING。第 1426 帧回到滞后运动中心的裁剪，后续候选冲突使搜索持续。两个 NanoTrack 头一致仍只框住车的局部，尚不能宣称完整车体中心准确。
+
+### Handoff
+
+- 保留失败证据，不合 main/Debug。后续以双模板逐帧一致性和相邻暂定轨迹为条件研究通用的暂定维持门，同时保留远离目标、冲突、视觉遮挡的搜索出口；需要完整且重复回放与身份核查。
+
 ## 2026-12-02T02:45:40+08:00 双模板一致时的边界 PSR 暂定佐证试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `a261d90`，开始干净。上一轮板端第 1403 帧白车可见，Recent/Safe 框落在同一车局部、彼此高度重合；Safe raw 0.882/PSR 3.273/APCE 8.247，Recent raw 0.833/PSR 3.110/APCE 7.823。此前成对暂定判定要求 Recent PSR≥0.8×弱门=3.2，单项边界失败；将试验开关下该项改为 0.75×弱门=3.0。Safe 强响应、双头框一致、上一暂定框连续、尺寸有效和无视觉遮挡否决等既有门槛均保留；该路径只维持 SUSPECTED 暂定框，不更新可信运动或模板。
