@@ -817,6 +817,16 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         center_inside_detection(recent->bbox) &&
         center_inside_detection(safe->bbox);
     result.visual_probe_decoded_pair_corrob = decoded_pair_corrob;
+    if (decoded_pair_corrob &&
+        bbox_iou(detection, recent->bbox) <
+            controller_.config().detector_confirmation_iou) {
+      const auto& a = *recent->decoded_bbox;
+      const auto& b = *safe->decoded_bbox;
+      result.plan.visual_probe_reanchor_bbox = clip_bbox(
+          BBox{0.5F * (a.x + b.x), 0.5F * (a.y + b.y),
+               0.5F * (a.width + b.width), 0.5F * (a.height + b.height)},
+          image.width, image.height);
+    }
     if (recent != result.observations.end() &&
         controller_.motion_last_clean_trend_ &&
         (bbox_iou(detection, recent->bbox) >=
@@ -842,6 +852,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   if (visual_hit) {
     result.visual_probe_target_corrob = visual_target_corrob;
+    if (!visual_target_corrob) result.plan.visual_probe_reanchor_bbox.reset();
     const bool consecutive = last_visual_hit_frame_ &&
         *last_visual_hit_frame_ + 1 == frame_id;
     const int next_streak = consecutive ? visual_hit_streak_ + 1 : 1;

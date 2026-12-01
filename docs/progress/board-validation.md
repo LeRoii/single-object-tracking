@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T04:27:00+08:00 双解码框佐证后的内部裁剪尺寸试验源码
+
+- 起点 `codex/visible-target-guard@a18dc05`，上轮板端 1425 帧通过视觉佐证并接受，但内部跟踪框受旧尺寸状态限制为约 `43×35`，1426 帧 Recent PSR 降至 2.630/APCE 6.102 后 `OBSERVATION_LOST`。新源码仅在两路可靠解码框与唯一 detector 框一致、而处理框和检测框因尺寸不同无法达到重合门时，把两路解码框均值作为**被接受的 Recent** 后续内部裁剪及控制尺寸，并重置尺寸滤波状态；没有此多重佐证时沿用现有尺寸约束。检测候选本身仍不能直接授权跟踪或重捕。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；合成测试检查此多重佐证下下一帧 NanoTrack 的已提交裁剪尺寸确实扩大，Safe 原始框分叉时不接受。`git diff --check` PASS。此处只有主机证据，尚未上板；试验启动脚本随分支复用，仍用官方权重且不保存视频。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建、CTest、完整同步 seq1 回放，检查 1425–1426 及全段身份。成功后再做重复同步和默认异步验证；未达零搜索之前状态 HOLD，不合 main/Debug。
+
 ## 2026-12-02T04:24:00+08:00 双解码框佐证试验与交互启动脚本板端记录
 
 - 源码 `codex/visible-target-guard@f3f82992d3213cb5335db1058cdebe98228f4d9e`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`；源码包 `/tmp/nt-visual-pair-f3f8299.tar.gz` SHA-256 `58936acf46945ba0c5162acc8856d8958086dd1877d10307a7117e882256ee37`，构建脚本 `/tmp/nt-visual-pair-f3f8299-board.sh` SHA-256 `67d5f2e484dcc2359e4305652e7f3034affbf50954a64e21b558b96d9b163690`。新 RK3588 独立目录 `/home/neardi/Project/SOT/nt-visual-pair-f3f8299`，原生 CTest 26/26 PASS。程序 `bin/nanotrack_v3` SHA-256 `decf06823f788f332b842e7da8a34b875528ee25da8e85a44ccba76cb993e671`；回放/交互/试验配置 SHA-256 依次 `0ce85a19b40f123d8215260b07810fb4001236ef3d46942fcf551c1140f771ac`、`045e19efc6956811c794aa638c485eabdc1a3b663960eb2ef6e190877427ea2d`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。官方模型及 VisDrone9 detector 和 RKNN runtime 哈希见下方 `dfbe684` 条目，输入 `seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，未切换模型。

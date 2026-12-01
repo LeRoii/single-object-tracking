@@ -2133,6 +2133,12 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                           "VISUAL_TARGET_REANCHOR" &&
                       probed.output.tracking_phase == TrackingPhase::kTracking,
                   "independent detector agreement restores a reliable Recent observation");
+      if (expanded_decoded) {
+        expect_true(probed.output.tracking_bbox.width >= 39.0F &&
+                        probed.output.tracking_bbox.height >= 39.0F &&
+                        tracker.committed_bbox.width >= 39.0F,
+                    "paired decoded extent seeds the next tracker crop after reanchor");
+      }
     } else {
       expect_true(!probed.visual_probe_target_corrob &&
                       !probed.plan.suspected_detector_guard &&

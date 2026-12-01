@@ -2803,6 +2803,18 @@ void LongTermController::accept_observation(
     next_width.emitted = scaled_bbox.width;
     next_height.emitted = scaled_bbox.height;
   }
+  if (plan.visual_probe_target_corrob && plan.visual_probe_reanchor_bbox &&
+      selected.observation.template_kind == TemplateKind::kRecent &&
+      acceptance_path == AcceptedObservationPath::kDirect) {
+    // The two tracker heads and detector established the full visible extent.
+    // Seed the next crop from that extent; keeping the old size-limited box
+    // here immediately recreates the small-crop failure on the next frame.
+    scaled_bbox = *plan.visual_probe_reanchor_bbox;
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
+  }
   output.tracking_bbox = scaled_bbox;
   output.display_bbox = stabilize_accepted_center(
       plan, selected.observation.bbox, scaled_bbox, reacquired, output);

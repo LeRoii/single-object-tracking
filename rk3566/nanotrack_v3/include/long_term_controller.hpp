@@ -58,6 +58,9 @@ struct SearchPlan {
   bool suspected_detector_pending = false;
   // The visual probe itself corroborated a reliable, shrinking Recent box.
   bool visual_probe_target_corrob = false;
+  // Two reliable decoded tracker extents and the detector agree on the full
+  // object while the size-limited observation covers only its center.
+  std::optional<BBox> visual_probe_reanchor_bbox;
   // A unique visual detection and two independent NanoTrack heads verified
   // the same target from a local crop. This frame remains provisional.
   bool visual_local_verified = false;
