@@ -967,6 +967,7 @@ int main(int argc, char** argv) {
                   << " visual_iou=" << result.visual_probe_nearest_iou_recent.value_or(-1.0F)
                   << " visual_confidence=" << result.visual_probe_nearest_confidence.value_or(-1.0F)
                   << " visual_corrob=" << result.visual_probe_target_corrob
+                  << " visual_pair_presence=" << result.visual_probe_pair_presence
                   << " decoded_pair=" << result.visual_probe_decoded_pair_corrob
                   << " accepted=" << result.output.accepted
                   << " reason=" << result.output.state_change_reason << '\n';

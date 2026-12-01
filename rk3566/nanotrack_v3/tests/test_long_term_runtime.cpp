@@ -2331,7 +2331,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                       bool diagnostic = false, bool local_recovery = false,
                       bool expect_local = true, bool extended_reuse = false,
                       bool expanded_decoded = false,
-                      bool divergent_safe_decoded = false) {
+                      bool divergent_safe_decoded = false,
+                      bool weak_recent_strong_safe = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2368,6 +2369,11 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     tracker.on_infer = [&] {
       const auto& plan = tracker.inferred_plans.back();
       const ResponseMetrics metrics{0.92F, 0.90F, 7.0F, apce, peak_margin};
+      const bool paired_presence = weak_recent_strong_safe && plan.frame_id >= 6;
+      const ResponseMetrics recent_metrics = paired_presence
+          ? ResponseMetrics{0.61F, 0.60F, 6.4F, 17.0F, 0.36F} : metrics;
+      const ResponseMetrics safe_metrics = paired_presence
+          ? ResponseMetrics{0.89F, 0.88F, 7.6F, 20.0F, 0.47F} : metrics;
       const BBox shrinking{plan.predicted_bbox.x + 2.0F, plan.predicted_bbox.y,
                            plan.predicted_bbox.width, plan.predicted_bbox.height * 0.95F};
       const bool use_expanded = expanded_decoded && plan.frame_id >= 6;
@@ -2378,10 +2384,10 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                                     : decoded;
       tracker.observation_override = std::vector<TrackerObservation>{
           TrackerObservation{plan.frame_id, plan.timestamp_ms, shrinking,
-                             metrics, TemplateKind::kRecent, tracker.search_token + 1,
+                             recent_metrics, TemplateKind::kRecent, tracker.search_token + 1,
                              decoded},
           TrackerObservation{plan.frame_id, plan.timestamp_ms, shrinking,
-                             metrics, TemplateKind::kSafe, tracker.search_token + 1,
+                             safe_metrics, TemplateKind::kSafe, tracker.search_token + 1,
                              safe_decoded}};
     };
     if (expanded_decoded) {
@@ -2400,6 +2406,15 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       expect_true(probed.visual_probe_decoded_pair_corrob ==
                       !divergent_safe_decoded,
                   "decoded extent corroboration requires both tracker heads to agree");
+    }
+    if (weak_recent_strong_safe) {
+      expect_true(probed.visual_probe_hit &&
+                      probed.visual_probe_pair_presence &&
+                      !probed.visual_probe_target_corrob &&
+                      !probed.plan.visual_occlusion_search &&
+                      probed.output.tracking_phase != TrackingPhase::kSearching,
+                  "detector and strong Safe on the same weak Recent target prevent false occlusion search");
+      return;
     }
     expect_true(diagnostic
                     ? probed.visual_local_probe_crop.has_value() &&
@@ -2480,6 +2495,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   run(12.0F, 0.04F, 0.8F, false, true, true, true, true);
   run(7.0F, 0.04F, 0.8F, false, true, true, false);
   run(12.0F, 0.04F, 0.45F, false, true, true, false);
+  run(12.0F, 0.15F, 0.8F, false, false, false, true, false,
+      false, false, true);
 }
 
 void test_visual_probe_tracklet_supports_off_motion_target() {

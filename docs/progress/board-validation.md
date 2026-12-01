@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T07:35:04+08:00 可见目标视觉探针误触发搜索的三方佐证修正试验
+
+- 起点 `codex/visible-target-guard@c61b9500bb578ac753b59d578d7bd577f64ebfd1`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。该上一试验源码包 `/tmp/nt-suspect-crop-c61b950.tar.gz` SHA-256 `4260974454081655a9d3bc8dff14b36e2fe0eef820954ed570a1191736beb1ef`，板端构建脚本 SHA-256 `3868055435fd05226726cd8235bfb33f3ff616e59ca4242aa1354f6e8489f2ec`；板端隔离目录 `/home/neardi/Project/SOT/nt-suspect-crop-c61b950` 原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `9f0373c765e35832740d4b5cf002a9bfa2ddd7d8dd669424d88ebc3c21b571d7`，回放/交互/试验配置 SHA-256 `5b95cc79b146b56451878191763f03401b8ac0624ef385015856979bec6e49e9` / `e9718429ee57ce3ec1160138d784e921b0dff3c6d1487121a034a9ddc1da5485` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型、seq1、RKNN runtime 身份同下节；无视频输出。
+- 完整默认异步命令同下方记录，仅试验目录不同；exit0，0–2876 共 2877 帧。板端 `runs/seq1-async30.csv` SHA-256 `918e649cf65cd49242f6791ce6038b9226de1268ed8470399d4957aa1be35358`，日志 SHA-256 `a73d383cf426f1846ce8d65e03365f44533b2a7b21df8d7ef9e297322cbbfe66`，主机副本 `/tmp/nt-suspect-crop-c61b950-evidence/seq1-async30.{csv,log}`。SEARCHING **642** 帧（649–705、862–1446）；新增 `SUSPECTED_DETECTOR_CROP` 4 次确认、4 次应用，但未使本轮零搜索。逐帧原视频/输出蒙版 `/tmp/nt-c61-failure-montage.jpg` 显示 648 帧白车仍被两头框中；649 帧推理裁剪已应用，Recent 分数 `0.611`、PSR `6.367`，Safe 分数 `0.890`、PSR `7.648`，两头高度重合，视觉探针唯一候选 IoU `0.757`、置信度 `0.885`，仍以 `VISUAL_OCCLUSION_SEARCH` 强制搜索。862 帧另因 `RECOVERY_PROBATION_REJECTED` 回滚进入搜索，属于不同断点；抽帧目视不代表全段身份验收。
+- 新试验仅在视觉探针唯一同类高置信候选、Recent 与 Safe IoU≥0.70 且两头各自与检测框 IoU≥0.50、Recent 原始分数处于弱门与可靠门之间但其余形状响应达标、Safe 本身可靠且分数明显高于 Recent 时，认定仍有**暂存的可见目标证据**，不让“Recent 非可靠”单独强制 `visual_occlusion_search`。控制器的接受、运动、模板门禁照旧；检测框不直接输出为跟踪/控制框。`SUSPECT_EVIDENCE visual_pair_presence` 记录该证据。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS；新增弱 Recent/强 Safe 正例，旧的共同响应退化和低检测置信度反例继续要求搜索，`git diff --check` PASS。此源码尚无 RK3588 结果。
+
+### Handoff
+
+- 提交后在独立 RK3588 目录原生构建/CTest、官方权重完整默认异步 seq1，核查 649 帧视觉探针是否合理保留目标、862 帧回滚及全段身份/搜索。零搜索和身份未验证前 HOLD，不合 main/Debug。
+
 ## 2026-12-02T07:25:31+08:00 疑似状态双批检测引导 NanoTrack 裁剪试验源码
 
 - 起点 `codex/visible-target-guard@676e72f82915d153fcc8cd3213ebac02ffaa1301`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。该旧版源码包 `/tmp/nt-pair-tracklet-676e72f.tar.gz` SHA-256 `8ea590c84dcdcdd8d538fff2e9be79b4dcb03c90aae21ea2273607bdc1840783`，板端构建脚本 SHA-256 `0bb311e201eae0458429f762907fd0b4b6be65a1e8ccb73cde472fd1cb285b55`。板端 `/home/neardi/Project/SOT/nt-pair-tracklet-676e72f` 原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `1f74ba55981897caec70ef24d11fd69ae1098b0125948d2c84f1bb077d604639`；回放/交互/试验配置 SHA-256 `ea85228a6a1822fdd72839d907ced332d14c62f8269d1cd5fed0d50b06756045` / `3c25dc1d52b1b8058757225c60e8423be7e797bcade9a251a778aa257eb4c7d8` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型/输入/RKNN 身份见下节，未录视频。

@@ -943,7 +943,27 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     const bool safe_crosscheck = recent != result.observations.end() &&
         safe != result.observations.end() &&
         bbox_iou(recent->bbox, safe->bbox) >= 0.5F;
+    // A unique car detection and two tracker heads on that same object are
+    // positive visibility evidence even if Recent's absolute score has
+    // dipped. Keep the result provisional; only the controller can accept a
+    // tracker observation. A detector hit alone cannot veto search.
+    result.visual_probe_pair_presence = safe_crosscheck &&
+        result.visual_probe_nearest_bbox &&
+        result.visual_probe_nearest_confidence &&
+        *result.visual_probe_nearest_confidence >= 0.60F &&
+        bbox_iou(recent->bbox, safe->bbox) >= 0.70F &&
+        bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.50F &&
+        bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.50F &&
+        recent->metrics.raw_score < guard_config.reliable_score &&
+        recent->metrics.raw_score >= guard_config.weak_score &&
+        safe->metrics.raw_score - recent->metrics.raw_score >=
+            0.5F * (guard_config.reliable_score - guard_config.weak_score) &&
+        recent->metrics.psr >= guard_config.weak_psr &&
+        recent->metrics.apce >= guard_config.reliable_apce &&
+        recent->metrics.peak_margin >= guard_config.weak_peak_margin &&
+        reliable_head(*safe);
     result.plan.visual_occlusion_search = !visual_target_corrob &&
+        !result.visual_probe_pair_presence &&
         (safe_crosscheck ||
          next_streak >= visual_suspect_consecutive_frames_ +
              (ambiguous_streak ? 1 : 0));
