@@ -982,6 +982,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       timestamp_ms > next_guard_confirmation->timestamp_ms &&
       timestamp_ms - next_guard_confirmation->timestamp_ms <=
           std::min(guard_config.detector_stale_ms, guard_config.motion_max_dt_ms);
+  if (guard_stream && recent != result.observations.end() && next_guard_hits == 1 &&
+      guard_source_fresh && current_guard_box && guard_source_iou &&
+      *guard_source_iou >= guard_config.suspected_detector_guard_min_iou &&
+      bbox_iou(*current_guard_box, recent->bbox) >=
+          guard_config.suspected_detector_guard_min_iou * 0.6F) {
+    result.plan.suspected_detector_pending = true;
+  }
   if (guard_stream && recent != result.observations.end() &&
       next_guard_hits >= guard_config.suspected_detector_guard_required_hits &&
       next_guard_candidate_bbox && (guard_source_fresh || pending_guard_frame) &&

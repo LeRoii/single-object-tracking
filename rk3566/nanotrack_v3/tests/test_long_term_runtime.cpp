@@ -2560,7 +2560,8 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                        bool duplicate = false, bool lose_tracker = false,
                        float* internal_width = nullptr,
                        float* committed_width = nullptr,
-                       bool low_score_at_confirm = false) {
+                       bool low_score_at_confirm = false,
+                       bool low_score_at_first_hit = false) {
     ControllerConfig config;
     config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = enabled;
@@ -2597,6 +2598,7 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
           ? ResponseMetrics{0.92F, 0.90F, 6.0F, 12.0F, 0.05F}
           : ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F};
       if (low_score_at_confirm && plan.frame_id == 7) metrics.raw_score = 0.52F;
+      if (low_score_at_first_hit && plan.frame_id == 6) metrics.raw_score = 0.52F;
       tracker.observation_override = std::vector<TrackerObservation>{
           TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
                              metrics, TemplateKind::kRecent,
@@ -2621,6 +2623,8 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
   const auto scale_mismatch = run(true, BBox{30, 20, 40, 40}, 2, 0);
   const auto supported_low = run(true, target, 2, 0, false, false,
                                  nullptr, nullptr, true);
+  const auto supported_pending = run(true, target, 2, 0, false, false,
+                                     nullptr, nullptr, false, true);
   expect_true(supported[5].guard_batch_received && supported[5].guard_batch_fresh &&
                   supported[5].guard_source_observation_found &&
                   supported[5].guard_matching_candidates == 1 &&
@@ -2651,6 +2655,11 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                   !supported_low[6].output.trusted_for_state_update &&
                   supported_low[7].output.tracking_phase != TrackingPhase::kSearching,
               "two fresh detector hits keep a low-score Recent tentative without learning");
+  expect_true(supported_pending[5].plan.suspected_detector_pending &&
+                  supported_pending[5].output.tracking_phase == TrackingPhase::kSuspected &&
+                  !supported_pending[5].output.accepted &&
+                  supported_pending[6].plan.suspected_detector_guard,
+              "one fresh match waits briefly for the second independent detector hit");
   expect_true(scale_mismatch[6].plan.suspected_detector_presence &&
                   !scale_mismatch[6].plan.suspected_detector_guard &&
                   scale_mismatch[6].output.tracking_phase == TrackingPhase::kSuspected &&
