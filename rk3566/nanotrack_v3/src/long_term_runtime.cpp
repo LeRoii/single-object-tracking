@@ -747,40 +747,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     const bool safe_crosscheck = recent != result.observations.end() &&
         safe != result.observations.end() &&
         bbox_iou(recent->bbox, safe->bbox) >= 0.5F;
-    const auto near_observation_center = [&](const TrackerObservation& observation) {
-      if (!result.visual_probe_nearest_bbox) return false;
-      const auto& detected = *result.visual_probe_nearest_bbox;
-      const float dx = detected.x + 0.5F * detected.width -
-                       observation.bbox.x - 0.5F * observation.bbox.width;
-      const float dy = detected.y + 0.5F * detected.height -
-                       observation.bbox.y - 0.5F * observation.bbox.height;
-      return std::hypot(dx, dy) <=
-          0.5F * std::sqrt(std::max(1.0F, observation.bbox.width *
-                                          observation.bbox.height));
-    };
-    const auto& quality = controller_.config();
-    // A mild change in bright pixels plus a unique detector center and two
-    // agreeing tracker heads is evidence that the object remains in view.
-    // Detector/track box sizes may differ; this does not make either box a
-    // trusted motion or template update.
-    const bool visual_presence = !visual_ambiguous &&
-        result.visual_probe_nearby_candidates == 1 && safe_crosscheck &&
-        result.visual_probe_brightness_ratio &&
-        *result.visual_probe_brightness_ratio >=
-            0.9F * visual_suspect_bright_ratio_ &&
-        near_observation_center(*recent) && near_observation_center(*safe) &&
-        recent->metrics.raw_score >= quality.reliable_score &&
-        recent->metrics.psr >= 0.8F * quality.weak_psr &&
-        recent->metrics.apce >= quality.reliable_apce &&
-        recent->metrics.peak_margin >= quality.weak_peak_margin &&
-        safe->metrics.raw_score >= quality.weak_score &&
-        safe->metrics.psr >= 0.8F * quality.weak_psr &&
-        safe->metrics.apce >= quality.reliable_apce &&
-        safe->metrics.peak_margin >= quality.weak_peak_margin;
-    result.visual_probe_presence = visual_presence;
-    if (visual_presence) result.plan.suspected_detector_presence = true;
     result.plan.visual_occlusion_search = !visual_target_corrob &&
-        !visual_presence && (safe_crosscheck ||
+        (safe_crosscheck ||
          next_streak >= visual_suspect_consecutive_frames_ +
              (ambiguous_streak ? 1 : 0));
     if (visual_target_corrob) {

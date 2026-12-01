@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T23:16:06+08:00 seq1 局部探针暂定路径失败并撤回
+
+- 试验分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码基线 `cfd145668da6ca496c06769835e7d697f9ac2ef9`；本轮将该提交的运行时探针放宽代码与单测恢复到 `c217b02931465f4f21cdd1dc623be711c1d4c34f` 的版本，保留提交历史和所有板端证据。恢复提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询；main、Debug 和正式 handoff 不变。
+- cfd1456 全源码包 `/tmp/nt-visual-cfd1456.tar.gz` SHA-256 `6f0d1f01ce3b0c2f4bf916a810571d2490bfd2a49c19c1655bdafcdb816beb11`，板端 `/home/neardi/Project/SOT/nt-visual-cfd1456` 原生 CTest 26/26，程序 SHA-256 `bc887e9ae2bdbdc9ae825ac0555462b7bf589e9f7005b2d0d4c4db0877f452a4`；沿用同一官方模型、detector、seq1 视频与上一节完整回放命令，显式不保存视频。配置 SHA-256 `0b651748996eb6e07f82755c3263c9efe26892a39b05bcdfc3f044932f856686`，CSV `/home/neardi/Project/SOT/nt-visual-cfd1456/runs/seq1-full.csv` SHA-256 `ae7c2a98d6df5b558c89b6c19c677e0bdb84f8a07625f96e433f24f579b469f3`；2877 帧中 SEARCHING **1502** 帧（903–906、1080–1085、1385–2876）。局部检测框与双模板中心一致、轻微亮度变化只用于暂缓搜索，会让 1376–1384 帧仅框车身局部的观测继续驱动裁剪，之后长时间无法重捕，故该路径失败。逐帧对照图片在主机 `/tmp/nt-probe-late.jpg`，原始 CSV 保留板端。
+- 结论：位置存在性证据不能直接替代完整目标的尺寸和裁剪校正。下一步尝试使用新鲜两次独立 detector 与 Safe 模板做局部验证/纠偏，必须保留错误目标否决，并以整段板端结果及画面核对后才能晋级。状态 HOLD。
+
+### Handoff
+
+- cfd1456 不供下游集成；撤回不改变已保存的失败证据。
+
 ## 2026-12-01T23:10:06+08:00 seq1 Safe 接管失败撤回与局部探针候选
 
 - 本轮分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `f76d17c204f8f651c3073062fbe38407f703286e`；本条随源码和单测提交，结果提交由 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。f76d17c 全源码包 `/tmp/nt-safe-f76d17c.tar.gz` SHA-256 `8cb69243528a0b2be82bd43fe8f892c1774ef47cab523c4363fcb77fc8b9eb43`，板端 `/home/neardi/Project/SOT/nt-safe-f76d17c` 原生 CTest 26/26，程序 SHA-256 `2fc761789cb92d9629a8543b5c4d51a1a7dae48fde27ea2c276eacac8ae4af7e`。沿用官方 NanoTrack、VisDrone9 detector 和同一 `seq1.mov`；命令同上一节，仅目录不同，显式 `--output-video ''`，CSV `/home/neardi/Project/SOT/nt-safe-f76d17c/runs/seq1-full.csv` SHA-256 `36b58fc758812d189a10d59765235d4444ac00bb67bad27a63c35222447f60f1`。2877 帧中 SEARCHING **561** 帧（886–1446），Safe 接管后连续改裁剪反而带离目标，明确失败；原始记录保留。
