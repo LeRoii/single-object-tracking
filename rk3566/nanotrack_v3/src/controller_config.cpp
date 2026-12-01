@@ -152,7 +152,6 @@ void set_value(ControllerConfig& config,
   else if (key == "visual_suspect_max_center_px") config.visual_suspect_max_center_px = parse_float(key, value);
   else if (key == "visual_suspect_consecutive_frames") config.visual_suspect_consecutive_frames = parse_int(key, value);
   else if (key == "suspected_detector_guard_enabled") config.suspected_detector_guard_enabled = parse_bool(key, value);
-  else if (key == "suspected_detector_sync_enabled") config.suspected_detector_sync_enabled = parse_bool(key, value);
   else if (key == "search_preserve_held_trend_enabled") config.search_preserve_held_trend_enabled = parse_bool(key, value);
   else if (key == "corroborated_motion_history_enabled") config.corroborated_motion_history_enabled = parse_bool(key, value);
   else if (key == "recovery_confident_motion_gate_enabled") config.recovery_confident_motion_gate_enabled = parse_bool(key, value);
@@ -740,7 +739,6 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.visual_suspect_bright_ratio << '|'
          << config.visual_suspect_min_confidence << '|'
          << config.suspected_detector_guard_enabled << '|'
-         << config.suspected_detector_sync_enabled << '|'
          << config.detector_identity_enabled << '|'
          << config.detector_aligned_initialization_enabled << '|'
          << config.tracking_instance_guide_enabled << '|'

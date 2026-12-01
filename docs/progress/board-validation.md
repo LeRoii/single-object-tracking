@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T23:54:16+08:00 seq1 同步 SUSPECTED 检测试验失败并撤回
+
+- 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，试验源码 `8056ca72fa155a2ba5d31368732ca4dd6b2bddd7`，本节随代码撤回提交；结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。源码包 `/tmp/nt-sync-8056ca7.tar.gz` SHA-256 `105d83a8b27066731707462db0c6be4bd51da0f7939796ad97fb66716639810f`，板端独立目录 `/home/neardi/Project/SOT/nt-sync-8056ca7` 原生 CTest 26/26，程序 SHA-256 `4cedaef50d74f5facc4e46a1f8525efde0f69a8e68d322e4473b7d9d9461c3b9`。试验 profile SHA-256 `20db58740810956bb63f7c86c15537d74f34557f28b44dc7b49d2eaae22f2629`、入口 `config/replay.conf` SHA-256 `a0a934296b0e073a44a48e3639ecacc6fab4a94ef366cd45555065f1e2ab6ed0`，官方权重/同一 seq1 输入；完整回放命令与基线相同，显式 `--output-video ''`。
+- 初次启动因部署脚本漏复制新增 profile 而在打开视频前退出；补复制并校验 SHA 后，**两次真正完整回放**各为 2877 帧。`runs/seq1-full.csv` SHA-256 `f90f804126bdee925bd23f2dfe5bcea688b85bc2df60b6564b6b01b90a943dcf`：SEARCHING 50 帧（926–935、1152–1178、1365–1372、1437–1441），runtime p95 103.84 ms；`runs/seq1-repeat.csv` SHA-256 `205e212cbf7a6228f16464501c39aa3eabe09936b923ed960b217001c6499437`：SEARCHING **2015** 帧（862–2876），p95 97.64 ms。两次均失败，也未消除不一致；完整 CSV 与日志保留板端，未保存视频。
+- 仅同步 SUSPECTED 检测无法消除早在 TRACKING 阶段形成的轨迹差异，且显著增加延迟。恢复这次修改的算法与单测至 `dc9467ae79ae4682f2d72775419c7f1d74643179`，移除本轮新增的试验 profile（历史提交保留）。主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，算法目录与 `c217b02` 逐文件一致，`git diff --check` PASS。下一步应沿两次基线 373 帧异步候选差异及其后不同接受链分析早期分叉，并为视觉探针设计先验证再校正的局部跟踪路径；状态 HOLD。
+
+### Handoff
+
+- 8056ca7 不供下游集成；main、Debug、生产 handoff 不变。
+
 ## 2026-12-01T23:43:01+08:00 seq1 异步检测波动对照与同步校验试验源码
 
 - 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `dc9467ae79ae4682f2d72775419c7f1d74643179`，开始时干净；本节与试验源码同提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。
