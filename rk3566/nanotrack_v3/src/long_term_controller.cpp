@@ -1293,6 +1293,15 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
     if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
     return RecentDisposition::kTentative;
   }
+  if (plan.suspected_detector_presence && !plan.suspected_detector_guard &&
+      recognized && !output.recovery_probation_geometry_conflict &&
+      !plan.visual_occlusion_search && recent.center_gate &&
+      recent.area_gate && recent.aspect_gate) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    return RecentDisposition::kTentative;
+  }
   if (recent.quality == QualityLevel::kRejected && !acute_isolated_dip) {
     return RecentDisposition::kSearch;
   }

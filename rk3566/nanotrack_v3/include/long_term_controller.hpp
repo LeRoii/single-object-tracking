@@ -51,6 +51,9 @@ struct SearchPlan {
   bool visual_occlusion_search = false;
   // A fresh detector result corroborates this frame's NanoTrack observation.
   bool suspected_detector_guard = false;
+  // A unique matching detector sequence supports target presence only. It
+  // cannot directly accept the tracker box or alter the tracker crop.
+  bool suspected_detector_presence = false;
   // The visual probe itself corroborated a reliable, shrinking Recent box.
   bool visual_probe_target_corrob = false;
   std::optional<SearchHint> search_hint;
