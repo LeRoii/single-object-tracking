@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T05:51:09+08:00 同程序关闭实例引导的同步/异步对照
+
+- 隔离源码 `codex/visible-target-guard@0352734102472de95402d93169fc1c543a2ff5d5`，源码包 `/tmp/nt-guide-rebind-only-0352734.tar.gz` SHA-256 `d5803528ee132435f538de5a2a8310dba527b6f9ad8d23ab98777c12f93f61cc`，板端脚本 `/tmp/nt-guide-rebind-only-0352734-board.sh` SHA-256 `42e6a0e3d66fd77fad7f19be16d1420ceb181b9ffbc762aae3c90383c58d3cb9`。板端新目录 `/home/neardi/Project/SOT/nt-guide-rebind-only-0352734` 原生 CTest 26/26 PASS，程序 SHA-256 `70439af02195c5e61d4f2735b3f4b2e98feaf33c075a5425fc2170eb4f0e799b`。回放/交互/原试验配置 SHA-256 `918bf75e46fd8a9c98a260d28789b439a56fbd469029c03eeaf7206727786cc3` / `73463bdfcf74adda5e8c4a73c511c5082b186423ae9fa6b2b368bbaceb4d973b` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方权重、同一 seq1 输入，无视频输出。
+- 原试验配置的完整同步回放命令与上节相同，CSV `runs/seq1-sync30.csv` SHA-256 `07dcb842fb7b876050220a69e0e3f9b77388057cc308cb9214835ebf6aa60503`；0–2876 共 2877 帧，SEARCHING **1471** 帧：908–912、1087–1089、1414–2876。重建事件 8 次，引导实际应用 35 帧，故重建单独保留也未改善，FAIL。
+- 在**同一二进制**下复制配置，只改 `tracking_instance_guide_enabled=false`：`config/rk3588-seq1-noguide.conf` SHA-256 `ba444737e4db37a8f4ad278eb41baa2b63bc9e19ecbf821586ca1bc54b1a3385`，入口 `config/replay-noguide.conf` SHA-256 `bdfd837fded248bfb0f211f5c744e5d1bfd286e019dcaad81fb0d5ef0e77ea40`。同参数命令仅将 `--config` 指向此入口，输出改 `seq1-noguide-*`，同步运行加 `--synchronous-detector`、异步运行不加。三次均 exit0、完整 2877 帧：同步 CSV SHA-256 `fb0ac1b9d13e19ebccd5040cc80764be9174603d9742ed94405341cf3c6ed7bc`，SEARCHING **12** 帧（918–920、1061–1069），第 1746、2000、2876 帧跟踪框仍在同一白车附近；默认异步首轮 CSV SHA-256 `5bed208f42f6c69ef1308ac4370a856d2bfe515ce3af9b846f443252c5c47371`，SEARCHING **583** 帧（698–704、870–1445），1446 帧恢复后第 1746、2000、2876 帧跟踪位置仍在白车附近；异步重复 CSV SHA-256 `9792e2cf417c1be33eaba089edb3c4783aedad8b68c9fd75eeeb0ff44c0856e2`，SEARCHING **1496** 帧（904–910、1080–1087、1396–2876），最终未恢复。无引导同步明显较好，但默认异步并不稳定，不能以同步 12 帧晋级。
+- 第 698、918、1061 帧原画面临时截图 `/tmp/nt-seq1-critical-{1,2,3}.jpg` SHA-256 分别 `c83e553b2e95b2534e6a215492a1adbdbaf28f3b8d4d1bc2fa588e87979ce3e1` / `0f5af1132303714e97571083818ef9673e8f40ca1f4d73db2ca7e3e34e360488` / `7b7d61ccced53910b72aa17616f6659b294cf2f27f86426ec8fe64449470a176`，均可见白车。异步首轮 645–698 帧 Recent/Safe 原始框多帧 IoU 约 0.95–0.99，中心仍在白车，未获信任而第 698 帧 `SUSPICION_ESCALATED`；第 870 帧是 698–704 搜索后 probation 失败触发 `RECOVERY_STATE_RESTORED`，其后长搜索属于已分叉轨迹。同步第 1061 帧 Recent/Safe 原始框约 `66×70` 且重合，检测框约 `34×31` 在车上，旧视觉佐证因尺度差拒绝并 `VISUAL_OCCLUSION_SEARCH`。第 918 帧双头响应弱，不宜仅改状态标签掩盖不确定性。
+
+### Handoff
+
+- 试验版不合 main/Debug，板端人工仍建议用之前的 `nt-instance-seed-6fcd4e6/run-experimental.sh`，不得把同步 12 帧称为默认交互通过。下一步针对可见白车的连续双头一致及独立检测中心证据，改进 SUSPECTED 到 TRACKING 的接管；同时处理异步批次到达差异，不能只提高超时阈值或关闭搜索。当前零搜索和身份安全均未验证。
+
 ## 2026-12-02T05:32:17+08:00 单独保留引导重建的隔离试验源码
 
 - 从 `bdcd4ee8cd3ac2fefd1932f1ca0fd47b67e250a8` 撤下“疑似状态用完整 detector 实例尺寸扩大 NanoTrack 推理裁剪”的实验代码和 `expanded` 日志字段，保留已通过单测的双检测确认后重建引导器。与 `6fcd4e6` 的运行算法差异仅余重建分支；被撤下试验的提交与板端结果仍保留。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。尚无此隔离变体的板端回放结果，不能推定它改善长搜索。
