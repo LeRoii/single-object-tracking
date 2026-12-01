@@ -19,6 +19,19 @@
 
 
 
+## 2026-12-01T19:49:14+08:00 Debug 与 main 公共算法同步，RK3588 原生部署完成
+
+- 同步算法源码提交 `Debug@01efde5ae1c4e81640a4a68a3b33c32cd98ca99b`，消费 `main@f882283293cb816630d10445acec239f1d89d1d8`；两工作树无预存修改。提交后对 `rk3566/nanotrack_v3` 与正式评测文件逐文件比较，仅Debug的单击/双窗口/overlay及对应CLI配置、测试、交互脚本11个文件不同；公共算法、profile、测试和评测代码一致。main新增的初始化相机reference及实例引导记录也已移植到Debug入口。主机RKNN-off构建+CTest25/25（12.87s）、Python32/32；主机RKNN入口语法检查因本机没有rknn_api.h未完成，实际RK3588原生RKNN-on构建成功并完成CTest26/26（13.87s），覆盖入口编译。
+- 已提交源码归档 `/tmp/nt-debug-01efde5-source.tar.gz`，主机SHA256 `5955ee509a27ccf034ac808fa2b296ec2d133ceb93b85da10626f810942ad840`，板端source.sha256一致。独立部署 `/home/neardi/Project/SOT/nt-debug-01efde5`，二进制 `bin/nanotrack_v3` SHA256 `1d67743626d4ec09686f9056f6fa86d812125c0d50397a03089da06c09e5561c`；交互配置SHA256 `04f34f383ba3aba5808cabbad28685f6576991a6fc49ba3619b4483b76cfc59b`，公共controller profile SHA256 `b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b`，运行脚本SHA256 `3d79692f84def96a25d23898ec48c3cb448afe050058dac9bdaddce41b314788`。程序与配置在板端 `sha256sum -c deployment.sha256` 全部通过。
+- 板端Linux6.1.84/aarch64，RKNN API2.1.0/driver0.9.8，`/usr/lib/librknnrt.so` SHA256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。使用原官方NanoTrack模型目录 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models`，manifest SHA256 `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261`；template/search/head SHA分别eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55/d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee/4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5。detector RKNN及manifest/labels、视频、模型文件用已有冻结清单 `sha256sum -c /home/neardi/Project/SOT/nt-ten-car-coast-de4c2ad/runs/coast-30fps-20261122/model-inputs.sha256` 全部通过，逐项结果在model-input-verification.txt。视频SHA256 eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d。
+- 板端构建命令为 `cmake -S rk3566/nanotrack_v3 -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=ON -DBUILD_TESTING=ON -DRKNN_INCLUDE_DIR=/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets -DRKNN_LIBRARY=/usr/lib/librknnrt.so`、`cmake --build build -j4`、`ctest --test-dir build --output-on-failure`。无视频短烟测命令以现有smoke.conf、当前profile、`--camera-motion true --detector-class-id 2 --bbox 845,820,44,48 --max-frames 2 --replay-fps 30 --output-video ''` 完成两帧、exit0，加载官方tracker及detector；这是启动/接线验证，不是十目标算法回归或GUI人工验收。smoke中的实例引导状态为DISABLED，未声称该路径已在本次验证实际生效。
+- 新交互入口 `/home/neardi/Project/SOT/nt-debug-01efde5/run-interactive.sh`，在RK3588桌面执行 `cd /home/neardi/Project/SOT/nt-debug-01efde5 && ./run-interactive.sh`。脚本经bash -n及--help验证：默认只使用官方权重；`R`后单击选择，Esc取消，Q退出；每次在新runs/manual-*目录记录CSV/session/log，`--output-video ''` 不录视频。交互配置显式 `camera_motion=true`、当前profile、64x64点击空白回退/36x36 detector 最小框。保留旧 `/home/neardi/Project/SOT/nt-debug-b693910-interactive` 不覆盖。未启动GUI人测或吊舱测试，不以构建/烟测声称真实人工验收。
+- 板端证据 `/tmp/nt-debug-01efde5-evidence.tar.gz` SHA256 `555f3baad0e698e12448eed956f0b73aff77684dbc4b934f77f1afa0554f26fc`，主机取回同hash，保存在 `/home/u20/single-object-tracking/artifacts/board-validation/debug-main-sync-20261201`，含源码身份、日志、部署哈希、配置、短回放输出。记录提交由 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询；未改STATUS/契约、未push，生产handoff保持原裁决。
+
+### Handoff
+
+- 协调对话可消费已提交Debug源码及上述板端二进制/模型/配置身份；若要晋级正式handoff，仍需按契约核对新算法的十目标完整回放及人工交互。当前用户请求的同步与部署已完成。
+
 ## 2026-12-01T19:44:49+08:00 main 公共算法同步至 Debug，待板端部署核验
 
 - 用户要求核对 main/Debug 算法并部署最新 Debug。当前 main `f882283293cb816630d10445acec239f1d89d1d8`、Debug 原 `18f2673fbb65e2a27acf93241afb9b3e8bebf0ec`，两工作树均干净；Debug 工作树 `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`。main 自上次同步新增 detector 对齐初始化、实例裁剪引导/预取、显示平滑、已知目标三指标响应门及 A8 相机适配。用 `git merge --no-ff --no-commit main` 消费已提交改动，冲突的 `config/rk3588-ten-car-identity.conf` 取 main 完整配置；保留 Debug 单击/双窗口/精简 detector 框的十个交互文件与启动脚本。入口 main.cpp 保留 Debug UI，同时同步 main 的相机参考初始化和实例引导诊断；公共算法、评测与配置文件逐字节对照 main，无差异。A8 适配文件仅作源码同步，不触碰吊舱。
