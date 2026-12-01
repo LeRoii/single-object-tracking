@@ -19,6 +19,18 @@
 
 
 
+## 2026-12-01T21:42:18+08:00 可见目标检测佐证试验 HOLD
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，分支 `codex/visible-target-guard`，基线 Debug@`659f65b812c80e6ae953ff7710181cd0e38d7a86`；候选代码提交 `05f9342a491f0fd0be3e9bbe8f6fa0f60d3a66ff`、`f00cd76`。改动让两个已确认检测支持下的低响应 Recent 留在 SUSPECTED 并继续围绕观察框裁剪；不更新可信运动和模板。主机 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-visible-guard-build -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build ... -j4`、`ctest --test-dir ... --output-on-failure` 均成功，25/25。
+- RK3588 板端目录 `/home/neardi/Project/SOT/nt-visible-guard-f00cd76`，原生构建及 CTest 26/26；程序 SHA-256 `4a7f4143e3451b3b78ea6a4f4eb064aa842cfc19bdcbbc216334ce931936d34d`。回放配置 `config/replay.conf` SHA-256 `06c4f40c2d323127f20a5e4826dc41a5dddf5f9d9cbbcbae0f3bcf4de5e0ff58`，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方 NanoTrack 模型和既有 VisDrone9 detector；源代码与板端 binary 绑定到上述提交。板端运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 2876 --output-video '' --output-boxes runs/full.csv --session-metadata runs/full.json`，输出 CSV 0–2876 帧，SHA-256 `a20fa196c8ffd0215d1774794c95fbf8e8e201e125ffabdf07b45153d8c9b2da`。RKNN API/driver 见 session metadata；无视频输出。
+- 500帧小样：旧二进制同输入回放 SEARCHING 42帧（395–436），首版候选36帧（401–436），第二版0帧；第二版在391–445附近保持目标附近暂定框，500帧 CSV SHA-256 `751657081936f546ccf853844981e25b3670d3ca79b03053c47a31f4f12fade1`。异步 detector 完成时序使小样搜索起点与人工运行的391帧不完全相同，比较结论只限于观察到的运行。
+- 全长候选 **HOLD**：SEARCHING 147帧，分别为849–891、1073–1077、1374–1378、1440–1533；SUSPECTED 284帧，accepted 2446帧。原人工运行的同视频记录 `runs/manual-20261201-121745-4KUo/frames.csv` 为 SEARCHING 77帧、SUSPECTED 62帧、accepted 2738帧，五次搜索起点391/933/1070/1366/1435。两次初始化路径及异步时序不同，数值不可作严格同序列 A/B 优劣评分，但全长候选已经出现 94 帧长搜索，不能晋级。此次无逐帧正式真值，未判定所有 accepted 框的身份正确性。
+- 下一步：把“检测证明目标存在”和“Recent 框可用”分开；对尺寸不一致的候选用临时局部核验，失败时不污染主裁剪。对真实遮挡和同类竞争做正式真值回归后再考虑新候选。main、Debug、协调契约及生产 handoff 未改变。
+
+### Handoff
+
+- 请协调者保持现有 main/Debug 基线；本试验为 HOLD，不交给生产交叉编译。
+
 ## 2026-12-01T20:07:09+08:00 单窗口 Debug 已在 RK3588 独立部署
 
 - Debug界面提交 `22b1e1a2693cbacaff42d4ff93e73cb6bc5f0786`，基线a82bc02；公共算法文件与main@f882283逐字节一致，差异仅README及Debug交互/CLI/相关测试和脚本。源码包 `/tmp/nt-debug-22b1e1a-source.tar.gz` SHA256 `4a8d8f5eee003d78fc4ff8decf5765e38f47c0bac059386178e294fdfd13418f`，板端source.sha256一致；原生部署 `/home/neardi/Project/SOT/nt-debug-22b1e1a`。新二进制 `/home/neardi/Project/SOT/nt-debug-22b1e1a/bin/nanotrack_v3` SHA256 `69a62edab13f5938d40d45b9ac8a6755a9dec33ce7322419da8a30c10eb5b0ea`；launcher SHA256 `782ef51fc59e201dbe630c814967208093be878b2b82e2776fcf8c6ef7ef6b56`，interactive.conf SHA256 `b7bc1c9cbae2e50d08d9665b72d4e421f283e381f0f44f8a61d84b505ac53e2a`，controller profile SHA256 `b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b`。
