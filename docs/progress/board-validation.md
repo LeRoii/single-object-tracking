@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-01T22:37:04+08:00 seq1 当前试验版交互启动脚本
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，分支 `codex/visible-target-guard`，源码 `8035595e5eca86eb62b71f8c377fcacf4a5b322b`；本轮开始工作树干净。RK3588 目录 `/home/neardi/Project/SOT/nt-pending-8035595` 的程序 SHA-256 `11b86b362b5a8a037a28a926f74d1a9af2e0e3ddde95949fd17d55a35be84fa6`。从已验证的 f00cd76 试验部署复制 `run-interactive.sh`，脚本 SHA-256 `782ef51fc59e201dbe630c814967208093be878b2b82e2776fcf8c6ef7ef6b56`；将交互配置中的 controller_config 改指本试验目录，配置 SHA-256 `d0fd0c9efbb888dbb03f1b7c09d62fe53621f4bf4de802444f00ff78a0b56916`。未修改程序二进制或旧部署。
+- 交互配置使用视频 `/home/neardi/Project/SOT/seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`）、官方 NanoTrack 模型和既有 VisDrone9 detector，`interactive=true`、`max_frames=100000`、`camera_motion=true`。板端执行 `bash -n run-interactive.sh`、`./run-interactive.sh --help` 均成功。`timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-interactive.sh'` 在本目录达到 `interactive_ready playing=0 initialized=0`，RKNN API `2.1.0`、driver `0.9.8`，显示程序/配置/模型均可启动；无人点击后由 timeout 退出 124，非算法故障。烟测日志 `/tmp/nt-pending-8035595-interactive-smoke.log` SHA-256 `228f1a9a12e54dbf8ed048b7e75f77d9e9e5e74d5de5040f4f31d491143f26a2`，运行目录 `runs/manual-20261201-143642-Jn3Y`。
+- 桌面启动：`cd /home/neardi/Project/SOT/nt-pending-8035595 && ./run-interactive.sh`。按 R 后单击选目标、D 切换 Display/Debug、Esc 取消选择、Q 退出；每次创建独立 `runs/manual-*`，保存 `frames.csv`、`session.json`、`run.log`、`exit_code`，显式不保存视频。真实 GUI 点击仍待用户人工测试。
+- 同一源码此前的完整可解码 seq1 回放结果保留在 `runs/seq1-full.csv`，SHA-256 `92d61535bf9bfe68b653e3be7e90f91d3a7c332205dcdfce67f9bfab77a595e3`：2877 跟踪帧中 SEARCHING 78 帧（889–905、1070–1073、1370–1374、1432–1483），因此“seq1 全程不进入搜索”仍未达到。本次只补启动脚本，不将该候选晋级 main、Debug 或生产 handoff。
+
+### Handoff
+
+- 当前试验版供人工复现和后续诊断；效果状态 HOLD。
+
 
 
 
