@@ -15,3 +15,9 @@
 ## 2026-12-01T20:57:00+08:00 画布与播放操作补齐
 
 - 在同一独立工作树补齐连续播放/暂停、鼠标滚轮缩放和中键平移，画布框坐标仍映射到原视频像素。该补充将与本条记录一同提交。
+
+## 2026-12-01T21:34:43+08:00 X11 Qt 启动依赖修复
+
+- 用户在实际桌面运行 `./.worktrees/desktop-annotation/run_annotation_desktop.sh` 时报告 Qt `xcb` 插件无法加载；检查 `ldd` 确认缺少 `libxcb-cursor.so.0`，`dpkg-query` 确认未安装 `libxcb-cursor0`。起始分支 `codex/desktop-annotation@2014810672f9e84c12ea27b9ec14e609f0e924b6`，工作树原有启动脚本可执行位修改由用户操作产生，保留该位。
+- 从 Ubuntu Jammy 镜像取得 `libxcb-cursor0_0.1.1-4ubuntu1_amd64.deb`，`/tmp/libxcb-cursor0_0.1.1-4ubuntu1_amd64.deb` SHA-256 `c9b5d1ad4af57397b1bd77e0a92750e34419def134c0282a0836ae9efc07cf64`；解压到忽略目录 `/home/u20/single-object-tracking/.venvs/annotation-desktop/xcb-libs`，其中 `usr/lib/x86_64-linux-gnu/libxcb-cursor.so.0` SHA-256 `729297e66519bdb0df3ac8d5a2950e2e09b1e8d0b9eeea33250fce57a27aafa3`。未修改系统包。启动脚本在该目录存在时设置 `LD_LIBRARY_PATH`，文档说明系统安装及本地解压两种方式。
+- 实际 `LD_LIBRARY_PATH=... ldd .../PySide6/Qt/plugins/platforms/libqxcb.so` 确认 `libxcb-cursor.so.0` 已解析；在不受限的临时 X11 显示器上执行 `xvfb-run -a timeout 6s bash run_annotation_desktop.sh`，程序运行至超时，退出码 124，期间无 `xcb` 插件错误。受限沙箱中的同命令因无法连接虚拟显示器失败，不作为应用缺陷证据。尚未取得用户真实桌面窗口的人工确认。

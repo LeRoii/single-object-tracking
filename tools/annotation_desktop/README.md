@@ -8,6 +8,16 @@ python3 -m venv .venvs/annotation-desktop
 bash .worktrees/desktop-annotation/run_annotation_desktop.sh
 ```
 
+Ubuntu X11 桌面需要 `libxcb-cursor0`。可通过系统包安装：
+
+```bash
+sudo apt install libxcb-cursor0
+```
+
+如不修改系统，可将该包解压到主仓库的 `.venvs/annotation-desktop/xcb-libs`；
+启动脚本会自动加入其中的库目录。本机已采用这种方式验证。
+运行脚本可以直接用 `bash`，无需修改可执行权限。
+
 神经网络预标注使用主仓库现有 `.venvs/{siamabc,fear}`、`repos/{siamabc,fear}`
 及对应权重。三者必须位于主仓库。CSRT 是无需 GPU 的备用引擎。
 按“新建/打开项目”建立
