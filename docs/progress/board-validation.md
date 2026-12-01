@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T05:10:00+08:00 疑似状态扩大裁剪板端失败，交互脚本已核对
+
+- 源码 `codex/visible-target-guard@752ef1194cb6bc1e4f9f16fa4f5313e03e8ed039`，源码包 `/tmp/nt-guide-extent-752ef11.tar.gz` SHA-256 `606ac706d5dd7d7effa3d23b1756c04c74feb9f6c5654202fcfc183b26d839aa`，板端构建脚本 `/tmp/nt-guide-extent-752ef11-board.sh` SHA-256 `4d88490730d6690fa9d3069933cb2d05e0840d79a626ef4652353b24c913be2c`。RK3588 新目录 `/home/neardi/Project/SOT/nt-guide-extent-752ef11` 原生 CTest 26/26 PASS，程序 SHA-256 `6d0913db4bbbb82c1c4aaa5ed64f5d766bac22b3b1d629d3916ab83e1274d2e6`；回放/交互/试验配置 SHA-256 分别 `2a29ce963da83343cb518a70673e307ae5926bcfbe9deabd56a02ceae6f29c43` / `2a0f4e728f1e29170d4b8841bc414fdc0264ca12865c7f4bc78c077448a43168` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。官方权重和同一 seq1 输入，无视频输出。实际命令为 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`。
+- CSV `runs/seq1-async30.csv` SHA-256 `53606f49ca6960c296ecf0fd6510cf4969da735b39b403ea6142a31df63bc7c7`，0–2876 共 2877 帧，SEARCHING **1454** 帧：913–916、1088–1097、1437–2876；日志 SHA-256 `1d7ae88a8ec1c6117f863aa4f52ee0ac98f6adbd79a793465d109944cf7a401f`。`INSTANCE_GUIDE expanded=1` 零次；1425–1437 帧引导器 `ASSOCIATION_EXPIRED` 且 `source=0`，本轮扩大裁剪代码没有实际介入关键区间。因此不能将退步归因于扩大裁剪本身，异步检测时序的差异还需受控对照。此版 FAIL/HOLD，不作为推荐人工试验版。
+- 新目录也有 `run-experimental.sh`，与上一目录同 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`；构建时 `bash -n`、`--help` PASS。用户要的试验版交互脚本在上一版 `/home/neardi/Project/SOT/nt-instance-seed-6fcd4e6/run-experimental.sh` 已经板端登录复核，当前推荐继续用该目录手测：`cd /home/neardi/Project/SOT/nt-instance-seed-6fcd4e6 && ./run-experimental.sh`；换视频追加 `--video /absolute/path`。默认只保存帧记录、日志与元数据，不保存视频。
+
+### Handoff
+
+- 下一步查明实例关联过期的触发与重建门槛，在受控同步时序及异步重复回放中验证裁剪实际触发后，再评估是否保留此试验。零搜索目标及身份安全未达，不合 main/Debug。
+
 ## 2026-12-02T05:05:00+08:00 默认异步重复回放与疑似状态裁剪尺度试验
 
 - 已提交源码 `codex/visible-target-guard@6fcd4e608c0ae27d4b4481b9b62bde6256a6199c` 的板端独立目录 `/home/neardi/Project/SOT/nt-instance-seed-6fcd4e6` 原生 CTest 26/26 PASS，程序 SHA-256 `4d03fc7625a1e1831ad03f99a1c5e5192bf86e32a5917ab6430788876f117898`，源码包 `/tmp/nt-instance-seed-6fcd4e6.tar.gz` SHA-256 `14547b10611c321f93c854bdfb50d2795420ae00b06cb72ee0964245064834cd`。官方权重、VisDrone9 detector、seq1 输入不变；默认异步 30 FPS、无视频输出。两次均覆盖 0–2876 共 2877 帧：`runs/seq1-async30.csv` SHA-256 `b0d080370a7d510007d5f33211888f9b768e7c75acb8de1e46062b295285144a`，SEARCHING 129 帧（901–917、1157–1162、1375–1382、1441–1538）；`runs/seq1-async-repeat30.csv` SHA-256 `b6385d4da35bfc3755ea5e1e288bd9e5ba60e35bc72083799f60394c5e1c1dad`，SEARCHING 118 帧（910–916、1089–1096、1377–1387、1440–1531）。因果改进明显，但零搜索仍 FAIL；不同异步调度的搜索区间不能当成逐帧同条件比较。
