@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:49:59+08:00 深度 Recent 崩塌时弱 Safe 暂定试验板端仍失败
+
+- 源码 `c0fbf19ce61ba8b36af9915313afdb65a50d60ae`，源码包 `/tmp/nt-safe-emergency-c0fbf19.tar.gz` SHA-256 `d7b0e9006c51ebd48f54d13f83a0fe053c30bee86176519367a50b46dc55405a`，板端构建脚本 `/tmp/nt-safe-emergency-c0fbf19-board.sh` SHA-256 `da85faba32006f72cf5b9f5cab42e2ef14a9557da865f0577c6b23f3b9e71f15`，独立 RK3588 目录 `/home/neardi/Project/SOT/nt-safe-emergency-c0fbf19`。原生 CTest 26/26 PASS；程序 SHA-256 `b7c068db4b4e4e837e84a3ac229d0ead903904802bea0f1dc0f04ac19cb110db`、回放配置 `4ae9870c188843fc21e94000e3ad2a12cb60b85553f8dbd4a697874d49ddb803`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、手动脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，视频 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。
+- 实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；CSV `/home/neardi/Project/SOT/nt-safe-emergency-c0fbf19/runs/seq1-paced30.csv` SHA-256 `b18816c70eef4315d6309826d45474418fa7d73204c794e9fcf40445007d03f2`，2877 帧中 SEARCHING **705** 帧：645–920、966–1333、1435–1495。`SUSPECTED_TRACKLET_HOLD` 在 410、413、417 帧实触发，结合原视频第 410 帧画面，Safe 框仍覆盖同一白车；但目标全段零搜索未达，状态 FAIL/HOLD。此单次与异步时序不同的旧回放不能用搜索帧总数证明新逻辑优劣。
+- 第 645 帧当前头最近分数 `0.498`、Safe `0.652`，两框 IoU `0.989`，PSR `5.25`/`5.75`，APCE `15.38`/`17.25`，框都在同一可见车上；既不满足旧 Safe `0.80` 强门，也不满足此次新增的 Recent `<0.5×weak_score` 深度崩塌门，故仍直接搜索。第 646 帧即收到新鲜、唯一同类检测命中，但已处于 SEARCHING。下一步应试验双头高度重合、形状指标可靠且 Safe 显著优于 Recent 的短暂桥接，等待独立检测，而不直接把弱观测记为可信。
+
+### Handoff
+
+- 保留所有失败输出；本版不合 main/Debug，不作为生产 handoff。下一试验先针对第 645 帧增加严格的成对弱响应桥接单测，再板端验证。
+
 ## 2026-12-02T01:44:17+08:00 Recent 深度崩塌时连续 Safe 暂定接管试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `a4d1d3a61e66c22f4130d9dd36bc1a4e4abeba42`，开始时干净；本节与源码/测试同提交。只在默认关闭的 `suspected_tracklet_hold_enabled` 下、已有连续暂定轨迹、没有视觉遮挡否决、Recent/Safe 具备时间与空间连续性且 Recent 明显弱于 Safe 时使用。Safe 原强门保留；当 Recent 原始分数低于弱门的一半且 Safe 比 Recent 高至少可靠门与弱门之差时，允许 Safe 分数只过弱门，同时 PSR≥弱门、APCE≥可靠门、margin≥弱门。仍只发布暂定 Safe 框及下一帧裁剪，不写可信运动或模板。双头同位置但 Recent 响应崩塌时不再被“必须空间分离”门漏掉；Safe 不连续、低于弱门/PSR、视觉遮挡或强分叉 Recent 仍搜索。
