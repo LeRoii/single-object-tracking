@@ -91,6 +91,10 @@ int main() {
   expect_true(decode_interactive_key(' ') ==
                   InteractiveCommand::kTogglePlayback,
               "space toggles continuous playback");
+  expect_true(decode_interactive_key('d') == InteractiveCommand::kToggleView &&
+                  decode_interactive_key('D') == InteractiveCommand::kToggleView &&
+                  decode_interactive_key(0x100064) == InteractiveCommand::kToggleView,
+              "D toggles the single window view across common HighGUI key codes");
   expect_true(decode_interactive_key('r') ==
                   InteractiveCommand::kSelectRoi,
               "r starts or resets ROI selection");
@@ -118,6 +122,8 @@ int main() {
   expect_true(std::string(to_string(InteractiveCommand::kStep)) == "step" &&
                   std::string(to_string(InteractiveCommand::kTogglePlayback)) ==
                       "play_pause" &&
+                  std::string(to_string(InteractiveCommand::kToggleView)) ==
+                      "toggle_view" &&
                   std::string(to_string(InteractiveCommand::kSelectRoi)) ==
                       "select_roi" &&
                   std::string(to_string(InteractiveCommand::kQuit)) == "quit" &&
@@ -132,6 +138,9 @@ int main() {
               "step advances once and remains paused");
   expect_true(!playback.handle_key(' ' ) && playback.playing(),
               "space enters continuous playback without an immediate step");
+  expect_true(!playback.handle_key('d') && playback.playing() &&
+                  !playback.selection_requested(),
+              "view toggle keeps playback state and does not select a target");
   expect_true(playback.handle_key(-1) && playback.playing(),
               "continuous timeout advances a frame");
   expect_true(!playback.handle_key('r') && !playback.playing() &&

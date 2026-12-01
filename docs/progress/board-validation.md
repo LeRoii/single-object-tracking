@@ -19,6 +19,11 @@
 
 
 
+## 2026-12-01T20:03:58+08:00 Debug 单窗口切换与 SEARCHING 红框，待板端构建
+
+- 工作树 `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`，分支 Debug，基线 `a82bc02b75e01d986cb8c0594a9f5174e49d43e6`，开始时干净。只改Debug交互：`NanoTrack Display` 唯一窗口默认显示display_bbox，tracking_phase=SEARCHING时BGR(0,0,255)红框，其余保持白框；按D/d切换同一窗口的Display/Debug内容，不改变跟踪或控制输出。R后点击仍在此窗口，Esc取消选择、Q退出；D不改播放状态、不触发选目标。Debug内不再创建第二窗口，日志记录view_changed。更新README/脚本提示。未改main及公共算法。
+- 主机 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-debug-single-window-host -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build ... -j4`、`ctest --test-dir ... --output-on-failure`，25/25通过（7.99s）。按键回归包括普通/大写/GTK前缀D及播放状态不变。git diff --check通过。下一步对本提交在RK3588原生构建/CTest并独立部署，保留旧程序，不保存视频。
+
 ## 2026-12-01T19:49:14+08:00 Debug 与 main 公共算法同步，RK3588 原生部署完成
 
 - 同步算法源码提交 `Debug@01efde5ae1c4e81640a4a68a3b33c32cd98ca99b`，消费 `main@f882283293cb816630d10445acec239f1d89d1d8`；两工作树无预存修改。提交后对 `rk3566/nanotrack_v3` 与正式评测文件逐文件比较，仅Debug的单击/双窗口/overlay及对应CLI配置、测试、交互脚本11个文件不同；公共算法、profile、测试和评测代码一致。main新增的初始化相机reference及实例引导记录也已移植到Debug入口。主机RKNN-off构建+CTest25/25（12.87s）、Python32/32；主机RKNN入口语法检查因本机没有rknn_api.h未完成，实际RK3588原生RKNN-on构建成功并完成CTest26/26（13.87s），覆盖入口编译。

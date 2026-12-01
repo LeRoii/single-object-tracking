@@ -194,6 +194,8 @@ InteractiveCommand decode_interactive_key(int key) {
     case 0xff53:
     case 2555904: return InteractiveCommand::kStep;
     case ' ': return InteractiveCommand::kTogglePlayback;
+    case 'd':
+    case 'D': return InteractiveCommand::kToggleView;
     case 'r':
     case 'R': return InteractiveCommand::kSelectRoi;
     case 'q':
@@ -208,6 +210,7 @@ const char* to_string(InteractiveCommand command) {
     case InteractiveCommand::kNone: return "none";
     case InteractiveCommand::kStep: return "step";
     case InteractiveCommand::kTogglePlayback: return "play_pause";
+    case InteractiveCommand::kToggleView: return "toggle_view";
     case InteractiveCommand::kSelectRoi: return "select_roi";
     case InteractiveCommand::kQuit: return "quit";
   }
@@ -226,6 +229,7 @@ bool InteractivePlayback::handle_key(int key) {
     case InteractiveCommand::kTogglePlayback:
       playing_ = !playing_;
       return false;
+    case InteractiveCommand::kToggleView: return false;
     case InteractiveCommand::kSelectRoi:
       playing_ = false;
       selection_requested_ = true;

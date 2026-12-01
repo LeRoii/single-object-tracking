@@ -15,6 +15,7 @@ enum class InteractiveCommand {
   kNone,
   kStep,
   kTogglePlayback,
+  kToggleView,
   kSelectRoi,
   kQuit,
 };

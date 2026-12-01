@@ -286,7 +286,9 @@ Manually selected boxes are explicit operator initialization; detector boxes
 remain provisional hypotheses and still cannot directly produce
 `control_valid=1`.
 
-The interactive window draws each stage separately. Cyan is the motion
+Press `D` in the single `NanoTrack Display` window to switch between the normal
+view and the Debug overlay. The normal view uses a red box during `SEARCHING`
+and a white box otherwise. The Debug view draws each stage separately. Cyan is the motion
 prediction, magenta is the raw detector candidate, orange is the detector
 probe actually searched by NanoTrack, blue/yellow are anchor/recent NanoTrack
 observations, green is an accepted control box, and red is the
@@ -387,12 +389,9 @@ During `OCCLUSION_HOLD`, detector submission is skipped. NanoTrack runs on
 search and confirmation probe frames; other coast frames have `tracker_ms=0`,
 and that zero is excluded from the
 reported mean tracker inference latency. `runtime_ms` and `pipeline_ms` remain
-positive. All post-NMS detector diagnostics are shown in interactive Debug:
-purple means a valid raw hypothesis with no rejection reason, gray means a
-position-, capacity-, stale-, frame-, or HOLD-rejected raw hypothesis,
-deep-red text means invalid geometry, and orange is the active NanoTrack
-verification probe. `PASS` does not imply `queued=1`, and no raw detector box
-can directly authorize `control_valid`.
+positive. The Debug view displays only the selected initialization candidate and the
+active recovery candidates and probes; it omits rejected or unrelated raw
+detector boxes. No detector box directly authorizes `control_valid`.
 
 Only a row with `control_valid=1` may drive a gimbal or downstream control
 loop. HOLD may authorize bounded motion prediction; other recovery rows can

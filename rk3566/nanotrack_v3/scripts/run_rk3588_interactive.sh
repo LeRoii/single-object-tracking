@@ -50,7 +50,7 @@ fi
 
 printf 'Weight: %s\nDisplay: %s\nOutput: %s\n' "$weight" "${NT_DISPLAY:-:0}" "$run_dir"
 printf 'Video recording: disabled\n'
-printf 'Press R, then click the target in NanoTrack Display. Press Q to quit.\n'
+printf 'Press R, then click the target. Press D to switch Display/Debug view; Q quits.\n'
 set +e
 DISPLAY="${NT_DISPLAY:-:0}" stdbuf -oL -eL "${command[@]}" 2>&1 | tee "$run_dir/run.log"
 pipeline_status=("${PIPESTATUS[@]}")

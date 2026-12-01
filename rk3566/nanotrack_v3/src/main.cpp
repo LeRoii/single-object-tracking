@@ -144,7 +144,10 @@ cv::Mat render_display(
         static_cast<int>(std::lround(display.y)),
         std::max(1, static_cast<int>(std::lround(display.width))),
         std::max(1, static_cast<int>(std::lround(display.height))));
-    cv::rectangle(rendered, display_rectangle, cv::Scalar(255, 255, 255), 3);
+    const cv::Scalar color = result->output.tracking_phase ==
+        nanotrack::TrackingPhase::kSearching
+        ? cv::Scalar(0, 0, 255) : cv::Scalar(255, 255, 255);
+    cv::rectangle(rendered, display_rectangle, color, 3);
   }
   return rendered;
 }
@@ -266,7 +269,7 @@ cv::Mat render_debug(const cv::Mat& source,
               cv::FONT_HERSHEY_SIMPLEX, 0.60, status_color, 2,
               cv::LINE_AA);
   cv::putText(rendered,
-              "N/Right: step  Space: play/pause  R: select/reset  Q/Esc: quit",
+              "N/Right: step  Space: play/pause  R: select/reset  D: view  Q/Esc: quit",
               cv::Point(12, 49), cv::FONT_HERSHEY_SIMPLEX, 0.52,
               cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
   const int legend_top = std::max(58, rendered.rows - 42);
@@ -599,17 +602,13 @@ int main(int argc, char** argv) {
     std::optional<nanotrack::RuntimeFrameResult> displayed_result;
     nanotrack::DebugTelemetry debug_telemetry(30);
     constexpr const char* kDisplayWindow = "NanoTrack Display";
-    constexpr const char* kDebugWindow = "NanoTrack Debug";
+    bool show_debug_view = false;
     nanotrack::InteractivePlayback playback;
     if (options.interactive) {
       cv::namedWindow(kDisplayWindow, cv::WINDOW_NORMAL);
       cv::resizeWindow(kDisplayWindow, nanotrack::kInteractiveWindowWidth,
                        nanotrack::kInteractiveWindowHeight);
-      cv::namedWindow(kDebugWindow, cv::WINDOW_NORMAL);
-      cv::resizeWindow(kDebugWindow, nanotrack::kInteractiveWindowWidth,
-                       nanotrack::kInteractiveWindowHeight);
       cv::moveWindow(kDisplayWindow, 0, 0);
-      cv::moveWindow(kDebugWindow, nanotrack::kInteractiveWindowWidth + 16, 0);
     }
     nanotrack::PhaseCameraMotion camera_motion;
     const auto initialize_target = [&](
@@ -617,13 +616,14 @@ int main(int argc, char** argv) {
         nanotrack::InitializationClassSelection selection = {}) {
       const bool reinitializing = initialized;
       if (options.interactive) {
-        cv::imshow(kDisplayWindow, render_display(frame, displayed_result));
-        cv::Mat establishing = render_debug(
-            frame, nullptr, source_frame, playback.playing(), detector_labels);
+        cv::Mat establishing = show_debug_view
+            ? render_debug(frame, nullptr, source_frame, playback.playing(),
+                           detector_labels)
+            : render_display(frame, displayed_result);
         cv::putText(establishing, "ESTABLISHING TARGET CLASS...", cv::Point(12, 80),
                     cv::FONT_HERSHEY_SIMPLEX, 0.60, cv::Scalar(255, 255, 255),
                     2, cv::LINE_AA);
-        cv::imshow(kDebugWindow, establishing);
+        cv::imshow(kDisplayWindow, establishing);
         // Do not pump keys here: initialization must not advance playback.
         // Actual HighGUI paint timing is a board/backend observation boundary.
       }
@@ -724,7 +724,7 @@ int main(int argc, char** argv) {
 
     if (options.interactive) {
       std::cout << "INTERACTIVE keys=N/Right(step), Space(play/pause), "
-                   "R(select/reset), Q/Esc(quit)\n";
+                   "R(select/reset), D(toggle display/debug), Q/Esc(quit)\n";
       std::cout << "DEBUG_EVENT event=interactive_ready playing=0 initialized="
                 << (initialized ? 1 : 0) << '\n';
     }
@@ -740,16 +740,20 @@ int main(int argc, char** argv) {
       bool advance = !options.interactive;
       bool force_heartbeat = false;
       if (options.interactive) {
-        cv::imshow(kDisplayWindow, render_display(frame, displayed_result));
-        cv::imshow(kDebugWindow,
-                   render_debug(frame,
-                                displayed_result ? &*displayed_result : nullptr,
-                                source_frame,
-                                playback.playing(), detector_labels));
+        cv::imshow(kDisplayWindow, show_debug_view
+            ? render_debug(frame,
+                           displayed_result ? &*displayed_result : nullptr,
+                           source_frame, playback.playing(), detector_labels)
+            : render_display(frame, displayed_result));
         const int key = cv::waitKeyEx(playback.playing() ? 1 : 0);
         const nanotrack::InteractiveCommand command =
             nanotrack::decode_interactive_key(key);
         advance = playback.handle_key(key);
+        if (command == nanotrack::InteractiveCommand::kToggleView) {
+          show_debug_view = !show_debug_view;
+          std::cout << "DEBUG_EVENT event=view_changed frame=" << source_frame
+                    << " view=" << (show_debug_view ? "debug" : "display") << '\n';
+        }
         force_heartbeat = command == nanotrack::InteractiveCommand::kStep;
         if (command != nanotrack::InteractiveCommand::kNone) {
           std::cout << "DEBUG_EVENT event=command action="
@@ -757,7 +761,7 @@ int main(int argc, char** argv) {
                     << " frame=" << source_frame
                     << " playing=" << (playback.playing() ? 1 : 0) << '\n';
         }
-        if (!window_visible(kDisplayWindow) || !window_visible(kDebugWindow)) {
+        if (!window_visible(kDisplayWindow)) {
           shutdown_reason = "window_closed";
           break;
         }
@@ -980,7 +984,6 @@ int main(int argc, char** argv) {
                 << " tracked_frames=" << tracked_count
                 << " initialized=" << (initialized ? 1 : 0) << '\n';
       destroy_window(kDisplayWindow);
-      destroy_window(kDebugWindow);
     }
     if (writer.isOpened()) {
       writer.release();
