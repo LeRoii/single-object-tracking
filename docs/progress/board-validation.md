@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:19:41+08:00 双模板连续性试验板端两次仍失败且重复回放长时间搜索
+
+- 源码 `0f27a5848371f21f38c0aea377e5e280d9a96946`，源码包 `/tmp/nt-corroborated-0f27a58.tar.gz` SHA-256 `818177e19606b8a680b32557315a24a0f0a3e84db5523547aed2efbf88461a3e`，板端脚本 `/tmp/nt-corroborated-0f27a58-board.sh` SHA-256 `7677cc4c97efb41cd56e433c24b23757d5133dab053de026d1fd37141c1d41b3`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-corroborated-0f27a58`，原生 CTest 26/26 PASS，二进制 SHA-256 `beaa09f1eee71efb413dac4d4ff06a5aac37e8d2fdfb74edd4e6433dca7e8032`，回放配置 `795f61cd17713db80fa7fbd20c34e519c648632ef41d67081f97ab78c1c19112`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无录像。
+- 实际首轮 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复仅改输出为 `seq1-repeat30`。两次均 0–2876，共 2877 帧。首轮 CSV SHA-256 `f32dae86139c535fff744cba0cd6ddd0c5a5b2794c37be9609506efceafdb36d`，SEARCHING 60 帧：401–434、944–948、1211–1219、1426–1437，`SUSPECTED_TRACKLET_HOLD` 10 帧。重复 CSV SHA-256 `ed16fa173a7b4469b3799b0ecb0b3ff2527a2ba7193a01bceff680e22e33228d`，SEARCHING 1490 帧：906–916、1081–1087、1405–2876，`SUSPECTED_TRACKLET_HOLD` 0 帧。单次改善不足以声称稳定，状态 FAIL/HOLD。
+- 画面核对：首轮 401、944、1211、1426 帧白车均可见；401 帧双框 IoU 0.976，Safe raw 0.943/PSR 6.53/APCE 19.52，但峰值 margin 0.015 刚低于弱门 0.02；944 帧 Recent raw 0.996/PSR 5.15，Safe raw 0.420，两框仍覆盖白车；1211 帧两头 raw 0.991/0.972，IoU 0.360 刚低于固定 0.40；1426 帧两个高分框仍在车的局部但 PSR/APCE 下降。重复回放 1405 帧 Recent/Safe 分别落在可见白车的不同局部，原始框 IoU 0.000，而下一帧两头再次 IoU 0.832；现有按框重叠判身份分叉无法区分同车不同局部。进入 SEARCHING 后严格恢复门持续拒绝目标直到视频结束，不应将此解释为车辆消失。
+
+### Handoff
+
+- 保留原始两次失败记录。本版不合 main/Debug。下一试验需要针对短暂局部框分离加有限时长、以上一可信目标轨迹约束的暂定过渡，并检查分叉后下一帧是否回到同车；不能仅放宽最终重捕身份门或将 SEARCHING 字段隐藏。
+
 ## 2026-12-02T02:10:36+08:00 连续双模板暂定佐证与视觉漏检复核试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `b63e285`，工作区干净。本次移除在两次板端回放中未触发的第 645 帧特化弱响应桥接；在已有 `suspected_tracklet_hold_enabled` 试验开关下加入两条通用连续轨迹佐证：Recent 响应形状同时低于 PSR/APCE/margin 弱门而 Safe 强且仍与上一暂定框连续时，允许 Safe 暂定接管；Recent 绝对响应强、Safe 分数及形状有下限、两框 IoU≥0.40 且各自与上一暂定框连续时，允许 Recent 继续暂定。两者均不更新可信运动或模板，分叉/远处头仍拒绝。局部 detector 连续漏检只有在不存在两头强响应且轨迹连续时才可单独撤销此前 detector guard；这针对上一轮第 1446 帧白车可见、两头强且一致却被 detector 漏检硬搜索的反例。
