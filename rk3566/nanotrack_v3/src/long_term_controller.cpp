@@ -407,14 +407,10 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       tentative_control_ && tentative_control_->crop_eligible &&
       tentative_control_->frame_id + 1 == frame_id &&
       timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms) {
-    if (tentative_control_->crop_override) {
-      plan.tentative_visual_crop = *tentative_control_->crop_override;
-    } else {
-      const auto& visual = tentative_control_->observation_bbox;
-      plan.tentative_visual_crop = centered_box(
-          visual.x + 0.5F * visual.width, visual.y + 0.5F * visual.height,
-          current_bbox_, frame_size_);
-    }
+    const auto& visual = tentative_control_->observation_bbox;
+    plan.tentative_visual_crop = centered_box(
+        visual.x + 0.5F * visual.width, visual.y + 0.5F * visual.height,
+        current_bbox_, frame_size_);
   }
   const bool can_plan_probe = unified && loss_start_ms_ &&
       (config_.detector_target_mode != DetectorTargetMode::kSubtarget ||
@@ -1297,15 +1293,6 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
     if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
     return RecentDisposition::kTentative;
   }
-  if (plan.suspected_detector_presence_bbox && !plan.suspected_detector_guard && recognized &&
-      !output.recovery_probation_geometry_conflict &&
-      !plan.visual_occlusion_search && recent.center_gate &&
-      recent.area_gate && recent.aspect_gate) {
-    response_clean_since_ms_.reset();
-    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
-    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
-    return RecentDisposition::kTentative;
-  }
   if (recent.quality == QualityLevel::kRejected && !acute_isolated_dip) {
     return RecentDisposition::kSearch;
   }
@@ -1721,7 +1708,7 @@ void LongTermController::publish_tentative(
   const bool crop_eligible = !recent_probation_ &&
       recent.observation.template_kind == TemplateKind::kRecent &&
       (recent.quality == QualityLevel::kReliable ||
-       ((plan.suspected_detector_guard || plan.suspected_detector_presence_bbox) && recent.center_gate &&
+       (plan.suspected_detector_guard && recent.center_gate &&
         recent.area_gate && recent.aspect_gate)) &&
       recovery_candidates_.temporally_consistent(crop_reference, bbox);
   std::vector<TentativeMotionSample> motion_trace;
@@ -1733,7 +1720,7 @@ void LongTermController::publish_tentative(
   motion_trace.push_back({bbox, plan.motion_predicted_bbox, plan.timestamp_ms});
   tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
                                         bbox, plan.frame_id, std::move(motion_trace),
-                                        crop_eligible, plan.suspected_detector_presence_bbox};
+                                        crop_eligible};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;

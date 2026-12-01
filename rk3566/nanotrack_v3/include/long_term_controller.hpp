@@ -51,9 +51,6 @@ struct SearchPlan {
   bool visual_occlusion_search = false;
   // A fresh detector result corroborates this frame's NanoTrack observation.
   bool suspected_detector_guard = false;
-  // Two unique detector hits support target presence; a mismatched tracker
-  // box remains tentative and the detector only guides the next crop.
-  std::optional<BBox> suspected_detector_presence_bbox;
   // The visual probe itself corroborated a reliable, shrinking Recent box.
   bool visual_probe_target_corrob = false;
   std::optional<SearchHint> search_hint;
@@ -451,7 +448,6 @@ class LongTermController {
     std::uint64_t frame_id = 0;
     std::vector<TentativeMotionSample> motion_trace{};
     bool crop_eligible = false;
-    std::optional<BBox> crop_override;
   };
 
   struct UnknownGraceTrace {

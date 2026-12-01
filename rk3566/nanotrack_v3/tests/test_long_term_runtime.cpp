@@ -2618,7 +2618,6 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
   const auto stale = run(true, target, 2, 200);
   const auto ambiguous = run(true, target, 2, 0, true);
   const auto no_tracker = run(true, target, 2, 0, false, true);
-  const auto scale_mismatch = run(true, BBox{30, 20, 40, 40}, 2, 0);
   const auto supported_low = run(true, target, 2, 0, false, false,
                                  nullptr, nullptr, true);
   expect_true(supported[5].guard_batch_received && supported[5].guard_batch_fresh &&
@@ -2651,12 +2650,6 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                   !supported_low[6].output.trusted_for_state_update &&
                   supported_low[7].output.tracking_phase != TrackingPhase::kSearching,
               "two fresh detector hits keep a low-score Recent tentative without learning");
-  expect_true(scale_mismatch[6].plan.suspected_detector_presence_bbox.has_value() &&
-                  !scale_mismatch[6].plan.suspected_detector_guard &&
-                  scale_mismatch[6].output.tracking_phase == TrackingPhase::kSuspected &&
-                  !scale_mismatch[6].output.accepted &&
-                  scale_mismatch[7].plan.tentative_visual_crop.has_value(),
-              "unique same-center detector with size mismatch guides a provisional crop");
   expect_true(supported[7].suspected_detector_guard_applied &&
                   supported[7].output.accepted,
               "fresh matching detector evidence maintains tracking through low PSR");

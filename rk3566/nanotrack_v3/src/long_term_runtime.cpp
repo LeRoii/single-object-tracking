@@ -919,18 +919,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             result.guard_best_confidence = candidate.confidence;
           }
         }
-        const float source_iou = bbox_iou(candidate.bbox, *source_recent);
-        const float source_dx = candidate.bbox.x + 0.5F*candidate.bbox.width -
-                                source_recent->x - 0.5F*source_recent->width;
-        const float source_dy = candidate.bbox.y + 0.5F*candidate.bbox.height -
-                                source_recent->y - 0.5F*source_recent->height;
-        const float source_center = std::hypot(source_dx, source_dy) /
-            std::sqrt(std::max(1.0F, source_recent->width * source_recent->height));
         if (candidate.class_id != *result.target_class.target_class_id ||
             !std::isfinite(candidate.confidence) ||
             candidate.confidence < guard_config.suspected_detector_guard_min_confidence ||
-            source_iou < 0.15F || source_center > 0.45F ||
-            !aligned || bbox_iou(*aligned, recent->bbox) < 0.15F) continue;
+            bbox_iou(candidate.bbox, *source_recent) <
+                guard_config.suspected_detector_guard_min_iou ||
+            !aligned || bbox_iou(*aligned, recent->bbox) <
+                guard_config.suspected_detector_guard_min_iou * 0.6F) continue;
         match = &candidate;
         ++matches;
       }
@@ -958,17 +953,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   const auto current_guard_box = next_guard_candidate_bbox && next_guard_batch_frame_id
       ? align_guard_box(*next_guard_candidate_bbox, *next_guard_batch_frame_id) : std::nullopt;
-  std::optional<float> guard_source_iou;
-  if (next_guard_candidate_bbox && next_guard_batch_frame_id) {
-    const auto source = std::find_if(guard_observations_.begin(), guard_observations_.end(),
-        [&](const GuardObservation& observation) {
-          return observation.frame_id == *next_guard_batch_frame_id;
-        });
-    if (source != guard_observations_.end())
-      guard_source_iou = bbox_iou(*next_guard_candidate_bbox, source->recent_bbox);
-  }
-  if (!guard_source_iou && result.guard_matching_candidates == 1)
-    guard_source_iou = result.guard_best_source_iou;
   const bool guard_source_fresh = next_guard_source_ms &&
       timestamp_ms >= *next_guard_source_ms &&
       timestamp_ms - *next_guard_source_ms <= guard_config.detector_stale_ms;
@@ -985,12 +969,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (guard_stream && recent != result.observations.end() &&
       next_guard_hits >= guard_config.suspected_detector_guard_required_hits &&
       next_guard_candidate_bbox && (guard_source_fresh || pending_guard_frame) &&
-      current_guard_box && bbox_iou(*current_guard_box, recent->bbox) >= 0.15F) {
-    result.plan.suspected_detector_presence_bbox = *current_guard_box;
-    result.plan.suspected_detector_guard = guard_source_iou &&
-        *guard_source_iou >= guard_config.suspected_detector_guard_min_iou &&
-        bbox_iou(*current_guard_box, recent->bbox) >=
-            guard_config.suspected_detector_guard_min_iou * 0.6F;
+      current_guard_box && bbox_iou(*current_guard_box, recent->bbox) >=
+          guard_config.suspected_detector_guard_min_iou * 0.6F) {
+    result.plan.suspected_detector_guard = true;
     result.guard_confirmation_continued = !guard_source_fresh && pending_guard_frame;
   }
   result.suspected_detector_guard_hits = next_guard_hits;
