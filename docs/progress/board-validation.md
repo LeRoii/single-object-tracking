@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:54:09+08:00 双头弱响应短桥接试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `9eb40a23f1577efca86673ede1f9cf0bd2b0c898`，已有上一轮未提交控制器补丁，本次核对后补齐测试并同提交。仅在试验开关、连续暂定 Safe、Recent/Safe IoU≥0.70、Recent 原始分数处于弱门下方 0.25 个可靠-弱分数跨度内、Safe 高于弱门 0.25 个跨度且比 Recent 高至少 0.5 个跨度时，允许两头 PSR/APCE/margin 均过下限的 Safe 暂定桥接；不记为可信状态或模板更新。对应板端第 645 帧 Recent/Safe 分数 0.498/0.652，IoU 0.989，两头仍覆盖同一可见车；第 646 帧有新鲜检测。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，`git diff --check` PASS。新增测试覆盖符合第 645 帧数值区间的桥接、Safe 分差不足和 Recent PSR 过低的负例；源码与测试尚未在 RK3588 运行。
+
+### Handoff
+
+- 下一步按本提交源码在独立 RK3588 目录原生构建、CTest，并用官方权重完整与重复回放 seq1；核查弱响应桥接是否实际触发、SEARCHING 是否为零及身份是否连续。测试未过前不合 main/Debug，不作为生产 handoff，历史失败证据保留。
+
 ## 2026-12-02T01:49:59+08:00 深度 Recent 崩塌时弱 Safe 暂定试验板端仍失败
 
 - 源码 `c0fbf19ce61ba8b36af9915313afdb65a50d60ae`，源码包 `/tmp/nt-safe-emergency-c0fbf19.tar.gz` SHA-256 `d7b0e9006c51ebd48f54d13f83a0fe053c30bee86176519367a50b46dc55405a`，板端构建脚本 `/tmp/nt-safe-emergency-c0fbf19-board.sh` SHA-256 `da85faba32006f72cf5b9f5cab42e2ef14a9557da865f0577c6b23f3b9e71f15`，独立 RK3588 目录 `/home/neardi/Project/SOT/nt-safe-emergency-c0fbf19`。原生 CTest 26/26 PASS；程序 SHA-256 `b7c068db4b4e4e837e84a3ac229d0ead903904802bea0f1dc0f04ac19cb110db`、回放配置 `4ae9870c188843fc21e94000e3ad2a12cb60b85553f8dbd4a697874d49ddb803`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、手动脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，视频 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。

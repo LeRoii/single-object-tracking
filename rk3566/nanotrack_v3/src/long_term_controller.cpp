@@ -3413,6 +3413,19 @@ ControllerOutput LongTermController::finish_frame(
           safe_metrics.psr >= config_.weak_psr &&
           safe_metrics.apce >= config_.reliable_apce &&
           safe_metrics.peak_margin >= config_.weak_peak_margin;
+      const float score_span = config_.reliable_score - config_.weak_score;
+      const bool paired_weak_response =
+          agreement >= 0.70F &&
+          recent_metrics.raw_score >= config_.weak_score - 0.25F * score_span &&
+          recent_metrics.raw_score < config_.weak_score &&
+          safe_metrics.raw_score >= config_.weak_score + 0.25F * score_span &&
+          safe_metrics.raw_score - recent_metrics.raw_score >= 0.5F * score_span &&
+          recent_metrics.psr >= config_.weak_psr &&
+          recent_metrics.apce >= config_.reliable_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin &&
+          safe_metrics.psr >= config_.weak_psr &&
+          safe_metrics.apce >= config_.reliable_apce &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
       const bool continuous = bbox_iou(previous, safe_box) >= 0.25F &&
           normalized_center_distance(previous, safe_box) <= 0.50F &&
           area_log_delta(previous, safe_box) <=
@@ -3430,7 +3443,8 @@ ControllerOutput LongTermController::finish_frame(
             return decoded.width >= decoded_bound.width &&
                    decoded.height >= decoded_bound.height;
           }());
-      if ((strong_safe_response || emergency_safe_response) && continuous &&
+      if ((strong_safe_response || emergency_safe_response ||
+           paired_weak_response) && continuous &&
           size_valid && (paired || recent_response_split)) {
         selected = safe;
         if (selected->quality == QualityLevel::kRejected)
