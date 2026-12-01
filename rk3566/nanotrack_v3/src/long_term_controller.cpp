@@ -3361,8 +3361,72 @@ ControllerOutput LongTermController::finish_frame(
         }
       }
     }
+    bool tracklet_hold_used = false;
+    // In SUSPECTED, a lagging motion model can reject a still continuous
+    // NanoTrack tracklet. Use the frozen Safe head only when its absolute
+    // response is strong and it remains on the immediately preceding visual
+    // observation. A weak Recent head may split for one frame; two strong but
+    // spatially separate heads remain an identity conflict. This never learns
+    // trusted motion or a template, and visual occlusion remains a hard veto.
+    if (config_.suspected_tracklet_hold_enabled &&
+        disposition == RecentDisposition::kSearch && recent && safe &&
+        plan.tracking_phase == TrackingPhase::kSuspected &&
+        target_class_.status != TargetClassStatus::kUnknown &&
+        !recent_probation_ && !recovery_probation_ &&
+        !plan.visual_occlusion_search && tentative_control_ &&
+        tentative_control_->frame_id + 1 == plan.frame_id &&
+        plan.timestamp_ms > tentative_control_->timestamp_ms &&
+        plan.timestamp_ms - tentative_control_->timestamp_ms <=
+            config_.motion_max_dt_ms) {
+      const auto& previous = tentative_control_->observation_bbox;
+      const auto& safe_box = safe->observation.bbox;
+      const auto& safe_metrics = safe->observation.metrics;
+      const auto& recent_metrics = recent->observation.metrics;
+      const float agreement = bbox_iou(recent->observation.bbox, safe_box);
+      const bool paired = agreement >=
+              std::max(0.40F, config_.template_agreement_iou) &&
+          recent_metrics.raw_score >= config_.weak_score &&
+          recent_metrics.psr >= 0.8F * config_.weak_psr &&
+          recent_metrics.apce >= config_.weak_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin;
+      const bool weak_recent_split = agreement < 0.40F &&
+          recent_metrics.raw_score < config_.weak_score;
+      const bool safe_response =
+          safe_metrics.raw_score >= config_.reliable_score &&
+          safe_metrics.psr >= 0.8F * config_.weak_psr &&
+          safe_metrics.apce >= config_.reliable_apce &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
+      const bool continuous = bbox_iou(previous, safe_box) >= 0.25F &&
+          normalized_center_distance(previous, safe_box) <= 0.50F &&
+          area_log_delta(previous, safe_box) <=
+              std::min(0.50F, config_.max_area_log_change) &&
+          aspect_log_delta(previous, safe_box) <=
+              std::min(0.40F, config_.max_aspect_log_change);
+      const auto bounded = constrain_tracker_observation_dimensions(
+          safe_box, current_bbox_, frame_size_);
+      const bool size_valid = safe_box.width >= bounded.width &&
+                              safe_box.height >= bounded.height &&
+          (!safe->observation.decoded_bbox || [&] {
+            const auto& decoded = *safe->observation.decoded_bbox;
+            const auto decoded_bound = constrain_tracker_observation_dimensions(
+                decoded, current_bbox_, frame_size_);
+            return decoded.width >= decoded_bound.width &&
+                   decoded.height >= decoded_bound.height;
+          }());
+      if (safe_response && continuous && size_valid &&
+          (paired || weak_recent_split)) {
+        selected = safe;
+        if (selected->quality == QualityLevel::kRejected)
+          selected->quality = QualityLevel::kWeak;
+        disposition = RecentDisposition::kTentative;
+        corroborated_visual_crop = true;
+        tracklet_hold_used = true;
+      }
+    }
     if (disposition == RecentDisposition::kTentative) {
       publish_tentative(plan, *selected, output, corroborated_visual_crop);
+      if (tracklet_hold_used)
+        output.motion_gate_reason = "SUSPECTED_TRACKLET_HOLD";
       complete_frame(plan, output);
       return output;
     }

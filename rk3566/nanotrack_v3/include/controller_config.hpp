@@ -113,6 +113,7 @@ struct ControllerConfig {
   int visual_suspect_consecutive_frames = 2;
   // Experimental detector corroboration of a reliable NanoTrack observation.
   bool suspected_detector_guard_enabled = false;
+  bool suspected_tracklet_hold_enabled = false;
   bool visual_probe_tracker_diagnostic_enabled = false;
   bool visual_probe_tracker_recovery_enabled = false;
   // Experimental identity evidence uses a bounded independent refresh cadence.

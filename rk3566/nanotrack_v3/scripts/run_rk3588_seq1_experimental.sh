@@ -20,7 +20,7 @@ fi
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 program="$root/bin/nanotrack_v3"
 base_config="$root/config/interactive.conf"
-trial_profile="$root/config/rk3588-seq1-local-recovery.conf"
+trial_profile="$root/config/rk3588-seq1-tracklet-hold.conf"
 official_models=/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models
 
 for path in "$program" "$base_config" "$trial_profile" "$official_models/manifest.json"; do

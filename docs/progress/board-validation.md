@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T00:45:47+08:00 seq1 可见目标 Safe 轨迹连续性候选源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `d4b0344d5a041238e803e87f683d973c159ee079`，起始干净；本节随源码提交，提交号以 Git 为准。只在 `SUSPECTED`、非模板试用、无视觉遮挡否决且上一帧已有暂定观测时启用默认关闭的 `suspected_tracklet_hold_enabled`。若 Safe 绝对响应强、框与上一帧目标重合且中心/尺寸连续，并且 Recent 与 Safe 重合且响应至少弱门，或 Recent 明显弱且空间跳离 Safe，则只发布 Safe 暂定观测和下一帧裁剪；可信运动、模板及已接受状态不学习。强 Recent/Safe 各指向不同位置、Safe 远离历史、尺寸塌缩、视觉遮挡或输入帧不连续仍搜索。控制输出沿用既有暂定控制限幅，新增 `motion_gate_reason=SUSPECTED_TRACKLET_HOLD` 便于识别实际触发。
+- 新 profile `rk3566/nanotrack_v3/config/rk3588-seq1-tracklet-hold.conf` SHA-256 `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91` 仅在先前局部恢复试验配置上启用该开关；其余官方 NanoTrack/VisDrone9 detector 不变。独立试验脚本改指向该 profile，源码 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`；已部署旧目录仍保留旧脚本和配置，不就地覆盖。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；日志 `/tmp/nt-tracklet-host-build.log` / `/tmp/nt-tracklet-host-ctest.log` SHA-256 `cc824be578eed0fa2f7a3d0fc9ee49a35d0ada26623739986ba2b1f5f52a9151` / `b210206cfa177806ab3fd173ca0de4d90b1af11896e3393a203a733f3e4c5c3c`，`git diff --check` PASS。单测覆盖弱 Recent 一帧跳离而 Safe 连续、双模板随目标但运动预测偏离、关闭开关、Safe 偏离、强分叉及视觉遮挡否决。
+
+### Handoff
+
+- 尚无此源码的板端效果；下一步独立 RK3588 原生构建/CTest，官方权重 30 FPS 全段与重复回放，逐帧检查触发处目标身份、搜索区间和控制限幅。未通过前 HOLD，不供 main/Debug 或生产。
+
 ## 2026-12-02T00:41:22+08:00 过期相机提示修正板端回放仍未达目标
 
 - 源码 `4f94bfc61c38d6fb033b56c057e0240ef38c0c2f`，源码包 `/tmp/nt-camera-age-4f94bfc.tar.gz` SHA-256 `dcd68d8a09c49a3725c33010668f5f8f8c068dfee61a91818e09f756bcad2fe8`，板端脚本 `/tmp/nt-camera-age-4f94bfc-board.sh` SHA-256 `fa3027618d0f9740a9e5610f54a06831c551f0dc1ecdec26a480a0a3887e2304`，独立目录 `/home/neardi/Project/SOT/nt-camera-age-4f94bfc`；原生 CTest 26/26 PASS，程序 SHA-256 `dc4d595f4116cec404b6a383c33f340b9ab140a97c477591387b0bf7c4d5545e`，`config/replay.conf` SHA-256 `6073a92d69f6679ca08ab51b2cf093837110cf6869300ecb8de811cac750ff02`，试验 profile SHA-256 `e22f8c9f04b0f0c0ff96cf27d806a55c7fc4ebe5945aa91cfb1df242a467685c`。官方 NanoTrack/原 detector、同一 seq1 输入，实际运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。
