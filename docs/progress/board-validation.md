@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T00:34:29+08:00 seq1 不同回放时序与过期相机提示诊断
+
+- 工作线 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `b2e154f2f5f5347aa3f5f22384a3465dc13bb920`，开始时干净；本节与源码/测试同提交，结果提交以 Git 为准。沿用板端 `494dbf1` 程序 SHA-256 `eb299dc9ee707a3ea6ce53538ba06a5857a119afa4b525a5e781dc3eb8e6ea99`、官方权重和相同输入/配置。重复原无节流命令，仅换输出为 `runs/seq1-repeat.{csv,json,log}`，2877 帧中 SEARCHING 628 帧（645–705、879–1445），CSV SHA-256 `63cce3ca2cd5482dc0f3d40e2228f4ef4f42e7e0d4f180f9c7be1c7deaf6e205`；同程序首次为 2022 帧，证明异步 detector 时序导致显著变动，两次均无 `VISUAL_LOCAL_PROBE`。
+- 同一试验程序增加 CLI `--replay-fps 30` 完整回放，其他输入及 `--output-video ''` 不变；板端 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/seq1-paced30.csv` SHA-256 `95a0c276da7241068d851309620ef07ae4b8ecb00ffd86ff762fee2b62fc82d3`，2877 帧、SEARCHING 252 帧（889–892、1185–1371、1445–1505），无局部探针。对应 `c217b02` 基线程序同样 30 FPS 回放 CSV `/home/neardi/Project/SOT/nt-dual-c217b02/runs/seq1-paced30.csv` SHA-256 `f9fb87eff42fc64b0079819ac36e71cbbb4bb8bc46a2adf2baf3db37e4748d45`，2877 帧、SEARCHING 67 帧（915–918、1071–1074、1377–1382、1449–1501）。同条件试验版未改善，且 run-to-run 时序不一致，不能据单次搜索帧数归因新逻辑。
+- 第一次试验回放第 698 帧 Recent/Safe IoU 0.975、Safe score 0.824，但 SUSPECTED 超时搜索；第 705 帧恢复试用后 Staged 一直较强，第 862 帧仅一次 peak margin 下降即回滚，旧相机模型的搜索原始框为 `(1412.29,274.21,234.07,135.18)`，与当前白车相离。输入 SHA-256 核对后的主机诊断叠图 `/tmp/nt-trial-rollback-contact-corrected.png` SHA-256 `454f3441665662b7104626e68c3c020392e800a277c314837393fa1fa9a2ff5c`；图中第 705/850 帧两版仍在同一车，第 862 帧试验回滚框跳到路右侧。相机提示虽在 `motion_search_confidence_ms=2500` 后标记不可信，但 `begin_frame` 仍无条件用其覆盖搜索裁剪。当前试验仅在提示年龄不超过该时限时应用，保留原内部预测；测试模拟旧提示不能重新定向搜索。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，`git diff --check` PASS。
+
+### Handoff
+
+- 此修正尚未板端构建/回放，不证明 seq1 零搜索。下一步用精确源码提交在独立目录原生构建并完成 30 FPS 全段、重复回放，核对相机回滚位置、身份和 SEARCHING；main/Debug 不动。
+
 ## 2026-12-02T00:19:47+08:00 seq1 局部裁剪试验回放失败；独立手动启动脚本已部署
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，本轮起点和板端源码 `494dbf1845783c25e80fac38a1aaff2509db8f39`，源码包 `/tmp/nt-local-recovery-494dbf1.tar.gz` SHA-256 `37b10c95bfb43a2bd85be51947027f0f5ab2cf6d6420f438d8db17be10274539`，RK3588 独立目录 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1`。板端原生 CTest 26/26 PASS，程序 SHA-256 `eb299dc9ee707a3ea6ce53538ba06a5857a119afa4b525a5e781dc3eb8e6ea99`，回放配置 SHA-256 `44e45dcbfcc92eff47f1c3f74958d1881fafa1394608faee3583022a72475535`。官方 NanoTrack 权重、既有 VisDrone9 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。实际运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --output-video '' --output-boxes runs/seq1-full.csv --session-metadata runs/seq1-full.json`。完整输出 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/seq1-full.csv` SHA-256 `31c9de6a33ddc1541d54f6ea24a55b719eda18531c70c887ac02334fc673339d`，2877 帧、SEARCHING 2022 帧，区间 698–704、862–2876；本次逐帧 note 中没有 `VISUAL_LOCAL_PROBE`，局部纠偏分支未介入。结果不满足 seq1 零搜索目标，算法 HOLD，不合并 main/Debug。

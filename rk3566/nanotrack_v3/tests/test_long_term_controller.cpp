@@ -5827,8 +5827,9 @@ void test_camera_search_hint_is_provisional_and_consistent() {
   hint.timestamp_ms=160;
   hint.source_timestamp_ms=-cfg.motion_search_confidence_ms;
   plan=controller.begin_frame(4,160,false,hint);
-  expect_true(plan.camera_motion_applied && !plan.motion_prediction_confident,
-              "old target velocity cannot gain new confidence from a current camera frame");
+  expect_true(!plan.camera_motion_applied &&
+                  plan.motion_predicted_bbox.x < 100,
+              "an old target velocity cannot redirect search from a current camera frame");
   controller.abort_frame();
 }
 

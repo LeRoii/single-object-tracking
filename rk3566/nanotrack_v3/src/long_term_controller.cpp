@@ -287,6 +287,10 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       (timestamp_mode != TrackingMode::kTracking || motion_search_active_) &&
       camera_hint->timestamp_ms == timestamp_ms &&
       camera_hint->source_timestamp_ms <= timestamp_ms &&
+      // A current camera registration cannot make an old target velocity
+      // reliable again after a long recovery probation or search.
+      timestamp_ms - camera_hint->source_timestamp_ms <=
+          config_.motion_search_confidence_ms &&
       std::isfinite(camera_hint->velocity_x) && std::isfinite(camera_hint->velocity_y);
   BBox motion_predicted;
   MotionEstimator& predictor = shadow_motion_ ? *shadow_motion_ : motion_;
