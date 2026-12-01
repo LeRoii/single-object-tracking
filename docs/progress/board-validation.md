@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:07:13+08:00 双头中等响应时延续暂定裁剪中心的试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `966aa3e`，开始干净。上一轮重复回放第 1403–1405 帧两个头仍落在白车局部且相互一致，但因单头 PSR 低于可靠门，原 `publish_tentative` 清除下一帧视觉裁剪资格，导致第 1406 帧裁剪回到滞后运动中心。试验开关下将中等响应双头的一致性独立用于**下一帧暂定裁剪中心**：要求相邻暂定帧、双头 IoU≥0.50、各与上一暂定框 IoU≥0.25、中心归一化距离≤0.50、面积对数变化≤1.10、宽高比对数变化≤0.40、各头尺寸有效、至少一头 raw 达可靠门且两头各过弱 raw、0.75×弱 PSR、0.90×可靠 APCE 和弱 margin。此资格不改变本帧是否接受、不更新可信运动/尺寸/模板；沿用视觉遮挡、probation 和时间间隔否决，记录 `SUSPECTED_PAIRED_TRACKLET_CROP`。
+- 主机实际定向构建/CTest 与完整构建/CTest，25/25 PASS；`git diff --check` PASS。单测覆盖双头 Weak 后仍保留下一裁剪、上一暂定框到两头面积缩小至约 55% 仍保留中心，以及 Safe 低分时不保留。尚未 RK3588 测试，状态 HOLD。白车右侧路面也可能产生双头假一致，板端验证必须检查身份，不能以零搜索单项晋级。
+
+### Handoff
+
+- 精确提交后板端独立构建/CTest，官方权重完整和重复 seq1 回放；重点核对第 1406 帧附近、所有搜索区间、白车中心和右侧路面假一致。不合 main/Debug。
+
 ## 2026-12-02T03:01:58+08:00 双模板共同暂定试验两次板端全段仍失败
 
 - 源码 `253928306a8d9e4f516bcdf512e8e8025a876eba`，源码包 `/tmp/nt-paired-tracklet-2539283.tar.gz` SHA-256 `9a30f87c469882a3be614a6e8978db556aeec59d2f97b87810b9fede212cbd85`，板端脚本 `/tmp/nt-paired-tracklet-2539283-board.sh` SHA-256 `12d1821cd35fb2858e5288be9d6c215640214140b0b8be08265dee684efddb10`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-tracklet-2539283`，原生 CTest 26/26 PASS；二进制 SHA-256 `e4934374aea315222a500725655d8ff50ed1378e3d1bbc1e5d454a6289721e06`，回放/交互/试验 profile SHA-256 分别为 `888bbc64fdc7feb354671b2edc31fd2f94c48fcccbf37425a6ea6659adbfc38f`、`6331d72826d36a508cf81f423002cee007f1e8b8673d996b13ea9e278d7da36d`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，脚本 `run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频、无视频输出。

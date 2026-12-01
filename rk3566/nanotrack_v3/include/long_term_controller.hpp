@@ -386,7 +386,8 @@ class LongTermController {
                          const EvaluatedObservation& recent,
                          ControllerOutput& output,
                          bool corroborated_visual_crop = false,
-                         bool paired_extent_verified = false);
+                         bool paired_extent_verified = false,
+                         bool paired_tracklet_crop = false);
   void clear_suspicion() noexcept;
   void promote_shadow_prediction() noexcept;
   void restore_prediction_checkpoint() noexcept;

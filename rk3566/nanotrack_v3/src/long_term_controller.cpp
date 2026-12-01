@@ -1744,7 +1744,7 @@ BBox LongTermController::constrain_tentative_control(
 void LongTermController::publish_tentative(
     const SearchPlan& plan, const EvaluatedObservation& recent,
     ControllerOutput& output, bool corroborated_visual_crop,
-    bool paired_extent_verified) {
+    bool paired_extent_verified, bool paired_tracklet_crop) {
   // A provisional response breaks the run of trusted frames needed before
   // extracting a new recent template, even when it never starts full search.
   stable_frames_ = 0;
@@ -1786,7 +1786,7 @@ void LongTermController::publish_tentative(
        (plan.suspected_detector_guard && recent.center_gate &&
         recent.area_gate && recent.aspect_gate)) &&
       (recovery_candidates_.temporally_consistent(crop_reference, bbox) ||
-       paired_extent_verified);
+       paired_extent_verified || paired_tracklet_crop);
   std::vector<TentativeMotionSample> motion_trace;
   if (continues_episode) motion_trace = tentative_control_->motion_trace;
   motion_trace.erase(motion_trace.begin(), std::find_if(
@@ -3351,6 +3351,50 @@ ControllerOutput LongTermController::finish_frame(
            response.apce_drop || response.peak_margin_drop);
     }
     bool corroborated_visual_crop = false;
+    const bool paired_tracklet_crop = [&] {
+      if (!config_.suspected_tracklet_hold_enabled || !recent || !safe ||
+          plan.tracking_phase != TrackingPhase::kSuspected ||
+          target_class_.status == TargetClassStatus::kUnknown ||
+          recent_probation_ || recovery_probation_ ||
+          plan.visual_occlusion_search || output.tentative_motion_conflict ||
+          !tentative_control_ ||
+          tentative_control_->frame_id + 1 != plan.frame_id ||
+          plan.timestamp_ms <= tentative_control_->timestamp_ms ||
+          plan.timestamp_ms - tentative_control_->timestamp_ms >
+              config_.motion_max_dt_ms) return false;
+      const auto& previous = tentative_control_->observation_bbox;
+      const auto& recent_box = recent->observation.bbox;
+      const auto& safe_box = safe->observation.bbox;
+      const auto& recent_metrics = recent->observation.metrics;
+      const auto& safe_metrics = safe->observation.metrics;
+      const auto size_valid = [&](const EvaluatedObservation& head) {
+        const auto& box = head.observation.bbox;
+        const auto bounded = constrain_tracker_observation_dimensions(
+            box, current_bbox_, frame_size_);
+        return box.width >= bounded.width && box.height >= bounded.height;
+      };
+      const auto continuous = [&](const BBox& box) {
+        return bbox_iou(previous, box) >= 0.25F &&
+            normalized_center_distance(previous, box) <= 0.50F &&
+            area_log_delta(previous, box) <= 1.10F &&
+            aspect_log_delta(previous, box) <= 0.40F;
+      };
+      return bbox_iou(recent_box, safe_box) >= 0.50F &&
+          continuous(recent_box) && continuous(safe_box) &&
+          size_valid(*recent) && size_valid(*safe) &&
+          std::max(recent_metrics.raw_score, safe_metrics.raw_score) >=
+              config_.reliable_score &&
+          recent_metrics.raw_score >= config_.weak_score &&
+          safe_metrics.raw_score >= config_.weak_score &&
+          recent_metrics.psr >= 0.75F * config_.weak_psr &&
+          safe_metrics.psr >= 0.75F * config_.weak_psr &&
+          recent_metrics.apce >= 0.90F * config_.reliable_apce &&
+          safe_metrics.apce >= 0.90F * config_.reliable_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
+    }();
+    if (disposition == RecentDisposition::kTentative && paired_tracklet_crop)
+      corroborated_visual_crop = true;
     if (recent && safe && !recent_probation_ && !recovery_probation_ &&
         target_class_.status != TargetClassStatus::kUnknown &&
         !plan.visual_occlusion_search && !output.tentative_motion_conflict) {
@@ -3502,18 +3546,9 @@ ControllerOutput LongTermController::finish_frame(
       // tracklet, a small response-shape dip on each head is not evidence that
       // the object disappeared. Require a reliable raw score on at least one
       // head and a nontrivial shape response on both; do not learn from it.
-      const bool corroborated_pair = agreement >= 0.50F &&
+      const bool corroborated_pair = paired_tracklet_crop &&
           recent_continuous && continuous && recent_size_valid && size_valid &&
-          std::max(recent_metrics.raw_score, safe_metrics.raw_score) >=
-              config_.reliable_score &&
-          recent_metrics.raw_score >= config_.weak_score &&
-          safe_metrics.raw_score >= config_.weak_score &&
-          recent_metrics.psr >= 0.75F * config_.weak_psr &&
-          safe_metrics.psr >= 0.75F * config_.weak_psr &&
-          recent_metrics.apce >= 0.90F * config_.reliable_apce &&
-          safe_metrics.apce >= 0.90F * config_.reliable_apce &&
-          recent_metrics.peak_margin >= config_.weak_peak_margin &&
-          safe_metrics.peak_margin >= config_.weak_peak_margin;
+          agreement >= 0.50F;
       if (corroborated_recent || rescued_safe || corroborated_pair) {
         selected = corroborated_recent ? recent : rescued_safe ? safe :
             recent_metrics.raw_score >= safe_metrics.raw_score ? recent : safe;
@@ -3542,13 +3577,15 @@ ControllerOutput LongTermController::finish_frame(
           area_log_delta(recent->observation.bbox, current_bbox_) <= 1.1F &&
           aspect_log_delta(recent->observation.bbox, current_bbox_) <= 0.4F;
       publish_tentative(plan, *selected, output, corroborated_visual_crop,
-                        paired_extent_verified);
+                        paired_extent_verified, paired_tracklet_crop);
       if (tracklet_hold_used)
         output.motion_gate_reason = "SUSPECTED_TRACKLET_HOLD";
       else if (paired_extent_verified &&
                (recent->observation.bbox.width > current_bbox_.width ||
                 recent->observation.bbox.height > current_bbox_.height))
         output.motion_gate_reason = "SUSPECTED_PAIRED_CROP";
+      else if (paired_tracklet_crop && corroborated_visual_crop)
+        output.motion_gate_reason = "SUSPECTED_PAIRED_TRACKLET_CROP";
       complete_frame(plan, output);
       return output;
     }

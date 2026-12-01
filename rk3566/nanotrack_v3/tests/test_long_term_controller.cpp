@@ -3349,11 +3349,11 @@ void test_paired_tentative_crop_recovers_lagging_scale() {
   const BBox visual{70, 45, 45, 40};
   const ResponseMetrics healthy{.98F, .96F, 20.0F, 30.0F, .28F};
   const ResponseMetrics degraded{.98F, .96F, 11.0F, 16.0F, .15F};
-  for (int scenario = 0; scenario < 3; ++scenario) {
+  for (int scenario = 0; scenario < 6; ++scenario) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.suspected_tracklet_hold_enabled = scenario != 0;
-    config.reliable_psr = 8.0F;
+    config.reliable_psr = scenario >= 3 ? 12.0F : 8.0F;
     config.weak_psr = 4.0F;
     config.stable_frames_for_update = 99;
     ResolvedControllerFixture controller(config);
@@ -3373,10 +3373,11 @@ void test_paired_tentative_crop_recovers_lagging_scale() {
                     .tracking_phase == TrackingPhase::kSuspected,
                 "larger visual observation starts a provisional episode");
     plan = controller.begin_frame(5, 200, false);
-    recent = reliable_observation(plan, TemplateKind::kRecent, visual, 5);
+    const BBox next_visual = scenario == 5 ? BBox{77, 50, 33, 30} : visual;
+    recent = reliable_observation(plan, TemplateKind::kRecent, next_visual, 5);
     recent.metrics = degraded;
-    auto safe = reliable_observation(plan, TemplateKind::kSafe, visual, 5);
-    safe.metrics = scenario == 2
+    auto safe = reliable_observation(plan, TemplateKind::kSafe, next_visual, 5);
+    safe.metrics = scenario == 2 || scenario == 4
         ? ResponseMetrics{.20F, .18F, 3.0F, 5.0F, .01F} : degraded;
     const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
     expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
@@ -3385,10 +3386,20 @@ void test_paired_tentative_crop_recovers_lagging_scale() {
     expect_true((std::string(output.motion_gate_reason) ==
                      "SUSPECTED_PAIRED_CROP") == (scenario == 1),
                 "paired crop records its source without authorizing motion");
+    expect_true((std::string(output.motion_gate_reason) ==
+                     "SUSPECTED_PAIRED_TRACKLET_CROP") ==
+                    (scenario == 3 || scenario == 5),
+                "two continuous weak heads preserve a crop without trusted learning");
     const auto next = controller.begin_frame(6, 240, false);
-    expect_true(next.tentative_visual_crop.has_value() == (scenario == 1),
-                "only a reliable pair can seed a crop after a larger size step");
-    if (next.tentative_visual_crop) {
+    expect_true(next.tentative_visual_crop.has_value() ==
+                    (scenario == 1 || scenario == 3 || scenario == 5),
+                "a reliable extent or continuous weak pair can seed a crop: scenario=" +
+                    std::to_string(scenario) + " eligible=" +
+                    std::to_string(controller.tentative_control_ &&
+                                   controller.tentative_control_->crop_eligible) +
+                    " motion=" + std::to_string(controller.motion_search_active_) +
+                    " mode=" + std::to_string(static_cast<int>(controller.mode_)));
+    if (next.tentative_visual_crop && scenario == 1) {
       expect_near(next.tentative_visual_crop->width, visual.width, 1e-4F,
                   "only two reliable heads can widen the next provisional crop");
       expect_near(next.tentative_visual_crop->height, visual.height, 1e-4F,
