@@ -2439,6 +2439,84 @@ void test_display_refresh_counts_on_suspicion_entry() {
   }
 }
 
+void test_detector_confirmed_safe_reanchor() {
+  using namespace nanotrack;
+  const auto run = [](bool matching_detector, bool aligned_safe) {
+    ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_detector_guard_required_hits = 2;
+    config.suspected_tracklet_hold_enabled = true;
+    config.reliable_score = 0.80F;
+    config.weak_score = 0.55F;
+    config.reliable_psr = 4.2F;
+    config.reliable_peak_margin = 0.04F;
+    config.weak_psr = 3.0F;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 1000;
+    config.local_recovery_ms = 2000;
+    config.assisted_recovery_ms = 3000;
+    config.detector_interval_ms = 40;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+    const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+    const BBox target{40, 30, 20, 20};
+    runtime.initialize(image, target, 0, 0);
+    for (std::uint64_t frame = 1; frame <= 4; ++frame)
+      runtime.process_frame(image, frame, frame * 40);
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      tracker.observation_override = std::vector<TrackerObservation>{
+          TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
+                             plan.frame_id == 5
+                                 ? ResponseMetrics{0.92F, 0.90F, 6.0F, 12.0F, 0.05F}
+                                 : ResponseMetrics{0.72F, 0.90F, 5.5F, 13.0F, 0.10F},
+                             TemplateKind::kRecent, tracker.search_token + 1}};
+      if (plan.frame_id >= 6) {
+        tracker.observation_override->push_back(TrackerObservation{
+            plan.frame_id, plan.timestamp_ms,
+            aligned_safe ? target : BBox{100, 30, 20, 20},
+            ResponseMetrics{0.91F, 0.90F, 6.0F, 14.0F, 0.15F},
+            TemplateKind::kSafe, tracker.search_token + 1});
+      }
+    };
+    DetectorBatch first;
+    first.source_frame_id = 4;
+    first.source_timestamp_ms = 160;
+    first.purpose = DetectorRequestPurpose::kDisplayRefresh;
+    first.candidates = {{target, 0.90F, matching_detector ? 2 : 0}};
+    detector.ready = false;
+    detector.next_batch = first;
+    const auto entry = runtime.process_frame(image, 5, 200);
+    DetectorBatch second = first;
+    second.source_frame_id = 5;
+    second.source_timestamp_ms = 200;
+    second.purpose = DetectorRequestPurpose::kSuspectedValidation;
+    detector.ready = false;
+    detector.next_batch = second;
+    const auto confirmed = runtime.process_frame(image, 6, 240);
+    return std::pair{entry, confirmed};
+  };
+  const auto [entry, confirmed] = run(true, true);
+  expect_true(entry.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !entry.output.accepted && confirmed.output.accepted &&
+                  confirmed.output.tracking_phase == TrackingPhase::kTracking &&
+                  confirmed.output.selected_template == TemplateKind::kSafe &&
+                  std::string(confirmed.output.motion_gate_reason) ==
+                      "DETECTOR_PAIRED_SAFE_REANCHOR" &&
+                  confirmed.suspected_detector_guard_applied,
+              "two detector hits and aligned NanoTrack heads may accept the reliable Safe observation");
+  const auto wrong_class = run(false, true).second;
+  const auto split_heads = run(true, false).second;
+  expect_true(!wrong_class.output.accepted &&
+                  !split_heads.output.accepted,
+              "wrong-class detection or spatially split Safe head cannot reanchor");
+}
+
 void test_visual_probe_preserves_pending_guard_detection() {
   using namespace nanotrack;
   for (int variant=0;variant<3;++variant) {
@@ -3851,6 +3929,7 @@ int main() {
   test_visual_probe_tracklet_supports_off_motion_target();
   test_recovery_probation_keeps_staged_head_during_suspicion();
   test_display_refresh_counts_on_suspicion_entry();
+  test_detector_confirmed_safe_reanchor();
   test_visual_probe_preserves_pending_guard_detection();
   test_guarded_visual_miss_revocation();
   test_lower_band_visibility_veto();

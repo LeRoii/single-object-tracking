@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T06:04:06+08:00 双检测确认后的 Safe 接管试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `d6b5c00ef2416d6e83a7136049c410438e3aa06d`；本节算法提交以同一文档的 Git 提交为准。诊断版源码包 `/tmp/nt-suspect-log-d6b5c00.tar.gz` SHA-256 `a5094c0fddd5a4b4373b5c275a0fcb5a1fcfb02b9078decde9b31f2080df6b18`，板端构建脚本 `/tmp/nt-suspect-log-d6b5c00-board.sh` SHA-256 `54b85320eb31ed0317e712e0f91e7dfc3e4381a4d8dc4c0f864a950700fcc693`。RK3588 隔离目录 `/home/neardi/Project/SOT/nt-suspect-log-d6b5c00` 原生 CTest 26/26 PASS，程序 SHA-256 `e147e4dbb4112b9f5b2fefff8816813d507ae18b91dac52e8838b92656d52311`；官方权重和 seq1 输入与上一对照相同，无视频输出。
+- 板端实际使用关闭实例引导的配置，分别运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 720 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-sync720.csv --session-metadata runs/seq1-sync720.json`，以及去掉 `--synchronous-detector`、输出名改为 `seq1-async720` 的异步对照。板端 CSV 同名文件、主机副本 `/tmp/nt-suspect-log-d6b5c00/seq1-{sync,async}720.csv` SHA-256 `bd97a1b7b085ced4b4202ed15329dc48a1059e8049d932e77cd4652106c7e28f` / `9ae3a129a10b8aa97f411885864b7f4962f9c0b1b43b72c6d0f95f5631390af0`；日志同目录 SHA-256 `b40b4e9ec003f1c275318249642de12ffacf075d34f7b51197c97c38be6425bc` / `1e9ea836af8740b58cca3d80e5c164b06354b79ab0b7553e9d6f409b22523334`。两次均 0–720 共 721 帧、SEARCHING 0 帧；短段不代表完整通过。
+- 645–704 帧诊断显示 22–23 个检测关联批次均为唯一同类候选、源帧连续且有 2 次确认，源/当前目标 IoU 约 0.7–0.8，置信度约 0.89–0.91。`suspected_detector_guard_applied` 多帧为 0 的主要原因是 Recent 原始响应未达到可靠阈值 0.80；例如第 660 帧 Recent 原始分数 0.735，Safe 0.881，两头框仍重合并覆盖白车。新试验仅在 SUSPECTED、检测已双批确认、无视觉遮挡/运动冲突/重捕 probation、Recent 至少弱响应且两头原始框与上一暂定框连续、Safe 自身可靠时，用 **NanoTrack Safe** 框接受并记录 `DETECTOR_PAIRED_SAFE_REANCHOR`；检测框只门控，不直接变成跟踪框。试验配置关闭此前板端已证实恶化的实例引导，便于与无引导对照。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`：25/25 PASS；`git diff --check` PASS。合成运行时测试覆盖双检测确认与双头重合正例、错类别和 Safe 分叉反例。尚无新接管源码的板端完整回放结果，零搜索目标仍 HOLD。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，使用官方权重跑完整同步与默认异步重复 seq1；统计 SEARCHING 和接管事件，并核对全程同一白车身份。未通过前不合 main/Debug，试验脚本仍保留在独立目录且不保存视频。
+
 ## 2026-12-02T05:52:27+08:00 首次异步分叉的只读判定日志
 
 - 以上轮 `4ff08ff6f61e6a9346b738bec4b6e780f6c505cb` 为起点，仅在 `main.cpp` 的现有控制台诊断中增加 `SUSPECT_EVIDENCE`，当 guard 收到检测批次或遮挡视觉探针运行时打印：源帧连续性、同类候选数、源/当前/对齐 IoU、置信度、确认命中和视觉佐证结论，以及本帧接受/状态原因。算法判定、配置和模型不变；`git diff --check` PASS。主机 RKNN-off 构建不覆盖此板端入口，本条不声称构建通过或行为改变。

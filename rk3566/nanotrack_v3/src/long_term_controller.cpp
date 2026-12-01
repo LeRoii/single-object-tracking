@@ -3315,6 +3315,7 @@ ControllerOutput LongTermController::finish_frame(
   bool recognized_learning_paused = false;
   bool force_confirmation = false;
   bool paired_tracklet_reanchor = false;
+  bool detector_paired_safe_reanchor = false;
   if (ordinary_recent) {
     selected = recent;
     const auto& other = staged ? staged : safe;
@@ -3601,6 +3602,33 @@ ControllerOutput LongTermController::finish_frame(
         safe_spatial_rescue_used = !corroborated_recent &&
             recent_spatial_break && !paired && !recent_response_split;
       }
+    }
+    if (disposition == RecentDisposition::kTentative &&
+        plan.suspected_detector_guard && recent && safe &&
+        plan.tracking_phase == TrackingPhase::kSuspected &&
+        !plan.visual_occlusion_search && !recent_probation_ &&
+        !recovery_probation_ && !output.tentative_motion_conflict &&
+        tentative_control_ &&
+        tentative_control_->frame_id + 1 == plan.frame_id &&
+        recent->quality != QualityLevel::kReliable &&
+        safe->quality == QualityLevel::kReliable &&
+        recent->center_gate && recent->area_gate && recent->aspect_gate &&
+        safe->center_gate && safe->area_gate && safe->aspect_gate &&
+        recent->observation.metrics.raw_score >= config_.weak_score &&
+        recent->observation.metrics.psr >= config_.weak_psr &&
+        recent->observation.metrics.apce >= config_.reliable_apce &&
+        recent->observation.metrics.peak_margin >= config_.weak_peak_margin &&
+        bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.75F &&
+        bbox_iou(tentative_control_->observation_bbox,
+                 recent->observation.bbox) >= 0.50F &&
+        bbox_iou(tentative_control_->observation_bbox,
+                 safe->observation.bbox) >= 0.50F) {
+      // Both tracker templates still follow the same recent tracklet, and two
+      // independent detector batches confirm its location. The reliable Safe
+      // response, rather than the detector box, supplies the accepted sample.
+      selected = safe;
+      disposition = RecentDisposition::kDirect;
+      detector_paired_safe_reanchor = true;
     }
     if (disposition == RecentDisposition::kTentative) {
       const bool paired_extent_verified =
@@ -3991,6 +4019,8 @@ ControllerOutput LongTermController::finish_frame(
     defer_recovery_acceptance(plan, *selected, output);
   } else if (accepted) {
     accept_observation(plan, *selected, acceptance_path, output, response);
+    if (detector_paired_safe_reanchor)
+      output.motion_gate_reason = "DETECTOR_PAIRED_SAFE_REANCHOR";
     if (paired_tracklet_reanchor)
       output.motion_gate_reason = "SUSPECTED_PAIRED_REANCHOR";
     if (recognized_learning_paused) stable_frames_ = 0;
