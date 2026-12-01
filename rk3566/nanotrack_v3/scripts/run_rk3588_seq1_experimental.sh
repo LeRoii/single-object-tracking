@@ -2,9 +2,9 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s\n' "$(basename "$0")"
-  printf 'Run the seq1 experimental interactive build with official NanoTrack weights.\n'
-  printf 'Set NT_DISPLAY to override display :0. Edit config/interactive.conf to change the video.\n'
+  printf 'Usage: %s [--video /absolute/path/to/video]\n' "$(basename "$0")"
+  printf 'Run the experimental interactive build with official NanoTrack weights.\n'
+  printf 'Set NT_DISPLAY to override display :0. Default video comes from config/interactive.conf.\n'
   printf 'Saves frame records and logs in runs/trial-*; video recording is disabled.\n'
 }
 
@@ -12,7 +12,10 @@ if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
   usage
   exit 0
 fi
-if (( $# != 0 )); then
+video_override=
+if (( $# == 2 )) && [[ "$1" == --video ]]; then
+  video_override=$2
+elif (( $# != 0 )); then
   usage >&2
   exit 2
 fi
@@ -33,16 +36,36 @@ if [[ ! -x "$program" ]]; then
   printf 'Program is not executable: %s\n' "$program" >&2
   exit 1
 fi
+if [[ -n "$video_override" && ! -f "$video_override" ]]; then
+  printf 'Video file does not exist: %s\n' "$video_override" >&2
+  exit 1
+fi
 
 mkdir -p "$root/runs"
 run_dir="$(mktemp -d "$root/runs/trial-$(date +%Y%m%d-%H%M%S)-XXXX")"
 run_config="$run_dir/interactive.conf"
-sed -e "s|^controller_config=.*|controller_config=$trial_profile|" \
-    -e "s|^model_dir=.*|model_dir=$official_models|" \
-    "$base_config" > "$run_config"
+while IFS= read -r line || [[ -n "$line" ]]; do
+  case "$line" in
+    controller_config=*) printf 'controller_config=%s\n' "$trial_profile" ;;
+    model_dir=*) printf 'model_dir=%s\n' "$official_models" ;;
+    video=*)
+      if [[ -n "$video_override" ]]; then
+        printf 'video=%s\n' "$video_override"
+      else
+        printf '%s\n' "$line"
+      fi ;;
+    *) printf '%s\n' "$line" ;;
+  esac
+done < "$base_config" > "$run_config"
 if ! grep -qx "controller_config=$trial_profile" "$run_config" ||
-   ! grep -qx "model_dir=$official_models" "$run_config"; then
-  printf 'Missing controller_config or model_dir in %s\n' "$base_config" >&2
+   ! grep -qx "model_dir=$official_models" "$run_config" ||
+   ! grep -q '^video=' "$run_config"; then
+  printf 'Missing controller_config, model_dir or video in %s\n' "$base_config" >&2
+  exit 1
+fi
+video_path=$(sed -n 's/^video=//p' "$run_config" | head -n 1)
+if [[ ! -f "$video_path" ]]; then
+  printf 'Video file does not exist: %s\n' "$video_path" >&2
   exit 1
 fi
 sha256sum "$program" "$run_config" "$trial_profile" \
@@ -53,6 +76,7 @@ fi
 
 printf 'Experimental profile: %s\n' "$trial_profile"
 printf 'Official weights: %s\n' "$official_models"
+printf 'Input video: %s\n' "$video_path"
 printf 'Display: %s\nOutput: %s\nVideo recording: disabled\n' \
   "${NT_DISPLAY:-:0}" "$run_dir"
 printf 'Press R, click the target, D to switch views, Esc to cancel, Q to quit.\n'

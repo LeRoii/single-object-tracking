@@ -592,6 +592,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       }
     }
   }
+  const auto reliable_head = [&](const TrackerObservation& observation) {
+    const auto& metrics = observation.metrics;
+    return metrics.raw_score >= guard_config.reliable_score &&
+        metrics.psr >= guard_config.reliable_psr &&
+        metrics.apce >= guard_config.reliable_apce &&
+        metrics.peak_margin >= guard_config.reliable_peak_margin;
+  };
   bool visual_hit = false;
   bool visual_ambiguous = false;
   bool visual_blocking_used = false;
@@ -611,13 +618,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                    [](const TrackerObservation& observation) {
                                      return observation.template_kind == TemplateKind::kSafe;
                                    });
-    const auto reliable_head = [&](const TrackerObservation& observation) {
-      const auto& metrics = observation.metrics;
-      return metrics.raw_score >= guard_config.reliable_score &&
-          metrics.psr >= guard_config.reliable_psr &&
-          metrics.apce >= guard_config.reliable_apce &&
-          metrics.peak_margin >= guard_config.reliable_peak_margin;
-    };
     continuous_pair = guard_config.suspected_tracklet_hold_enabled &&
         recent != result.observations.end() && safe != result.observations.end() &&
         reliable_head(*recent) && reliable_head(*safe) &&
@@ -788,10 +788,40 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                        return observation.frame_id == frame_id &&
                                            observation.template_kind == TemplateKind::kRecent;
                                      });
+    const auto safe = std::find_if(result.observations.begin(),
+                                   result.observations.end(),
+                                   [frame_id](const TrackerObservation& observation) {
+                                     return observation.frame_id == frame_id &&
+                                            observation.template_kind == TemplateKind::kSafe;
+                                   });
+    const auto& detection = *result.visual_probe_nearest_bbox;
+    const auto center_inside_detection = [&](const BBox& box) {
+      const float cx = box.x + 0.5F * box.width;
+      const float cy = box.y + 0.5F * box.height;
+      return cx >= detection.x && cx <= detection.x + detection.width &&
+             cy >= detection.y && cy <= detection.y + detection.height;
+    };
+    // The committed-size limiter can shrink both tracker boxes while their
+    // decoded extents still cover the visible object. Only independent,
+    // reliable decoded heads that agree with each other and the detection
+    // may corroborate this case; the control box is never replaced here.
+    const bool decoded_pair_corrob =
+        recent != result.observations.end() &&
+        safe != result.observations.end() &&
+        recent->decoded_bbox && safe->decoded_bbox &&
+        reliable_head(*recent) && reliable_head(*safe) &&
+        bbox_iou(recent->bbox, safe->bbox) >= 0.50F &&
+        bbox_iou(*recent->decoded_bbox, *safe->decoded_bbox) >= 0.70F &&
+        bbox_iou(detection, *recent->decoded_bbox) >= 0.50F &&
+        bbox_iou(detection, *safe->decoded_bbox) >= 0.50F &&
+        center_inside_detection(recent->bbox) &&
+        center_inside_detection(safe->bbox);
+    result.visual_probe_decoded_pair_corrob = decoded_pair_corrob;
     if (recent != result.observations.end() &&
         controller_.motion_last_clean_trend_ &&
-        bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >=
-            controller_.config().detector_confirmation_iou &&
+        (bbox_iou(detection, recent->bbox) >=
+             controller_.config().detector_confirmation_iou ||
+         decoded_pair_corrob) &&
         controller_.evaluate(*recent, result.plan).quality == QualityLevel::kReliable) {
       const auto response = controller_.response_baseline_.evaluate(recent->metrics);
       if (response.reference) {

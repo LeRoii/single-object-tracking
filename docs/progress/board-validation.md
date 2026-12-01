@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T04:15:00+08:00 同步对照定位视觉误搜索并准备新试验启动脚本
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码基线 `da319b93c48fd67585fd813ec7644c8876d530a5`，本轮开始仅有该轮视觉佐证补丁在工作区；旧试验板端目录不覆盖。基线独立 RK3588 根 `/home/neardi/Project/SOT/nt-sync-det-da319b9` 原生 CTest 26/26，程序 SHA-256 `14bc0249e2d93bf10f2a7dbc8186acc3bdde9fb4ebc98cb10e21d030fb5e6e1a`，输入仍是官方 NanoTrack、VisDrone9 detector 和 `/home/neardi/Project/SOT/seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`）。
+- 实际两次运行同参数同步回放 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复仅改输出名为 `seq1-repeat30`。CSV SHA-256 分别为 `2d4828bd5c6f2a569c0d8a8165b94ddd4c2a604bbe42776ff1e38d7caa1918bf`、`ac17b38ae7efdd6d25c200bd3c553f77f42cf2b18449fae6e15dbbb713e677dd`。两次覆盖 0–2876 共 2877 帧，逐帧状态、跟踪框、接受/重捕、模板、候选和状态原因完全一致；两次均 SEARCHING 1464 帧：918–920、1061–1069、1425–2876。同步回放仅是确定性因果对照，不代表异步 GUI 性能。
+- 第 1425 帧 detector 框 `(664.73,482.54,105.37,90.60)`，Recent 解码框约 `(667.98,492.96,100.64,97.13)`，Safe 解码框约 `(669.68,492.70,99.86,97.25)`，都覆盖可见白车；两个原始响应 PSR 6.929/7.471、APCE 16.057/16.739。旧视觉佐证使用缩小后的 Recent 框算与 detector IoU，仅 0.272592，`visual_target_corrob=0` 并触发 `VISUAL_OCCLUSION_SEARCH`。新试验仅在两路可靠解码框彼此重合、都与唯一 detector 框重合、两个处理框中心均在检测内、响应相对基线未共同退化时允许解除该误判；跟踪/控制框仍走原流程。新增日志 `VISUAL_PROBE decoded_pair` 便于审计。
+- 主机实际执行 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；新增正例验证尺寸缩小但两路原始框与检测一致仍保持 TRACKING，反例验证 Safe 原始框分叉仍 SEARCHING。试验交互脚本 `scripts/run_rk3588_seq1_experimental.sh` 增加可选 `--video /absolute/path`，每次生成独立运行配置与日志，绑定官方模型并显式不保存视频。此处未声称板端新源码或人工 GUI 验收，状态 HOLD。
+
+### Handoff
+
+- 将源码、脚本一起提交后在新 RK3588 隔离目录原生构建/CTest，完整及重复同步 seq1 回放；再用默认异步路径复核身份和搜索。测试通过前不合 main/Debug，也不推进生产 handoff。
+
 ## 2026-12-02T03:57:28+08:00 固定 detector 时序的 headless 对照入口
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `0cb22da9b32f937df7a2e2fad07e827dace9ba43`，开始干净。新 `--synchronous-detector` 仅允许带 detector 模型的 headless 文件回放；封装现有 YOLO adapter 的阻塞检测，使每次提交的 detector 批次在该帧内完成并经原 `poll` 交给运行时。默认异步交互和回放路径未改；此选项是因果对照协议，不能替代真实交互时序验收。`REPLAY` 日志记录该开关。

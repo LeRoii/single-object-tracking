@@ -2008,7 +2008,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   const auto run = [](float apce, float peak_margin,
                       float detector_confidence, bool expect_corrob,
                       bool diagnostic = false, bool local_recovery = false,
-                      bool expect_local = true, bool extended_reuse = false) {
+                      bool expect_local = true, bool extended_reuse = false,
+                      bool expanded_decoded = false,
+                      bool divergent_safe_decoded = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2031,9 +2033,10 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     DetectorBatch batch;
     // The 120-pixel visual crop maps this canvas box back to the 20x20
     // tracker observation around (40,30).
-    batch.candidates.push_back(
-        DetectorCandidate{BBox{267.0F, 240.0F, 53.0F, 53.0F},
-                          detector_confidence, 2});
+    batch.candidates.push_back(DetectorCandidate{
+        expanded_decoded ? BBox{240.0F, 213.0F, 107.0F, 107.0F}
+                         : BBox{267.0F, 240.0F, 53.0F, 53.0F},
+        detector_confidence, 2});
     detector.blocking_batch = batch;
     LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
     std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
@@ -2046,21 +2049,37 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       const ResponseMetrics metrics{0.92F, 0.90F, 7.0F, apce, peak_margin};
       const BBox shrinking{plan.predicted_bbox.x + 2.0F, plan.predicted_bbox.y,
                            plan.predicted_bbox.width, plan.predicted_bbox.height * 0.95F};
+      const bool use_expanded = expanded_decoded && plan.frame_id >= 6;
+      const BBox decoded = use_expanded ? BBox{30.0F, 20.0F, 40.0F, 40.0F}
+                                        : shrinking;
+      const BBox safe_decoded = use_expanded && divergent_safe_decoded
+                                    ? BBox{110.0F, 20.0F, 40.0F, 40.0F}
+                                    : decoded;
       tracker.observation_override = std::vector<TrackerObservation>{
           TrackerObservation{plan.frame_id, plan.timestamp_ms, shrinking,
                              metrics, TemplateKind::kRecent, tracker.search_token + 1,
-                             shrinking},
+                             decoded},
           TrackerObservation{plan.frame_id, plan.timestamp_ms, shrinking,
                              metrics, TemplateKind::kSafe, tracker.search_token + 1,
-                             shrinking}};
+                             safe_decoded}};
     };
+    if (expanded_decoded) {
+      detector.blocking_batch->candidates[0].bbox =
+          BBox{267.0F, 240.0F, 53.0F, 53.0F};
+    }
     std::fill(pixels.begin(), pixels.end(), 0);
     const auto suspect = runtime.process_frame(image, 5, 200);
     expect_true(suspect.output.tracking_phase == TrackingPhase::kSuspected,
                 "response dip enters SUSPECTED before the visual probe");
+    if (expanded_decoded) detector.blocking_batch = batch;
     const auto probed = runtime.process_frame(image, 6, 240);
     expect_true(probed.visual_probe_hit,
                 "same-frame detector sees the tracker-sized target");
+    if (expanded_decoded) {
+      expect_true(probed.visual_probe_decoded_pair_corrob ==
+                      !divergent_safe_decoded,
+                  "decoded extent corroboration requires both tracker heads to agree");
+    }
     expect_true(diagnostic
                     ? probed.visual_local_probe_crop.has_value() &&
                           probed.visual_local_probe_observations.size() == 2 &&
@@ -2124,6 +2143,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     }
   };
   run(12.0F, 0.15F, 0.8F, true, true);
+  run(12.0F, 0.15F, 0.8F, true, false, false, true, false, true);
+  run(12.0F, 0.15F, 0.8F, false, false, false, true, false,
+      true, true);
   run(9.0F, 0.15F, 0.8F, false);
   run(12.0F, 0.04F, 0.8F, false);
   run(12.0F, 0.15F, 0.45F, false);
