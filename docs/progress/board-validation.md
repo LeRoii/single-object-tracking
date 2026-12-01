@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T03:01:58+08:00 双模板共同暂定试验两次板端全段仍失败
+
+- 源码 `253928306a8d9e4f516bcdf512e8e8025a876eba`，源码包 `/tmp/nt-paired-tracklet-2539283.tar.gz` SHA-256 `9a30f87c469882a3be614a6e8978db556aeec59d2f97b87810b9fede212cbd85`，板端脚本 `/tmp/nt-paired-tracklet-2539283-board.sh` SHA-256 `12d1821cd35fb2858e5288be9d6c215640214140b0b8be08265dee684efddb10`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-tracklet-2539283`，原生 CTest 26/26 PASS；二进制 SHA-256 `e4934374aea315222a500725655d8ff50ed1378e3d1bbc1e5d454a6289721e06`，回放/交互/试验 profile SHA-256 分别为 `888bbc64fdc7feb354671b2edc31fd2f94c48fcccbf37425a6ea6659adbfc38f`、`6331d72826d36a508cf81f423002cee007f1e8b8673d996b13ea9e278d7da36d`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，脚本 `run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频、无视频输出。
+- 首轮实际执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复仅改输出名为 `seq1-repeat30`。两次均 0–2876 共 2877 帧。首轮 CSV SHA-256 `b81e96e597d37e8da79c6b52e4c79a830000eb9781a154890e65ced9ef270840`，SEARCHING 302 帧：906–916、1125–1392、1497–1519；共同暂定标记仅 1457 帧一次。重复 CSV SHA-256 `c3c5ee6d25de6fae46ebbc5aa209311fa1fbd6ab327708daaf0e1b10b5da533f`，SEARCHING 1482 帧：903–906、1075–1081、1406–2876；共同暂定标记 6 帧。两次波动很大，零搜索仍 FAIL，不能据首轮总数宣称改善。
+- 重复回放第 1403–1405 帧 Recent/Safe 同落可见白车局部，raw 均 >0.9、PSR 3.3–3.6、APCE 8–9，却因属于弱/拒绝质量且 `corroborated_visual_crop` 未设置，下一帧暂定裁剪资格消失，回到滞后约 30px 的运动中心；第 1406 帧 Safe 落在该旧中心，Recent 仍落白车顶部、margin 0.001，随即搜索。首轮第 1125 帧 Recent 仍邻近画面中的小白车，而 Safe raw 0.254；第 1497 帧双头移到白车右侧路面，直接保持暂定有身份风险。仅放宽分数不能同时解决两种情况。
+
+### Handoff
+
+- 保留两次失败证据，不合 main/Debug。下一步验证双头一致但质量低时的**下一帧暂定裁剪连续性**，并对双头一起漂到路面保留否决；再审视 detector 漏检及 tracker-only 重捕路径。
+
 ## 2026-12-02T02:53:09+08:00 双模板连续一致的暂定跟踪试验源码
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `aaf66a4`，开始干净。上一轮第 1425 帧白车仍可见、Recent/Safe 同落车顶且各与上一暂定框连续：Recent raw 0.864/PSR 3.667/APCE 9.204，Safe raw 0.789/PSR 3.227/APCE 7.879。旧短时佐证因每头各差一个绝对可靠门而直接搜索，并在下一帧改用滞后的运动中心裁剪。试验开关下新增双模板共同暂定路径：两框 IoU≥0.50、两头分别与上一暂定框连续、尺寸有效、至少一头 raw≥可靠且另一头 raw≥弱、两头 PSR≥0.75×弱门、APCE≥0.90×可靠门、峰值 margin≥弱门；沿用现有视觉遮挡否决、模板 probation 排除和相邻帧限制。只输出 SUSPECTED 观察，不学习可信运动、尺寸或模板；任一头明显失配仍可搜索。
