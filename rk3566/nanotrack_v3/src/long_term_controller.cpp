@@ -3369,10 +3369,9 @@ ControllerOutput LongTermController::finish_frame(
       }
     }
     bool tracklet_hold_used = false;
-    // In SUSPECTED, a lagging motion model can reject a still continuous
-    // NanoTrack tracklet. Use the frozen Safe head only when its absolute
-    // response is strong and it remains on the immediately preceding visual
-    // observation. A weak Recent head may split for one frame; two strong but
+    // In SUSPECTED, a lagging motion model can reject a continuous tracklet.
+    // The frozen Safe head may carry a collapsing Recent response, or confirm
+    // a stronger Recent response on the same nearby object. Two strong but
     // spatially separate heads remain an identity conflict. This never learns
     // trusted motion or a template, and visual occlusion remains a hard veto.
     if (config_.suspected_tracklet_hold_enabled &&
@@ -3397,7 +3396,10 @@ ControllerOutput LongTermController::finish_frame(
           recent_metrics.apce >= config_.weak_apce &&
           recent_metrics.peak_margin >= config_.weak_peak_margin;
       const bool recent_response_split =
-          recent_metrics.raw_score < config_.weak_score &&
+          (recent_metrics.raw_score < config_.weak_score ||
+           (recent_metrics.psr < config_.weak_psr &&
+            recent_metrics.apce < config_.reliable_apce &&
+            recent_metrics.peak_margin < config_.weak_peak_margin)) &&
           safe_metrics.raw_score - recent_metrics.raw_score >=
               0.5F * (config_.reliable_score - config_.weak_score);
       const bool strong_safe_response =
@@ -3410,19 +3412,6 @@ ControllerOutput LongTermController::finish_frame(
           safe_metrics.raw_score >= config_.weak_score &&
           safe_metrics.raw_score - recent_metrics.raw_score >=
               config_.reliable_score - config_.weak_score &&
-          safe_metrics.psr >= config_.weak_psr &&
-          safe_metrics.apce >= config_.reliable_apce &&
-          safe_metrics.peak_margin >= config_.weak_peak_margin;
-      const float score_span = config_.reliable_score - config_.weak_score;
-      const bool paired_weak_response =
-          agreement >= 0.70F &&
-          recent_metrics.raw_score >= config_.weak_score - 0.25F * score_span &&
-          recent_metrics.raw_score < config_.weak_score &&
-          safe_metrics.raw_score >= config_.weak_score + 0.25F * score_span &&
-          safe_metrics.raw_score - recent_metrics.raw_score >= 0.5F * score_span &&
-          recent_metrics.psr >= config_.weak_psr &&
-          recent_metrics.apce >= config_.reliable_apce &&
-          recent_metrics.peak_margin >= config_.weak_peak_margin &&
           safe_metrics.psr >= config_.weak_psr &&
           safe_metrics.apce >= config_.reliable_apce &&
           safe_metrics.peak_margin >= config_.weak_peak_margin;
@@ -3443,10 +3432,38 @@ ControllerOutput LongTermController::finish_frame(
             return decoded.width >= decoded_bound.width &&
                    decoded.height >= decoded_bound.height;
           }());
-      if ((strong_safe_response || emergency_safe_response ||
-           paired_weak_response) && continuous &&
-          size_valid && (paired || recent_response_split)) {
-        selected = safe;
+      const auto& recent_box = recent->observation.bbox;
+      const bool recent_continuous =
+          bbox_iou(previous, recent_box) >= 0.25F &&
+          normalized_center_distance(previous, recent_box) <= 0.50F &&
+          area_log_delta(previous, recent_box) <=
+              std::min(0.50F, config_.max_area_log_change) &&
+          aspect_log_delta(previous, recent_box) <=
+              std::min(0.40F, config_.max_aspect_log_change);
+      const auto recent_bounded = constrain_tracker_observation_dimensions(
+          recent_box, current_bbox_, frame_size_);
+      const bool recent_size_valid =
+          recent_box.width >= recent_bounded.width &&
+          recent_box.height >= recent_bounded.height;
+      // A strong Recent response can continue provisionally when a weaker
+      // frozen Safe head agrees on the same nearby object. The Safe head is
+      // corroboration, not a replacement for the stronger Recent position.
+      const bool corroborated_recent = agreement >= 0.40F &&
+          recent_continuous && recent_size_valid && continuous && size_valid &&
+          recent->center_gate && recent->area_gate && recent->aspect_gate &&
+          recent_metrics.raw_score >= config_.reliable_score &&
+          recent_metrics.psr >= config_.weak_psr &&
+          recent_metrics.apce >= config_.reliable_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin &&
+          safe_metrics.raw_score >= config_.weak_score &&
+          safe_metrics.psr >= 0.8F * config_.weak_psr &&
+          safe_metrics.apce >= config_.reliable_apce &&
+          safe_metrics.peak_margin > 0.0F;
+      const bool rescued_safe =
+          (strong_safe_response || emergency_safe_response) && continuous &&
+          size_valid && (paired || recent_response_split);
+      if (corroborated_recent || rescued_safe) {
+        selected = corroborated_recent ? recent : safe;
         if (selected->quality == QualityLevel::kRejected)
           selected->quality = QualityLevel::kWeak;
         disposition = RecentDisposition::kTentative;

@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T02:10:36+08:00 连续双模板暂定佐证与视觉漏检复核试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `b63e285`，工作区干净。本次移除在两次板端回放中未触发的第 645 帧特化弱响应桥接；在已有 `suspected_tracklet_hold_enabled` 试验开关下加入两条通用连续轨迹佐证：Recent 响应形状同时低于 PSR/APCE/margin 弱门而 Safe 强且仍与上一暂定框连续时，允许 Safe 暂定接管；Recent 绝对响应强、Safe 分数及形状有下限、两框 IoU≥0.40 且各自与上一暂定框连续时，允许 Recent 继续暂定。两者均不更新可信运动或模板，分叉/远处头仍拒绝。局部 detector 连续漏检只有在不存在两头强响应且轨迹连续时才可单独撤销此前 detector guard；这针对上一轮第 1446 帧白车可见、两头强且一致却被 detector 漏检硬搜索的反例。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，`git diff --check` PASS。控制器测试覆盖弱 Recent 形状崩塌、强 Recent 与较弱 Safe 一致、Safe PSR 不足、分叉/远处/视觉否决；运行时测试覆盖已经受 detector 保护时的两次漏检：单头仍撤销、两强连续头暂不撤销、无保护时漏检不强搜。本阶段尚无 RK3588 执行效果，状态 HOLD。
+
+### Handoff
+
+- 下一步以精确提交在独立 RK3588 根原生构建/CTest，官方 NanoTrack 权重完整且重复回放 seq1，核查 SEARCHING 区间、实际 `SUSPECTED_TRACKLET_HOLD` 与可见目标身份。未满足零搜索且不跟错前不合 main/Debug，不作生产 handoff。
+
 ## 2026-12-02T02:02:49+08:00 成对弱响应试验两次板端回放未触发该路径
 
 - 源码 `8464df4a7e097e932e4d2ff961ed333f7dbf9d78`，源码包 `/tmp/nt-paired-weak-8464df4.tar.gz` SHA-256 `852e6a81f67eebaccdaa9b2a4e8efaa0f7ef24331e2e5ff40e7fcb572967163a`，板端脚本 `/tmp/nt-paired-weak-8464df4-board.sh` SHA-256 `d04f4e368e3b0934cde7cb0f7d93af558a07b49dec88b25ed2f08ff43adbe0e6`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-weak-8464df4`，原生 CTest 26/26 PASS，二进制 SHA-256 `11c4712e23609d3b32470291af6e0ac5745543f5682d06450c6f1186e2efd4c6`，回放配置 `6d3fa0c29535cc16729c72f4b8a61fa193815876d861af4eef8a5792a37ef0e3`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`；官方 NanoTrack 与既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无视频输出。

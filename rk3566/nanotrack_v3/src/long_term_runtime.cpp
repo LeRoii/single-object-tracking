@@ -596,6 +596,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   bool visual_ambiguous = false;
   bool visual_blocking_used = false;
   bool visual_batch_valid = false;
+  bool continuous_pair = false;
   if (visual_suspect_bright_ratio_ > 0.0F &&
       previous_output_phase_ == TrackingPhase::kSuspected &&
       result.target_class.target_class_id == 2 &&
@@ -617,7 +618,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           metrics.apce >= guard_config.reliable_apce &&
           metrics.peak_margin >= guard_config.reliable_peak_margin;
     };
-    const bool continuous_pair = guard_config.suspected_tracklet_hold_enabled &&
+    continuous_pair = guard_config.suspected_tracklet_hold_enabled &&
         recent != result.observations.end() && safe != result.observations.end() &&
         reliable_head(*recent) && reliable_head(*safe) &&
         bbox_iou(recent->bbox, safe->bbox) >=
@@ -850,6 +851,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (visual_batch_valid) {
     guarded_visual_misses_ = visual_hit ? 0 : guarded_visual_misses_ + 1;
     if (guard_protection_active_ && guarded_visual_misses_ >= 2 &&
+        !continuous_pair &&
         previous_output_phase_ == TrackingPhase::kSuspected) {
       result.plan.visual_occlusion_search = true;
     }
@@ -890,7 +892,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   };
   if (guard_config.visual_probe_tracker_recovery_enabled &&
       !controller_.recovery_probation_ && !controller_.recent_probation_ &&
-      !(guard_protection_active_ && guarded_visual_misses_ >= 2)) {
+      (!(guard_protection_active_ && guarded_visual_misses_ >= 2) ||
+       continuous_pair)) {
     const bool fresh_local = visual_hit && !visual_ambiguous &&
         result.visual_probe_nearby_candidates == 1 &&
         result.visual_probe_nearest_confidence &&

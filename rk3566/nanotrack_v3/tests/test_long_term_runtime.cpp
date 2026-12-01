@@ -2426,10 +2426,11 @@ void test_visual_probe_preserves_pending_guard_detection() {
 
 void test_guarded_visual_miss_revocation() {
   using namespace nanotrack;
-  const auto run = [](bool guard_enabled) {
+  const auto run = [](bool guard_enabled, bool paired_heads = false) {
     ControllerConfig config;
     config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = guard_enabled;
+    config.suspected_tracklet_hold_enabled = paired_heads;
     config.suspected_detector_guard_required_hits = 2;
     config.detector_interval_ms = 40;
     config.detector_stale_ms = 150;
@@ -2466,6 +2467,12 @@ void test_guarded_visual_miss_revocation() {
           TrackerObservation{plan.frame_id, plan.timestamp_ms,
                              BBox{40, 30, 20, 20}, metrics,
                              TemplateKind::kRecent, tracker.search_token + 1}};
+      if (paired_heads && plan.template_run_mode == TemplateRunMode::kRecentAndSafe) {
+        tracker.observation_override->push_back(
+            TrackerObservation{plan.frame_id, plan.timestamp_ms,
+                               BBox{40, 30, 20, 20}, metrics,
+                               TemplateKind::kSafe, tracker.search_token + 1});
+      }
     };
     std::vector<RuntimeFrameResult> frames;
     for (int frame = 1; frame <= 7; ++frame) {
@@ -2500,6 +2507,26 @@ void test_guarded_visual_miss_revocation() {
   }
   expect_true(two_misses_searched,
               "two fresh visual misses revoke prior detector guard support");
+  const auto paired = run(true, true);
+  int paired_misses = 0;
+  bool paired_miss_preserved = false;
+  for (const auto& frame : paired) {
+    if (frame.visual_probe_ran && !frame.visual_probe_hit) {
+      ++paired_misses;
+      if (paired_misses == 2 && !frame.plan.visual_occlusion_search &&
+          frame.output.tracking_phase != TrackingPhase::kSearching) {
+        paired_miss_preserved = true;
+      }
+    } else {
+      paired_misses = 0;
+    }
+  }
+  expect_true(paired_miss_preserved,
+              "detector misses cannot veto two strong continuous tracker heads: misses=" +
+                  std::to_string(paired_misses) + " last_phase=" +
+                  std::to_string(static_cast<int>(paired.back().output.tracking_phase)) +
+                  " last_visual=" +
+                  std::to_string(paired.back().plan.visual_occlusion_search));
   const auto unguarded = run(false);
   expect_true(std::none_of(unguarded.begin(), unguarded.end(),
                   [](const RuntimeFrameResult& frame) {
