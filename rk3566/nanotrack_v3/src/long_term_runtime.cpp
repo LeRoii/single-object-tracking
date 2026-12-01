@@ -545,14 +545,30 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         const float displacement = std::hypot(
             b.x+b.width/2-current_crop.x-current_crop.width/2,
             b.y+b.height/2-current_crop.y-current_crop.height/2);
-        float crop_width=trusted.width,crop_height=trusted.height;
+        const bool expand_extent =
+            result.plan.tracking_phase == TrackingPhase::kSuspected &&
+            (b.width > 1.2F * current_crop.width ||
+             b.height > 1.2F * current_crop.height);
+        const float crop_width = expand_extent
+            ? std::min(std::max(current_crop.width, b.width), 2.0F * trusted.width)
+            : trusted.width;
+        const float crop_height = expand_extent
+            ? std::min(std::max(current_crop.height, b.height), 2.0F * trusted.height)
+            : trusted.height;
         // Small detector/tracker center differences are normal during turns.
         // Do not perturb a crop that already agrees with the original instance.
-        if (displacement > .25F*std::hypot(trusted.width,trusted.height)) {
-          inference_plan.predicted_bbox = clip_bbox({b.x+b.width/2-crop_width/2,
+        if (displacement > .25F*std::hypot(trusted.width,trusted.height) ||
+            expand_extent) {
+          const BBox guided = clip_bbox({b.x+b.width/2-crop_width/2,
               b.y+b.height/2-crop_height/2,crop_width,crop_height},image.width,image.height);
-          inference_plan.tentative_visual_crop.reset();
-          result.instance_guide_crop = inference_plan.predicted_bbox;
+          if (expand_extent) {
+            inference_plan.tentative_visual_crop = guided;
+            result.instance_guide_extent_expanded = true;
+          } else {
+            inference_plan.predicted_bbox = guided;
+            inference_plan.tentative_visual_crop.reset();
+          }
+          result.instance_guide_crop = guided;
           result.instance_guide_applied = true;
         } else {
           result.instance_guide_reason = "CENTER_AGREEMENT";

@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T05:05:00+08:00 默认异步重复回放与疑似状态裁剪尺度试验
+
+- 已提交源码 `codex/visible-target-guard@6fcd4e608c0ae27d4b4481b9b62bde6256a6199c` 的板端独立目录 `/home/neardi/Project/SOT/nt-instance-seed-6fcd4e6` 原生 CTest 26/26 PASS，程序 SHA-256 `4d03fc7625a1e1831ad03f99a1c5e5192bf86e32a5917ab6430788876f117898`，源码包 `/tmp/nt-instance-seed-6fcd4e6.tar.gz` SHA-256 `14547b10611c321f93c854bdfb50d2795420ae00b06cb72ee0964245064834cd`。官方权重、VisDrone9 detector、seq1 输入不变；默认异步 30 FPS、无视频输出。两次均覆盖 0–2876 共 2877 帧：`runs/seq1-async30.csv` SHA-256 `b0d080370a7d510007d5f33211888f9b768e7c75acb8de1e46062b295285144a`，SEARCHING 129 帧（901–917、1157–1162、1375–1382、1441–1538）；`runs/seq1-async-repeat30.csv` SHA-256 `b6385d4da35bfc3755ea5e1e288bd9e5ba60e35bc72083799f60394c5e1c1dad`，SEARCHING 118 帧（910–916、1089–1096、1377–1387、1440–1531）。因果改进明显，但零搜索仍 FAIL；不同异步调度的搜索区间不能当成逐帧同条件比较。
+- 1437–1450 帧画面对照 `/tmp/nt-guide-1441-compare.jpg`：1439 帧 detector 实例建议的完整车框约 `143×170`，当前推理裁剪仍约 `90×92`，接下来 NanoTrack 框偏向车右侧路面。新试验只在 SUSPECTED 且新鲜唯一实例建议框比现裁剪任一边大 20% 以上时，临时把**推理裁剪**扩大到实例尺寸，单边不超过原可信尺寸 2 倍；原始运动预测、观察接受和控制授权仍走既有规则，并在 `INSTANCE_GUIDE` 日志记录 `expanded`。本改动基于现象提出，尚未宣称板端有效。
+- 主机实际执行 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；`git diff --check` PASS。工作树起点是上节 `6fcd4e6`，本节与源码同提交；结果提交可用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。板端已有 `run-experimental.sh` 经本轮登录复核：`bash -n`、`--help` PASS，脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，不保存视频；人工可执行 `cd /home/neardi/Project/SOT/nt-instance-seed-6fcd4e6 && ./run-experimental.sh`。
+
+### Handoff
+
+- 新源码提交后在 RK3588 新隔离目录原生编译/CTest，用官方权重重复默认异步完整 seq1；核查裁剪实际扩大与后续目标身份。零搜索和身份安全未验证前 HOLD，不合 main/Debug，不推进生产 handoff。
+
 ## 2026-12-02T04:46:00+08:00 异步回放暴露引导器未初始化并准备修正
 
 - 现有 `a4fa00280d03aa7dcc944d9b0d9d1a7d8caa6638` 程序/官方权重/同一 seq1 视频，在板端 `/home/neardi/Project/SOT/nt-reanchor-extent-a4fa002` 执行与上一节相同的完整命令，仅去掉 `--synchronous-detector`，输出 `runs/seq1-async30.csv` SHA-256 `d8743becf2961133395c73f5fc72725f164593919190080b5bfb7c8a7fcb06db`。0–2876 共 2877 帧，SEARCHING **1458** 帧：896–904、1070–1076、1435–2876。第 1435 帧开始长搜索，不能用同步版 12 帧代表默认交互时序。
