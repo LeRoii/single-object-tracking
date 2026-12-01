@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:07:07+08:00 首次 SUSPECTED 前单次检测命中的短时留存试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `d04e82dea005e8dc84d198004202d81c0d7ee453`，开始时干净；本节与源码/测试同提交，结果提交以 Git 历史为准。`98a0eae` 板端第 643 帧显示检测得到新鲜、唯一、同类且与 Recent 重合的框，正常跟踪输出却清除了首次命中；第 644 帧进入 SUSPECTED，第 645 帧没有待确认检测而搜索。本次仅在试验开关 `suspected_tracklet_hold_enabled` 下、正常跟踪已接受 Recent 且检测源/当前框连续、新鲜、唯一并通过 IoU 门时，把该一次命中跨正常跟踪输出保留；新一帧无检测且仍正常跟踪时清除，现有过期检查和第二次独立检测确认门保留。检测不单独授权跟踪框、运动更新或控制。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；日志 `/tmp/nt-entry-hit-build.log`、`/tmp/nt-entry-hit-ctest.log` SHA-256 `9aefab3c6ae6eb3dca7e90c7af0738481c3e9d55fda67b1e1bb6e9e62ed3cdfb`、`60a3e588292a820cf783d64083177ccf5ff222e4c97ad4906afdf288fbf107a8`；`git diff --check` PASS。单测覆盖正常跟踪到 SUSPECTED 的留存、限时过期、关闭开关、重叠歧义、类别不符和检测过期。此处尚无新版板端效果，仍 HOLD。
+
+### Handoff
+
+- 下一步独立 RK3588 原生构建、CTest、官方权重全段 30 FPS seq1 回放并核对目标身份；main、Debug 和正式 handoff 不变。
+
 ## 2026-12-02T01:04:00+08:00 Safe 调度修正的完整板端回放与交互脚本核验
 
 - 试验分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `98a0eae21c5298a86ef271133d9740fbb0bfb92a`，独立板端目录 `/home/neardi/Project/SOT/nt-safe-schedule-98a0eae`。源码包 `/tmp/nt-safe-schedule-98a0eae.tar.gz` SHA-256 `682747bbff1d4d2c556d9d8b45c3fbeecdd3e14e227a59040ec1f980b6ad48ff`，板端构建脚本 `/tmp/nt-safe-schedule-98a0eae-board.sh` SHA-256 `f24d878ef87cbb11b8b650e03fa3f72306603f287a070758ba3e0bf9ebd5c160`。RK3588 原生 CTest 26/26 PASS；程序 SHA-256 `2a30273cb28f5ec4221f7615f51622fe82a400d0652db90c0092d506cfafd5c5`，试验 profile SHA-256 `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。

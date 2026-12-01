@@ -2742,6 +2742,97 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
               "wrong-class detector cannot change published tracking dimensions");
 }
 
+void test_display_hit_before_suspicion(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox target{40, 30, 20, 20};
+  const auto run = [&](bool carry_enabled, bool duplicate = false,
+                       bool wrong_class = false, bool stale = false) {
+    ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_tracklet_hold_enabled = carry_enabled;
+    config.suspected_detector_guard_min_confidence = 0.35F;
+    config.suspected_detector_guard_min_iou = 0.50F;
+    config.suspected_detector_guard_required_hits = 2;
+    config.adaptive_display_enabled = true;
+    config.display_detector_refresh_enabled = true;
+    config.display_detector_min_interval_ms = 40;
+    config.display_detector_initial_interval_ms = 40;
+    config.detector_interval_ms = 40;
+    config.detector_stale_ms = 150;
+    config.reliable_psr = 5.0F;
+    config.reliable_peak_margin = 0.04F;
+    config.response_psr_drop_ratio = 0.20F;
+    config.occlusion_peak_margin_drop = 0.05F;
+    config.stable_frames_for_update = 99;
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.complete_immediately = true;
+    detector.source_age_ms = stale ? 200 : 0;
+    detector.automatic_candidates = {{target, 0.80F, wrong_class ? 0 : 2}};
+    if (duplicate) detector.automatic_candidates.push_back({target, 0.75F, 2});
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, target, 0, 0);
+    int phase = 0;
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      const auto metrics = phase == 0
+          ? ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F}
+          : phase == 1
+              ? ResponseMetrics{0.75F, 0.75F, 6.0F, 12.0F, 0.05F}
+              : ResponseMetrics{0.20F, 0.20F, 6.0F, 12.0F, 0.05F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
+                             metrics, TemplateKind::kRecent,
+                             tracker.search_token + 1}};
+    };
+    std::vector<RuntimeFrameResult> frames;
+    for (int frame = 1; frame <= 20; ++frame) {
+      auto result = runtime.process_frame(image, frame, frame * 40);
+      if (phase == 0 && result.guard_reused_display &&
+          result.output.tracking_phase == TrackingPhase::kTracking &&
+          result.guard_batch_received) {
+        phase = 1;
+        detector.next_batch.reset();
+        detector.enabled = false;
+      } else if (phase > 0) {
+        ++phase;
+      }
+      frames.push_back(std::move(result));
+      if (phase >= 5) break;
+    }
+    return frames;
+  };
+  const auto supported = run(true);
+  const auto baseline = run(false);
+  const auto duplicate = run(true, true);
+  const auto wrong_class = run(true, false, true);
+  const auto stale = run(true, false, false, true);
+  for (const auto* frames : {&supported, &baseline, &duplicate, &wrong_class, &stale}) {
+    expect_true(frames->size() >= 5 && (*frames)[frames->size() - 5].guard_reused_display,
+                "test reaches a display batch while normal tracking is accepted");
+  }
+  const auto& hit = supported[supported.size() - 5];
+  const auto& tentative = supported[supported.size() - 4];
+  const auto& low = supported[supported.size() - 3];
+  const auto& expired = supported[supported.size() - 1];
+  expect_true(hit.guard_matching_candidates == 1 &&
+                  hit.output.tracking_phase == TrackingPhase::kTracking &&
+                  tentative.output.tracking_phase == TrackingPhase::kSuspected &&
+                  low.plan.suspected_detector_pending &&
+                  low.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !low.output.accepted && !low.output.motion_update_valid &&
+                  !expired.plan.suspected_detector_pending,
+              "one pre-suspicion display hit only grants time-limited tentative evidence");
+  for (const auto* frames : {&baseline, &duplicate, &wrong_class, &stale}) {
+    const auto& low_negative = (*frames)[frames->size() - 3];
+    expect_true(!low_negative.plan.suspected_detector_pending &&
+                    !low_negative.output.accepted,
+                "disabled, ambiguous, wrong-class, and stale hits grant no tentative evidence");
+  }
+}
+
 void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const auto run = [&](std::vector<DetectorCandidate> candidates,
@@ -3557,6 +3648,7 @@ int main() {
   test_lower_band_visibility_veto();
   test_guard_confirmation_waits_one_frame_for_reliable_tracker(image);
   test_suspected_detector_guard(image);
+  test_display_hit_before_suspicion(image);
   test_delayed_display_guard_on_moving_target(image);
   test_tracking_size_detector_evidence(image);
   test_detector_aligned_initialization(image);

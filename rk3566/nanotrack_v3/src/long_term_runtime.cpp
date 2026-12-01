@@ -1387,7 +1387,21 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       (next_guard_confirmation && frame_id > next_guard_confirmation->frame_id)) {
     next_guard_confirmation.reset();
   }
-  if (!guard_stream_active_) {
+  // A unique display refresh can arrive one frame before the first tentative
+  // output. Keep that fresh hit across the TRACKING -> SUSPECTED boundary so
+  // the next frame may wait for independent confirmation. It never authorizes
+  // an accepted observation, motion update, or detector-only recovery.
+  const bool carry_entry_hit = guard_config.suspected_tracklet_hold_enabled &&
+      result.guard_reused_display && result.guard_matching_candidates == 1 &&
+      next_guard_hits == 1 && guard_source_fresh && current_guard_box &&
+      guard_source_iou &&
+      *guard_source_iou >= guard_config.suspected_detector_guard_min_iou &&
+      recent != result.observations.end() &&
+      bbox_iou(*current_guard_box, recent->bbox) >=
+          guard_config.suspected_detector_guard_min_iou * 0.6F &&
+      result.output.tracking_phase == TrackingPhase::kTracking &&
+      result.output.accepted && result.output.selected_template == TemplateKind::kRecent;
+  if (!guard_stream_active_ && !carry_entry_hit) {
     next_guard_confirmation.reset();
     next_guard_hits = 0;
     next_guard_source_ms.reset();
