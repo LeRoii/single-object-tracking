@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T00:05:24+08:00 seq1 局部 NanoTrack 探针板端诊断
+
+- 诊断源码 `74c5817369a06f49f18f7a68ae743bb2e0214c4a`；源码包 `/tmp/nt-local-probe-74c5817.tar.gz` SHA-256 `ef7d579ee113403187960de3a78aaee19b3b0f08b2d32ed5542e1a4b59e5beda`，板端独立目录 `/home/neardi/Project/SOT/nt-local-probe-74c5817`，原生 CTest 26/26，程序 SHA-256 `19b236c443c65fa7a90d893675602368df87e942eddde788f29fe87f1de32981`、入口配置 SHA-256 `8886bbbdaeeea27bff39ce4fddc0ac8ef7c4197b25c1e72f675eaf1bdf83a2c9`、局部探针 profile 主机 SHA-256 `7851395c4dfad2818801f84cf656557d1a266b68a4cb6bedfb3fd458a863691e`。官方权重、既有 VisDrone9 detector、同一 seq1 输入；完整回放命令沿用基线，只改目录与配置，显式 `--output-video ''`。
+- 完整输出 `/home/neardi/Project/SOT/nt-local-probe-74c5817/runs/seq1-full.csv` SHA-256 `3caef2ec9b3753b2ee0d5309c62491a7993b7cf8e2492e3975b8e3c4d0ba4975`，2877 帧，SEARCHING **27** 帧：895–906、1084–1088、1374–1376、1434–1440。该代码仅诊断，搜索帧数与基线单次不同不能当作算法改善。局部探针实际只触发 3 帧：1374、1433、1434；其余搜索前没有符合单一近邻检测的探针。
+- 1374 帧原 Recent `(649.55,520.65,42.35,34.91)`，检测中心的较大裁剪 `(645.56,504.80,69.07,53.24)` 后局部 Recent `(653.54,508.81,53.76,43.74)`，score/PSR/APCE/peak-margin 为 `0.999876/7.20/16.54/0.221`；局部 Safe 几乎同框且响应更强。1433 帧原 Recent `(701.07,516.77,70.20,62.02)`，较大裁剪 `(657.01,460.73,128.12,147.34)` 后局部 Recent `(664.90,496.60,85.79,85.49)`，响应 `0.999686/7.22/17.15/0.234`，局部 Safe 与其同框。1434 帧结果类似。主机叠图 `/tmp/nt-local-probe-critical.jpg` SHA-256 `9267d912b64b067df51e51ce9db26d60043eb4a2a1e3b3695a6dda64516280cd` 已目视核对：二次推理仍为同一白车、比原框覆盖更多车体，但 1433–1434 的局部框仍未完整覆盖车体；不能把强响应直接当作全车准确框。
+- 下一步试验可只在视觉检测唯一、局部 Recent/Safe 高响应且位置互证时，将局部 NanoTrack 框作为暂定观测并短时使用经验证的完整检测裁剪；保持可信运动/模板冻结，需全段板端重复回放验证身份、零搜索和时延。诊断候选本身未达目标，状态 HOLD。
+
+### Handoff
+
+- 该诊断不供正式分支集成；main、Debug、生产 handoff 不变。
+
 ## 2026-12-01T23:58:10+08:00 seq1 视觉探针后 NanoTrack 局部裁剪诊断源码
 
 - 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `ef8c87e11a8da35210d7c18b1f34f7ae2a1ad2fc`，开始时干净；本节随诊断代码提交，结果提交可用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。旧板端程序/CSV 不覆盖。
