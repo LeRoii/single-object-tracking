@@ -2133,6 +2133,84 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   run(12.0F, 0.04F, 0.45F, false, true, true, false);
 }
 
+void test_visual_probe_tracklet_supports_off_motion_target() {
+  using namespace nanotrack;
+  const auto run = [](bool trial, bool duplicate = false,
+                      bool weak_safe = false, bool wrong_class = false) {
+    ControllerConfig config;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 1000;
+    config.local_recovery_ms = 2000;
+    config.assisted_recovery_ms = 3000;
+    config.reliable_psr = 6.5F;
+    config.reliable_apce = 8.0F;
+    config.reliable_peak_margin = 0.02F;
+    config.weak_peak_margin = 0.02F;
+    config.recent_visibility_height_ratio = 0.98F;
+    config.recent_visibility_center_residual = 0.01F;
+    config.visual_suspect_bright_ratio = 0.90F;
+    config.visual_probe_tracker_recovery_enabled = true;
+    config.suspected_tracklet_hold_enabled = trial;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    DetectorBatch initialization;
+    initialization.candidates.push_back({BBox{40, 30, 100, 50}, 0.9F, 2});
+    detector.blocking_batch = initialization;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+    const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+    runtime.initialize(image, BBox{40, 30, 100, 50}, 0, 0);
+    for (std::uint64_t frame = 1; frame <= 4; ++frame)
+      runtime.process_frame(image, frame, static_cast<std::int64_t>(frame * 40));
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      const BBox box{plan.predicted_bbox.x + 2.0F, plan.predicted_bbox.y,
+                     plan.predicted_bbox.width, plan.predicted_bbox.height * 0.95F};
+      const ResponseMetrics strong{0.92F, 0.90F, 7.0F, 12.0F, 0.15F};
+      const ResponseMetrics weak{0.92F, 0.90F, 3.0F, 12.0F, 0.15F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, box, strong,
+           TemplateKind::kRecent, tracker.search_token + 1, box},
+          {plan.frame_id, plan.timestamp_ms, box, weak_safe ? weak : strong,
+           TemplateKind::kSafe, tracker.search_token + 1, box}};
+    };
+    std::fill(pixels.begin(), pixels.end(), 0);
+    const auto suspect = runtime.process_frame(image, 5, 200);
+    DetectorBatch visual;
+    // For a 120-pixel visual crop, this maps to about (71,30,100,50):
+    // 31 px from the motion center but overlapping both tracker heads.
+    visual.candidates.push_back({BBox{269, 240, 267, 133}, 0.8F,
+                                 wrong_class ? 0 : 2});
+    if (duplicate) visual.candidates.push_back(visual.candidates.front());
+    detector.blocking_batch = visual;
+    const auto probed = runtime.process_frame(image, 6, 240);
+    return std::pair{suspect, probed};
+  };
+  const auto supported = run(true);
+  const auto disabled = run(false);
+  const auto duplicate = run(true, true);
+  const auto weak_safe = run(true, false, true);
+  const auto wrong_class = run(true, false, false, true);
+  expect_true(supported.first.output.tracking_phase == TrackingPhase::kSuspected &&
+                  supported.second.visual_probe_nearest_distance_px &&
+                  *supported.second.visual_probe_nearest_distance_px > 30.0F &&
+                  supported.second.visual_probe_tracklet_supported_hit &&
+                  supported.second.visual_probe_hit &&
+                  supported.second.visual_probe_nearby_candidates == 1 &&
+                  supported.second.visual_local_verified &&
+                  !supported.second.output.accepted &&
+                  !supported.second.output.trusted_for_state_update,
+              "two continuous reliable heads and one overlapping car detect an off-motion visible target provisionally");
+  for (const auto* result : {&disabled.second, &duplicate.second,
+                             &weak_safe.second, &wrong_class.second}) {
+    expect_true(!result->visual_probe_tracklet_supported_hit &&
+                    !result->visual_probe_hit,
+                "disabled, duplicate, weak-Safe, or wrong-class detector cannot use tracklet fallback");
+  }
+}
+
 void test_recovery_probation_keeps_staged_head_during_suspicion() {
   using namespace nanotrack;
   for (int scenario = 0; scenario < 2; ++scenario) {
@@ -3655,6 +3733,7 @@ int main() {
   test_identity_refresh_without_display(image);
   test_visual_suspect_gate();
   test_visual_probe_corrob_requires_reliable_tracker_response();
+  test_visual_probe_tracklet_supports_off_motion_target();
   test_recovery_probation_keeps_staged_head_during_suspicion();
   test_display_refresh_counts_on_suspicion_entry();
   test_visual_probe_preserves_pending_guard_detection();

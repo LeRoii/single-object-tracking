@@ -605,6 +605,30 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                      [](const TrackerObservation& observation) {
                                        return observation.template_kind == TemplateKind::kRecent;
                                      });
+    const auto safe = std::find_if(result.observations.begin(),
+                                   result.observations.end(),
+                                   [](const TrackerObservation& observation) {
+                                     return observation.template_kind == TemplateKind::kSafe;
+                                   });
+    const auto reliable_head = [&](const TrackerObservation& observation) {
+      const auto& metrics = observation.metrics;
+      return metrics.raw_score >= guard_config.reliable_score &&
+          metrics.psr >= guard_config.reliable_psr &&
+          metrics.apce >= guard_config.reliable_apce &&
+          metrics.peak_margin >= guard_config.reliable_peak_margin;
+    };
+    const bool continuous_pair = guard_config.suspected_tracklet_hold_enabled &&
+        recent != result.observations.end() && safe != result.observations.end() &&
+        reliable_head(*recent) && reliable_head(*safe) &&
+        bbox_iou(recent->bbox, safe->bbox) >=
+            std::max(0.5F, guard_config.template_agreement_iou) &&
+        controller_.tentative_control_ &&
+        controller_.tentative_control_->frame_id + 1 == frame_id &&
+        timestamp_ms > controller_.tentative_control_->timestamp_ms &&
+        timestamp_ms - controller_.tentative_control_->timestamp_ms <=
+            guard_config.motion_max_dt_ms &&
+        bbox_iou(recent->bbox,
+                 controller_.tentative_control_->observation_bbox) >= 0.25F;
     const float brightness_reference = median_brightness(trusted_brightness_);
     const float observed_brightness = recent != result.observations.end()
         ? bright_fraction(image, recent->bbox) : 0.0F;
@@ -644,6 +668,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             float nearest_distance = std::numeric_limits<float>::infinity();
             float nearest_confidence = 0.0F;
             int nearby_candidates = 0;
+            int tracklet_candidates = 0;
             for (const auto& candidate : detected->batch.candidates) {
               if (candidate.class_id != 2) continue;
               const float factor = static_cast<float>(crop.side) / 320.0F;
@@ -655,27 +680,35 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
               const float distance = std::hypot(
                   center_x - predicted.x - 0.5F * predicted.width,
                   center_y - predicted.y - 0.5F * predicted.height);
+              const BBox mapped{
+                  crop.left + (candidate.bbox.x - 160.0F) * factor,
+                  crop.top + (candidate.bbox.y - 160.0F) * factor,
+                  candidate.bbox.width * factor,
+                  candidate.bbox.height * factor};
+              std::optional<BBox> clipped;
+              if (std::isfinite(mapped.x) && std::isfinite(mapped.y) &&
+                  std::isfinite(mapped.width) && std::isfinite(mapped.height) &&
+                  mapped.width > 0.0F && mapped.height > 0.0F) {
+                const BBox candidate_box = clip_bbox(mapped, image.width, image.height);
+                if (candidate_box.width > 0.0F && candidate_box.height > 0.0F)
+                  clipped = candidate_box;
+              }
+              if (continuous_pair && clipped &&
+                  candidate.confidence >= visual_suspect_min_confidence_ &&
+                  bbox_iou(*clipped, recent->bbox) >= 0.30F &&
+                  bbox_iou(*clipped, safe->bbox) >= 0.30F) {
+                ++tracklet_candidates;
+              }
               if (distance < nearest_distance) {
                 nearest_distance = distance;
                 nearest_confidence = candidate.confidence;
-                result.visual_probe_nearest_bbox.reset();
+                result.visual_probe_nearest_bbox = clipped;
                 result.visual_probe_nearest_confidence.reset();
                 result.visual_probe_nearest_iou_recent.reset();
-                const BBox mapped{
-                    crop.left + (candidate.bbox.x - 160.0F) * factor,
-                    crop.top + (candidate.bbox.y - 160.0F) * factor,
-                    candidate.bbox.width * factor,
-                    candidate.bbox.height * factor};
-                if (std::isfinite(mapped.x) && std::isfinite(mapped.y) &&
-                    std::isfinite(mapped.width) && std::isfinite(mapped.height) &&
-                    mapped.width > 0.0F && mapped.height > 0.0F) {
-                  const BBox clipped = clip_bbox(mapped, image.width, image.height);
-                  if (clipped.width > 0.0F && clipped.height > 0.0F) {
-                    result.visual_probe_nearest_bbox = clipped;
-                    result.visual_probe_nearest_confidence = candidate.confidence;
-                    result.visual_probe_nearest_iou_recent =
-                        bbox_iou(clipped, recent->bbox);
-                  }
+                if (clipped) {
+                  result.visual_probe_nearest_confidence = candidate.confidence;
+                  result.visual_probe_nearest_iou_recent =
+                      bbox_iou(*clipped, recent->bbox);
                 }
               }
               if (distance <= visual_suspect_max_center_px_ &&
@@ -683,10 +716,24 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                 ++nearby_candidates;
               }
             }
-            visual_hit = detected->batch.source_frame_id == frame_id &&
+            const bool motion_hit =
                 detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion &&
                 nearest_distance <= visual_suspect_max_center_px_ &&
                 nearest_confidence >= visual_suspect_min_confidence_;
+            // A stale motion center may lag a still-visible car. A unique
+            // detection overlapping two reliable, continuous tracker heads
+            // remains a visual hit; neither head nor detector alone suffices.
+            const bool tracklet_hit = !motion_hit && nearby_candidates == 0 &&
+                tracklet_candidates == 1 && result.visual_probe_nearest_bbox &&
+                result.visual_probe_nearest_confidence &&
+                *result.visual_probe_nearest_confidence >=
+                    visual_suspect_min_confidence_ &&
+                bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.30F &&
+                bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.30F;
+            visual_hit = visual_batch_valid && (motion_hit || tracklet_hit);
+            result.visual_probe_tracklet_supported_hit =
+                visual_batch_valid && tracklet_hit;
+            if (result.visual_probe_tracklet_supported_hit) nearby_candidates = 1;
             visual_ambiguous = nearby_candidates > 1;
             result.visual_probe_hit = visual_hit;
             result.visual_probe_nearby_candidates = nearby_candidates;

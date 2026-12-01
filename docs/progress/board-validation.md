@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T01:32:46+08:00 视觉探针接受连续双模板佐证的试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `3556a1f375f1182c5bc1ce85338c50f53c9dc9a0`，开始时干净；本节与源码/测试同提交。`24cb5b0` 重复回放第 1409、1410 帧的唯一同类 detector 仍覆盖 Recent/Safe 的白车框，却因到旧运动预测中心分别为 30.46、30.20 像素而超出固定 30 像素门；连续视觉 miss 令第 1410 帧 `VISUAL_OCCLUSION_SEARCH`。新增仅在试验开关 `suspected_tracklet_hold_enabled` 下启用的视觉命中佐证：双头绝对响应过可靠门、彼此 IoU≥0.5、与紧邻上一暂定框连续、唯一同类检测同时与两头 IoU≥0.3，且没有落入旧运动门的候选时，可把此检测计为目标可见。保留现有局部双头验证；此路径只避免假视觉 miss，不单独授权可信运动或重捕获。日志 `VISUAL_PROBE` 增加 `tracklet` 字段。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；日志 `/tmp/nt-tracklet-visual-build.log`、`/tmp/nt-tracklet-visual-ctest.log` SHA-256 `a5cbb564d958b580dbdecfe3049803449851d9c1e7678e157e830775d4f90a1d`、`9514dcb1f9913c5c37eadc8062ab760c94ddfa33bc8612ddcf57f8ad44987817`，`git diff --check` PASS。合成单测覆盖检测中心到旧运动中心 30.94 像素但与双头重合、仅暂定不学习；关开关、重复候选、弱 Safe 和错误类别均不触发。尚无此版 RK3588 全段效果证据，仍 HOLD。
+
+### Handoff
+
+- 下一步独立 RK3588 原生构建/CTest、官方权重 seq1 全段与重复回放，核查 `tracklet=1` 是否实际出现在 1409–1410 类边界、其他搜索区间和目标身份。main/Debug 不变。
+
 ## 2026-12-02T01:27:41+08:00 延长局部裁剪一帧的板端两次回放仍失败
 
 - 试验源码 `24cb5b0cad34f9be236877d325d883177ee5b54e`，源码包 `/tmp/nt-local-crop-24cb5b0.tar.gz` SHA-256 `e2c1ea0ad78e1b206549d7f2368a395ef98d3ff0495d8c3e62797d1657508cd3`，板端构建脚本 `/tmp/nt-local-crop-24cb5b0-board.sh` SHA-256 `dbfdd6e48104bdfc02a01310d17911f4d73f53df6ef99532a86943b65c78ac40`；独立 RK3588 目录 `/home/neardi/Project/SOT/nt-local-crop-24cb5b0`，原生 CTest 26/26 PASS。程序 SHA-256 `dcbdde6fd8e1fb4500c657b2d3ed4211d503dc51730b64a3ea3f2b8aa6cc3242`、回放配置 `e6a3f7fbd56738752ef7abb34b55cae5df577871ddaf62ad035b9aa357771f8b`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、手动脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，输入仍为 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。
