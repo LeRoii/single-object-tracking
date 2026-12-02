@@ -2,6 +2,14 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T22:33:16+08:00 缩框后显示与检测中心补齐候选
+
+- 起点 `codex/detector-crop-416@f837f09`，承接上一节板端缩框结果。SUSPECTED 验证检测请求在本帧 Recent/Safe 原始框可靠且重合时，以 Recent 中心裁 416 ROI；否则沿用运动预测。检测双路确认缩框后，将 display 框立即对齐该次 detector 框并重置显示变换，避免旧大框继续冻结。主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure` 25/25 PASS；本源码尚待板端回放。
+
+### Handoff
+
+- 新补丁必须完成同视频官方权重完整板端回放，检查 822 帧缩框、1058–1070 搜索及后续身份，再决定是否替换上一试验版；不直接合 main/Debug。
+
 ## 2026-12-02T22:19:11+08:00 连续检测与双头确认的缩框候选
 
 - 分支 `codex/detector-crop-416`、本工作树，基线 `0482013ad8ee4ada484fb05c917c392ccab4e3b8`，起始干净。针对最新手动记录 `trial-20261202-135903-kApz`：805–1010 连续 206 帧 SUSPECTED，825 帧两路原始框约 177×101、检测置信度 0.792，已确认两次且 IoU 0.770；旧可信尺寸约 245×139，75% 尺寸下限导致两路质量 REJECTED。该记录的程序 SHA-256 `378bb1876b1ed02dddee38bc842eb89ae030a8c4325f1d2eb507818ba6a47baa`，CSV 主机副本 `/tmp/nt-det416-latest-frames.csv`，板端原件 `/home/neardi/Project/SOT/nt-detector-416-vis-e9307d0/runs/trial-20261202-135903-kApz/frames.csv` SHA-256 `6d9b5afbb629c43f3786c24995bada77fbb089746c7bcb4e21e242ab1848fdb0`。

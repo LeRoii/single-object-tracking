@@ -1237,8 +1237,24 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       !result.plan.request_detector && result.detector.ready &&
       (!last_guard_request_ms_ ||
        timestamp_ms - *last_guard_request_ms_ >= guard_config.detector_interval_ms)) {
+    BBox detector_center = result.plan.predicted_bbox;
+    const auto recent_head = std::find_if(result.observations.begin(),
+        result.observations.end(), [](const TrackerObservation& head) {
+          return head.template_kind == TemplateKind::kRecent;
+        });
+    const auto safe_head = std::find_if(result.observations.begin(),
+        result.observations.end(), [](const TrackerObservation& head) {
+          return head.template_kind == TemplateKind::kSafe;
+        });
+    if (recent_head != result.observations.end() &&
+        safe_head != result.observations.end() &&
+        recent_head->decoded_bbox && safe_head->decoded_bbox &&
+        reliable_head(*recent_head) && reliable_head(*safe_head) &&
+        bbox_iou(*recent_head->decoded_bbox, *safe_head->decoded_bbox) >= 0.70F) {
+      detector_center = *recent_head->decoded_bbox;
+    }
     const DetectorRequest request{frame_id, timestamp_ms,
-        detector_crop_roi(result.plan.predicted_bbox, image.width, image.height),
+        detector_crop_roi(detector_center, image.width, image.height),
         std::numeric_limits<std::size_t>::max(), 0,
         DetectorRequestPurpose::kSuspectedValidation};
     result.detector.request_frame_id = frame_id;
@@ -1608,6 +1624,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           {0.5F * (a.x + b.x), 0.5F * (a.y + b.y),
            0.5F * (a.width + b.width), 0.5F * (a.height + b.height)},
           image.width, image.height);
+      result.plan.detector_pair_display_bbox = detection;
     }
   }
   if (controller_.recovery_probation_ && result.guard_reused_display &&
@@ -1750,6 +1767,12 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     next_recovery_camera.reset();
   if (display_batch) {
     adaptive_display_.ingest(*display_batch, result.output, result.target_class);
+  }
+  if (std::string_view(result.output.motion_gate_reason) ==
+          "DETECTOR_PAIR_SHRINK_REANCHOR" &&
+      result.plan.detector_pair_display_bbox) {
+    adaptive_display_.reanchor_to_detector(
+        *result.plan.detector_pair_display_bbox, result.output.tracking_bbox);
   }
   result.output.display_bbox = adaptive_display_.update(
       result.output, result.target_class, result.adaptive_display, &image);

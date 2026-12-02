@@ -97,6 +97,20 @@ void AdaptiveDisplayBox::initialize(const BBox& tracking_bbox,
   }
 }
 
+void AdaptiveDisplayBox::reanchor_to_detector(const BBox& detector_bbox,
+                                               const BBox& tracking_bbox) {
+  display_bbox_ = clip_bbox(detector_bbox, frame_size_.width, frame_size_.height);
+  last_trusted_bbox_ = display_bbox_;
+  set_transform(tracking_bbox, display_bbox_, 1.0F);
+  pending_candidate_.reset();
+  pending_confirmations_ = 0;
+  reacquisition_blend_remaining_ = 0;
+  recognized_return_blend_frames_ = 0;
+  stability_targets_.clear();
+  stability_raw_targets_.clear();
+  stability_pending_jump_.reset();
+}
+
 void AdaptiveDisplayBox::capture_static_anchor(const ImageView& image,
                                                 const BBox& tracking_bbox) {
   if (!image.data || image.channels != 3 ||
