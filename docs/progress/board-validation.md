@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T08:02:47+08:00 检测异步短空档试验完整板端回放
+
+- 源码 `codex/visible-target-guard@76c34c859082280c3d118bcde19c6d6bfc9d43ea`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，板端隔离根 `/home/neardi/Project/SOT/nt-gap-bridge-76c34c8`。源码包 `/tmp/nt-gap-bridge-76c34c8.tar.gz` SHA-256 `ab8142b73d5b9069d9a098988e41abf363175e6bb4cf66972536ea83ff2a13f9`，板端构建脚本 SHA-256 `3243315e9137ce605fdf91434237201e2e2602f55443aad22ae7b8b5ee4f585c`。实际 `bash /tmp/nt-gap-bridge-76c34c8-board.sh`，原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `a04ab3833f9e150b4a1a9b040a3ea66dee59512779c8dbf8a0deae94b34abb73`；回放/交互/试验配置 SHA-256 `8c8f5d6e6ef08f4cc061d8bf20df2d6695dbc0984d443ec4fa3cd386b599f883` / `84de603f325a27a58fe83cf8958cd41ddace5eaced4539bcfba9d462014e9dca` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`；`run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方模型、detector、manifest、labels、RKNN API 2.1.0/driver 0.9.8 和 `/home/neardi/Project/SOT/seq1.mov` 身份同下方 `03bb0ad` 记录；本次未换权重、未保存视频。
+- 实际完整默认异步命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit0，0–2876 共2877帧。板端 `runs/seq1-async30.csv` / `.log` / `.json`，主机副本 `/tmp/nt-gap-bridge-76c34c8-evidence/`，SHA-256 依次 `12735d22ac9e5bc3c6883fecac54291b4dddb2ccebfb987c0aea6c0fddca68f0` / `8fed8043790993a20cbfa7786b5d6447f2b1a437515879ac1ea6ed3a68e0c7df` / `edd808a452226e3f8e377fdf62ac2cedfbace8e89d3a05857b3cb250c68d71d0`。按**真实 `tracking_phase`** 统计：TRACKING 2576、SUSPECTED 80、SEARCHING **221**（679–892、1068–1074）；`guard_short_gap_bridge=1` 实际 3 次（407、672、1359）。异步路径本次轨迹与旧版不同，不能把 2225→221 的搜索数量差全部归因于本补丁；但新机制确实介入。目标仍 FAIL/HOLD。
+- 第 679 帧单帧视觉探针显示唯一同类候选，置信度 `0.882`、与 Recent IoU `0.739`；Recent/Safe IoU `0.983`，分数 `0.592/0.745`、PSR `6.198/6.864`，源于 677 帧的保护检测仍为新鲜双击确认。旧 `visual_probe_pair_presence` 要求 Safe 达可靠分数 `0.80`，故本帧 `VISUAL_OCCLUSION_SEARCH`，之后裁剪进入搜索路径、两头响应迅速退化，至 893 帧才重捕。第 1068～1074 帧是另一个小目标与检测框尺寸不一致的短搜索段；须分别诊断，不把两者混为同一原因。目标身份尚未做全段人工验收。
+
+### Handoff
+
+- 下一试验考虑在视觉探针唯一高置信、双模板与检测三方重合且已有双批检测确认时，保留两头弱分数但形状响应合格的暂存路径；不能让 detector 直接授权控制。还需独立处理 1068 段和默认异步重复。保持 main/Debug 不变。
+
 ## 2026-12-02T07:56:24+08:00 双模板保护的检测异步短空档试验源码
 
 - 起点 `codex/visible-target-guard@508f1d64c16bc9f237d614c80c416ee50e783f8a`，工作树起初干净，结果源码提交见本节所在提交。对下节板端 CSV 按 `tracking_phase` 重算：第 652 帧已是 `SEARCHING`，外层 `state=UNCERTAIN` 只是搜索子模式；此前“0 帧 SEARCHING”仅统计了错误的列。原视频抽帧 `/tmp/nt-a1bb-critical-montage.jpg` 显示 640～700 帧目标白车持续可见且两头框大体覆盖车，800～900 帧运动预测框已离开目标。649 帧收到源帧 647 的 detector 批次，650 帧双模板与检测重合后短暂恢复 TRACKING，651 帧 Recent 单头响应转弱，652 帧该检测源时间已超过 `detector_stale_ms=150`，新批次到 653 帧才返回；652 帧 Recent/Safe IoU `0.989`、分数 `0.496/0.744`、PSR `5.171/5.921`，均仍在白车附近，却因检测单帧空档进入真正搜索。旧 `pending_guard_frame` 只覆盖未消费的确认，650 帧已接受的确认不能保护 652 帧。
