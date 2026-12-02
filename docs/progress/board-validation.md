@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T21:47:18+08:00 当前 416 视觉规则试验版启动脚本
+
+- 板端在 `/home/neardi/Project/SOT/nt-detector-416-vis-e9307d0/start-current.sh` 安装独立启动包装脚本，SHA-256 `7a9238fd0ddfa6096cc74c7bd2152ee44e1c970a00bd262a62de2953fdfee2b7`。它校验源码记录 `e9307d0e29869d6fb28de0956623eb32bc546b71` 与程序 SHA-256 `378bb1876b1ed02dddee38bc842eb89ae030a8c4325f1d2eb507818ba6a47baa`，设置默认 `NT_DISPLAY=:0`，再执行同目录 `run-experimental.sh` 并转发参数。后者使用官方 NanoTrack 权重、416 detector、默认同步检测，保存帧 CSV/会话/日志，不保存视频；`--video /absolute/path` 可覆盖输入。
+- 板端实际执行 `bash -n start-current.sh`、`./start-current.sh --help`、`sha256sum start-current.sh bin/nanotrack_v3`、`cat source-commit.txt` 均成功，哈希与上面相符。启动包装脚本未做人手点击 GUI 测试；算法板端完整回放结果见下一节。使用命令：`cd /home/neardi/Project/SOT/nt-detector-416-vis-e9307d0 && ./start-current.sh`。
+
+### Handoff
+
+- 脚本仅启动当前隔离试验版，不改变 main/Debug 或算法源码。
+
 ## 2026-12-02T21:09:12+08:00 416 局部检测的视觉搜索规则修正候选
 
 - 分支 `codex/detector-crop-416`、工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，起点 `67d555a086ce5bd64ab6ef1012c1c4632efc861d`，起始干净。消费已提交的 416 源码 `139ff19eed0dfa2b812c232d52e583bee73150f9`（应用其源码差异），对应 RK3588 试验模型 SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2`、manifest `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4`、labels `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。此次取消跨线亮度、未通过可见性佐证及连续两次探针未命中直接设置 `visual_occlusion_search` 的路径；亮度仍可触发探针，搜索仍由控制器独立观测和身份规则决定。
