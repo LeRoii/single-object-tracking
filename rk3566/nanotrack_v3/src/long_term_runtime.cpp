@@ -1779,11 +1779,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.suspected_detector_guard_hits >=
           guard_config.suspected_detector_guard_required_hits &&
       next_guard_candidate_bbox && next_guard_confidence &&
-      *next_guard_confidence >= 0.75F &&
-      bbox_iou(*next_guard_candidate_bbox, result.output.tracking_bbox) >= 0.60F) {
+      *next_guard_confidence >= 0.75F) {
     const bool snap = result.plan.tracking_phase == TrackingPhase::kSuspected &&
         result.output.tracking_phase == TrackingPhase::kTracking;
-    if (adaptive_display_.ingest_confirmed_guard(
+    const bool aligned = bbox_iou(*next_guard_candidate_bbox,
+                                  result.output.tracking_bbox) >= 0.60F ||
+        (snap && result.guard_best_current_iou &&
+         *result.guard_best_current_iou >= 0.60F);
+    if (aligned && adaptive_display_.ingest_confirmed_guard(
             *next_guard_candidate_bbox, result.output, snap)) {
       result.display_guard_candidate_bbox = *next_guard_candidate_bbox;
       result.display_guard_reanchored = snap;
