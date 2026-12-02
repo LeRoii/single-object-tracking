@@ -632,6 +632,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.suspected_detector_crop_bbox = inference_plan.predicted_bbox;
       result.suspected_detector_crop_applied = true;
     }
+    if (guard_config.tracking_safe_head_always_enabled &&
+        result.target_class.status != TargetClassStatus::kUnknown &&
+        result.plan.tracking_phase == TrackingPhase::kTracking &&
+        inference_plan.template_run_mode == TemplateRunMode::kRecentOnly &&
+        !controller_.recent_probation_ && !controller_.recovery_probation_) {
+      inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+    }
     // Keep result.plan unchanged: original geometry and quality gates still
     // validate the observation; the detector only changes the inference crop.
     result.observations = tracker_.infer(image, inference_plan, result.template_heads);

@@ -1670,6 +1670,26 @@ void test_suspected_detector_crop(const nanotrack::ImageView& image) {
               "duplicate visual candidates cannot refresh the confirmed crop");
 }
 
+void test_tracking_safe_head_opt_in(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  for (bool enabled : {false, true}) {
+    ControllerConfig config;
+    config.tracking_safe_head_always_enabled = enabled;
+    config.stable_frames_for_update = 999;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, BBox{40, 30, 20, 20}, 0, 0);
+    const auto frame = runtime.process_frame(image, 1, 40);
+    expect_true(tracker.inferred_plans.back().template_run_mode ==
+                    (enabled ? TemplateRunMode::kRecentAndSafe
+                             : TemplateRunMode::kRecentOnly) &&
+                    frame.template_heads.safe == enabled,
+                "recognized TRACKING Safe head follows the opt-in switch");
+  }
+}
+
 void test_full_object_tracker_reanchor(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const auto run = [&](bool aligned_safe) {
@@ -4524,6 +4544,7 @@ int main() {
   test_continuous_instance_guide(image);
   test_detector_full_object_crop(image);
   test_suspected_detector_crop(image);
+  test_tracking_safe_head_opt_in(image);
   test_full_object_tracker_reanchor(image);
   test_instance_guide_prefetch(image);
   test_target_class_initialization(image);

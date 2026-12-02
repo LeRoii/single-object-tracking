@@ -114,6 +114,9 @@ struct ControllerConfig {
   // Experimental detector corroboration of a reliable NanoTrack observation.
   bool suspected_detector_guard_enabled = false;
   bool suspected_tracklet_hold_enabled = false;
+  // Trial: run the independent Safe head on ordinary recognized tracking
+  // frames so a one-frame Recent collapse can be cross-checked immediately.
+  bool tracking_safe_head_always_enabled = false;
   bool visual_probe_tracker_diagnostic_enabled = false;
   bool visual_probe_tracker_recovery_enabled = false;
   // Experimental identity evidence uses a bounded independent refresh cadence.

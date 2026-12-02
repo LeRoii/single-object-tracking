@@ -346,6 +346,14 @@ int main() {
       "tracking_instance_guide_prefetch_enabled opt-in and fingerprinted");
   write_file(config_path,"tracking_instance_guide_prefetch_enabled=invalid\n");
   expect_config_error(config_path,"tracking_instance_guide_prefetch_enabled");
+  write_file(config_path,"tracking_safe_head_always_enabled=true\n");
+  const auto safe_head_always=load_controller_config(config_path);
+  expect_true(safe_head_always.tracking_safe_head_always_enabled &&
+      !ControllerConfig{}.tracking_safe_head_always_enabled &&
+      controller_config_identity(safe_head_always)!=controller_config_identity(ControllerConfig{}),
+      "continuous Safe head is opt-in and fingerprinted");
+  write_file(config_path,"tracking_safe_head_always_enabled=invalid\n");
+  expect_config_error(config_path,"tracking_safe_head_always_enabled");
   write_file(config_path,"detector_full_object_crop_enabled=true\n");
   const auto full_object_crop=load_controller_config(config_path);
   expect_true(full_object_crop.detector_full_object_crop_enabled &&

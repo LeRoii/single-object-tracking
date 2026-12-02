@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T11:11:41+08:00 普通跟踪帧双模板执行试验源码
+
+- 起点 `codex/visible-target-guard@cb3c3092441896676e0e96a364bfac8653e920ad`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一板端隔离目录 `/home/neardi/Project/SOT/nt-deep-visual-cb3c309`，源码包 `/tmp/nt-deep-visual-cb3c309.tar.gz` SHA-256 `c2a52774b288621e294eeee3cdcd4e34b4940f65b1e86880a1761b2020273b8f`、构建脚本 SHA-256 `b8630c204684c262b97b0f61b7fc110e1437b1ee89f5541bb7db8791f0134210`，实际 `bash /tmp/nt-deep-visual-cb3c309-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `5ed9781064f6b29fc1c25f3b3d9e80ba235909e4a7b539c719c156c2a47e65e7`，回放/交互/试验配置 SHA-256 `1758ba9078778534c0d6d42dea897cb609409a7bd66823d3b24de9c9278e8f1d` / `13a4d29aac5a439bfece32b01028c4f5b2844abee1d47159bf459859c7273241` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入与板端 RKNN 身份同前节；未录像。
+- 默认异步完整回放命令同前节仅目录不同，exit0、2877帧，TRACKING2440、SUSPECTED68、SEARCHING **369**（391–438、950–954、1181–1373、1450–1572），仍 FAIL/HOLD。板端 `runs/seq1-async30.{csv,log,json}` SHA-256 `a859efd462768f8eb9593a0793785b2d97dcb7691d5fa36c6ebdf14d8a0cb7f1` / `716fec5dda1d09d99e559a2477c6c12f4c2bfd45c440893a00640f2edfdb6fab` / `b3d61090c317fa85b4a3d9c839795521f53a69aedf792b422c993f0fae578a44`，CSV 主机副本 `/tmp/nt-deep-visual-cb3c309-evidence/`。本次异步轨迹在 684 帧正常 TRACKING，但 391 帧首次搜索，不能据此证明深分数门使 684 帧通过。391 帧仅 Recent 运行，分数 `0.507`、峰差 `0.031`，后一帧异步 detector 才返回；950 帧检测与内部受限框不一致；1181 帧双头高分仍因长 SUSPECTED 累积升级；1450 帧视觉探针因异步 detector 占用而延后。
+- 同程序同步 detector 完整回放命令加 `--synchronous-detector`，exit0、2877帧，TRACKING2475、SUSPECTED389、SEARCHING **13**（1417–1429）；板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `811557254d3ace174453776944f6acd0a396f48f0225b782124fef764fe00f2c` / `ed4e882173b375aa8500469573cba24949e41ed0d54be779e5ef312850972a89` / `a9b19bcd8b63f9f3e85a26f62699b69c76257882f6e1d2cbd3c78e98db503ad8`，CSV 主机副本同上。1417 帧仅 Recent 执行，原始分数 `0.935`、PSR `2.851`，目标可见却直接 `OBSERVATION_LOST`，下一帧才运行 Safe。深分数双头门不适用此处。
+- 新源码增加 `tracking_safe_head_always_enabled`，默认 `false`，只在 `rk3588-seq1-tracklet-hold.conf` 试验配置设 `true`。已识别目标的普通 TRACKING 帧执行 Recent+Safe；不改 detector 身份授权或控制质量门，代价是一帧多执行一个模板头。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-always-safe-build.log` / `/tmp/nt-always-safe-ctest.log` SHA-256 `d1919de8224b063cbedfb25200225c0c74a4b521b3a2a73f67c9e0c188b9d461` / `2cf947b852433dd665fb9858899ef98c9c426626086f2887f311108b67f785a4`；配置单测覆盖 opt-in、非法值和指纹，运行时单测覆盖启用与关闭的模板头选择。本源码尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、默认异步与同步全段回放；核查双头代价、第 1417 帧和整段搜索及身份。零搜索与重复验证前不合 main/Debug。
+
 ## 2026-12-02T10:58:36+08:00 高置信检测佐证双路短暂深分数跌落
 
 - 起点 `codex/visible-target-guard@649587565a26768824b6b2d4e84912db5f055744`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一板端隔离目录 `/home/neardi/Project/SOT/nt-shrink-shadow-6495875`，源码包 `/tmp/nt-shrink-shadow-6495875.tar.gz` SHA-256 `50c811e113a98bd38a73bbb3f56b40a8a8ff5176fedf8962bdd2b99a42887c36`、构建脚本 SHA-256 `b48ac2e4d04a0cc1f74feac8ba7f2452dc5fd3604d801842d706a4eeb89e22cb`，实际 `bash /tmp/nt-shrink-shadow-6495875-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `1ab6f6d14d9b3aa81b60381354854222e77d0543874d3e84464c9dda5b2fe19e`，回放/交互/试验配置 SHA-256 `ca6a59b9e0ca23c4f9b8d2e589bdb0e9cb174b8d20710798df43ef614208e985` / `214c576049119c4ba72aef917c8685a52aec75f8ae476df7a313be1f745b3b78` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入视频和 RKNN 身份同前述 `0b8c53d`；未录像。
