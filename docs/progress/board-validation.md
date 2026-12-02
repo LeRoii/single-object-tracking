@@ -2,9 +2,19 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T10:34:57+08:00 首次尺度重设路径的板端异常与运动重启修复
+
+- 上一试验源码 `codex/visible-target-guard@04e06cdf7bed91f30b63535ee0e6226c14a4f910`，板端隔离目录 `/home/neardi/Project/SOT/nt-visual-shrink-04e06cd`，源码包 `/tmp/nt-visual-shrink-04e06cd.tar.gz` SHA-256 `13e1009b35c1af71cf671353fdd37519822f0da15d9d642a483d4975b4700552`，构建脚本 SHA-256 `da25b123b58269b8dd5b155b344615b0dbf582b9b4db8d200edfca9f6968ccb8`。实际 `bash /tmp/nt-visual-shrink-04e06cd-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `b98d88af90ee90dc55eaeb963229b0218dbffc623849886aa0e7394bc7103788`，回放/交互/试验配置 SHA-256 `24b26ebbbf8f83bdbc8075a4d53beaab2b389929cee551fdb0cb5f74d4e15dba` / `f79b43a58890bebf0d0c45c094dc9d8627aeee116da58479b8b17d2ebb48cfa5` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入视频、板端运行时身份见前节；未录像。
+- 同步 detector 完整回放命令同前节、只换板端目录；程序 **exit1**，CSV 仅帧 0–1033 共 1034 行，板端 `runs/seq1-sync30.csv` SHA-256 `042fb3350ea86aec1b9d8ac1eb2ea0e0db2bda4a0444ef7e102dcddf3a5e453d`、日志 SHA-256 `7200e93eb85b69d220631f062e3a8f82c0dbaf524ede1a58e4a56e705dc841db`；主机副本 `/tmp/nt-visual-shrink-04e06cd-evidence/`。实际错误 `ERROR: motion reanchor requires a matching prediction`，发生在 1034 帧首次尝试尺度重设；此前仍处于长期 SUSPECTED。该运行不能用于全段搜索评估，session JSON 未生成。
+- 当前修复：尺度从约 `181×101` 到约 `30×35` 的重设放弃旧大框速度，用双头确认的 NanoTrack 小框重新初始化运动状态；这种长 SUSPECTED 段旧运动轨迹不满足 `reanchor_preserving_velocity` 的预测前提，旧速度也不适合作小框控制起点。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-visual-shrink-motion-build.log` / `/tmp/nt-visual-shrink-motion-ctest.log` SHA-256 `27455355de3d920ba17a16a687d35b797cf0c9773934c3f60c717dd9f442dbfe` / `a8efdea1422e1d33810060468bf79674bc421f44527202f6546ab54fbd960398`；本修复尚无板端结果。
+
+### Handoff
+
+- 提交后重建隔离板端程序，重跑完整同步和默认异步 seq1，核查尺度重设事件、零搜索与身份；前一运行 exit1，不得用于通过宣称。
+
 ## 2026-12-02T10:29:26+08:00 检测佐证双路 NanoTrack 原始小框的尺度重设试验源码
 
-- 起点 `codex/visible-target-guard@eff5c271ac106a3c289a3634d2d635ea808a9b7b`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一节同步回放 1052–1057 帧每帧有当前唯一同类检测与两路高响应 NanoTrack 原始框对准白车，车框约 `30×35`，内部可信框约 `181×101`，旧尺度限制一直拒绝收缩，1058 帧两路响应骤降而进入搜索。新路径要求已进入 SUSPECTED、已确认的新鲜检测或视觉裁剪历史身份、当前唯一检测与两路可靠原始框互相 IoU≥门槛、两路均有完整可靠分数/PSR/APCE/峰差、原始框中心仍在旧可信框中心附近，且旧宽高均至少为双路原始框两倍；再用**两路 NanoTrack 原始框的平均**重设可信框及下一帧裁剪尺度，保持原有运动趋势。检测框仅作佐证，不直接成为控制框；拒绝分离的 Safe 头，重设当帧冻结响应基线与模板学习，事件 `VISUAL_PAIR_SHRINK_REANCHOR` 可查。
+- 起点 `codex/visible-target-guard@eff5c271ac106a3c289a3634d2d635ea808a9b7b`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一节同步回放 1052–1057 帧每帧有当前唯一同类检测与两路高响应 NanoTrack 原始框对准白车，车框约 `30×35`，内部可信框约 `181×101`，旧尺度限制一直拒绝收缩，1058 帧两路响应骤降而进入搜索。新路径要求已进入 SUSPECTED、已确认的新鲜检测或视觉裁剪历史身份、当前唯一检测与两路可靠原始框互相 IoU≥门槛、两路均有完整可靠分数/PSR/APCE/峰差、原始框中心仍在旧可信框中心附近，且旧宽高均至少为双路原始框两倍；再用**两路 NanoTrack 原始框的平均**重设可信框及下一帧裁剪尺度。检测框仅作佐证，不直接成为控制框；拒绝分离的 Safe 头，重设当帧冻结响应基线与模板学习，事件 `VISUAL_PAIR_SHRINK_REANCHOR` 可查。
 - 实际主机 `cmake --build /tmp/nt-visible-guard-build -j4` 与 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-visual-shrink-build2.log` SHA-256 `b90d9175a9e7f04ec7fd12bac68c5c56cc816ca520fe2fa011f4272a513174eb`、`/tmp/nt-visual-shrink-ctest.log` SHA-256 `808b431e826b3055650957cfd5a5c80560ca6be91c30633b54fc279c25f02209`；控制器单测涵盖成功重设、没有检测授权不重设、Safe 分离不重设，`git diff --check` PASS。尚无本源码开发板结果，不宣称达到零搜索。
 
 ### Handoff
