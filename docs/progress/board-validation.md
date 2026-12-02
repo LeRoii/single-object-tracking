@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T08:19:03+08:00 双弱模板视觉探针试验板端回放与启动脚本核对
+
+- 源码 `codex/visible-target-guard@fb2d4afb7ae5d090301a651b5cd87bff441617e5`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，板端隔离目录 `/home/neardi/Project/SOT/nt-weak-visual-fb2d4af`。源码包 `/tmp/nt-weak-visual-fb2d4af.tar.gz` SHA-256 `92ba8f96c334555107ac805e3946a43e00293d523b04c0445e1d9c10ffd2b16d`；构建脚本 SHA-256 `785282b78c33e793fab1d93fea25799c8c0c005c1e9af71649e86fb4d64ee5e9`。板端原生 CTest 26/26 PASS，`bin/nanotrack_v3` SHA-256 `88a3971e39748037f2c0199f99363977e78b7a12b7ca2e11221df3886fe4deca`；回放、交互、试验配置 SHA-256 依次 `0e7d392555c0a3f703d5e89fc1141ed51da1fcea8889dcedff99cc8e3afeaca0`、`54896c70ca2b7d82bab894c3f5cf55941fed9719b55547c9c0014be3f38855c9`、`b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。板端 RKNN API 2.1.0 / driver 0.9.8；官方权重、VisDrone9 detector、manifest、labels 的精确身份见下方 `03bb0ad` 条目，未使用 g5000。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。
+- 完整默认异步回放实际运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit 0，0–2876 共 2877 帧。板端 `runs/seq1-async30.{csv,log,json}`，主机副本 `/tmp/nt-weak-visual-fb2d4af-evidence/`，SHA-256 依次 `30aaa83d487047c9d6ae0fbc51bac506963c74a3bddf150d9b6505491018b7de`、`2fe7b65f0d3e07efea5e6428a1898b51cd7d877a47c8d430199f6f3eb25fdfb1`、`7520cc716f0c48b99237d3be2da2182f3d2e38b431d2b56ecaa76f6ba77e9943`；无视频输出。按真实 `tracking_phase` 统计 TRACKING 2597、SUSPECTED 270、SEARCHING **10** 帧（908–911、1074–1079）。`visual_weak_pair_presence=1` 在 428、651、685、694、704 帧共 5 次；前版 679 段长搜索未在本次复现，但异步时序差异不能把搜索帧数变化完全归因于单一修正。
+- 抽帧对照 `/tmp/nt-fb2-search-montage.jpg`：第 908 帧在前一帧双头约 `101×80` 框住白车后，两头突然放大到约 `230×142`，Recent 偏离车，触发 `SUSPICION_ESCALATED`，912 帧恢复；第 1074–1079 帧白车可见，两头框的尺度明显大于小车，1079 帧重新缩至约 `32×35`，1080 帧恢复。抽帧只是局部身份核对，不能证明全段目标身份正确。本试验仍未达到“全程不进入 SEARCHING”，维持 FAIL/HOLD，不合 main/Debug。
+- 板端 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，`bash -n` 与 `--help` 均通过；核对默认 `video=/home/neardi/Project/SOT/seq1.mov`、试验配置和官方模型路径存在，脚本明确 `--output-video ''` 并按次保存 `runs/trial-*` 记录。人工命令 `cd /home/neardi/Project/SOT/nt-weak-visual-fb2d4af && ./run-experimental.sh`，可选 `--video /absolute/path`；未在本目录做真实鼠标点击验收，脚本就绪不等于算法通过。
+
+### Handoff
+
+- 下一步分别处理第 908 帧双头裁剪突变和第 1074 帧小目标尺度门；重复默认异步全段并检查身份。当前候选只供试验，生产 handoff 和吊舱验收均未批准。
+
 ## 2026-12-02T08:10:07+08:00 已确认检测轨迹的双弱模板视觉探针试验源码
 
 - 起点 `codex/visible-target-guard@ca46aea2eadd83c112f0dd3f0e4cc31c39da89bc`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。前一板端 CSV 第 679 帧 detector 视觉探针唯一候选置信度 `0.882`、与 Recent IoU `0.739`，Recent/Safe IoU `0.983` 且仍框住白车；两头原始分数 `0.592/0.745` 低于可靠门但 PSR `6.198/6.864`、APCE `16.162/17.838` 及峰差尚有形状响应。此前独立两批 detector guard 已确认同一目标；旧 `visual_probe_pair_presence` 要 Safe 分数≥`0.80`，于本帧发出 `VISUAL_OCCLUSION_SEARCH`。原图对照 `/tmp/nt-76c-failure-montage.jpg` 同时显示 1068 段另有小目标尺寸门问题，本次不混合改动。
