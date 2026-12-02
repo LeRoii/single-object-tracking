@@ -1393,6 +1393,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += "TENTATIVE_VISUAL_CROP(bbox=" + number(crop.x) + "," +
         number(crop.y) + "," + number(crop.width) + "," + number(crop.height) + ")";
   }
+  if (result.raw_pair_detector_presence) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RAW_PAIR_DETECTOR_PRESENCE";
+  }
   if (result.visual_probe_ran) {
     if (!row.note.empty()) row.note += ";";
     row.note += "VISUAL_PROBE(hit=";

@@ -1177,6 +1177,47 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.observations.end(), [](const TrackerObservation& observation) {
         return observation.template_kind == TemplateKind::kRecent;
       });
+  const auto safe = std::find_if(result.observations.begin(),
+      result.observations.end(), [](const TrackerObservation& observation) {
+        return observation.template_kind == TemplateKind::kSafe;
+      });
+  const bool confirmed_raw_pair = [&] {
+    if (!guard_config.detector_full_object_crop_enabled ||
+        !guard_config.suspected_tracklet_hold_enabled ||
+        result.plan.tracking_phase != TrackingPhase::kSuspected ||
+        !result.suspected_detector_crop_applied ||
+        !confirmed_suspected_detector_crop_ ||
+        !confirmed_suspected_detector_ms_ ||
+        timestamp_ms < *confirmed_suspected_detector_ms_ ||
+        timestamp_ms - *confirmed_suspected_detector_ms_ >
+            guard_config.detector_stale_ms ||
+        recent == result.observations.end() ||
+        safe == result.observations.end() ||
+        !recent->decoded_bbox || !safe->decoded_bbox ||
+        !guard_class || !result.detector.error.empty()) return false;
+    const BBox& a = *recent->decoded_bbox;
+    const BBox& b = *safe->decoded_bbox;
+    const auto inside_frame = [&](const BBox& box) {
+      return std::isfinite(box.x) && std::isfinite(box.y) &&
+          std::isfinite(box.width) && std::isfinite(box.height) &&
+          box.x >= 0.0F && box.y >= 0.0F &&
+          box.width > 0.0F && box.height > 0.0F &&
+          box.x + box.width <= image.width &&
+          box.y + box.height <= image.height;
+    };
+    return inside_frame(a) && inside_frame(b) &&
+        bbox_iou(a, b) >= 0.70F &&
+        bbox_iou(a, *confirmed_suspected_detector_crop_) >= 0.50F &&
+        bbox_iou(b, *confirmed_suspected_detector_crop_) >= 0.50F &&
+        recent->metrics.raw_score >= guard_config.weak_score &&
+        safe->metrics.raw_score >= guard_config.weak_score &&
+        recent->metrics.psr >= guard_config.weak_psr &&
+        safe->metrics.psr >= guard_config.weak_psr &&
+        recent->metrics.apce >= guard_config.reliable_apce &&
+        safe->metrics.apce >= guard_config.reliable_apce &&
+        recent->metrics.peak_margin >= guard_config.weak_peak_margin &&
+        safe->metrics.peak_margin >= guard_config.weak_peak_margin;
+  }();
   const auto align_guard_box = [&](const BBox& detection, std::uint64_t source_frame)
       -> std::optional<BBox> {
     if (recent == result.observations.end() || source_frame > frame_id) return std::nullopt;
@@ -1224,6 +1265,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
          guard_batch->source_frame_id > *next_guard_batch_frame_id);
     const DetectorCandidate* match = nullptr;
     int matches = 0;
+    int raw_matches = 0;
     result.guard_batch_fresh = fresh;
     result.guard_source_observation_found = source_recent.has_value();
     if (fresh && source_recent && recent != result.observations.end()) {
@@ -1249,11 +1291,21 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                 source_recent->y - 0.5F * source_recent->height;
         const float source_center = std::hypot(source_dx, source_dy) /
             std::sqrt(std::max(1.0F, source_recent->width * source_recent->height));
+        const bool raw_match = confirmed_raw_pair &&
+            guard_batch->source_frame_id <= frame_id &&
+            frame_id - guard_batch->source_frame_id <= 2 &&
+            candidate.class_id == *result.target_class.target_class_id &&
+            std::isfinite(candidate.confidence) &&
+            candidate.confidence >= 0.60F &&
+            bbox_iou(candidate.bbox, *confirmed_suspected_detector_crop_) >= 0.35F &&
+            bbox_iou(candidate.bbox, *recent->decoded_bbox) >= 0.50F &&
+            bbox_iou(candidate.bbox, *safe->decoded_bbox) >= 0.50F;
+        if (raw_match) ++raw_matches;
         if (candidate.class_id != *result.target_class.target_class_id ||
             !std::isfinite(candidate.confidence) ||
             candidate.confidence < guard_config.suspected_detector_guard_min_confidence ||
-            source_iou < 0.15F || source_center > 0.45F ||
-            !aligned || bbox_iou(*aligned, recent->bbox) < 0.15F) continue;
+            (!raw_match && (source_iou < 0.15F || source_center > 0.45F ||
+                            !aligned || bbox_iou(*aligned, recent->bbox) < 0.15F))) continue;
         match = &candidate;
         ++matches;
       }
@@ -1278,7 +1330,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       next_guard_candidate_bbox.reset();
       next_guard_confidence.reset();
     }
+    result.raw_pair_detector_presence = confirmed_raw_pair &&
+        result.guard_batch_fresh && matches == 1 && raw_matches == 1;
   }
+  if (!guard_batch) result.raw_pair_detector_presence = confirmed_raw_pair;
   const auto current_guard_box = next_guard_candidate_bbox && next_guard_batch_frame_id
       ? align_guard_box(*next_guard_candidate_bbox, *next_guard_batch_frame_id) : std::nullopt;
   std::optional<float> guard_source_iou;
@@ -1300,10 +1355,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // confirmed, unambiguous hit through that short gap when both independent
   // tracker heads still cover the same object. The bridge is provisional and
   // does not extend the lifetime of detector candidates used for recovery.
-  const auto safe = std::find_if(result.observations.begin(),
-      result.observations.end(), [](const TrackerObservation& observation) {
-        return observation.template_kind == TemplateKind::kSafe;
-      });
   const bool guard_short_gap_bridge = [&] {
     if (!guard_config.suspected_tracklet_hold_enabled || !guard_stream ||
         guard_batch || !result.detector.error.empty() ||
@@ -1362,6 +1413,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             guard_config.suspected_detector_guard_min_iou * 0.6F;
     result.guard_confirmation_continued = !guard_source_fresh && pending_guard_frame;
   }
+  // The accepted internal scale can lag far behind a receding car. A
+  // detector crop already confirmed by two independent batches may still
+  // agree with both decoded tracker heads after the large internal box fails
+  // the ordinary overlap gate. Treat that three-way agreement as presence
+  // for this frame only; neither the detector crop nor the decoded boxes are
+  // accepted here as control or trusted geometry.
+  if (result.raw_pair_detector_presence)
+    result.plan.suspected_detector_presence = true;
   result.suspected_detector_guard_hits = next_guard_hits;
   result.suspected_detector_guard_confidence = next_guard_confidence;
   if (controller_.config().detector_full_object_crop_enabled &&

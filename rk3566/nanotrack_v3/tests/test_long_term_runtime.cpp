@@ -1493,7 +1493,9 @@ void test_detector_full_object_crop(const nanotrack::ImageView& image) {
 
 void test_suspected_detector_crop(const nanotrack::ImageView& image) {
   using namespace nanotrack;
-  const auto run = [&](bool enabled, bool wrong_class, bool ambiguous) {
+  const auto run = [&](bool enabled, bool wrong_class, bool ambiguous,
+                       bool raw_pair = false, bool split_raw = false,
+                       bool wrong_next = false, bool duplicate_next = false) {
     ControllerConfig config;
     config.detector_full_object_crop_enabled = enabled;
     config.suspected_detector_guard_enabled = true;
@@ -1514,7 +1516,9 @@ void test_suspected_detector_crop(const nanotrack::ImageView& image) {
     detector.ready = false;
     LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
     const BBox large{40, 20, 100, 80};
-    const BBox detected{45, 30, 55, 50};
+    const BBox detected = raw_pair ? BBox{65, 40, 40, 35}
+                                   : BBox{45, 30, 55, 50};
+    const BBox next_detected{66, 41, 36, 31};
     runtime.initialize(image, large, 0, 0);
     tracker.reliable_bbox = large;
     tracker.on_infer = [&] {
@@ -1525,11 +1529,18 @@ void test_suspected_detector_crop(const nanotrack::ImageView& image) {
       const ResponseMetrics safe{0.90F, 0.88F, 5.0F, 13.0F, 0.10F};
       tracker.observation_override = std::vector<TrackerObservation>{
           {plan.frame_id, plan.timestamp_ms, large,
-           plan.frame_id == 5 ? ResponseMetrics{0.98F, 0.96F, 4.1F, 10.0F, 0.03F}
+           plan.frame_id == 5 || (raw_pair && plan.frame_id == 8)
+               ? ResponseMetrics{0.98F, 0.96F, 4.1F, 10.0F,
+                                 raw_pair && plan.frame_id == 8 ? 0.05F : 0.03F}
                               : weak,
            TemplateKind::kRecent, tracker.search_token + 1},
           {plan.frame_id, plan.timestamp_ms, large, safe,
            TemplateKind::kSafe, tracker.search_token + 1}};
+      if (raw_pair && plan.frame_id == 8) {
+        (*tracker.observation_override)[0].decoded_bbox = next_detected;
+        (*tracker.observation_override)[1].decoded_bbox = split_raw
+            ? BBox{130, 30, 36, 31} : next_detected;
+      }
     };
     for (std::uint64_t frame = 1; frame <= 5; ++frame)
       runtime.process_frame(image, frame, frame * 40);
@@ -1544,6 +1555,15 @@ void test_suspected_detector_crop(const nanotrack::ImageView& image) {
       detector.next_batch = batch;
       const auto current = runtime.process_frame(image, frame, frame * 40);
       confirmed |= current.suspected_detector_crop_confirmed;
+    }
+    if (raw_pair) {
+      DetectorBatch batch;
+      batch.source_frame_id = 8;
+      batch.source_timestamp_ms = 320;
+      batch.purpose = DetectorRequestPurpose::kSuspectedValidation;
+      batch.candidates = {{next_detected, 0.90F, wrong_next ? 0 : 2}};
+      if (duplicate_next) batch.candidates.push_back(batch.candidates.front());
+      detector.next_batch = batch;
     }
     const auto guided = runtime.process_frame(image, 8, 320);
     return std::tuple{confirmed, guided, tracker.inferred_plans.back()};
@@ -1571,6 +1591,45 @@ void test_suspected_detector_crop(const nanotrack::ImageView& image) {
                   wrong_plan.predicted_bbox.width == 100.0F &&
                   split_plan.predicted_bbox.width == 100.0F,
               "disabled, wrong-class, and ambiguous detection cannot guide crop");
+  const auto [raw_confirmed, raw_guided, raw_plan] = run(true, false, false, true);
+  const auto [split_confirmed, split_guided, split_raw_plan] =
+      run(true, false, false, true, true);
+  const auto [wrong_next_confirmed, wrong_next_guided, wrong_next_plan] =
+      run(true, false, false, true, false, true);
+  const auto [duplicate_next_confirmed, duplicate_next_guided, duplicate_next_plan] =
+      run(true, false, false, true, false, false, true);
+  expect_true(raw_confirmed && raw_guided.suspected_detector_crop_applied &&
+                  raw_guided.raw_pair_detector_presence &&
+                  raw_guided.plan.suspected_detector_presence &&
+                  !raw_guided.output.accepted &&
+                  raw_guided.output.tracking_phase == TrackingPhase::kSuspected &&
+                  raw_plan.predicted_bbox.width == 40.0F,
+              "confirmed detector crop and agreeing raw heads only preserve provisional presence: " +
+                  std::to_string(raw_confirmed) + "/" +
+                  std::to_string(raw_guided.suspected_detector_crop_applied) + "/" +
+                  std::to_string(raw_guided.raw_pair_detector_presence) + "/" +
+                  std::to_string(raw_guided.plan.suspected_detector_presence) + "/" +
+                  std::to_string(raw_guided.output.accepted) + "/" +
+                  std::to_string(static_cast<int>(raw_guided.output.tracking_phase)) + "/" +
+                  std::to_string(raw_plan.predicted_bbox.width));
+  expect_true(split_confirmed && split_guided.suspected_detector_crop_applied &&
+                  !split_guided.raw_pair_detector_presence &&
+                  !split_guided.plan.suspected_detector_presence &&
+                  split_raw_plan.predicted_bbox.width == 40.0F,
+              "split raw tracker heads cannot borrow detector presence: " +
+                  std::to_string(split_confirmed) + "/" +
+                  std::to_string(split_guided.suspected_detector_crop_applied) + "/" +
+                  std::to_string(split_guided.raw_pair_detector_presence) + "/" +
+                  std::to_string(split_guided.plan.suspected_detector_presence) + "/" +
+                  std::to_string(split_raw_plan.predicted_bbox.width));
+  expect_true(wrong_next_confirmed && duplicate_next_confirmed &&
+                  !wrong_next_guided.raw_pair_detector_presence &&
+                  !duplicate_next_guided.raw_pair_detector_presence &&
+                  !wrong_next_guided.plan.suspected_detector_presence &&
+                  !duplicate_next_guided.plan.suspected_detector_presence &&
+                  wrong_next_plan.predicted_bbox.width == 40.0F &&
+                  duplicate_next_plan.predicted_bbox.width == 40.0F,
+              "wrong-class or duplicate new detection cannot preserve raw-pair presence");
 }
 
 void test_full_object_tracker_reanchor(const nanotrack::ImageView& image) {
