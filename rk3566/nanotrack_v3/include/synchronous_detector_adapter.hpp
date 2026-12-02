@@ -9,9 +9,9 @@
 
 namespace nanotrack {
 
-// Replay-only wrapper: finish each detector request before the current frame
-// advances. It preserves the existing engine and batch identity, but removes
-// worker scheduling from detector availability and result timing.
+// Finish each detector request before the current frame advances. This
+// preserves the engine and batch identity, but the caller must budget the
+// blocking detector latency when used in an interactive display.
 class SynchronousDetectorAdapter final : public DetectorAdapter {
  public:
   explicit SynchronousDetectorAdapter(std::unique_ptr<DetectorAdapter> delegate)

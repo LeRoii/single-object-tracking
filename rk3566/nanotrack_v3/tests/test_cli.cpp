@@ -60,12 +60,13 @@ int main() {
                                    "--detector-labels", "/tmp/labels.txt",
                                    "--synchronous-detector"});
     expect_true(parse_options(command).synchronous_detector,
-                "headless replay can opt into synchronous detector timing");
+                "replay can opt into synchronous detector timing");
     auto duplicate = command;
     duplicate.push_back("--synchronous-detector");
     expect_throws([&] { parse_options(duplicate); }, "duplicate sync flag rejected");
     command.push_back("--interactive");
-    expect_throws([&] { parse_options(command); }, "interactive sync mode rejected");
+    expect_true(parse_options(command).synchronous_detector,
+                "interactive display can opt into current-frame detection");
     auto missing_model = valid;
     missing_model.push_back("--synchronous-detector");
     expect_throws([&] { parse_options(missing_model); },

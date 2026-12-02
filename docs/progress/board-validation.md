@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T11:57:56+08:00 交互试验改用当前帧同步 detector
+
+- 起点 `codex/visible-target-guard@b21847eb86eb0fcdf347f6289f6af2428096d5ad`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。隔离板端目录 `/home/neardi/Project/SOT/nt-paired-full-b21847e`，源码包 `/tmp/nt-paired-full-b21847e.tar.gz` SHA-256 `526dfa63d4290e9072bbcd92b69c467931d82fa65928d3b12fee46f0f4fae7b6`，构建脚本 SHA-256 `7bd15cf440b42f8a47ea20af22934c71f0eee9206da762a109dc6ecd338e0c02`。实际 `bash /tmp/nt-paired-full-b21847e-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `3731cdf223b93c53d5711d4aa9c69a813ba76cc97cae7d91d745c5f0072ff83a`，回放/交互/试验配置及脚本 SHA-256 `d281d5c657168a973a8b49d19e851da4c45d9ecbf21a9de296b8d294e0c8c882` / `b51ff8da1ebedfb9405518b3f50a7369248ecaa53ca8c21864f12337e1b76c1d` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c` / `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。模型、视频和 RKNN 身份同下方记录；未录像。
+- 实际官方权重完整 seq1 同步 detector 回放 exit0、2877 帧，`tracking_phase` TRACKING 2441、SUSPECTED 436、**SEARCHING 0**。1400 帧 `SUSPECTED_PAIRED_FULL_OBJECT_REANCHOR` 输出两路原始框平均约 77.48×76.01，1401 帧仍 TRACKING，末帧框目视仍覆盖白车。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `9f1e8be25fcd7bfdf2703d8af093be9604ab31a6059a8062bd60b71ec251801d` / `5aa34fd80fb8d99244cad5f41ed0108bc4cbe42b9bb95986226ab8be49771dd9` / `88357f5d6455e5e2184da45d7311fd6ffb1f326fcb22cb80a4e9522977ad1c28`。同一程序默认异步回放 exit0、2877 帧，TRACKING 2041、SUSPECTED 35、SEARCHING **801**（645–1445）；板端 `runs/seq1-async30.{csv,log,json}` SHA-256 `7999737aa993086cab92a9c83c9fe282eacd2e3f473c9dadcc2c8641d3f09104` / `caf4197cd854568e51331be10a6a7cbd788db8337e683046204265f7bea59759` / `c4c213610c6122b58554afdd322161c3b894239237710f437e6d732559ce2fc9`。异步 644 帧申请检测，645 帧仍 busy 并进入 SEARCHING，646 帧才完成；同步避免此时序空档。同步每帧 `pipeline_ms` 中位/95 分位约 64.24/169.82 ms，异步约 41.77/67.24 ms。零搜索只证明这一次固定初始化的离线同步回放，交互点击和帧时延仍待实测。
+- 本源码开放 `--synchronous-detector` 给交互模式，实验启动脚本默认使用同步，`--async-detector` 可对照旧时序；正式默认程序仍使用异步。脚本维持官方权重、不录像、逐次记录 CSV/日志/源码提交。主机实际 `bash -n .../run_rk3588_seq1_experimental.sh`、`--help`、`cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；CLI 单测覆盖交互同步参数。
+
+### Handoff
+
+- 提交后在新隔离板端目录原生 CTest，核对脚本 `--help` 和可执行身份；需用户交互点击验证实际帧时延、全段状态和身份。多次通过与目标身份确认前不合 main/Debug。
+
 ## 2026-12-02T11:44:48+08:00 SUSPECTED 成对恢复时保留检测确认的完整车体尺度
 
 - 起点 `codex/visible-target-guard@7682d80bd581882dbb286c5cf64866a3ec3cba35`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一隔离板端目录 `/home/neardi/Project/SOT/nt-shrink-center-7682d80`，源码包 `/tmp/nt-shrink-center-7682d80.tar.gz` SHA-256 `163e7e37c7ca404974cb2a2b206b3f17eeb5f03b196062070c26773e89a91de5`，构建脚本 SHA-256 `8ea099a8dbe31b8090343b5395a6d040e8f0c0433cfd522377eeb24282`。实际原生 CTest 26/26 PASS，程序 SHA-256 `cb4b74e6a14b37b4e174709884b3e6d80f00a30a43ee85804294db8b43eccf8c`，回放/交互/试验配置 SHA-256 `6815893400b7bf12c99d55db486e450c7037fe7446d08407ccba1ce1d0e6a0cc` / `712b7bae6c56fbe35ac47ce4a3dd1cff362108911f955316c9339c4c4d84ea8f` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`。模型、视频和运行时身份同下方记录；未录像。

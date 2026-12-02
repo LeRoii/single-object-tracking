@@ -94,7 +94,7 @@ std::string usage() {
       "[--output-video OUTPUT.avi] [--output-boxes OUTPUT.csv] [--max-frames N] "
       "[--start-frame N --end-frame N] [--output-size WIDTHxHEIGHT] "
       "[--replay-fps FPS (0=unpaced; headless only)] "
-      "[--synchronous-detector (headless replay only)] "
+      "[--synchronous-detector] "
       "[--click-fallback-bbox-size WIDTHxHEIGHT] "
       "[--click-detector-min-bbox-size WIDTHxHEIGHT] "
       "[--camera-motion true|false] [--interactive] "
@@ -184,10 +184,6 @@ Options parse_options(const std::vector<std::string>& arguments) {
   }
   for (const auto& value : cli_values) values[value.first] = value.second;
   if (interactive_seen) options.interactive = true;
-  if (options.synchronous_detector && options.interactive) {
-    throw std::invalid_argument("--synchronous-detector is for headless replay only");
-  }
-
   const char* required[] = {"--video", "--model-dir"};
   for (const char* option : required) {
     if (values.find(option) == values.end()) {
