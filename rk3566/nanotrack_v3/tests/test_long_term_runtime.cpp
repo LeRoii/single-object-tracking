@@ -3460,7 +3460,8 @@ void test_suspected_guard_short_gap_bridge(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const BBox target{40, 30, 20, 20};
   const auto run = [&](bool split_safe, bool contradictory_batch,
-                       bool next_batch_arrives) {
+                       bool next_batch_arrives, float gap_recent_score = 0.52F,
+                       float gap_safe_score = 0.75F) {
     ControllerConfig config;
     config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = true;
@@ -3485,7 +3486,8 @@ void test_suspected_guard_short_gap_bridge(const nanotrack::ImageView& image) {
       const bool weak = plan.frame_id >= 5;
       const ResponseMetrics recent_metrics = plan.frame_id == 7
           ? ResponseMetrics{0.62F, 0.70F, 6.0F, 12.0F, 0.05F}
-          : weak ? ResponseMetrics{0.52F, 0.70F, 6.0F, 12.0F, 0.05F}
+          : weak ? ResponseMetrics{plan.frame_id == 9 ? gap_recent_score : 0.52F,
+                                  0.70F, 6.0F, 12.0F, 0.05F}
                  : ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F};
       tracker.observation_override = std::vector<TrackerObservation>{
           TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
@@ -3494,7 +3496,8 @@ void test_suspected_guard_short_gap_bridge(const nanotrack::ImageView& image) {
       if (plan.template_run_mode == TemplateRunMode::kRecentAndSafe) {
         const BBox safe_box = split_safe && plan.frame_id == 9
             ? BBox{110, 30, 20, 20} : target;
-        const float safe_score = plan.frame_id == 7 ? 0.90F : 0.75F;
+        const float safe_score = plan.frame_id == 7 ? 0.90F :
+            plan.frame_id == 9 ? gap_safe_score : 0.75F;
         tracker.observation_override->push_back(TrackerObservation{
             plan.frame_id, plan.timestamp_ms, safe_box,
             ResponseMetrics{safe_score, 0.70F, 6.0F, 12.0F, 0.05F},
@@ -3548,6 +3551,18 @@ void test_suspected_guard_short_gap_bridge(const nanotrack::ImageView& image) {
                   bridged.second.guard_batch_fresh &&
                   bridged.second.output.tracking_phase != TrackingPhase::kSearching,
               "one weak paired frame bridges to the next independent detector batch");
+  const auto deeper_dip = run(false, false, true, 0.38F, 0.72F);
+  expect_true(deeper_dip.first.guard_short_gap_bridge &&
+                  deeper_dip.first.plan.suspected_detector_guard &&
+                  deeper_dip.first.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !deeper_dip.first.output.accepted &&
+                  deeper_dip.second.output.tracking_phase != TrackingPhase::kSearching,
+              "confirmed detector and strong Safe bridge one deeper Recent dip");
+  const auto weak_pair = run(false, false, false, 0.38F, 0.60F);
+  expect_true(!weak_pair.first.guard_short_gap_bridge &&
+                  !weak_pair.first.plan.suspected_detector_guard &&
+                  weak_pair.second.output.tracking_phase == TrackingPhase::kSearching,
+              "two weak heads cannot bridge a detector gap");
   const auto expired = run(false, false, false);
   const auto split = run(true, false, false);
   const auto contradicted = run(false, true, false);

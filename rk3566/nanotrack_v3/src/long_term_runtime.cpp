@@ -1428,8 +1428,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     return bbox_iou(recent->bbox, safe->bbox) >= 0.70F &&
         bbox_iou(*current_guard_box, recent->bbox) >= 0.50F &&
         bbox_iou(*current_guard_box, safe->bbox) >= 0.50F &&
-        recent_metrics.raw_score >= 0.80F * guard_config.weak_score &&
-        safe_metrics.raw_score >= guard_config.weak_score &&
+        // A just-confirmed detector trace and a strong frozen Safe response
+        // can carry one deeper Recent score dip across the async gap. Keep
+        // both heads' response shapes and spatial agreement mandatory.
+        recent_metrics.raw_score >= 0.65F * guard_config.weak_score &&
+        safe_metrics.raw_score >= 0.85F * guard_config.reliable_score &&
         recent_metrics.psr >= guard_config.weak_psr &&
         safe_metrics.psr >= guard_config.weak_psr &&
         recent_metrics.apce >= guard_config.reliable_apce &&

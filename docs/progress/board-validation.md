@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T09:38:25+08:00 已确认检测短空档的深 Recent 分数跌落试验源码
+
+- 起点 `codex/visible-target-guard@0ec179012d9d2b75ec8470673bb96a6093e396f5`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果源码提交见本节所在提交。该版板端 CSV 第 650 帧白车仍被 Recent/Safe 框覆盖、两头 IoU `0.989`，Recent 原始分数 `0.376`、PSR `5.259`、APCE `13.766`、峰差 `0.266`，Safe 分数 `0.713`、PSR `6.895`、APCE `18.414`；第 647 帧两批 detector guard 已确认，647 批源时间至 650 约 167ms，超过普通 150ms 但仍在旧短空档额外 50ms 内。旧 bridge 要 Recent≥`0.80×weak_score=0.44`，故 650 帧 `SUSPICION_ESCALATED`。原视频与 CSV 蒙版 `/tmp/nt-critical-ac2a84d.jpg` 显示 650 帧白车在框内；884 帧白车仍在 Recent 原始框内，恢复试用期 `PROBATION_REJECTED` 将状态回滚到 705 帧前的旧运动轨迹，控制框偏至右下，后续长期搜索。这两个断点机制不同；蒙版是四帧抽查，不是全段身份验收。
+- 仅在原有双批确认、短异步空档、同类、双模板高度重合并同时符合 PSR/APCE/峰差和检测几何门时，把 bridge 的 Recent 分数下限由 `0.80×weak_score` 调到 `0.65×weak_score`，并把 Safe 分数下限从 `weak_score` 提到 `0.85×reliable_score`；仍仅暂存，不接受 detector 框、不学习运动或模板。假适配器单测增加 Recent `0.38`/Safe `0.72` 正例、Safe `0.60` 反例。实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-deep-gap-build.log` / `/tmp/nt-deep-gap-ctest.log` SHA-256 `925bea4d05f11e019980114f32e096f4affc88553a5c1fd49a2af84b7133da16` / `7ea4ccc1142afd119b006f2e62f2452911fb3077b2ff542db79f294cfcf04545`，`git diff --check` PASS；尚无该源码 RK3588 回放。
+
+### Handoff
+
+- 在新隔离目录用官方权重原生 CTest、完整默认异步 seq1 回放，检查 650 帧 bridge 是否实际触发、全段真实 SEARCHING 和白车身份。884 帧试用期回滚需单独处理；不因本源码主机测试合 main/Debug。
+
 ## 2026-12-02T09:07:31+08:00 当前试验版启动脚本部署与完整回放
 
 - 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，本节起点源码 `ac2a84d6bf9125de3ffa337ba95b768174b571e1`，板端独立目录 `/home/neardi/Project/SOT/nt-weak-visual-ac2a84d`。`git archive` 源码包 `/tmp/nt-weak-visual-ac2a84d.tar.gz` SHA-256 `d3ed17fcc5d7f7fc6c9df2cf2bf6756e84803d467fa2a67ad268f6e8ddfa811f`；板端构建脚本 `/tmp/nt-weak-visual-ac2a84d-board.sh` SHA-256 `05bbcbfc59b209db2893b1ebfbe713404a10234d17f4bba866b72f0e688210a4`。实际 `bash /tmp/nt-weak-visual-ac2a84d-board.sh`，RK3588 原生 CTest 26/26 PASS；程序 `bin/nanotrack_v3` SHA-256 `645e383f73cee2bc5e6a6e87cfc57b9351af9dcf79d009691ba4081fd475daae`。回放/交互/试验配置 SHA-256 依次 `9f27f9d7aad3211869ff60e8cbee2fe6257c2477227ecd476128ea467ce5855f` / `e477c21f1d50e6e7ef36bfa9bd9ab2195e4551ddfaf78bf23bf876d91475261c` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方权重及 detector 模型/manifest/labels、RKNN API 2.1.0 / driver 0.9.8 身份同下方 `03bb0ad` 记录；输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。
