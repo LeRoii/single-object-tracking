@@ -4547,6 +4547,41 @@ void test_recovery_probation_cannot_learn_persistent_head_disagreement() {
       }
     }
   }
+  ResolvedControllerFixture corroborated(config);
+  corroborated.initialize(original,0,0,{400,300});
+  reject_frame(corroborated,1,40);
+  ControllerOutput supported;
+  for (std::uint64_t f : {2U,3U}) {
+    auto plan=corroborated.begin_frame(f,f*40,false);
+    supported=corroborated.finish_frame(plan,
+        {reliable_observation(plan,TemplateKind::kRecent,original,f)},std::nullopt);
+  }
+  expect_true(supported.reacquired &&
+                  supported.template_action==TemplateAction::kStageRecent,
+              "detector-corroborated probation fixture stages confirmed recovery");
+  for (std::uint64_t f : {4U,5U,6U}) {
+    auto plan=corroborated.begin_frame(f,f*40,false);
+    plan.recovery_probation_detector_source_frame_id = f==6 ? 5U : 2U;
+    auto old=weak_observation(plan,TemplateKind::kRecent,original,f);
+    old.metrics.apce=12.0F;
+    supported=corroborated.finish_frame(plan,
+        {old,reliable_observation(plan,TemplateKind::kStaged,original,f)},std::nullopt);
+    expect_true(supported.accepted &&
+                    supported.selected_template==TemplateKind::kStaged &&
+                    supported.recovery_probation_detector_support,
+                "recovered staged head remains authoritative while old Recent is weak");
+    if (f==5) {
+      expect_true(supported.recovery_probation_detector_hits==1 &&
+                      supported.template_action==TemplateAction::kNone,
+                  "repeated use of one detector source cannot commit probation");
+    }
+  }
+  expect_true(supported.recovery_probation_detector_hits==2 &&
+                  supported.recovery_probation_detector_commit &&
+                  supported.template_action==TemplateAction::kCommitRecent &&
+                  std::string(supported.template_transition_reason)==
+                      "DETECTOR_CORROBORATED_PROBATION",
+              "two independent detector confirmations commit the accepted staged head");
 }
 
 void test_clipped_tracking_does_not_lower_response_reference() {

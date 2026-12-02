@@ -180,6 +180,9 @@ void LongTermController::initialize(const BBox& initial_bbox,
   rollback_pending_ = false;
   resume_search_after_rollback_ = false;
   probation_reliable_frames_ = 0;
+  recovery_probation_detector_hits_ = 0;
+  last_recovery_probation_detector_source_.reset();
+  last_recovery_probation_detector_ms_.reset();
   occlusion_evidence_.reset();
   occlusion_decision_ = {};
   occlusion_suspicion_frames_ = 0;
@@ -1061,7 +1064,8 @@ void LongTermController::complete_frame(const SearchPlan& plan,
         output.template_transition_reason = recovery ? "RECOVERY_CONFIRMED" : "STABLE_TRACKING";
         break;
       case TemplateAction::kCommitRecent:
-        output.template_transition_reason = "PROBATION_PASSED";
+        output.template_transition_reason = output.recovery_probation_detector_commit
+            ? "DETECTOR_CORROBORATED_PROBATION" : "PROBATION_PASSED";
         break;
       case TemplateAction::kRollbackRecent:
         output.template_transition_reason = rollback_pending_ ? "FRAME_INVALIDATED" : "PROBATION_REJECTED";
@@ -1112,6 +1116,9 @@ void LongTermController::reset_template_probation() noexcept {
   recovery_probation_ = false;
   rollback_pending_ = false;
   probation_reliable_frames_ = 0;
+  recovery_probation_detector_hits_ = 0;
+  last_recovery_probation_detector_source_.reset();
+  last_recovery_probation_detector_ms_.reset();
   stable_frames_ = 0;
 }
 
@@ -4286,6 +4293,31 @@ ControllerOutput LongTermController::finish_frame(
     stable_frames_ = 0;
     if (recent_probation_) output.template_action = TemplateAction::kRollbackRecent;
   } else if (recent_probation_) {
+    const bool corroborated_staged = recovery_probation_ && accepted &&
+        !output.reacquired && !force_confirmation &&
+        output.quality == QualityLevel::kReliable &&
+        output.selected_template == TemplateKind::kStaged &&
+        !output.recovery_probation_geometry_conflict &&
+        staged && recent &&
+        bbox_iou(staged->observation.bbox, recent->observation.bbox) >= 0.70F &&
+        recent->observation.metrics.psr >= config_.weak_psr &&
+        recent->observation.metrics.apce >= config_.reliable_apce &&
+        recent->observation.metrics.peak_margin >= config_.weak_peak_margin &&
+        plan.recovery_probation_detector_source_frame_id;
+    if (corroborated_staged) {
+      const auto source = *plan.recovery_probation_detector_source_frame_id;
+      if (!last_recovery_probation_detector_source_ ||
+          source > *last_recovery_probation_detector_source_) {
+        if (!last_recovery_probation_detector_ms_ ||
+            plan.timestamp_ms - *last_recovery_probation_detector_ms_ > 500)
+          recovery_probation_detector_hits_ = 0;
+        ++recovery_probation_detector_hits_;
+        last_recovery_probation_detector_source_ = source;
+        last_recovery_probation_detector_ms_ = plan.timestamp_ms;
+      }
+      output.recovery_probation_detector_support = true;
+    }
+    output.recovery_probation_detector_hits = recovery_probation_detector_hits_;
     if (accepted && probation_templates_agree &&
         output.quality == QualityLevel::kReliable && !output.reacquired &&
         !force_confirmation) {
@@ -4293,6 +4325,10 @@ ControllerOutput LongTermController::finish_frame(
       if (probation_reliable_frames_ >= config_.recent_probation_frames) {
         output.template_action = TemplateAction::kCommitRecent;
       }
+    } else if (corroborated_staged &&
+               recovery_probation_detector_hits_ >= 2) {
+      output.template_action = TemplateAction::kCommitRecent;
+      output.recovery_probation_detector_commit = true;
     } else if (recovery_probation_ && accepted && staged &&
                output.selected_template == TemplateKind::kStaged) {
       // A reliable staged head keeps the recovered target alive, but recent

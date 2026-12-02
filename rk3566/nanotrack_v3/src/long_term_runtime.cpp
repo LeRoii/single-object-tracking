@@ -1514,6 +1514,25 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // accepted here as control or trusted geometry.
   if (result.raw_pair_detector_presence)
     result.plan.suspected_detector_presence = true;
+  if (controller_.recovery_probation_ && result.guard_reused_display &&
+      guard_batch && result.guard_batch_fresh &&
+      result.guard_source_observation_found && result.guard_trace_continuous &&
+      result.guard_matching_candidates == 1 &&
+      next_guard_candidate_bbox && next_guard_confidence &&
+      *next_guard_confidence >= 0.80F && result.detector.error.empty() &&
+      recent != result.observations.end()) {
+    const auto staged = std::find_if(result.observations.begin(),
+        result.observations.end(), [](const TrackerObservation& observation) {
+          return observation.template_kind == TemplateKind::kStaged;
+        });
+    if (staged != result.observations.end() && reliable_head(*staged) &&
+        bbox_iou(recent->bbox, staged->bbox) >= 0.70F &&
+        bbox_iou(*next_guard_candidate_bbox, recent->bbox) >= 0.50F &&
+        bbox_iou(*next_guard_candidate_bbox, staged->bbox) >= 0.50F) {
+      result.plan.recovery_probation_detector_source_frame_id =
+          guard_batch->source_frame_id;
+    }
+  }
   result.suspected_detector_guard_hits = next_guard_hits;
   result.suspected_detector_guard_confidence = next_guard_confidence;
   if (controller_.config().detector_full_object_crop_enabled &&

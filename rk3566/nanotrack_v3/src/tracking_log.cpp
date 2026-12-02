@@ -1367,6 +1367,12 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "DETECTOR_TRACKING_SIZE_CONFIRMED";
   }
+  if (output.recovery_probation_detector_support) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PROBATION_DETECTOR_SUPPORT(source=" +
+        std::to_string(result.plan.recovery_probation_detector_source_frame_id.value_or(0)) +
+        ";hits=" + std::to_string(output.recovery_probation_detector_hits) + ")";
+  }
   if (output.recovery_supported_center_fused) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_SUPPORTED_CENTER_FUSED";
