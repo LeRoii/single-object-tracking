@@ -5,11 +5,13 @@
 ## 2026-12-02T21:09:12+08:00 416 局部检测的视觉搜索规则修正候选
 
 - 分支 `codex/detector-crop-416`、工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，起点 `67d555a086ce5bd64ab6ef1012c1c4632efc861d`，起始干净。消费已提交的 416 源码 `139ff19eed0dfa2b812c232d52e583bee73150f9`（应用其源码差异），对应 RK3588 试验模型 SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2`、manifest `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4`、labels `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。此次取消跨线亮度、未通过可见性佐证及连续两次探针未命中直接设置 `visual_occlusion_search` 的路径；亮度仍可触发探针，搜索仍由控制器独立观测和身份规则决定。
-- 主机执行 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-det416-vis-build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure`，25/25 PASS。旧单测中把亮度或探针失败直接搜索视为正确行为的断言已改为检查不直接搜索。尚无本源码板端验证，不宣称零搜索或身份安全；下一步同板同视频官方权重完整回放，与 416 试验基线 98 帧 SEARCHING 和 640 基线 0 帧对照。
+- 主机执行 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-det416-vis-build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure`，25/25 PASS。旧单测中把亮度或探针失败直接搜索视为正确行为的断言已改为检查不直接搜索。
+- `2026-12-02T21:17:50+08:00` 板端验证补记：源码提交 `e9307d0e29869d6fb28de0956623eb32bc546b71`，源码包 `/tmp/nt-det416-vis-e9307d0.tar.gz` SHA-256 `d296912093bf78f9fb6cc1997fdeccb33c1d38ab50720b6089c8bff0b55db6e8`，隔离目录 `/home/neardi/Project/SOT/nt-detector-416-vis-e9307d0`，构建脚本 `/tmp/nt-det416-vis-e9307d0-board.sh`。同一 RK3588，RKNN API 2.1.0、driver 0.9.8；输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方 NanoTrack 权重身份沿用 `b47a582`；416 detector、manifest、labels 哈希同上。板端原生 CTest **26/26 PASS**，程序 SHA-256 `378bb1876b1ed02dddee38bc842eb89ae030a8c4325f1d2eb507818ba6a47baa`，回放配置 SHA-256 `d90afe369adba6efce28a8aef3af25ebcaed1ccc647d27b136ee08f53d152d1a`。
+- 板端同视频同步检测完整回放：`./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-sync416-vis.csv --session-metadata runs/seq1-sync416-vis.json`；exit0，2877 帧，TRACKING 2473、SUSPECTED 401、SEARCHING **3（1037–1039，SUSPICION_ESCALATED）**，1040 帧重捕，未录像。577 次 detector 请求均值 `42.25 ms`，流水线均值 `54.89 ms`，换算 `18.22 FPS`。相同 416 基线 `139ff19` 为 98 帧 SEARCHING（655–706、1447–1492），640 同步基线 `b47a582` 为 0。抽查 655、1037、1447、1460 帧图像与输出框：新版框仍覆盖白车，但 1037 框过大且控制器短暂搜索，不能称为零搜索或全段身份验收。图像主机分析副本 `/tmp/nt-det416-visual-compare.jpg`，非正式真值。板端 CSV/log/session SHA-256 `39691f96071e01df0ec7947a740b09985b3d1b24946b788d131f1ad3b71dde36` / `409d0119bdc83c450b5389be7b0a8ff190fef2a933e645fe78453209c30206dd` / `1b771efe028c5b792b2426a7fcca3b8315524d9159ab468a4b91ee48715d19df`；主机只读副本 `/tmp/nt-det416-vis-seq1.{csv,log,json}` 同哈希。
 
 ### Handoff
 
-- 候选保持实验状态；板端确认目标轨迹连续和误搜索减少后再决定是否调整本规则，不直接合入 main/Debug。
+- 候选保持实验状态：误搜索大幅减少，但 1037–1039 仍有 3 帧搜索且没有逐帧真值身份验收，不直接合入 main/Debug。后续针对 `SUSPICION_ESCALATED` 与框尺度过大单独分析，不以降低搜索次数替代身份检验。
 
 ## 2026-12-02T12:53:07+08:00 当前帧三方重合规则板端失败并撤回
 
