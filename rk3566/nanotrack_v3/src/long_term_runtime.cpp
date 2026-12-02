@@ -632,16 +632,30 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.suspected_detector_crop_bbox = inference_plan.predicted_bbox;
       result.suspected_detector_crop_applied = true;
     }
-    if (guard_config.tracking_safe_head_always_enabled &&
+    // Keep result.plan unchanged: original geometry and quality gates still
+    // validate the observation; the detector only changes the inference crop.
+    result.observations = tracker_.infer(image, inference_plan, result.template_heads);
+    if (guard_config.tracking_safe_retry_enabled &&
         result.target_class.status != TargetClassStatus::kUnknown &&
         result.plan.tracking_phase == TrackingPhase::kTracking &&
         inference_plan.template_run_mode == TemplateRunMode::kRecentOnly &&
         !controller_.recent_probation_ && !controller_.recovery_probation_) {
-      inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+      const auto recent = std::find_if(result.observations.begin(),
+          result.observations.end(), [](const TrackerObservation& observation) {
+            return observation.template_kind == TemplateKind::kRecent;
+          });
+      if (recent != result.observations.end() &&
+          (recent->metrics.raw_score < guard_config.weak_score ||
+           recent->metrics.psr < guard_config.weak_psr ||
+           recent->metrics.apce < guard_config.weak_apce ||
+           recent->metrics.peak_margin < guard_config.weak_peak_margin)) {
+        auto retry_plan = inference_plan;
+        retry_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+        result.observations = tracker_.infer(image, retry_plan,
+                                             result.template_heads);
+        result.tracking_safe_retry = true;
+      }
     }
-    // Keep result.plan unchanged: original geometry and quality gates still
-    // validate the observation; the detector only changes the inference crop.
-    result.observations = tracker_.infer(image, inference_plan, result.template_heads);
     result.tracker_ms = std::chrono::duration<float, std::milli>(
                             std::chrono::steady_clock::now() - tracker_start)
                             .count();

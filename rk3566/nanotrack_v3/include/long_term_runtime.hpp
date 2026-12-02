@@ -72,6 +72,7 @@ struct TemplateSlotRevocation {
 const char* to_string(TemplateSlotRevocationReason reason);
 
 struct RuntimeFrameResult {
+  bool tracking_safe_retry = false;
   bool suspected_detector_crop_applied = false;
   bool suspected_detector_crop_confirmed = false;
   bool raw_pair_detector_presence = false;

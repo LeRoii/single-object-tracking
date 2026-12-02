@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T11:21:55+08:00 健康帧保持单头、异常帧当帧补跑 Safe 试验源码
+
+- 起点 `codex/visible-target-guard@759d2814ed1a43f3f77f04397ffb13e8ee0de873`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一隔离板端目录 `/home/neardi/Project/SOT/nt-always-safe-759d281`，源码包 `/tmp/nt-always-safe-759d281.tar.gz` SHA-256 `f502e19d6d67ecab303aca64944bf132ae317561362428f058a7aa3e1a0d5a81`，构建脚本 SHA-256 `11c947b8cf1df4e5d7df34ae7132d1dbd1e3190353ba53f75ee6d32e13528a89`，实际 `bash /tmp/nt-always-safe-759d281-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `25b155b5fea9b98970a70b3f8fe7f14a0a6c43247ac4bc136d84da87d1b4f933`，回放/交互/试验配置 SHA-256 `39d0d9eafe1bd76523cf486ddd96a2f5cc0a9de927c2feaa0a0ca7a862ed025c` / `83114a717ed46031d451d5de99af6596382eb3b8c73242c847a9c40dae406093` / `82e74d665c8fbf05018f58ac299839e23cc5928da63e67cb574bcb7326de1a1b`。模型、视频与 RKNN 身份见前节；未录像。
+- 已执行官方权重同步 detector 完整 seq1（命令同前节只换目录），exit0、2877帧，TRACKING2628、SUSPECTED160、SEARCHING **89**（685–706、893–944、1150–1164），FAIL/HOLD。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `300edee2df72b7ceec49043ff3e461fc87b3a177def6768ae6011be155b07790` / `c9e76ddc74af549f68ac0816fa711812a1ec42076c265ca8d6703009775a51ac` / `11df02befa2b31d2c32a9a840f169e7793dbbc5f00033c3978b7e159bb14883b`，CSV 主机副本 `/tmp/nt-always-safe-759d281-evidence/`。Safe 执行 2696 帧，上一同步基线 429 帧；pipeline 每帧 p50/p95 从约 `56.93/160.58 ms` 升至 `65.86/173.26 ms`，tracker p50/p95 从约 `10.46/16.77 ms` 升至 `11.71/17.37 ms`。每帧双头使目标轨迹改变且搜索增多；没有再跑该已失败试验的异步模式，不把成本换来更差结果当作候选。
+- 新源码将试验配置改为 `tracking_safe_retry_enabled=true`（默认 `false`）：普通已识别 TRACKING 帧先按原逻辑只运行 Recent；仅当 Recent 原始分数、PSR、APCE 或峰差低于弱门时，**同一帧**以同一搜索计划再执行 Recent+Safe，并以第二次结果进入控制器。健康帧不增加 Safe 推理；没有放宽控制/身份门；事件 `TRACKING_SAFE_RETRY` 可查。与每帧双头相比，异常帧多运行一次搜索骨干，故需板端耗时验证。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-safe-retry-build.log` / `/tmp/nt-safe-retry-ctest.log` SHA-256 `3aa0faed896504396d496704f0c04ad063295b5947fce1bd7719582711f52661` / `a99ea00955c77e58bb80e2096d0a243c79aaa1f2a4aaa564c3c935e8e268a35c`；配置单测覆盖 opt-in/非法值，运行时单测覆盖健康/异常帧和启停。本源码尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、同步及默认异步完整回放；检查 391/1417 帧的 Safe 当帧结果、全段搜索、身份和异常帧额外耗时。零搜索和重复验证前不合 main/Debug。
+
 ## 2026-12-02T11:11:41+08:00 普通跟踪帧双模板执行试验源码
 
 - 起点 `codex/visible-target-guard@cb3c3092441896676e0e96a364bfac8653e920ad`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一板端隔离目录 `/home/neardi/Project/SOT/nt-deep-visual-cb3c309`，源码包 `/tmp/nt-deep-visual-cb3c309.tar.gz` SHA-256 `c2a52774b288621e294eeee3cdcd4e34b4940f65b1e86880a1761b2020273b8f`、构建脚本 SHA-256 `b8630c204684c262b97b0f61b7fc110e1437b1ee89f5541bb7db8791f0134210`，实际 `bash /tmp/nt-deep-visual-cb3c309-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `5ed9781064f6b29fc1c25f3b3d9e80ba235909e4a7b539c719c156c2a47e65e7`，回放/交互/试验配置 SHA-256 `1758ba9078778534c0d6d42dea897cb609409a7bd66823d3b24de9c9278e8f1d` / `13a4d29aac5a439bfece32b01028c4f5b2844abee1d47159bf459859c7273241` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入与板端 RKNN 身份同前节；未录像。
