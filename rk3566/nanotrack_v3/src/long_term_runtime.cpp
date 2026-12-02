@@ -1498,6 +1498,26 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
     result.raw_pair_detector_presence = confirmed_raw_pair &&
         result.guard_batch_fresh && matches == 1 && raw_matches == 1;
+    if (result.raw_pair_detector_presence &&
+        guard_batch->source_frame_id == frame_id && match &&
+        match->confidence >= 0.75F && recent->decoded_bbox &&
+        safe->decoded_bbox &&
+        bbox_iou(*recent->decoded_bbox, *safe->decoded_bbox) >= 0.75F &&
+        bbox_iou(match->bbox, *recent->decoded_bbox) >= 0.65F &&
+        bbox_iou(match->bbox, *safe->decoded_bbox) >= 0.65F &&
+        recent->decoded_bbox->width >= 1.4F * recent->bbox.width &&
+        recent->decoded_bbox->height >= 1.4F * recent->bbox.height &&
+        safe->decoded_bbox->width >= 1.4F * safe->bbox.width &&
+        safe->decoded_bbox->height >= 1.4F * safe->bbox.height) {
+      // The detector verifies identity and extent; only the two tracker
+      // decoded boxes supply geometry if a later paired reanchor is accepted.
+      const BBox& a = *recent->decoded_bbox;
+      const BBox& b = *safe->decoded_bbox;
+      result.plan.full_object_tracker_reanchor_bbox = clip_bbox(
+          {0.5F * (a.x + b.x), 0.5F * (a.y + b.y),
+           0.5F * (a.width + b.width), 0.5F * (a.height + b.height)},
+          image.width, image.height);
+    }
   }
   if (!guard_batch) result.raw_pair_detector_presence = confirmed_raw_pair;
   const auto current_guard_box = next_guard_candidate_bbox && next_guard_batch_frame_id
@@ -1666,8 +1686,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       controller_.finish_frame(result.plan, recovery_observations, recovery_batch);
   result.full_object_tracker_reanchored =
       result.output.accepted && result.plan.full_object_tracker_reanchor_bbox &&
-      std::string_view(result.output.motion_gate_reason) ==
-          "FULL_OBJECT_TRACKER_REANCHOR";
+      (std::string_view(result.output.motion_gate_reason) ==
+           "FULL_OBJECT_TRACKER_REANCHOR" ||
+       std::string_view(result.output.motion_gate_reason) ==
+           "SUSPECTED_PAIRED_FULL_OBJECT_REANCHOR");
   result.suspected_detector_guard_applied =
       result.plan.suspected_detector_guard && result.output.accepted;
   if (result.plan.visual_occlusion_search &&

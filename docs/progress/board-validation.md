@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T11:44:48+08:00 SUSPECTED 成对恢复时保留检测确认的完整车体尺度
+
+- 起点 `codex/visible-target-guard@7682d80bd581882dbb286c5cf64866a3ec3cba35`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一隔离板端目录 `/home/neardi/Project/SOT/nt-shrink-center-7682d80`，源码包 `/tmp/nt-shrink-center-7682d80.tar.gz` SHA-256 `163e7e37c7ca404974cb2a2b206b3f17eeb5f03b196062070c26773e89a91de5`，构建脚本 SHA-256 `8ea099a8dbe31b8090343b5395a6d040e8f0c0433cfd522377eeb24282`。实际原生 CTest 26/26 PASS，程序 SHA-256 `cb4b74e6a14b37b4e174709884b3e6d80f00a30a43ee85804294db8b43eccf8c`，回放/交互/试验配置 SHA-256 `6815893400b7bf12c99d55db486e450c7037fe7446d08407ccba1ce1d0e6a0cc` / `712b7bae6c56fbe35ac47ce4a3dd1cff362108911f955316c9339c4c4d84ea8f` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`。模型、视频和运行时身份同下方记录；未录像。
+- 实际同步 detector 官方权重完整 seq1 命令同前节只换目录，exit0、0–2876 共 2877 帧，TRACKING 968、SUSPECTED 433、SEARCHING **1476**（1401–2876），FAIL/HOLD。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `624a9afba5b5b269e8a8f1e297472fd0ffe6d720ac41b69ee033d7600d0c8927` / `57e8ddc50e5d191ca7478d1fbb87b01c2b6ae90be0114dd4c7abf7348ad12d77` / `a727e7dcd136e9647e0ea37f279eb69bd03633824d6ec6716268726374629b15`。1034 帧 `VISUAL_PAIR_SHRINK_REANCHOR` 已触发，1054 帧仍 TRACKING。1400 帧最新唯一 detector 和两路原始 NanoTrack 框位于车体约 77×76 的完整范围，但 `SUSPECTED_PAIRED_REANCHOR` 将旧受限 41×38 框作为可信框；1401 帧双路 PSR 降至 3.17/3.09，直接搜索。主机抽帧 `/tmp/nt-seq1-f1400.jpg` SHA-256 `316220c35e9866f6ed6f50d5cab227b962962f31778ad3bd684004f912a46d50` 可核对车仍可见。
+- 本源码只在**当前帧唯一新检测**、已确认的 SUSPECTED 检测裁剪、两路原始框和该检测高度重合、两路原始框均明显大于受限框时，将两路原始框的平均尺度提交给既有三帧成对恢复；detector 仅验证，不能直接输出控制框。普通成对恢复和其他模式保持原门限。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，控制器单测覆盖扩展尺度和旧路径。本源码尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、同步和默认异步完整 seq1；确认 1400 帧使用原始框、后续真实搜索与身份。零搜索且重复验证前不合 main/Debug。
+
 ## 2026-12-02T11:32:43+08:00 长 SUSPECTED 段双头重设中心门校正
 
 - 起点 `codex/visible-target-guard@efcac474a0992dfb5c49baaf4140c011b72fe1e9`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一隔离板端目录 `/home/neardi/Project/SOT/nt-safe-retry-efcac47`，源码包 `/tmp/nt-safe-retry-efcac47.tar.gz` SHA-256 `6a5a589caa371b770849cde3d03d448912506d5bc40032b7fd972432718bf095`，构建脚本 SHA-256 `83e867385cc4a817faa0575aa7d133469bc6fe72819a3269eae4a014c2e079c3`。实际 `bash /tmp/nt-safe-retry-efcac47-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `1018bc04bac4969c71101ea5ec40cbdecb061bb62c7bc6b69f8aec25c92151c6`，回放/交互/试验配置 SHA-256 `0f4e0821ca3d239756db964f87e00a5470e9cbd62ff3e06e587d7d33c452347e` / `c5d1c8e7e4a66e19e12702cdb84147efd4b50f49f550ef0b33f4e4183e960ca1` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`。模型、视频和 RKNN 身份同前节；未录像。

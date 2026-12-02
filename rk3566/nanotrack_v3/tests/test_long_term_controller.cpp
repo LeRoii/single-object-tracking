@@ -3534,7 +3534,7 @@ void test_three_strong_pairs_reanchor_suspected_tracklet() {
   const BBox visual{70, 45, 45, 40};
   const ResponseMetrics baseline{.98F, .96F, 20, 30, .50F};
   const ResponseMetrics paired{.98F, .96F, 11, 16, .15F};
-  for (int scenario = 0; scenario != 5; ++scenario) {
+  for (int scenario = 0; scenario != 6; ++scenario) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.suspected_tracklet_hold_enabled = scenario != 0;
@@ -3555,6 +3555,8 @@ void test_three_strong_pairs_reanchor_suspected_tracklet() {
     }
     for (std::uint64_t id = 4; id <= 7; ++id) {
       auto plan = controller.begin_frame(id, id * 40, false);
+      if (scenario == 5 && id == 7)
+        plan.full_object_tracker_reanchor_bbox = BBox{64, 33, 58, 64};
       auto recent = reliable_observation(plan, TemplateKind::kRecent, visual, id);
       recent.metrics = paired;
       std::vector<TrackerObservation> observations{recent};
@@ -3573,14 +3575,19 @@ void test_three_strong_pairs_reanchor_suspected_tracklet() {
         expect_true(!output.accepted &&
                         output.tracking_phase == TrackingPhase::kSuspected,
                     "fewer than three strong pairs stay provisional");
-      } else if (scenario == 1 || scenario == 3) {
+      } else if (scenario == 1 || scenario == 3 || scenario == 5) {
         expect_true(output.accepted && !output.reacquired &&
                         output.tracking_phase == TrackingPhase::kTracking &&
                         output.accepted_observation_path ==
                             AcceptedObservationPath::kPairedTrackletReanchor &&
                         output.motion_update_valid &&
                         std::string(output.motion_gate_reason) ==
-                            "SUSPECTED_PAIRED_REANCHOR",
+                            (scenario == 5
+                                ? "SUSPECTED_PAIRED_FULL_OBJECT_REANCHOR"
+                                : "SUSPECTED_PAIRED_REANCHOR") &&
+                        (scenario != 5 ||
+                         (std::abs(controller.current_bbox().width - 58.0F) < 0.01F &&
+                          std::abs(controller.current_bbox().height - 64.0F) < 0.01F)),
                     "three continuous corroborated pairs update trusted motion");
       } else {
         expect_true(!output.accepted ||

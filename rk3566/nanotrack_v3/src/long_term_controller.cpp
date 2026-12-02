@@ -2818,7 +2818,7 @@ void LongTermController::accept_observation(
       plan.full_object_tracker_reanchor_bbox &&
       selected.observation.template_kind == TemplateKind::kRecent &&
       selected.quality == QualityLevel::kReliable &&
-      acceptance_path == AcceptedObservationPath::kDirect;
+      (acceptance_path == AcceptedObservationPath::kDirect || paired_reanchor);
   const bool visual_shrink_reanchor =
       plan.visual_pair_shrink_reanchor_bbox &&
       selected.observation.template_kind == TemplateKind::kRecent &&
@@ -4198,7 +4198,9 @@ ControllerOutput LongTermController::finish_frame(
     if (detector_paired_safe_reanchor)
       output.motion_gate_reason = "DETECTOR_PAIRED_SAFE_REANCHOR";
     if (paired_tracklet_reanchor)
-      output.motion_gate_reason = "SUSPECTED_PAIRED_REANCHOR";
+      output.motion_gate_reason = plan.full_object_tracker_reanchor_bbox
+          ? "SUSPECTED_PAIRED_FULL_OBJECT_REANCHOR"
+          : "SUSPECTED_PAIRED_REANCHOR";
     if (recognized_learning_paused) stable_frames_ = 0;
     const bool response_degraded = response.psr_drop || response.apce_drop ||
                                    response.peak_margin_drop;
