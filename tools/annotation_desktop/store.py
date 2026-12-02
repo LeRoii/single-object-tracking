@@ -2,6 +2,7 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 
@@ -49,6 +50,23 @@ def valid_box(box, width, height):
 
 
 class Project:
+    @classmethod
+    def open_existing(cls, path):
+        """Validate a project before opening it with write access."""
+        path = Path(path).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"项目文件不存在: {path}")
+        try:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                tables = {row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                required = {"video", "episodes", "frames", "events", "history"}
+                if not required <= tables:
+                    raise ValueError("所选文件不是标注工具的 SQLite 项目")
+        except sqlite3.DatabaseError as exc:
+            raise ValueError("所选文件不是有效的 SQLite 项目") from exc
+        return cls(path)
+
     def __init__(self, path):
         self.path = Path(path).resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 import cv2
-from PySide6.QtCore import Qt, QRect, QPoint, QProcess, QTimer, Signal
+from PySide6.QtCore import Qt, QRect, QPoint, QProcess, QSettings, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
     QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider,
@@ -214,12 +214,17 @@ class Window(QMainWindow):
         self.pending = b""
         self.job_revision = {}
         self.model_hash = None
+        self.settings = QSettings("SingleObjectTracking", "AnnotationDesktop")
         self.play_timer=QTimer(self)
         self.play_timer.timeout.connect(self.advance)
         outer = QWidget(); self.setCentralWidget(outer)
         base = QVBoxLayout(outer)
         top = QHBoxLayout(); base.addLayout(top)
-        self.open_btn = QPushButton("新建/打开项目"); top.addWidget(self.open_btn); self.open_btn.clicked.connect(self.open_project)
+        self.open_btn = QPushButton("打开项目"); top.addWidget(self.open_btn); self.open_btn.clicked.connect(self.open_project)
+        self.new_btn = QPushButton("新建项目"); top.addWidget(self.new_btn); self.new_btn.clicked.connect(self.new_project)
+        self.recent_btn = QPushButton("打开最近项目"); top.addWidget(self.recent_btn)
+        self.recent_btn.clicked.connect(self.open_recent_project)
+        self.recent_btn.setEnabled(bool(self.settings.value("last_project", "")))
         self.video_btn = QPushButton("导入视频"); top.addWidget(self.video_btn); self.video_btn.clicked.connect(self.load_video)
         self.export_btn = QPushButton("导出标注"); top.addWidget(self.export_btn); self.export_btn.clicked.connect(self.export)
         imp = QPushButton("导入已有标注"); top.addWidget(imp); imp.clicked.connect(self.import_existing)
@@ -262,13 +267,62 @@ class Window(QMainWindow):
     def error(self, message):
         QMessageBox.warning(self, "标注工具", str(message))
 
+    def project_directory(self, for_new=False):
+        recent = self.settings.value("last_project", "")
+        if recent and Path(recent).parent.is_dir():
+            return str(Path(recent).parent)
+        if not for_new:
+            return str(ROOT)
+        documents = Path.home() / "Documents"
+        return str(documents if documents.is_dir() else Path.home())
+
     def open_project(self):
-        path, _ = QFileDialog.getSaveFileName(self, "打开或新建项目", "", "SQLite project (*.sqlite)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "打开标注项目", self.project_directory(),
+            "标注项目 (*.sqlite *.sqlite3 *.db);;所有文件 (*)")
         if not path: return
-        self.project = Project(path)
-        self.info = self.project.info()
-        if self.info: self.attach_video()
+        try: self.load_project(Project.open_existing(path))
+        except Exception as exc: self.error(exc)
+
+    def new_project(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "新建标注项目", str(Path(self.project_directory(for_new=True)) / "annotation-project.sqlite"),
+            "标注项目 (*.sqlite);;所有文件 (*)")
+        if not path: return
+        project_path = Path(path).expanduser()
+        if not project_path.suffix:
+            project_path = project_path.with_suffix(".sqlite")
+        if project_path.exists():
+            return self.error("项目文件已存在，请使用“打开项目”")
+        try: self.load_project(Project(project_path))
+        except Exception as exc: self.error(exc)
+
+    def open_recent_project(self):
+        path = self.settings.value("last_project", "")
+        if not path: return self.error("还没有最近使用的项目")
+        try: self.load_project(Project.open_existing(path))
+        except Exception as exc: self.error(exc)
+
+    def load_project(self, project):
+        if self.play_timer.isActive(): self.toggle_play()
+        if self.cap: self.cap.release()
+        self.cap = None
+        if self.project: self.project.db.close()
+        self.project = project
+        self.info = project.info()
+        self.fid = 0
+        self.frame_cache.clear()
+        self.drawn = self.visible_drawn = self.estimate_drawn = self.distractor_drawn = None
+        self.setWindowTitle(f"遮挡视频标注 — {project.path}")
+        self.title.setText(f"项目：{project.path}")
+        self.settings.setValue("last_project", str(project.path))
+        self.recent_btn.setEnabled(True)
+        if self.info and Path(self.info["path"]).is_file():
+            self.attach_video()
+        elif self.info:
+            self.title.setText(f"项目：{project.path}；原视频路径不存在")
         self.refresh_episodes()
+        self.statusBar().showMessage(f"当前项目：{project.path}")
 
     def load_video(self):
         if not self.project: return self.error("请先打开项目")

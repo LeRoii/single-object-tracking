@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -55,6 +56,26 @@ class StoreTest(unittest.TestCase):
         self.assertTrue(self.project.redo(self.eid, 1))
         self.assertEqual(self.project.frame(self.eid, 1)[0]["target_bbox_xywh"], [12, 12, 20, 20])
         self.assertFalse(self.project.candidate(self.eid, 1, [20, 20, 20, 20], 0))
+
+    def test_open_existing_recovers_data_and_rejects_other_files(self):
+        self.project.edit(self.eid, 1, state="visible", box=[12, 12, 20, 20])
+        reopened = Project.open_existing(self.project.path)
+        self.assertEqual(reopened.frame(self.eid, 1)[0]["target_bbox_xywh"], [12, 12, 20, 20])
+        reopened.db.close()
+
+        missing = Path(self.tmp.name) / "missing.sqlite"
+        with self.assertRaises(FileNotFoundError):
+            Project.open_existing(missing)
+        self.assertFalse(missing.exists())
+
+        unrelated = Path(self.tmp.name) / "other.db"
+        with sqlite3.connect(unrelated) as db:
+            db.execute("CREATE TABLE unrelated (id INTEGER)")
+        with self.assertRaises(ValueError):
+            Project.open_existing(unrelated)
+        with sqlite3.connect(unrelated) as db:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+        self.assertEqual(tables, {"unrelated"})
 
 
 if __name__ == "__main__":

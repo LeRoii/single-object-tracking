@@ -29,3 +29,9 @@
 - 修复：对连续帧直接顺序解码，保留最近 12 帧供前后查看；同帧编辑复用画面；滑块拖动结束后再定位；时间轴按目标缓存状态/事件并在编辑时失效；画布缓存已转换和缩放的底图，框操作只重绘覆盖层。所有坐标仍为原视频像素，不改变候选、真值和估计的分层。
 - 实际运行 `python -m tools.annotation_desktop.benchmark_ui`（解释器 `/home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python`）：第 30–59 帧平均 `16.51 ms`、中位 `12.70 ms`、最大 `130.33 ms`，最大值为第一次随机跳到第 30 帧；`--start 0 --count 30` 连续播放第 0–29 帧平均 `13.69 ms`、最大 `21.44 ms`。独立时间轴重绘均值从约 `7.2 ms` 到 `2.7 ms`。这些是本机 offscreen 数值，不代表用户真实 X11 显示帧率。
 - 实际运行 `python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -v`，`5/5 PASS`；导航回归覆盖顺序、回看缓存和随机跳帧帧号；`python -m compileall -q tools/annotation_desktop` 通过。`xvfb-run -a timeout 5s bash run_annotation_desktop.sh` 在临时 X11 中运行至超时，退出码 124，无 Qt 插件错误。真实桌面的播放流畅度仍待用户复测。
+
+## 2026-12-02T11:25:57+08:00 项目重新打开与最近项目
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `6a4e43dd24172f7340bf687ed0c03fc6fe015934`，起始工作树干净。用户报告在“新建/打开项目”中找不到此前保存的项目；代码确认该按钮误用 `getSaveFileName` 且仅筛选 `.sqlite`，未记住最近位置，窗口也不显示当前项目路径。
+- 改为独立的“打开项目”“新建项目”“打开最近项目”：打开使用已有文件对话框，接受 `.sqlite/.sqlite3/.db` 并提供全部文件选项；新建拒绝覆盖已有路径；Qt 设置记住最近项目；标题栏显示项目绝对路径。旧版首次打开对话框的默认目录为工作树，因此新打开入口在没有最近路径时从同一目录开始。SQLite 在获得写权限前先以只读方式验证项目表，避免误选其他数据库后写入标注表。评测标注包仍经单独的“导入已有标注”入口导入。
+- 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -v`：`8/8 PASS`、退出码 0，覆盖 `.db` 项目打开、最近项目重开、缺失文件不新建、其他数据库不改写和既有数据恢复。`git diff --check` 通过。对仓库工作树及 `~/Documents`、`~/Downloads`、`~/Videos` 的有限范围搜索未发现用户既有项目文件；不能据此断言用户没有保存在其他目录。真实桌面文件选择体验仍待用户复测。
