@@ -38,8 +38,13 @@ program="$root/bin/nanotrack_v3"
 base_config="$root/config/interactive.conf"
 trial_profile="$root/config/rk3588-seq1-tracklet-hold.conf"
 official_models=/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models
+detector_models="$root/models"
+detector_model="$detector_models/yolov8n-visdrone9-rk3588-fp16-416.rknn"
+detector_manifest="$detector_models/detector-manifest.json"
+detector_labels="$detector_models/visdrone9.txt"
 
-for path in "$program" "$base_config" "$trial_profile" "$official_models/manifest.json"; do
+for path in "$program" "$base_config" "$trial_profile" "$official_models/manifest.json" \
+            "$detector_model" "$detector_manifest" "$detector_labels"; do
   if [[ ! -f "$path" ]]; then
     printf 'Missing required file: %s\n' "$path" >&2
     exit 1
@@ -61,6 +66,9 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   case "$line" in
     controller_config=*) printf 'controller_config=%s\n' "$trial_profile" ;;
     model_dir=*) printf 'model_dir=%s\n' "$official_models" ;;
+    detector_model=*) printf 'detector_model=%s\n' "$detector_model" ;;
+    detector_manifest=*) printf 'detector_manifest=%s\n' "$detector_manifest" ;;
+    detector_labels=*) printf 'detector_labels=%s\n' "$detector_labels" ;;
     video=*)
       if [[ -n "$video_override" ]]; then
         printf 'video=%s\n' "$video_override"
@@ -82,13 +90,15 @@ if [[ ! -f "$video_path" ]]; then
   exit 1
 fi
 sha256sum "$program" "$run_config" "$trial_profile" \
-  "$official_models/manifest.json" > "$run_dir/inputs.sha256"
+  "$official_models/manifest.json" "$detector_model" \
+  "$detector_manifest" "$detector_labels" > "$run_dir/inputs.sha256"
 if [[ -f "$root/source-commit.txt" ]]; then
   cp "$root/source-commit.txt" "$run_dir/source-commit.txt"
 fi
 
 printf 'Experimental profile: %s\n' "$trial_profile"
 printf 'Official weights: %s\n' "$official_models"
+printf 'Detector model: %s\n' "$detector_model"
 printf 'Input video: %s\n' "$video_path"
 printf 'Detector timing: %s\n' "$detector_mode"
 printf 'Display: %s\nOutput: %s\nVideo recording: disabled\n' \

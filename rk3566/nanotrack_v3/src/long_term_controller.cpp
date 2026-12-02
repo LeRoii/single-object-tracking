@@ -1,4 +1,5 @@
 #include "long_term_controller.hpp"
+#include "detector_crop.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -692,8 +693,8 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     plan.detector_request = DetectorRequest{
         frame_id,
         timestamp_ms,
-        BBox{0.0F, 0.0F, static_cast<float>(frame_size_.width),
-             static_cast<float>(frame_size_.height)},
+        detector_crop_roi(plan.predicted_bbox, frame_size_.width,
+                          frame_size_.height),
         std::numeric_limits<std::size_t>::max(),
         detector_eligibility_generation_};
     last_detector_request_ms_ = timestamp_ms;

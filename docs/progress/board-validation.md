@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T21:09:12+08:00 416 局部检测的视觉搜索规则修正候选
+
+- 分支 `codex/detector-crop-416`、工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，起点 `67d555a086ce5bd64ab6ef1012c1c4632efc861d`，起始干净。消费已提交的 416 源码 `139ff19eed0dfa2b812c232d52e583bee73150f9`（应用其源码差异），对应 RK3588 试验模型 SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2`、manifest `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4`、labels `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。此次取消跨线亮度、未通过可见性佐证及连续两次探针未命中直接设置 `visual_occlusion_search` 的路径；亮度仍可触发探针，搜索仍由控制器独立观测和身份规则决定。
+- 主机执行 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-det416-vis-build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure`，25/25 PASS。旧单测中把亮度或探针失败直接搜索视为正确行为的断言已改为检查不直接搜索。尚无本源码板端验证，不宣称零搜索或身份安全；下一步同板同视频官方权重完整回放，与 416 试验基线 98 帧 SEARCHING 和 640 基线 0 帧对照。
+
+### Handoff
+
+- 候选保持实验状态；板端确认目标轨迹连续和误搜索减少后再决定是否调整本规则，不直接合入 main/Debug。
+
 ## 2026-12-02T12:53:07+08:00 当前帧三方重合规则板端失败并撤回
 
 - 试验源码 `codex/visible-target-guard@fa796fa41098b6e3e9f3daa46eb0ba6808102321` 在 RK3588 新隔离目录 `/home/neardi/Project/SOT/nt-fresh-pair-fa796fa` 原生构建，`bash /tmp/nt-fresh-pair-fa796fa-board.sh` 的 CTest 26/26 PASS；源码包 `/tmp/nt-fresh-pair-fa796fa.tar.gz` SHA-256 `fd3787173466feb90fc76cc2dad36487ade2bc244118c56a6bd1160ab1ad871a`，构建脚本 SHA-256 `7e676b7d859a26c30dfe6b5c9fdd5c24a64b775c27f973adeee6cb9de540e795`。程序 SHA-256 `be1634a4f1b478fd92773bdf4b1123a3aeb2b46f29e6c64a690cf06a79f68cc4`；回放配置、试验配置和脚本 SHA-256 分别 `42f1e5d6aa69bb398797a5717989911301a40e1a8e88dbd447d300783677f164`、`9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`、`3a01384a09684c806c5ea71e35c95305a6be096d9c19ce6984958d9126e7b252`。输入视频、官方权重、detector、运行时身份沿用下方 `b47a582` 同板记录；此次未保存视频。

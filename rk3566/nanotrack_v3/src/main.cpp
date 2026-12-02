@@ -6,6 +6,7 @@
 #include "interactive_control.hpp"
 #include "interactive_debug_overlay.hpp"
 #include "synchronous_detector_adapter.hpp"
+#include "detector_crop.hpp"
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
 #include "target_class_session.hpp"
@@ -786,7 +787,8 @@ int main(int argc, char** argv) {
             nanotrack::InitializationClassSelection selection;
             const nanotrack::DetectorRequest request{
                 source_frame, timestamp_ms,
-                nanotrack::BBox{0, 0, float(frame.cols), float(frame.rows)},
+                nanotrack::detector_crop_roi(click.point->x, click.point->y,
+                                              frame.cols, frame.rows),
                 std::numeric_limits<std::size_t>::max(), 0,
                 nanotrack::DetectorRequestPurpose::kInitialization};
             if (detector->available() && !detector_labels.empty()) {

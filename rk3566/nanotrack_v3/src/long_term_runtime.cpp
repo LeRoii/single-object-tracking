@@ -1,4 +1,5 @@
 #include "long_term_runtime.hpp"
+#include "detector_crop.hpp"
 #include "scoped_cleanup.hpp"
 #include "target_class.hpp"
 
@@ -296,7 +297,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
     // The adapter owns request IDs and quiesces old async work. Initialization
     // never borrows a controller recovery request or its eligibility generation.
     const DetectorRequest request{frame_id, timestamp_ms,
-        BBox{0, 0, float(image.width), float(image.height)},
+        detector_crop_roi(initial_bbox, image.width, image.height),
         std::numeric_limits<std::size_t>::max(), 0,
         DetectorRequestPurpose::kInitialization};
     std::optional<DetectorBlockingResult> detected;
@@ -523,6 +524,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
               (result.plan.tracking_phase == TrackingPhase::kTracking &&
                result.detector.ready && next_identity.should_request(timestamp_ms)))) {
     display_request = adaptive_display_.make_request(frame_id, timestamp_ms);
+    display_request->roi = detector_crop_roi(result.plan.predicted_bbox,
+                                              image.width, image.height);
     result.detector.request_frame_id = frame_id;
     result.detector.request_purpose = display_request->purpose;
     try {
@@ -662,24 +665,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   } else {
     result.tracker_skipped = true;
   }
-  if (lower_band_visibility_veto_ && lower_band_crossing &&
-      result.target_class.target_class_id == 2 && trusted_brightness_.size() >= 3) {
-    const auto recent = std::find_if(result.observations.begin(),
-                                     result.observations.end(),
-                                     [](const TrackerObservation& observation) {
-                                       return observation.template_kind == TemplateKind::kRecent;
-                                     });
-    if (recent != result.observations.end() &&
-        bright_fraction(image, recent->bbox) <
-            0.9F * median_brightness(trusted_brightness_)) {
-      const auto response = controller_.response_baseline_.evaluate(recent->metrics);
-      // A stronger response than the trusted baseline contradicts a visual
-      // occlusion inferred only from the scene line and patch brightness.
-      if (!response.reference || recent->metrics.psr <= response.reference->psr) {
-        result.plan.visual_occlusion_search = true;
-      }
-    }
-  }
+  // A scene-line crossing or dark patch is only a reason to seek more visual
+  // evidence. Neither establishes that the tracker has lost its target.
+  (void)lower_band_crossing;
   const auto reliable_head = [&](const TrackerObservation& observation) {
     const auto& metrics = observation.metrics;
     return metrics.raw_score >= guard_config.reliable_score &&
@@ -992,11 +980,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (visual_hit) {
     result.visual_probe_target_corrob = visual_target_corrob;
     if (!visual_target_corrob) result.plan.visual_probe_reanchor_bbox.reset();
-    const bool consecutive = last_visual_hit_frame_ &&
-        *last_visual_hit_frame_ + 1 == frame_id;
-    const int next_streak = consecutive ? visual_hit_streak_ + 1 : 1;
-    const bool ambiguous_streak = visual_ambiguous ||
-        (consecutive && visual_streak_ambiguous_);
     // A decoded Safe observation agreeing with Recent supplies an independent
     // tracker crosscheck for this visual hit. A mere request to run Safe is
     // not sufficient. The first confirmed visual hit can stop observation.
@@ -1162,11 +1145,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         result.visual_probe_weak_pair_presence ||
         result.visual_probe_decoded_pair_presence ||
         result.visual_raw_pair_crop_refreshed;
-    result.plan.visual_occlusion_search = !visual_target_corrob &&
-        !result.visual_probe_pair_presence &&
-        (safe_crosscheck ||
-         next_streak >= visual_suspect_consecutive_frames_ +
-             (ambiguous_streak ? 1 : 0));
+    // A detector miss or failed corroboration is inconclusive. Existing
+    // observation and identity gates decide when the track must search.
     if (visual_target_corrob) {
       result.plan.suspected_detector_guard = true;
       result.plan.visual_probe_target_corrob = true;
@@ -1178,11 +1158,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // uncertainty budget, since a detector miss alone is not proof of loss.
   if (visual_batch_valid) {
     guarded_visual_misses_ = visual_hit ? 0 : guarded_visual_misses_ + 1;
-    if (guard_protection_active_ && guarded_visual_misses_ >= 2 &&
-        !continuous_pair &&
-        previous_output_phase_ == TrackingPhase::kSuspected) {
-      result.plan.visual_occlusion_search = true;
-    }
   } else {
     guarded_visual_misses_ = 0;
   }
@@ -1263,7 +1238,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       (!last_guard_request_ms_ ||
        timestamp_ms - *last_guard_request_ms_ >= guard_config.detector_interval_ms)) {
     const DetectorRequest request{frame_id, timestamp_ms,
-        BBox{0.0F, 0.0F, float(image.width), float(image.height)},
+        detector_crop_roi(result.plan.predicted_bbox, image.width, image.height),
         std::numeric_limits<std::size_t>::max(), 0,
         DetectorRequestPurpose::kSuspectedValidation};
     result.detector.request_frame_id = frame_id;

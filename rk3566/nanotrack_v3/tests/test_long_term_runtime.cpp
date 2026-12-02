@@ -1,4 +1,5 @@
 #include "long_term_runtime.hpp"
+#include "detector_crop.hpp"
 #include "target_class_session.hpp"
 #include "tracking_log.hpp"
 
@@ -2368,12 +2369,9 @@ void test_visual_suspect_gate() {
               "two ambiguous visual hits cannot force an early search");
   detector.blocking_batch->candidates.pop_back();
   const auto third_hit = runtime.process_frame(image, 9, 360);
-  expect_true(third_hit.plan.visual_occlusion_search &&
-                  third_hit.output.tracking_phase == TrackingPhase::kSearching &&
-                  !third_hit.output.observation_present &&
-                  !third_hit.output.accepted &&
-                  third_hit.output.control_source != ControlSource::kObservation,
-              "three fresh hits stop ambiguous tentative observation without control authorization");
+  expect_true(!third_hit.plan.visual_occlusion_search &&
+                  third_hit.output.tracking_phase != TrackingPhase::kSearching,
+              "visual hits alone do not force a search");
 
   FakeTracker unique_tracker;
   unique_tracker.emit_recent_safe_roles = true;
@@ -2404,9 +2402,9 @@ void test_visual_suspect_gate() {
   const auto unique_second = unique_runtime.process_frame(image, 7, 280);
   expect_true(unique_suspect.output.tracking_phase == TrackingPhase::kSuspected &&
                   unique_first.output.tracking_phase == TrackingPhase::kSuspected &&
-                  unique_second.plan.visual_occlusion_search &&
-                  unique_second.output.tracking_phase == TrackingPhase::kSearching,
-              "a distant second detection does not delay two fresh visual hits");
+                  !unique_second.plan.visual_occlusion_search &&
+                  unique_second.output.tracking_phase != TrackingPhase::kSearching,
+              "a distant second detection does not prove the target is lost");
 
   FakeTracker crosschecked_tracker;
   crosschecked_tracker.emit_recent_safe_roles = true;
@@ -2440,10 +2438,9 @@ void test_visual_suspect_gate() {
   const auto crosschecked_suspect = crosschecked_runtime.process_frame(image, 5, 200);
   const auto crosschecked_first = crosschecked_runtime.process_frame(image, 6, 240);
   expect_true(crosschecked_suspect.output.tracking_phase == TrackingPhase::kSuspected &&
-                  crosschecked_first.plan.visual_occlusion_search &&
-                  crosschecked_first.output.tracking_phase == TrackingPhase::kSearching &&
-                  !crosschecked_first.output.observation_present,
-              "matching Recent and Safe confirm the first fresh visual hit");
+                  !crosschecked_first.plan.visual_occlusion_search &&
+                  crosschecked_first.output.tracking_phase != TrackingPhase::kSearching,
+              "matching Recent and Safe keep an inconclusive visual hit provisional");
 }
 
 void test_visual_probe_corrob_requires_reliable_tracker_response() {
@@ -2596,12 +2593,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       expect_true(probed.plan.suspected_detector_guard == guard_batches &&
                       probed.visual_probe_weak_pair_presence == supported &&
                       probed.visual_probe_pair_presence == supported &&
-                      probed.plan.visual_occlusion_search != supported &&
-                      probed.output.tracking_phase ==
-                          (supported ? TrackingPhase::kSuspected
-                                     : TrackingPhase::kSearching) &&
+                      !probed.plan.visual_occlusion_search &&
                       !probed.output.accepted,
-                  "only a guarded three-way weak pair stays provisional");
+                  "weak pair corroboration does not decide visual search");
       return;
     }
     expect_true(diagnostic
@@ -2615,9 +2609,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     if (local_recovery) {
       if (!expect_local) {
         expect_true(!probed.visual_local_verified &&
-                        probed.plan.visual_occlusion_search &&
-                        probed.output.tracking_phase == TrackingPhase::kSearching,
-                    "weak local response or detector confidence cannot defer search");
+                        !probed.plan.visual_occlusion_search,
+                    "weak local response or detector confidence is inconclusive");
         return;
       }
       expect_true(probed.visual_local_verified &&
@@ -2666,10 +2659,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     } else {
       expect_true(!probed.visual_probe_target_corrob &&
                       !probed.plan.suspected_detector_guard &&
-                      probed.plan.visual_occlusion_search &&
-                      !probed.output.accepted &&
-                      probed.output.tracking_phase == TrackingPhase::kSearching,
-                  "degraded response distinctiveness still forces search despite detector overlap");
+                      !probed.plan.visual_occlusion_search,
+                  "degraded response distinctiveness cannot alone force visual search");
     }
   };
   run(12.0F, 0.15F, 0.8F, true, true);
@@ -3143,8 +3134,7 @@ void test_guarded_visual_miss_revocation() {
   for (const auto& frame : guarded) {
     if (frame.visual_probe_ran && !frame.visual_probe_hit) {
       ++misses;
-      if (misses == 2 && frame.plan.visual_occlusion_search &&
-          frame.output.tracking_phase == TrackingPhase::kSearching) {
+      if (misses == 2 && !frame.plan.visual_occlusion_search) {
         two_misses_searched = true;
       }
     } else {
@@ -3152,7 +3142,7 @@ void test_guarded_visual_miss_revocation() {
     }
   }
   expect_true(two_misses_searched,
-              "two fresh visual misses revoke prior detector guard support");
+              "two fresh visual misses do not alone force search");
   const auto paired = run(true, true);
   int paired_misses = 0;
   bool paired_miss_preserved = false;
@@ -3209,11 +3199,9 @@ void test_lower_band_visibility_veto() {
     return runtime.process_frame(image, 5, 200, true);
   };
   const auto blocked = run(10.0F);
-  expect_true(blocked.plan.visual_occlusion_search &&
-                  blocked.output.tracking_phase == TrackingPhase::kSearching &&
-                  !blocked.output.observation_present &&
-                  blocked.output.control_source != ControlSource::kObservation,
-              "a lower bridge band plus brightness loss rejects the current-frame observation: " +
+  expect_true(!blocked.plan.visual_occlusion_search &&
+                  blocked.output.tracking_phase != TrackingPhase::kSearching,
+              "a lower bridge band plus brightness loss does not alone reject the current-frame observation: " +
                   std::to_string(blocked.plan.visual_occlusion_search) + "/" +
                   std::to_string(static_cast<int>(blocked.output.tracking_phase)) + "/" +
                   std::to_string(blocked.output.observation_present) + "/" +
@@ -4514,6 +4502,17 @@ void test_failed_acceptance_preserves_search_wait_credit() {
 }
 
 int main() {
+  {
+    using nanotrack::BBox;
+    const auto center = nanotrack::detector_crop_roi(BBox{600, 300, 80, 60}, 1280, 720);
+    const auto edge = nanotrack::detector_crop_roi(2.0F, 710.0F, 1280, 720);
+    const auto small = nanotrack::detector_crop_roi(50.0F, 40.0F, 100, 80);
+    expect_true(center.width == 416 && center.height == 416 &&
+                    center.x == 432 && center.y == 122 &&
+                    edge.x == 0 && edge.y == 304 &&
+                    small.width == 100 && small.height == 80,
+                "detector crops retain 416 pixels and shift inside frame edges");
+  }
   test_failed_acceptance_preserves_search_wait_credit();
   test_recovery_rollback_restores_trusted_trajectory();
   test_camera_history_requires_stable_recent_response();
