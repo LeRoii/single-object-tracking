@@ -2,6 +2,17 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T10:58:36+08:00 高置信检测佐证双路短暂深分数跌落
+
+- 起点 `codex/visible-target-guard@649587565a26768824b6b2d4e84912db5f055744`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一板端隔离目录 `/home/neardi/Project/SOT/nt-shrink-shadow-6495875`，源码包 `/tmp/nt-shrink-shadow-6495875.tar.gz` SHA-256 `50c811e113a98bd38a73bbb3f56b40a8a8ff5176fedf8962bdd2b99a42887c36`、构建脚本 SHA-256 `b48ac2e4d04a0cc1f74feac8ba7f2452dc5fd3604d801842d706a4eeb89e22cb`，实际 `bash /tmp/nt-shrink-shadow-6495875-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `1ab6f6d14d9b3aa81b60381354854222e77d0543874d3e84464c9dda5b2fe19e`，回放/交互/试验配置 SHA-256 `ca6a59b9e0ca23c4f9b8d2e589bdb0e9cb174b8d20710798df43ef614208e985` / `214c576049119c4ba72aef917c8685a52aec75f8ae476df7a313be1f745b3b78` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入视频和 RKNN 身份同前述 `0b8c53d`；未录像。
+- 实际默认异步命令同 `0b8c53d`、只换目录，exit0，2877帧，TRACKING2045、SUSPECTED70、SEARCHING **762**（684–1445）；板端 `runs/seq1-async30.{csv,log,json}` SHA-256 `e018d81850521ddddc59a8c52ec3ec3e7d4cb3ded4966166d32452b35a797b11` / `b6598dc813030bd413e939d2418692787e9fc66a8a43174f059fed4d2be04546` / `26488faf6618d2a87b77b4418bca91af433575f2036403708f2da803e6333abd`，CSV 主机副本 `/tmp/nt-shrink-shadow-6495875-evidence/`。尺度重设未触发，因本异步轨迹已于 684 帧搜索。684 帧视觉 detector 当前唯一候选置信度 `0.872`、与两路框约 IoU `0.75`，并与前几帧确认裁剪吻合；Recent/Safe 原始分数短降至 `0.383/0.537`，低于旧暂存下限 `0.44/0.55`，但 PSR/APCE/峰差仍有形状响应，旧视觉探针强制 `VISUAL_OCCLUSION_SEARCH`。
+- 实际同步命令同 `0b8c53d` 加 `--synchronous-detector`、只换目录，exit0，2877帧，TRACKING2475、SUSPECTED389、SEARCHING **13**（1417–1429）；板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `15d39733d681eaff93b3a38a7b99623975407b1f7ca7a0a54e80a331af4bb54e` / `e7b0aed37023bf0d8f7dca632cc1850305b89822287237879eb04cd1553a8492` / `3e8935fa398c4bd770d3f46b85771b3f4a22a45fcad9df1f5fc7dd41e99614ab`，CSV 主机副本同上。1034 帧双头确认小框重设后 1035 帧不再丢失，证明旧影子预测清理有效；1417 帧目标仍可见但仅 Recent 执行、原始分数 `0.935`、PSR `2.851`，直接 `OBSERVATION_LOST`，下一帧才有 Safe 和 detector；同步诊断依旧未达零搜索。
+- 新源码只对已有近期已确认检测或视觉裁剪历史身份、本帧唯一 detector 置信度≥`0.85`、检测框与两路受限框各 IoU≥`0.70`、两头互相 IoU≥`0.80` 且 PSR/APCE/峰差仍达原形状底线时，把 Recent/Safe 的短暂原始分数下限分别放到 `0.65×weak_score` / `0.90×weak_score`；仅暂存可见性，不接受 detector 框或学习运动/模板。旧普通分数门不变；检测或 Safe 缺失不能启用。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-deep-visual-build.log` / `/tmp/nt-deep-visual-ctest.log` SHA-256 `f6cfd02e2f502223acac296054165211c0f9ad7017ad882e754ad1295efec6a9` / `d4dc1a1d7cb57426f2667c4165b384adda4c51820317173d09832e5752b267e4`；单测覆盖守卫双头深跌落与缺历史守卫反例。当前源码未上板，未达零搜索。
+
+### Handoff
+
+- 提交后在新隔离板端目录原生 CTest、默认异步全段 seq1，检查第 684 帧是否暂存、随后搜索段和身份；同步 1417 单头硬丢失需另查。零搜索及重复验证前不合 main/Debug。
+
 ## 2026-12-02T10:44:12+08:00 双路小框重设后清理旧影子预测
 
 - 上一试验源码 `codex/visible-target-guard@24f885c38b67b389991ef4b7f8a92ba07a2e5cf8`，板端隔离目录 `/home/neardi/Project/SOT/nt-shrink-motion-24f885c`；源码包 `/tmp/nt-shrink-motion-24f885c.tar.gz` SHA-256 `a4e7823ff98d90307c180d7b86a98d5022aaf808016ccd135b67b068012e0c91`，构建脚本 SHA-256 `57b803fd380db43612b5b33a7525d40daa89cbf22ea604f468fb07c9d5deab83`。实际 `bash /tmp/nt-shrink-motion-24f885c-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `f0cbff82925aeebb79148d9f09a1422bc6337939182df9dc46075a74c4d9dce7`；回放/交互/试验配置 SHA-256 `fc6888463ce8faff2fc84f46c19545148b56a24fdb2e70c9a4bbb0ff450dd3a4` / `8e23b1432c472ba66871fc75e7e1bda0a63b245a71667593652766d9bf3ed034` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入、RKNN 身份同前节。

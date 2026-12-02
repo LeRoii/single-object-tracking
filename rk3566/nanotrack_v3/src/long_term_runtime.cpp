@@ -1109,12 +1109,27 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         result.visual_probe_nearest_bbox &&
         bbox_iou(*last_guard_candidate_bbox_,
                  *result.visual_probe_nearest_bbox) >= 0.35F;
+    const bool ordinary_pair_scores =
+        recent != result.observations.end() &&
+        safe != result.observations.end() &&
+        recent->metrics.raw_score >= 0.80F * guard_config.weak_score &&
+        safe->metrics.raw_score >= guard_config.weak_score;
+    const bool deep_pair_scores =
+        recent != result.observations.end() &&
+        safe != result.observations.end() &&
+        result.visual_probe_nearest_bbox &&
+        result.visual_probe_nearest_confidence &&
+        *result.visual_probe_nearest_confidence >= 0.85F &&
+        bbox_iou(recent->bbox, safe->bbox) >= 0.80F &&
+        bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.70F &&
+        bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.70F &&
+        recent->metrics.raw_score >= 0.65F * guard_config.weak_score &&
+        safe->metrics.raw_score >= 0.90F * guard_config.weak_score;
     result.visual_probe_weak_pair_presence = visual_pair_geometry &&
         (prior_confirmed_guard || prior_visual_crop_match) &&
         guard_config.suspected_tracklet_hold_enabled &&
         *result.visual_probe_nearest_confidence >= 0.80F &&
-        recent->metrics.raw_score >= 0.80F * guard_config.weak_score &&
-        safe->metrics.raw_score >= guard_config.weak_score &&
+        (ordinary_pair_scores || deep_pair_scores) &&
         safe->metrics.raw_score >= recent->metrics.raw_score &&
         recent->metrics.psr >= guard_config.weak_psr &&
         safe->metrics.psr >= guard_config.weak_psr &&

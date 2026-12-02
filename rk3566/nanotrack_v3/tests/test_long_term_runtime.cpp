@@ -2434,7 +2434,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                       bool guard_batches = false,
                       bool borderline_recent = false,
                       bool short_guard_gap = false,
-                      bool expect_decoded_provisional = false) {
+                      bool expect_decoded_provisional = false,
+                      bool deep_pair = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2492,11 +2493,12 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       const bool paired_presence =
           (weak_recent_strong_safe || weak_recent_weak_safe) && plan.frame_id >= 6;
       const ResponseMetrics recent_metrics = paired_presence
-          ? ResponseMetrics{borderline_recent ? 0.48F :
+          ? ResponseMetrics{deep_pair ? 0.38F : borderline_recent ? 0.48F :
                             weak_recent_weak_safe ? 0.59F : 0.61F,
                             0.60F, 6.4F, 17.0F, 0.36F} : metrics;
       const ResponseMetrics safe_metrics = paired_presence
-          ? ResponseMetrics{weak_recent_weak_safe ? 0.74F : 0.89F,
+          ? ResponseMetrics{deep_pair ? 0.52F :
+                            weak_recent_weak_safe ? 0.74F : 0.89F,
                             0.88F, 7.6F, 20.0F, 0.47F} : metrics;
       const BBox shrinking{plan.predicted_bbox.x + 2.0F, plan.predicted_bbox.y,
                            plan.predicted_bbox.width, plan.predicted_bbox.height * 0.95F};
@@ -2668,6 +2670,10 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       false, false, false, true, false);
   run(12.0F, 0.021F, 0.85F, false, false, false, true, false,
       true, false, false, false, true, false, false, true);
+  run(12.0F, 0.15F, 0.90F, false, false, false, true, false,
+      false, false, false, true, true, false, false, false, true);
+  run(12.0F, 0.15F, 0.90F, false, false, false, true, false,
+      false, false, false, true, false, false, false, false, true);
 }
 
 void test_visual_probe_tracklet_supports_off_motion_target() {
