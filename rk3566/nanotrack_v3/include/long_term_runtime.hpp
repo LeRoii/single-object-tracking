@@ -141,6 +141,7 @@ struct RuntimeFrameResult {
   bool visual_probe_tracklet_supported_hit = false;
   bool visual_probe_target_corrob = false;
   bool visual_probe_pair_presence = false;
+  bool visual_probe_decoded_pair_presence = false;
   bool visual_probe_weak_pair_presence = false;
   bool visual_probe_decoded_pair_corrob = false;
   int visual_probe_nearby_candidates = 0;

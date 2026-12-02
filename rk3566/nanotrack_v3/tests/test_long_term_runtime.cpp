@@ -2433,7 +2433,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                       bool weak_recent_weak_safe = false,
                       bool guard_batches = false,
                       bool borderline_recent = false,
-                      bool short_guard_gap = false) {
+                      bool short_guard_gap = false,
+                      bool expect_decoded_provisional = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2479,7 +2480,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       guard.source_frame_id = 3;
       guard.source_timestamp_ms = 120;
       guard.purpose = DetectorRequestPurpose::kDisplayRefresh;
-      guard.candidates = {{BBox{40, 30, 20, 20}, 0.90F, 2}};
+      guard.candidates = {{expect_decoded_provisional
+                              ? BBox{36, 26, 28, 28}
+                              : BBox{40, 30, 20, 20}, 0.90F, 2}};
       detector.next_batch = guard;
     }
     runtime.process_frame(image, 4, 160);
@@ -2521,7 +2524,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       guard.source_frame_id = 4;
       guard.source_timestamp_ms = 160;
       guard.purpose = DetectorRequestPurpose::kDisplayRefresh;
-      guard.candidates = {{BBox{40, 30, 20, 20}, 0.91F, 2}};
+      guard.candidates = {{expect_decoded_provisional
+                              ? BBox{36, 26, 28, 28}
+                              : BBox{40, 30, 20, 20}, 0.91F, 2}};
       detector.next_batch = guard;
     }
     const auto suspect = runtime.process_frame(image, 5, 200);
@@ -2536,6 +2541,19 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       expect_true(probed.visual_probe_decoded_pair_corrob ==
                       !divergent_safe_decoded,
                   "decoded extent corroboration requires both tracker heads to agree");
+      if (divergent_safe_decoded) {
+        expect_true(!probed.visual_probe_decoded_pair_presence,
+                    "divergent decoded heads cannot establish visible presence");
+      }
+    }
+    if (expect_decoded_provisional) {
+      expect_true(probed.visual_probe_decoded_pair_presence &&
+                      probed.visual_probe_pair_presence &&
+                      !probed.visual_probe_target_corrob &&
+                      !probed.plan.visual_occlusion_search &&
+                      probed.output.tracking_phase != TrackingPhase::kSearching,
+                  "confirmed detector and full decoded pair suppress only visual search");
+      return;
     }
     if (weak_recent_strong_safe) {
       expect_true(probed.visual_probe_hit &&
@@ -2648,6 +2666,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       false, false, false, true, true);
   run(12.0F, 0.15F, 0.85F, false, false, false, true, false,
       false, false, false, true, false);
+  run(12.0F, 0.021F, 0.85F, false, false, false, true, false,
+      true, false, false, false, true, false, false, true);
 }
 
 void test_visual_probe_tracklet_supports_off_motion_target() {

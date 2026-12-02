@@ -994,6 +994,41 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     const bool safe_crosscheck = recent != result.observations.end() &&
         safe != result.observations.end() &&
         bbox_iou(recent->bbox, safe->bbox) >= 0.5F;
+    // The bounded controller boxes may cover only the visible rear of a
+    // growing car while both decoded NanoTrack boxes and the detector still
+    // cover the full car. Keep this as provisional presence only when a
+    // previous independent visual crop or detector pair confirms identity.
+    const bool prior_decoded_identity = result.visual_probe_nearest_bbox &&
+        ((verified_visual_crop_ &&
+          frame_id > verified_visual_crop_->source_frame_id &&
+          frame_id - verified_visual_crop_->source_frame_id <= 4 &&
+          timestamp_ms >= verified_visual_crop_->source_timestamp_ms &&
+          timestamp_ms - verified_visual_crop_->source_timestamp_ms <=
+              guard_config.detector_stale_ms &&
+          bbox_iou(verified_visual_crop_->bbox,
+                   *result.visual_probe_nearest_bbox) >= 0.35F) ||
+         (guard_stream_active_ &&
+          guard_hits_ >= guard_config.suspected_detector_guard_required_hits &&
+          last_guard_source_ms_ && timestamp_ms >= *last_guard_source_ms_ &&
+          timestamp_ms - *last_guard_source_ms_ <=
+              guard_config.detector_stale_ms +
+                  std::min<std::int64_t>(50, guard_config.motion_max_dt_ms) &&
+          last_guard_candidate_bbox_ &&
+          bbox_iou(*last_guard_candidate_bbox_,
+                   *result.visual_probe_nearest_bbox) >= 0.25F));
+    result.visual_probe_decoded_pair_presence = prior_decoded_identity &&
+        safe_crosscheck &&
+        result.visual_probe_nearest_confidence &&
+        *result.visual_probe_nearest_confidence >=
+            visual_suspect_min_confidence_ &&
+        recent->decoded_bbox && safe->decoded_bbox &&
+        reliable_head(*recent) && reliable_head(*safe) &&
+        bbox_iou(recent->bbox, safe->bbox) >= 0.70F &&
+        bbox_iou(*recent->decoded_bbox, *safe->decoded_bbox) >= 0.70F &&
+        bbox_iou(*result.visual_probe_nearest_bbox,
+                 *recent->decoded_bbox) >= 0.60F &&
+        bbox_iou(*result.visual_probe_nearest_bbox,
+                 *safe->decoded_bbox) >= 0.60F;
     // A unique car detection and two tracker heads on that same object are
     // positive visibility evidence even if Recent's absolute score has
     // dipped. Keep the result provisional; only the controller can accept a
@@ -1049,6 +1084,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         safe->metrics.peak_margin >= guard_config.weak_peak_margin;
     result.visual_probe_pair_presence = strong_safe_presence ||
         result.visual_probe_weak_pair_presence ||
+        result.visual_probe_decoded_pair_presence ||
         result.visual_raw_pair_crop_refreshed;
     result.plan.visual_occlusion_search = !visual_target_corrob &&
         !result.visual_probe_pair_presence &&

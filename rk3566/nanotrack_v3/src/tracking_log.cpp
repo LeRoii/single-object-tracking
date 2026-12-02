@@ -1407,6 +1407,8 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += result.visual_probe_hit ? "1" : "0";
     row.note += ";decoded_pair=";
     row.note += result.visual_probe_decoded_pair_corrob ? "1" : "0";
+    row.note += ";decoded_pair_presence=";
+    row.note += result.visual_probe_decoded_pair_presence ? "1" : "0";
     row.note += ";tracklet=";
     row.note += result.visual_probe_tracklet_supported_hit ? "1" : "0";
     row.note += ";target_corrob=";
