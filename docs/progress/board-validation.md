@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T08:32:29+08:00 连续双模板原始框裁剪板端完整回放
+
+- 精确源码 `codex/visible-target-guard@7259766a03573058f25e097f69159aa89bba8b11`，板端独立目录 `/home/neardi/Project/SOT/nt-paired-raw-7259766`，源码包 `/tmp/nt-paired-raw-7259766.tar.gz` SHA-256 `7e612dc2bbb00596831b78588815ca6da52632ae0e49c835d5a41806300e9fb6`，板端构建脚本 SHA-256 `7f3f653b37dbfff53b93c1c22644b731973291f7069ecb12f3c71546eaadda17`。实际执行 `bash /tmp/nt-paired-raw-7259766-board.sh`，板端原生 CTest 26/26 PASS，程序 SHA-256 `41ca29b563d1c9c82fb09698458e3042c0b8377991df29907afa7ca0a7d27d06`；回放/交互/试验配置 SHA-256 `ce1851cf1dceae826cb256054bcc599ae1ab7b158b9e2f222f9d1d78b337c195` / `d9c0e22e3e0865ef58b8334f2aeffca105114879f53407d40593f1243d371daf` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`，`run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`；官方权重/VisDrone9 detector/manifest/labels 身份见下方 `03bb0ad`，板端 RKNN API 2.1.0 / driver 0.9.8。
+- 实际完整默认异步回放命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit0，0–2876 共2877帧。板端 `runs/seq1-async30.{csv,log,json}`，主机副本 `/tmp/nt-paired-raw-7259766-evidence/`，SHA-256 依次 `987c8e3ef86579b0066034f1782fecbb645f46cb012c782e0accada415b1ee93` / `2ccbb527a5567a37776f1d230b0cb289dd909f12045e947541c2cb9d8ba19e26` / `9594af6ce9d8315817f674be9211f0a96fd92bf9d258de048b99aefcd2d8178e`；无视频输出。真实 `tracking_phase`：TRACKING2524、SUSPECTED337、SEARCHING **16**（979–982、1428–1439）。908 帧附近原始双头约 `101×80` 且持续覆盖白车，原先 908–911 搜索未出现；1074 附近本轮亦保持 TRACKING。但异步轨迹与上轮不同，不能将全部变化归因于修正。目标仍 FAIL/HOLD。
+- 第 979 帧两头原始框约 `53×56`，分数均约 `1.0`、PSR约 `7.8`，原图仍框住白车；独立 detector 裁剪 `52.5×57.1` 已在 974–979 帧用于推理，却因 guard 以旧约 `242×135` 的内部参考框算检测 IoU，检测源帧 978 的 IoU 跌至 `0.1429<0.15`、命中清零，最终 `SUSPICION_ESCALATED`。第 1428 帧是另一段：白车变大，前几帧两头原始框约 `83×103` 而可信跟踪框仅 `53×44`；1427–1428 两头响应变弱/空间分离，随后进入搜索，1440 帧重捕。原图对照 `/tmp/nt-725-search-montage.jpg` 为抽帧核对，不代表全段身份验收。
+
+### Handoff
+
+- 下一试验针对 979 帧用新鲜、唯一且已连续确认的检测框与双模板**原始框**重新确认同一目标，不能让检测单独批准控制；1428 段另查可信框尺寸与原始框分歧。重复完整默认异步回放前保持 HOLD，不合 main/Debug。
+
 ## 2026-12-02T08:24:06+08:00 连续双模板原始框裁剪试验源码
 
 - 起点 `codex/visible-target-guard@e16a35c6158e12feed73733b6f6b3d07dd266bc5`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果源码提交见本节所在提交。前一板端回放第 895–907 帧 Recent/Safe 原始框由约 `107×87` 收敛到 `101×80` 并持续覆盖白车，原始分数近 `1.0`，但旧可信尺度仍约 `241×135`，临时推理裁剪一直沿用旧尺度；908 帧两头原始框突变到约 `230×142`，Recent 偏离目标并进入 SEARCHING。此处是裁剪尺度反馈，不是缺少 detector 框。
