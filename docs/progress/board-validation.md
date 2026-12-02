@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T10:29:26+08:00 检测佐证双路 NanoTrack 原始小框的尺度重设试验源码
+
+- 起点 `codex/visible-target-guard@eff5c271ac106a3c289a3634d2d635ea808a9b7b`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一节同步回放 1052–1057 帧每帧有当前唯一同类检测与两路高响应 NanoTrack 原始框对准白车，车框约 `30×35`，内部可信框约 `181×101`，旧尺度限制一直拒绝收缩，1058 帧两路响应骤降而进入搜索。新路径要求已进入 SUSPECTED、已确认的新鲜检测或视觉裁剪历史身份、当前唯一检测与两路可靠原始框互相 IoU≥门槛、两路均有完整可靠分数/PSR/APCE/峰差、原始框中心仍在旧可信框中心附近，且旧宽高均至少为双路原始框两倍；再用**两路 NanoTrack 原始框的平均**重设可信框及下一帧裁剪尺度，保持原有运动趋势。检测框仅作佐证，不直接成为控制框；拒绝分离的 Safe 头，重设当帧冻结响应基线与模板学习，事件 `VISUAL_PAIR_SHRINK_REANCHOR` 可查。
+- 实际主机 `cmake --build /tmp/nt-visible-guard-build -j4` 与 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-visual-shrink-build2.log` SHA-256 `b90d9175a9e7f04ec7fd12bac68c5c56cc816ca520fe2fa011f4272a513174eb`、`/tmp/nt-visual-shrink-ctest.log` SHA-256 `808b431e826b3055650957cfd5a5c80560ca6be91c30633b54fc279c25f02209`；控制器单测涵盖成功重设、没有检测授权不重设、Safe 分离不重设，`git diff --check` PASS。尚无本源码开发板结果，不宣称达到零搜索。
+
+### Handoff
+
+- 提交后在新隔离目录 RK3588 原生 CTest、官方权重同步诊断及默认异步完整 seq1，检查 1052–1058 是否实际重设、全段真实 SEARCHING 与目标身份；不同检测时序必须分开报告，零搜索及重复验证前不合 main/Debug。
+
 ## 2026-12-02T10:22:22+08:00 连续可见检测支持双路试验板端回放
 
 - 源码 `codex/visible-target-guard@0b8c53da68e76b75725fc076c04780a6f4dc0412`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，板端隔离目录 `/home/neardi/Project/SOT/nt-visible-det-0b8c53d`，源码包 `/tmp/nt-visible-det-0b8c53d.tar.gz` SHA-256 `62d2598b8ecbb18a8bd095fd3130eafbe9e053708fddadf6e01ccac44476227e`，构建脚本 SHA-256 `e3e6d8c8549844f270c7a9c605599a3bd09f8a22875a41b0cfd6cb3ca0bed29c`。实际 `bash /tmp/nt-visible-det-0b8c53d-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `da97ce5f89a76c4319a56c0d8688ff972b02e9f9261bcbbd39c95fef9ddd34ad`；回放/交互/试验配置和启动脚本 SHA-256 依次 `6ca8c13db6461557f0666aeb19495f01fdb7e56486f53a377d138066eb096023` / `c49e9ebcaf5959474e91c7c8af8bb6948528265b411f1a5748dbfc1ec8d1c08d` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634` / `ed38c3e577061332b77b52b8078ead421b66f1539b9a9113a55089bb50b`。官方 NanoTrack/VisDrone9 模型与 manifest/labels 的 SHA、输入 `/home/neardi/Project/SOT/seq1.mov` SHA `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`、板端 RKNN API2.1.0/driver0.9.8 同前述已记录基线；未保存视频。

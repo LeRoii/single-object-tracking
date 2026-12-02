@@ -2819,6 +2819,11 @@ void LongTermController::accept_observation(
       selected.observation.template_kind == TemplateKind::kRecent &&
       selected.quality == QualityLevel::kReliable &&
       acceptance_path == AcceptedObservationPath::kDirect;
+  const bool visual_shrink_reanchor =
+      plan.visual_pair_shrink_reanchor_bbox &&
+      selected.observation.template_kind == TemplateKind::kRecent &&
+      selected.quality == QualityLevel::kReliable &&
+      acceptance_path == AcceptedObservationPath::kDirect;
   const bool reacquired =
       acceptance_path != AcceptedObservationPath::kDirect &&
       acceptance_path != AcceptedObservationPath::kShortConfirmation &&
@@ -2859,6 +2864,13 @@ void LongTermController::accept_observation(
     next_width.filtered = next_width.emitted = scaled_bbox.width;
     next_height.filtered = next_height.emitted = scaled_bbox.height;
   }
+  if (visual_shrink_reanchor) {
+    scaled_bbox = *plan.visual_pair_shrink_reanchor_bbox;
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
+  }
   output.tracking_bbox = scaled_bbox;
   output.display_bbox = stabilize_accepted_center(
       plan, selected.observation.bbox, scaled_bbox, reacquired, output);
@@ -2894,7 +2906,7 @@ void LongTermController::accept_observation(
         output.tracking_bbox, output.tracking_bbox,
         selected.observation.metrics, true, false, false});
   } else {
-    if (full_object_reanchor) {
+    if (full_object_reanchor || visual_shrink_reanchor) {
       const MotionSnapshot trend = motion_last_clean_trend_.value_or(
           motion_.snapshot(plan.timestamp_ms));
       if (motion_freeze_since_ms_) {
@@ -2907,7 +2919,9 @@ void LongTermController::accept_observation(
       reset_motion_input_gate();
       motion_last_clean_trend_ = motion_.snapshot(plan.timestamp_ms);
       output.motion_update_valid = true;
-      output.motion_gate_reason = "FULL_OBJECT_TRACKER_REANCHOR";
+      output.motion_gate_reason = visual_shrink_reanchor
+          ? "VISUAL_PAIR_SHRINK_REANCHOR"
+          : "FULL_OBJECT_TRACKER_REANCHOR";
     } else if (motion_input_allows_correction(plan, selected, response, output)) {
       motion_.correct(output.tracking_bbox, plan.timestamp_ms);
       output.motion_update_valid = true;
@@ -3360,6 +3374,47 @@ ControllerOutput LongTermController::finish_frame(
   const bool ordinary_recent =
       (!legacy_anchor_observations_ || recovery_probation_) && !loss_start_ms_ &&
       (plan.mode == TrackingMode::kTracking || plan.mode == TrackingMode::kSuspected);
+  if (ordinary_recent && plan.tracking_phase == TrackingPhase::kSuspected &&
+      plan.visual_pair_shrink_reanchor_bbox && recent && safe &&
+      target_class_.status != TargetClassStatus::kUnknown &&
+      !recent_probation_ && !recovery_probation_ &&
+      !plan.visual_occlusion_search &&
+      recent->observation.decoded_bbox && safe->observation.decoded_bbox) {
+    const BBox& paired = *plan.visual_pair_shrink_reanchor_bbox;
+    const auto shaped = [&](const EvaluatedObservation& head) {
+      const auto& metrics = head.observation.metrics;
+      return metrics.raw_score >= config_.reliable_score &&
+          metrics.psr >= config_.reliable_psr &&
+          metrics.apce >= config_.reliable_apce &&
+          metrics.peak_margin >= config_.reliable_peak_margin &&
+          bbox_iou(*head.observation.decoded_bbox, paired) >= 0.75F;
+    };
+    if (shaped(*recent) && shaped(*safe) &&
+        bbox_iou(*recent->observation.decoded_bbox,
+                 *safe->observation.decoded_bbox) >= 0.80F &&
+        current_bbox_.width >= 2.0F * paired.width &&
+        current_bbox_.height >= 2.0F * paired.height) {
+      TrackerObservation tracker_box = recent->observation;
+      tracker_box.bbox = paired;
+      tracker_box.decoded_bbox = paired;
+      auto verified = evaluate(tracker_box, plan);
+      verified.quality = QualityLevel::kReliable;
+      output.quality = verified.quality;
+      output.selected_template = TemplateKind::kRecent;
+      output.selected_metrics = tracker_box.metrics;
+      output.template_iou = bbox_iou(*recent->observation.decoded_bbox,
+                                     *safe->observation.decoded_bbox);
+      output.normalized_center_residual = verified.center_residual;
+      output.area_log_change = verified.area_log_change;
+      output.aspect_log_change = verified.aspect_log_change;
+      response_baseline_.freeze();
+      accept_observation(plan, verified, AcceptedObservationPath::kDirect,
+                         output, response);
+      stable_frames_ = 0;
+      complete_frame(plan, output);
+      return output;
+    }
+  }
   std::optional<BBox> unknown_grace_search_seed;
   const auto& probation_template =
       legacy_anchor_observations_ && !recovery_probation_ ? anchor : staged;

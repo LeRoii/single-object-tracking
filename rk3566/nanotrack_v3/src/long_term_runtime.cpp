@@ -1042,6 +1042,33 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         bbox_iou(*result.visual_probe_nearest_bbox,
                  *safe->decoded_bbox) >=
             (result.visual_probe_decoded_pair_corrob ? 0.50F : 0.60F);
+    if (result.visual_probe_decoded_pair_presence &&
+        result.visual_probe_decoded_pair_corrob &&
+        result.plan.tracking_phase == TrackingPhase::kSuspected &&
+        result.target_class.status != TargetClassStatus::kUnknown &&
+        !visual_ambiguous && result.visual_probe_nearby_candidates == 1 &&
+        *result.visual_probe_nearest_confidence >= 0.70F &&
+        bbox_iou(*recent->decoded_bbox, *safe->decoded_bbox) >= 0.80F) {
+      const BBox& a = *recent->decoded_bbox;
+      const BBox& b = *safe->decoded_bbox;
+      const BBox& committed = controller_.current_bbox();
+      const BBox tracker_pair{
+          0.5F * (a.x + b.x), 0.5F * (a.y + b.y),
+          0.5F * (a.width + b.width), 0.5F * (a.height + b.height)};
+      const float center_dx = std::fabs(
+          tracker_pair.x + 0.5F * tracker_pair.width -
+          committed.x - 0.5F * committed.width);
+      const float center_dy = std::fabs(
+          tracker_pair.y + 0.5F * tracker_pair.height -
+          committed.y - 0.5F * committed.height);
+      if (committed.width >= 2.0F * tracker_pair.width &&
+          committed.height >= 2.0F * tracker_pair.height &&
+          center_dx <= 0.15F * committed.width &&
+          center_dy <= 0.15F * committed.height) {
+        result.plan.visual_pair_shrink_reanchor_bbox = clip_bbox(
+            tracker_pair, image.width, image.height);
+      }
+    }
     // A unique car detection and two tracker heads on that same object are
     // positive visibility evidence even if Recent's absolute score has
     // dipped. Keep the result provisional; only the controller can accept a

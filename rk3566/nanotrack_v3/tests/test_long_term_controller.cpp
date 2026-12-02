@@ -3477,6 +3477,44 @@ void test_stable_paired_decoded_crop_shrinks_only_inference() {
   }
 }
 
+void test_detector_verified_tracker_pair_shrinks_stale_box() {
+  using namespace nanotrack;
+  const BBox stale{40, 40, 120, 80};
+  const BBox target{85, 60, 30, 35};
+  const auto run = [&](bool supported, bool split_safe) {
+    ControllerConfig config;
+    config.stable_frames_for_update = 999;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(stale, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    auto plan = controller.begin_frame(1, 40, true);
+    plan.tracking_phase = TrackingPhase::kSuspected;
+    if (supported) plan.visual_pair_shrink_reanchor_bbox = target;
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, stale);
+    auto safe = reliable_observation(plan, TemplateKind::kSafe, stale);
+    recent.decoded_bbox = target;
+    safe.decoded_bbox = split_safe ? BBox{180, 60, 30, 35} : target;
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    return std::pair{output, controller.current_bbox()};
+  };
+  const auto [supported, supported_box] = run(true, false);
+  expect_true(supported.accepted && supported.control_valid &&
+                  supported.tracking_phase == TrackingPhase::kTracking &&
+                  supported_box.x == target.x &&
+                  supported_box.y == target.y &&
+                  supported_box.width == target.width &&
+                  supported_box.height == target.height &&
+                  std::string(supported.motion_gate_reason) ==
+                      "VISUAL_PAIR_SHRINK_REANCHOR",
+              "detector-corroborated tracker pair releases a stale oversized box");
+  const auto [unsupported, unsupported_box] = run(false, false);
+  expect_true(!unsupported.accepted || unsupported_box.width > target.width,
+              "tracker pair alone does not release the stale scale");
+  const auto [split, split_box] = run(true, true);
+  expect_true(!split.accepted || split_box.width > target.width,
+              "divergent Safe head cannot authorize a shrink reanchor");
+}
+
 void test_three_strong_pairs_reanchor_suspected_tracklet() {
   using namespace nanotrack;
   const BBox trusted{70, 50, 30, 30};
@@ -6410,6 +6448,7 @@ int main() {
   test_tentative_visual_crop_preserves_trusted_geometry();
   test_paired_tentative_crop_recovers_lagging_scale();
   test_stable_paired_decoded_crop_shrinks_only_inference();
+  test_detector_verified_tracker_pair_shrinks_stale_box();
   test_three_strong_pairs_reanchor_suspected_tracklet();
   test_sustained_dual_response_loss_stops_trusted_observations();
   test_car_partial_visibility_needs_shrink_and_motion();
