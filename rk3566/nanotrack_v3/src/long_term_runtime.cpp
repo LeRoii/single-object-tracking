@@ -1084,8 +1084,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           committed.y - 0.5F * committed.height);
       if (committed.width >= 2.0F * tracker_pair.width &&
           committed.height >= 2.0F * tracker_pair.height &&
-          center_dx <= 0.15F * committed.width &&
-          center_dy <= 0.15F * committed.height) {
+          center_dx <= 0.25F * committed.width &&
+          center_dy <= 0.25F * committed.height) {
         result.plan.visual_pair_shrink_reanchor_bbox = clip_bbox(
             tracker_pair, image.width, image.height);
       }
