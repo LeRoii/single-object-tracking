@@ -56,9 +56,6 @@ struct SearchPlan {
   bool suspected_detector_presence = false;
   // One fresh unique match allows a short wait for the independent second hit.
   bool suspected_detector_pending = false;
-  // A unique current-frame detection agrees with both continuous tracker
-  // heads. This is presence evidence only, never trusted geometry or control.
-  bool fresh_detector_pair_support = false;
   // A unique fresh detector batch agrees with the already accepted staged
   // recovery head and the still spatially aligned old Recent head.
   std::optional<std::uint64_t> recovery_probation_detector_source_frame_id;

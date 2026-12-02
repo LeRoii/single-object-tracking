@@ -3157,61 +3157,6 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
   }
 }
 
-void test_fresh_detector_pair_holds_only_provisionally() {
-  using namespace nanotrack;
-  const BBox target{100, 80, 80, 60};
-  for (int scenario = 0; scenario != 4; ++scenario) {
-    ControllerConfig config;
-    config.motion_search_enabled = true;
-    config.suspected_tracklet_hold_enabled = true;
-    config.suspicion_enter_ms = 1;
-    config.uncertain_ms = 40;
-    config.stable_frames_for_update = 50;
-    config.reliable_psr = 4.2F;
-    config.weak_psr = 4.0F;
-    config.weak_peak_margin = 0.02F;
-    ResolvedControllerFixture controller(config);
-    controller.initialize(target, 0, 0, {400, 300},
-                          make_fixed_target_class(2, true));
-    for (std::uint64_t id = 1; id <= 3; ++id) {
-      auto plan = controller.begin_frame(id, id * 40, false);
-      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
-      recent.metrics = {.98F, .96F, 18.0F, 25.0F, .25F};
-      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
-                  "fresh pair fixture establishes the original target");
-    }
-    for (std::uint64_t id = 4; id <= 5; ++id) {
-      auto plan = controller.begin_frame(id, id * 40, false);
-      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
-      recent.metrics = {.98F, .96F, 4.1F, 10.0F, .03F};
-      expect_true(controller.finish_frame(plan, {recent}, std::nullopt)
-                      .tracking_phase == TrackingPhase::kSuspected,
-                  "fresh pair fixture first enters SUSPECTED");
-    }
-    auto plan = controller.begin_frame(6, 240, false);
-    plan.fresh_detector_pair_support = scenario != 0;
-    if (scenario == 3) plan.visual_occlusion_search = true;
-    auto recent = reliable_observation(plan, TemplateKind::kRecent, target, 6);
-    recent.metrics = {.255F, .24F, 4.3F, 11.5F, .07F};
-    auto safe = reliable_observation(plan, TemplateKind::kSafe,
-        scenario == 2 ? BBox{260, 80, 80, 60} : BBox{102, 81, 80, 60}, 6);
-    safe.metrics = {.496F, .48F, 5.2F, 15.4F, .09F};
-    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
-    if (scenario == 1) {
-      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
-                      output.observation_present && !output.accepted &&
-                      !output.trusted_for_state_update &&
-                      std::string(output.motion_gate_reason) ==
-                          "SUSPECTED_FRESH_DETECTOR_PAIR" &&
-                      controller.current_bbox().x == target.x,
-                  "fresh detector and two weak continuous heads only defer search");
-    } else {
-      expect_true(output.tracking_phase == TrackingPhase::kSearching,
-                  "missing detector support, split pair or visual occlusion searches");
-    }
-  }
-}
-
 void test_recent_safe_single_metric_dip_is_tentative() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -6517,7 +6462,6 @@ int main() {
   test_visible_dual_head_stays_provisional();
   test_safe_head_rescues_partial_recent_dip();
   test_suspected_tracklet_hold_requires_safe_continuity();
-  test_fresh_detector_pair_holds_only_provisionally();
   test_recent_safe_single_metric_dip_is_tentative();
   test_single_weak_metric_entry_waits_for_safe();
   test_joint_response_recovery_needs_both_metrics();

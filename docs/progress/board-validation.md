@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T12:53:07+08:00 当前帧三方重合规则板端失败并撤回
+
+- 试验源码 `codex/visible-target-guard@fa796fa41098b6e3e9f3daa46eb0ba6808102321` 在 RK3588 新隔离目录 `/home/neardi/Project/SOT/nt-fresh-pair-fa796fa` 原生构建，`bash /tmp/nt-fresh-pair-fa796fa-board.sh` 的 CTest 26/26 PASS；源码包 `/tmp/nt-fresh-pair-fa796fa.tar.gz` SHA-256 `fd3787173466feb90fc76cc2dad36487ade2bc244118c56a6bd1160ab1ad871a`，构建脚本 SHA-256 `7e676b7d859a26c30dfe6b5c9fdd5c24a64b775c27f973adeee6cb9de540e795`。程序 SHA-256 `be1634a4f1b478fd92773bdf4b1123a3aeb2b46f29e6c64a690cf06a79f68cc4`；回放配置、试验配置和脚本 SHA-256 分别 `42f1e5d6aa69bb398797a5717989911301a40e1a8e88dbd447d300783677f164`、`9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`、`3a01384a09684c806c5ea71e35c95305a6be096d9c19ce6984958d9126e7b252`。输入视频、官方权重、detector、运行时身份沿用下方 `b47a582` 同板记录；此次未保存视频。
+- 两轮实际命令均在该隔离目录执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`；第二轮仅将两处输出前缀改成 `runs/seq1-async30-b`，两轮均重定向标准输出到同前缀 `.log`。两次均 exit0、2877 帧。第一轮 TRACKING 2488、SUSPECTED 375、SEARCHING **14**（1413–1426）；第二轮 TRACKING 1277、SUSPECTED 114、SEARCHING **1486**（650–704、1446–2876）。`SUSPECTED_FRESH_DETECTOR_PAIR` 两轮均触发 **0** 次，不能将差异归因于该规则。第一轮 1413 帧目标白车仍可见，两路原始框从前帧约 79×85 同时缩到约 47×44，PSR 从 7.47/7.58 降到 2.96/2.89；detector 请求当帧刚提交，异步结果尚不可用，故原逻辑直接 `OBSERVATION_LOST`。第二轮 1446 帧后一直搜索，说明异步返回时序与轨迹仍有重大不稳定性。
+- 板端第一轮 `runs/seq1-async30.{csv,log,json}` SHA-256 `ba2985c2cdd580849e34cbb3d50cfe53068c729d00f36bff75e25c151116415d` / `594172fa346fe2d50991a4ae2280f96ed74557a0c9441e404a6bf7c3f16cfadc` / `d707084af92de426ab13d1af4696d79ce5c35bc3529d41372e1a4072c79b3b94`；第二轮 `runs/seq1-async30-b.{csv,log,json}` SHA-256 `ed680ea96be8d3f7c1e8cae59c22dae6b7eb3382da01b59507456206756f1fc4` / `e20309e49dd5c52b59393e62470b4a46c8d533ca36a7e5718275a3cabd4f71df` / `dc74bf79a7dbf985ca530d9b7ab4e914fcd2f91a0a1e511e3ecaa83053637265`。本次提交撤回 `fa796fa` 的五个算法及单测文件，使源码回到 `d92a568` 的同步试验版；历史提交和板端证据保留，未合 main/Debug。
+
+### Handoff
+
+- 已验证的同步试验版在隔离目录 `/home/neardi/Project/SOT/nt-sync-interactive-b47a582`，两次无界面全段与一次 Xvfb 单击全段均 0 SEARCHING；实测约 12.3 FPS，需人工衡量显示流畅度。默认异步不能宣称达标。下一步应分析异步 detector 完成时序，并在搜索入口等待或验证当前目标存在性；不能仅增加未触发的高置信三方重合门限。
+
 ## 2026-12-02T12:42:49+08:00 当前帧 detector 与双头一致时保留可见目标
 
 - 起点 `codex/visible-target-guard@d92a568974561c4917159534d83d634d5733a66a`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一异步试验三轮分别 24、0、21 帧 SEARCHING 且在途等待触发 0 次，已经撤回。第一轮 681 帧进入 SEARCHING 前，已有当前帧 VISUAL_LOCAL_PROBE：唯一附近同类检测置信度 `0.875`，与 Recent 原始框 IoU `0.752`，Recent/Safe 相互 IoU `0.984`；局部跟踪探针未达直接恢复门限，所以原流程仍搜索。板端原始证据 `/home/neardi/Project/SOT/nt-inflight-a372537/runs/seq1-async30.csv` SHA-256 `7b080ad0286f102fe7973019fe375d584ccfc040e30905a156c632e0d4f205f2`。
