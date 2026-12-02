@@ -955,6 +955,8 @@ int main(int argc, char** argv) {
                   << " guard_fresh=" << result.guard_batch_fresh
                   << " guard_short_gap_bridge=" << result.guard_short_gap_bridge
                   << " raw_pair_detector_presence=" << result.raw_pair_detector_presence
+                  << " visual_raw_pair_crop_refreshed="
+                  << result.visual_raw_pair_crop_refreshed
                   << " source_found=" << result.guard_source_observation_found
                   << " trace=" << result.guard_trace_continuous
                   << " matches=" << result.guard_matching_candidates

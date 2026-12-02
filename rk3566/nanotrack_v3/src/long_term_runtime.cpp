@@ -737,6 +737,31 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             float nearest_confidence = 0.0F;
             int nearby_candidates = 0;
             int tracklet_candidates = 0;
+            int raw_pair_candidates = 0;
+            std::optional<BBox> raw_pair_candidate;
+            const bool confirmed_crop_fresh =
+                guard_config.detector_full_object_crop_enabled &&
+                guard_config.suspected_tracklet_hold_enabled &&
+                result.plan.tracking_phase == TrackingPhase::kSuspected &&
+                result.suspected_detector_crop_applied &&
+                confirmed_suspected_detector_crop_ &&
+                confirmed_suspected_detector_ms_ &&
+                timestamp_ms >= *confirmed_suspected_detector_ms_ &&
+                timestamp_ms - *confirmed_suspected_detector_ms_ <=
+                    guard_config.detector_stale_ms;
+            const bool shaped_raw_pair = confirmed_crop_fresh &&
+                recent != result.observations.end() &&
+                safe != result.observations.end() &&
+                recent->decoded_bbox && safe->decoded_bbox &&
+                bbox_iou(*recent->decoded_bbox, *safe->decoded_bbox) >= 0.70F &&
+                recent->metrics.raw_score >= guard_config.weak_score &&
+                safe->metrics.raw_score >= guard_config.weak_score &&
+                recent->metrics.psr >= guard_config.weak_psr &&
+                safe->metrics.psr >= guard_config.weak_psr &&
+                recent->metrics.apce >= guard_config.reliable_apce &&
+                safe->metrics.apce >= guard_config.reliable_apce &&
+                recent->metrics.peak_margin >= guard_config.weak_peak_margin &&
+                safe->metrics.peak_margin >= guard_config.weak_peak_margin;
             for (const auto& candidate : detected->batch.candidates) {
               if (candidate.class_id != 2) continue;
               const float factor = static_cast<float>(crop.side) / 320.0F;
@@ -767,6 +792,15 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                   bbox_iou(*clipped, safe->bbox) >= 0.30F) {
                 ++tracklet_candidates;
               }
+              if (shaped_raw_pair && clipped &&
+                  std::isfinite(candidate.confidence) &&
+                  candidate.confidence >= 0.75F &&
+                  bbox_iou(*clipped, *confirmed_suspected_detector_crop_) >= 0.35F &&
+                  bbox_iou(*clipped, *recent->decoded_bbox) >= 0.50F &&
+                  bbox_iou(*clipped, *safe->decoded_bbox) >= 0.50F) {
+                ++raw_pair_candidates;
+                raw_pair_candidate = *clipped;
+              }
               if (distance < nearest_distance) {
                 nearest_distance = distance;
                 nearest_confidence = candidate.confidence;
@@ -784,6 +818,20 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                 ++nearby_candidates;
               }
             }
+            if (visual_batch_valid && raw_pair_candidates == 1 &&
+                raw_pair_candidate &&
+                (nearby_candidates == 0 ||
+                 (result.visual_probe_nearest_bbox &&
+                  bbox_iou(*result.visual_probe_nearest_bbox,
+                           *raw_pair_candidate) >= 0.70F))) {
+              // The synchronous visual probe already sees the same object as
+              // the independently confirmed crop and both decoded heads.
+              // Refresh only the next NanoTrack inference crop; this does not
+              // accept an observation or extend recovery candidate lifetime.
+              confirmed_suspected_detector_crop_ = *raw_pair_candidate;
+              confirmed_suspected_detector_ms_ = timestamp_ms;
+              result.visual_raw_pair_crop_refreshed = true;
+            }
             const bool motion_hit =
                 detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion &&
                 nearest_distance <= visual_suspect_max_center_px_ &&
@@ -798,10 +846,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                     visual_suspect_min_confidence_ &&
                 bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.30F &&
                 bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.30F;
-            visual_hit = visual_batch_valid && (motion_hit || tracklet_hit);
+            visual_hit = visual_batch_valid &&
+                (motion_hit || tracklet_hit || result.visual_raw_pair_crop_refreshed);
             result.visual_probe_tracklet_supported_hit =
                 visual_batch_valid && tracklet_hit;
-            if (result.visual_probe_tracklet_supported_hit) nearby_candidates = 1;
+            if (result.visual_probe_tracklet_supported_hit ||
+                result.visual_raw_pair_crop_refreshed)
+              nearby_candidates = 1;
             visual_ambiguous = nearby_candidates > 1;
             result.visual_probe_hit = visual_hit;
             result.visual_probe_nearby_candidates = nearby_candidates;
@@ -995,7 +1046,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         recent->metrics.peak_margin >= guard_config.weak_peak_margin &&
         safe->metrics.peak_margin >= guard_config.weak_peak_margin;
     result.visual_probe_pair_presence = strong_safe_presence ||
-        result.visual_probe_weak_pair_presence;
+        result.visual_probe_weak_pair_presence ||
+        result.visual_raw_pair_crop_refreshed;
     result.plan.visual_occlusion_search = !visual_target_corrob &&
         !result.visual_probe_pair_presence &&
         (safe_crosscheck ||

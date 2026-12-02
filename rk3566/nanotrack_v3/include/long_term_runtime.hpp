@@ -75,6 +75,7 @@ struct RuntimeFrameResult {
   bool suspected_detector_crop_applied = false;
   bool suspected_detector_crop_confirmed = false;
   bool raw_pair_detector_presence = false;
+  bool visual_raw_pair_crop_refreshed = false;
   std::optional<BBox> suspected_detector_crop_bbox;
   bool full_object_crop_applied = false;
   bool full_object_crop_confirmed = false;

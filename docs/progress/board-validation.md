@@ -2,6 +2,25 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T08:49:05+08:00 视觉探针续期双模板确认裁剪试验源码
+
+- 起点 `codex/visible-target-guard@036f7bc5f907dbc479573fbee4434e4b03bddc76`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果源码提交见本节所在提交。前一板端回放第 1037 帧：两路原始框约 `33×39` 且高度重合，同帧视觉探针唯一高置信 car 框约 `34×38`，仍覆盖白车；已确认的 detector 推理裁剪约 `31×39` 当帧仍生效，但下一帧恰好超时。1038 帧推理退回约 `241×134` 旧尺度，双头原始分数约 `0.001/0.011`，视觉探针因旧内部大框中心距离约 59px 判为无命中，`VISUAL_OCCLUSION_SEARCH` 导致四帧搜索。只延长检测时效会混淆未见目标的情况。
+- 新试验复用**当前帧已运行的视觉探针**：仅在先前两批独立检测确认的裁剪仍新鲜、两路原始框互相 IoU≥0.70 且响应分数/PSR/APCE/峰差合格、唯一匹配双头的同类视觉候选置信度≥0.75 并与两路原始框 IoU≥0.50、与先前确认裁剪 IoU≥0.35，且没有另一候选在旧运动中心竞争时，用该当前帧检测框续期**下一帧 NanoTrack 推理裁剪**。记录 `visual_raw_pair_crop_refreshed`，并把三方一致视作可见目标的暂存证据；检测框不直接成为观测/控制框，不更新可信运动或恢复候选。假适配器单测覆盖唯一候选续期与重复候选否决。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，日志 `/tmp/nt-visual-raw-refresh-build.log` / `/tmp/nt-visual-raw-refresh-ctest.log` SHA-256 `ab0379e2a5e1cf9e670d1b98b11bbe3bc32fa7cf4e5ae8c3d390451cb20690e8` / `14370accf22a89af1af97bf950abd235f3e59d67cfa1fa265ca98fd7425cb318`，`git diff --check` PASS；尚无本源码板端回放。
+
+### Handoff
+
+- 提交后在新隔离目录原生 CTest、官方权重默认异步完整 seq1，检查 1037–1042、全段真实 SEARCHING 和目标身份；结果未达零搜索前 HOLD，不合 main/Debug。
+
+## 2026-12-02T08:49:05+08:00 双模板原始框与检测存在证据板端完整回放
+
+- 源码 `codex/visible-target-guard@036f7bc5f907dbc479573fbee4434e4b03bddc76`，板端隔离目录 `/home/neardi/Project/SOT/nt-raw-presence-036f7bc`，源码包 `/tmp/nt-raw-presence-036f7bc.tar.gz` SHA-256 `85da0effc1afba95a38a3e6340c856c43f6479e4a408ba05c00ecad7238c6be9`，构建脚本 SHA-256 `ad553f5be81db7e61c0092e0e894ca79f70db2edfee7cb4233606e82ecc5cda8`。实际 `bash /tmp/nt-raw-presence-036f7bc-board.sh`，板端原生 CTest 26/26 PASS，程序 SHA-256 `cff9bf054c04577e62f49552f32f5f1efcf5ef598f682749b68bac5c0a2f8f41`；回放/交互/试验配置 SHA-256 `dd7b4d8f0a49f4493e1879fbda527cea66b1881b9ac3eff155b08c6373f61d60` / `f3f95f648e34bb7d66209375d52db3d8adc58cd40b6d988abf99fbbf0ba5cb5a` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方权重/VisDrone9 detector/manifest/labels 身份见下方 `03bb0ad`，板端 RKNN API 2.1.0 / driver 0.9.8；未录像。
+- 完整默认异步命令同下节、目录换为上述目录，exit0，0–2876 共2877帧。板端 `runs/seq1-async30.{csv,log,json}`，主机副本 `/tmp/nt-raw-presence-036f7bc-evidence/`，SHA-256 `939644f39f5b3159517e7002d4184fe36b29505fa50b86ae9fd3981c77d6b371` / `2e9a110a48ab5a45145a6f6475dcbe12ba421255d832e913a54f96281e60cdf7` / `7c7a635d562b1599d6fcd8d6485d9846f6c250f029bafe5a366e3ca066569c50`。真实 `tracking_phase` TRACKING2488、SUSPECTED385、SEARCHING **4**（1038–1041）；新增 `RAW_PAIR_DETECTOR_PRESENCE` 205 帧实际触发，979 段及 1428 段本轮未搜索。默认异步时序仍有轨迹差异，不能把 16→4 全部归因于单一门。
+- 第 1034–1037 帧视觉探针连续得到与两路原始框高度重合的 car 候选，但按旧内部框中心计算 `visual_hit=0`；确认裁剪到 1038 帧超时，推理瞬间回到旧大框并搜索。当前试验未达零搜索；长 SUSPECTED 段和全段目标身份仍需核查。
+
+### Handoff
+
+- 针对 1038 的裁剪时效边界作下一试验，保持 detector 只提供推理裁剪/暂存证据；结果不合 main/Debug，生产 handoff 继续 HOLD。
+
 ## 2026-12-02T08:38:26+08:00 已确认检测裁剪与双模板原始框的存在证据试验源码
 
 - 起点 `codex/visible-target-guard@d97137a`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果提交见本节所在提交。前一板端第 979 帧仍有检测裁剪 `52×57` 和两路约 `53×56` 的同目标 NanoTrack 原始框，但 guard 与约 `242×135` 的旧内部框算检测 IoU 仅 `0.1429`，将确认命中清零并搜索；原图 `/tmp/nt-725-search-montage.jpg` 显示白车可见。此处不能只延长旧大框的 IoU 门。
