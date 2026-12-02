@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T09:07:31+08:00 当前试验版启动脚本部署与完整回放
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，本节起点源码 `ac2a84d6bf9125de3ffa337ba95b768174b571e1`，板端独立目录 `/home/neardi/Project/SOT/nt-weak-visual-ac2a84d`。`git archive` 源码包 `/tmp/nt-weak-visual-ac2a84d.tar.gz` SHA-256 `d3ed17fcc5d7f7fc6c9df2cf2bf6756e84803d467fa2a67ad268f6e8ddfa811f`；板端构建脚本 `/tmp/nt-weak-visual-ac2a84d-board.sh` SHA-256 `05bbcbfc59b209db2893b1ebfbe713404a10234d17f4bba866b72f0e688210a4`。实际 `bash /tmp/nt-weak-visual-ac2a84d-board.sh`，RK3588 原生 CTest 26/26 PASS；程序 `bin/nanotrack_v3` SHA-256 `645e383f73cee2bc5e6a6e87cfc57b9351af9dcf79d009691ba4081fd475daae`。回放/交互/试验配置 SHA-256 依次 `9f27f9d7aad3211869ff60e8cbee2fe6257c2477227ecd476128ea467ce5855f` / `e477c21f1d50e6e7ef36bfa9bd9ab2195e4551ddfaf78bf23bf876d91475261c` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方权重及 detector 模型/manifest/labels、RKNN API 2.1.0 / driver 0.9.8 身份同下方 `03bb0ad` 记录；输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。
+- 板端启动脚本 `/home/neardi/Project/SOT/nt-weak-visual-ac2a84d/run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`；`bash -n` 与 `--help` PASS。实际短时命令 `timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh --video /home/neardi/Project/SOT/seq1.mov'`，日志 `launcher-smoke.log` SHA-256 `5c4be537f5ace01d916f33a9cd2cd776a1fa71edc3482839891916a2f4f2487e`，报告官方模型路径、`Video recording: disabled`、`interactive_ready playing=0 initialized=0`；15 秒无人点击，timeout 退出 124，未验证实际鼠标选择。人工使用命令 `cd /home/neardi/Project/SOT/nt-weak-visual-ac2a84d && ./run-experimental.sh`；可追加 `--video /absolute/path`，CSV/日志在 `runs/trial-*`，不录像。
+- 完整默认异步回放实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit0，0–2876 共 2877 帧。板端 `runs/seq1-async30.{csv,log,json}`，CSV 主机副本 `/tmp/nt-weak-visual-ac2a84d-evidence/seq1-async30.csv`；SHA-256 分别 `701859d5a52d2bfafae8c474ebe0569c18d6ea05bb833b47d1129df216e24e3d` / `ea6ef70069c71c11b1a50546687514361abb15e86d5c075c87075d9c01a54df5` / `d7fce40f2f5ecbba62a8f5fb70e1de7ef4c796e25693dd885b70a98a6c1f8e7d`。按真实 `tracking_phase` 统计 TRACKING 784、SUSPECTED 45、SEARCHING **2048**（650–704、884–2876）。默认异步时序与上次不同；本版仍 FAIL/HOLD，身份全段未人工验收，不能作为新基线或合 main/Debug。
+
+### Handoff
+
+- 试验版交互脚本已在上述独立目录部署，可供人工测试；算法仍须定位第 650 帧及第 884 帧后的真实失观测，再以官方权重重复完整异步回放。不得将脚本烟测或本次 FAIL 结果报作吊舱验收。
+
 ## 2026-12-02T08:57:40+08:00 短暂弱 Recent 的视觉双模板存在证据试验源码
 
 - 起点 `codex/visible-target-guard@95600f49fe182346d1d055dfbee94c99f69e38ff`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果提交见本节所在提交。前一板端第 676–677 帧先前双批保护检测仍新鲜，视觉探针候选置信度约 `0.87–0.88` 且与 Recent/Safe 框高度重合，暂存成功；678 帧同一可见白车候选置信度 `0.877`、与 Recent IoU `0.746`，Safe 原始分数 `0.713`、PSR `6.252`、APCE `17.043`，Recent 分数短降至 `0.480`（弱门 `0.55`）但 PSR `5.629`、APCE `14.816`、峰差 `0.264` 尚有形状响应。上一批 guard 源帧 673 相隔约 167ms，略超过 150ms 常规新鲜度；旧 `visual_probe_weak_pair_presence` 对 Recent 要求≥`0.55` 且对历史 guard 要求≤150ms，所以视觉探针强制 `VISUAL_OCCLUSION_SEARCH`，下一帧进入搜索裁剪。
