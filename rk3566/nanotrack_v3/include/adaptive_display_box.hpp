@@ -40,6 +40,9 @@ class AdaptiveDisplayBox {
               const TargetClassState& target_class);
   void reanchor_to_detector(const BBox& detector_bbox,
                             const BBox& tracking_bbox);
+  bool ingest_confirmed_guard(const BBox& detector_bbox,
+                              const ControllerOutput& output,
+                              bool snap);
   BBox update(const ControllerOutput& output,
               const TargetClassState& target_class,
               AdaptiveDisplayDiagnostics& diagnostics,

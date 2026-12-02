@@ -86,6 +86,32 @@ void test_detector_envelope_and_initialization() {
               "unknown classes do not schedule display detector refreshes");
 }
 
+void test_confirmed_guard_restores_display_after_suspicion() {
+  using namespace nanotrack;
+  auto value = config();
+  value.display_max_size_step_ratio = 0.05F;
+  AdaptiveDisplayBox display(value);
+  const BBox tracking{80, 80, 30, 30};
+  const auto target = established(2, tracking);
+  display.initialize(tracking, target, FrameSize{300, 300});
+  auto output = tracking_output(tracking);
+  expect_true(display.ingest_confirmed_guard(BBox{75, 75, 90, 90}, output, false),
+              "confirmed guard result updates display transform");
+  AdaptiveDisplayDiagnostics diagnostics;
+  display.update(output, target, diagnostics);
+  expect_true(display.current().width > tracking.width,
+              "confirmed guard result changes display size");
+  expect_true(display.ingest_confirmed_guard(BBox{82, 81, 29, 31}, output, true),
+              "confirmed return from suspicion reanchors display");
+  display.update(output, target, diagnostics);
+  expect_true(close(display.current().width, 29.0F) &&
+                  close(display.current().height, 31.0F),
+              "reanchor clears the old large display transform");
+  output.accepted = false;
+  expect_true(!display.ingest_confirmed_guard(BBox{75, 75, 90, 90}, output, false),
+              "unaccepted observation cannot update display");
+}
+
 void test_confirmation_and_search_freeze() {
   using namespace nanotrack;
   auto value = config();
@@ -773,6 +799,7 @@ void test_static_image_anchor_releases_on_local_edge_motion() {
 
 int main() {
   test_detector_envelope_and_initialization();
+  test_confirmed_guard_restores_display_after_suspicion();
   test_confirmation_and_search_freeze();
   test_confirmed_detector_box_has_no_extra_margin();
   test_car_detector_center_and_size_are_display_targets();

@@ -980,6 +980,17 @@ int main(int argc, char** argv) {
                   << " accepted=" << result.output.accepted
                   << " reason=" << result.output.state_change_reason << '\n';
       }
+      if (result.display_guard_candidate_bbox) {
+        const auto& box = *result.display_guard_candidate_bbox;
+        std::cout << "DISPLAY_GUARD_CORRECTION frame=" << source_frame
+                  << " detector_bbox=" << box.x << ',' << box.y << ','
+                  << box.width << ',' << box.height
+                  << " tracking_bbox=" << result.output.tracking_bbox.x << ','
+                  << result.output.tracking_bbox.y << ','
+                  << result.output.tracking_bbox.width << ','
+                  << result.output.tracking_bbox.height
+                  << " snap=" << result.display_guard_reanchored << '\n';
+      }
       if (result.detector.request_submitted) ++detector_request_count;
       if (result.detector.batch_received) {
         ++detector_complete_count;

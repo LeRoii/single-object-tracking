@@ -106,6 +106,8 @@ struct RuntimeFrameResult {
   ControllerOutput output{};
   DetectorDiagnostics detector{};
   bool suspected_detector_guard_applied = false;
+  std::optional<BBox> display_guard_candidate_bbox;
+  bool display_guard_reanchored = false;
   bool guard_confirmation_continued = false;
   bool guard_stream_active = false;
   bool guard_batch_received = false;

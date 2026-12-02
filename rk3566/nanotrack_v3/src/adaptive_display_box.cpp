@@ -111,6 +111,25 @@ void AdaptiveDisplayBox::reanchor_to_detector(const BBox& detector_bbox,
   stability_pending_jump_.reset();
 }
 
+bool AdaptiveDisplayBox::ingest_confirmed_guard(const BBox& detector_bbox,
+                                                 const ControllerOutput& output,
+                                                 bool snap) {
+  if (!initialized_ || !config_.adaptive_display_enabled ||
+      !output.accepted || output.tracking_phase != TrackingPhase::kTracking ||
+      !valid_box(detector_bbox) || !valid_box(output.tracking_bbox)) return false;
+  if (snap) {
+    reanchor_to_detector(detector_bbox, output.tracking_bbox);
+  } else {
+    set_transform(output.tracking_bbox,
+                  clip_bbox(detector_bbox, frame_size_.width, frame_size_.height),
+                  config_.display_detector_blend_alpha);
+    pending_candidate_.reset();
+    pending_confirmations_ = 0;
+  }
+  correction_applied_ = true;
+  return true;
+}
+
 void AdaptiveDisplayBox::capture_static_anchor(const ImageView& image,
                                                 const BBox& tracking_bbox) {
   if (!image.data || image.channels != 3 ||

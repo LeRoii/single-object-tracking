@@ -1768,6 +1768,27 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (display_batch) {
     adaptive_display_.ingest(*display_batch, result.output, result.target_class);
   }
+  // The guard detector already ran on this frame. Once its unique candidate
+  // has independently confirmed the accepted tracker, reuse that result for
+  // display even while guard requests suppress separate display refreshes.
+  if (guard_batch && result.guard_batch_fresh &&
+      guard_batch->source_frame_id == frame_id &&
+      guard_batch->purpose == DetectorRequestPurpose::kSuspectedValidation &&
+      result.guard_matching_candidates == 1 &&
+      result.suspected_detector_guard_applied &&
+      result.suspected_detector_guard_hits >=
+          guard_config.suspected_detector_guard_required_hits &&
+      next_guard_candidate_bbox && next_guard_confidence &&
+      *next_guard_confidence >= 0.75F &&
+      bbox_iou(*next_guard_candidate_bbox, result.output.tracking_bbox) >= 0.60F) {
+    const bool snap = result.plan.tracking_phase == TrackingPhase::kSuspected &&
+        result.output.tracking_phase == TrackingPhase::kTracking;
+    if (adaptive_display_.ingest_confirmed_guard(
+            *next_guard_candidate_bbox, result.output, snap)) {
+      result.display_guard_candidate_bbox = *next_guard_candidate_bbox;
+      result.display_guard_reanchored = snap;
+    }
+  }
   if (std::string_view(result.output.motion_gate_reason) ==
           "DETECTOR_PAIR_SHRINK_REANCHOR" &&
       result.plan.detector_pair_display_bbox) {

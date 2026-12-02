@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T23:05:48+08:00 长 guard 流下显示框纠偏候选
+
+- 分支 `codex/detector-crop-416`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，起点 `b484ebdb4cd556bb716d18d42d9dc98b56139431` 且无本地修改。RK3588 手动记录 `/home/neardi/Project/SOT/nt-detector-416-v2-f78e0bf/runs/trial-20261202-144812-HuSM/` 使用源码 `f78e0bf` 和程序 SHA-256 `b982b336916da0f8dcca2de748c08c84cffd32745e77cfaf1804d481d356836c`；手动点击 `(627,479)` 初始化框 `(584.621,429.542,99.046,96.416)`。原件 `frames.csv` SHA-256 `e2491e69a30bf76cadd878e8e7f1202c1833d97d1ac12845e8514b3e3770d410`，主机只读副本 `/tmp/nt-det416-manual-144812-frames.csv`。1437 最后一次 DISPLAY_REFRESH 修正，1460 从 SUSPECTED 返回 TRACKING 后 guard 持续工作；1812 跟踪框约 133×111、display 约 194×187，1811 唯一 guard 检测置信度 0.866、来源 IoU 0.822，却因批次用途为 SUSPECTED_VALIDATION 未进入 display 修正。
+- 本候选仅当当前帧新鲜、唯一、已达到独立连续确认、类别匹配且与已接受跟踪框 IoU≥0.60 的 guard 检测出现时，将该已选候选复用于 display；从 SUSPECTED 回到 TRACKING 时立即重置旧显示映射，后续确认更新映射。新增 `DISPLAY_GUARD_CORRECTION` 事件记录 detector/跟踪原框及是否立即重设。不额外推理 detector，不改跟踪/控制接受规则。主机 `cmake --build /tmp/nt-det416-vis-build -j4` 和 `ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`，25/25 PASS；单测覆盖显示映射恢复与未接受观测拒绝。板端结果待同视频完整回放。
+
+### Handoff
+
+- 提交后在 RK3588 隔离目录原生构建、CTest，使用本次手动框与官方权重同步完整 seq1 回放，检查 1437、1460、1812 及后续 display 与 tracking 的差距、跟踪身份和状态；未经实测不替换现行人工启动目录。
+
 ## 2026-12-02T22:33:16+08:00 缩框后显示与检测中心补齐候选
 
 - 起点 `codex/detector-crop-416@f837f09`，承接上一节板端缩框结果；算法源码提交 `f78e0bfb94070bf1cd2f48a484f92b224f4a0378`。SUSPECTED 验证检测请求在本帧 Recent/Safe 原始框可靠且重合时，以 Recent 中心裁 416 ROI；否则沿用运动预测。检测双路确认缩框后，将 display 框立即对齐该次 detector 框并重置显示变换，避免旧大框继续冻结。主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure` 25/25 PASS。
