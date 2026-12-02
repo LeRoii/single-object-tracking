@@ -3487,6 +3487,9 @@ void test_detector_verified_tracker_pair_shrinks_stale_box() {
     ResolvedControllerFixture controller(config);
     controller.initialize(stale, 0, 0, {320, 240},
                           make_fixed_target_class(2, true));
+    controller.shadow_motion_.emplace(controller.motion_);
+    controller.shadow_motion_->initialize(BBox{180, 100, 120, 80}, 0,
+                                          320, 240);
     auto plan = controller.begin_frame(1, 40, true);
     plan.tracking_phase = TrackingPhase::kSuspected;
     if (supported) plan.visual_pair_shrink_reanchor_bbox = target;
@@ -3495,22 +3498,32 @@ void test_detector_verified_tracker_pair_shrinks_stale_box() {
     recent.decoded_bbox = target;
     safe.decoded_bbox = split_safe ? BBox{180, 60, 30, 35} : target;
     const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
-    return std::pair{output, controller.current_bbox()};
+    const BBox state = controller.current_bbox();
+    bool next_crop_on_target = false;
+    if (supported && !split_safe) {
+      const auto next = controller.begin_frame(2, 80, false);
+      next_crop_on_target =
+          std::fabs(next.predicted_bbox.x - target.x) < 5.0F &&
+          std::fabs(next.predicted_bbox.y - target.y) < 5.0F;
+      controller.abort_frame();
+    }
+    return std::tuple{output, state, next_crop_on_target};
   };
-  const auto [supported, supported_box] = run(true, false);
+  const auto [supported, supported_box, next_crop_on_target] = run(true, false);
   expect_true(supported.accepted && supported.control_valid &&
                   supported.tracking_phase == TrackingPhase::kTracking &&
                   supported_box.x == target.x &&
                   supported_box.y == target.y &&
                   supported_box.width == target.width &&
                   supported_box.height == target.height &&
+                  next_crop_on_target &&
                   std::string(supported.motion_gate_reason) ==
                       "VISUAL_PAIR_SHRINK_REANCHOR",
               "detector-corroborated tracker pair releases a stale oversized box");
-  const auto [unsupported, unsupported_box] = run(false, false);
+  const auto [unsupported, unsupported_box, ignored1] = run(false, false);
   expect_true(!unsupported.accepted || unsupported_box.width > target.width,
               "tracker pair alone does not release the stale scale");
-  const auto [split, split_box] = run(true, true);
+  const auto [split, split_box, ignored2] = run(true, true);
   expect_true(!split.accepted || split_box.width > target.width,
               "divergent Safe head cannot authorize a shrink reanchor");
 }

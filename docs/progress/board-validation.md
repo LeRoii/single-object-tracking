@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T10:44:12+08:00 双路小框重设后清理旧影子预测
+
+- 上一试验源码 `codex/visible-target-guard@24f885c38b67b389991ef4b7f8a92ba07a2e5cf8`，板端隔离目录 `/home/neardi/Project/SOT/nt-shrink-motion-24f885c`；源码包 `/tmp/nt-shrink-motion-24f885c.tar.gz` SHA-256 `a4e7823ff98d90307c180d7b86a98d5022aaf808016ccd135b67b068012e0c91`，构建脚本 SHA-256 `57b803fd380db43612b5b33a7525d40daa89cbf22ea604f468fb07c9d5deab83`。实际 `bash /tmp/nt-shrink-motion-24f885c-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `f0cbff82925aeebb79148d9f09a1422bc6337939182df9dc46075a74c4d9dce7`；回放/交互/试验配置 SHA-256 `fc6888463ce8faff2fc84f46c19545148b56a24fdb2e70c9a4bbb0ff450dd3a4` / `8e23b1432c472ba66871fc75e7e1bda0a63b245a71667593652766d9bf3ed034` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入、RKNN 身份同前节。
+- 实际同步 detector 完整回放命令同前节、只换目录，exit0，0–2876 共2877帧，`tracking_phase` TRACKING2379、SUSPECTED391、SEARCHING **107**（1035–1141），仍 FAIL/HOLD。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `e517d8246d7d1faaf28ad6766539f1111ab8a2336761ad527506c187a31b10dd` / `0aa809d38ecf8936f1fabe9c7d1c7f83725b5bad110edd81235de42ecc908f41` / `b9534d748e8ae039baa78b9efeb4a0f0c08b4eeebc26271d44e86371ceb1cd1a`，CSV/log 主机副本 `/tmp/nt-shrink-motion-24f885c-evidence/`；未录像。1034 帧实际 `VISUAL_PAIR_SHRINK_REANCHOR` 将框重设到 `(660.225,462.195,33.126,38.859)`，两路原始框仍在白车；1035 帧计划/输出却跳到约 `(689,414)`，原始 NanoTrack 大框响应几乎零，随即搜索。根因是 `publish_tentative` 保存的旧大框 `shadow_motion_` 在新早返回路径未清除；下一帧 `begin_frame` 优先使用它。当前源码在早返回前清理影子预测及旧 SUSPECTED/UNKNOWN 暂存，随后才用两路小框重启运动；单测加入“旧影子预测存在时下一帧仍以小框为中心”。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4` 和 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-shrink-shadow-build.log` / `/tmp/nt-shrink-shadow-ctest.log` SHA-256 `a0927eb3f64cb12127d9bbb69a7a51bae2bb27ed0a7fd9db99ef972ef0e71158` / `e61a0dc6031f39cbea87e09888763f2b82c7bc179441c36dfa80cd1e208f4ae5`；当前修复尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离目录原生 CTest、默认异步及同步全段 seq1；核查 1034 后的裁剪、总搜索帧数、身份，零搜索并重复验证前不合 main/Debug。
+
 ## 2026-12-02T10:34:57+08:00 首次尺度重设路径的板端异常与运动重启修复
 
 - 上一试验源码 `codex/visible-target-guard@04e06cdf7bed91f30b63535ee0e6226c14a4f910`，板端隔离目录 `/home/neardi/Project/SOT/nt-visual-shrink-04e06cd`，源码包 `/tmp/nt-visual-shrink-04e06cd.tar.gz` SHA-256 `13e1009b35c1af71cf671353fdd37519822f0da15d9d642a483d4975b4700552`，构建脚本 SHA-256 `da25b123b58269b8dd5b155b344615b0dbf582b9b4db8d200edfca9f6968ccb8`。实际 `bash /tmp/nt-visual-shrink-04e06cd-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `b98d88af90ee90dc55eaeb963229b0218dbffc623849886aa0e7394bc7103788`，回放/交互/试验配置 SHA-256 `24b26ebbbf8f83bdbc8075a4d53beaab2b389929cee551fdb0cb5f74d4e15dba` / `f79b43a58890bebf0d0c45c094dc9d8627aeee116da58479b8b17d2ebb48cfa5` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入视频、板端运行时身份见前节；未录像。

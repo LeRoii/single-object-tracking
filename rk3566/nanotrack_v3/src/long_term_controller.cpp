@@ -3415,6 +3415,12 @@ ControllerOutput LongTermController::finish_frame(
       output.normalized_center_residual = verified.center_residual;
       output.area_log_change = verified.area_log_change;
       output.aspect_log_change = verified.aspect_log_change;
+      // Ordinary acceptance promotes the tentative shadow prediction before
+      // clearing suspicion. This early, detector-verified branch instead
+      // discards that stale large-box shadow and seeds motion from the pair.
+      shadow_motion_.reset();
+      clear_suspicion();
+      clear_unknown_grace();
       response_baseline_.freeze();
       accept_observation(plan, verified, AcceptedObservationPath::kDirect,
                          output, response);
