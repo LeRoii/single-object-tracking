@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T12:42:49+08:00 当前帧 detector 与双头一致时保留可见目标
+
+- 起点 `codex/visible-target-guard@d92a568974561c4917159534d83d634d5733a66a`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一异步试验三轮分别 24、0、21 帧 SEARCHING 且在途等待触发 0 次，已经撤回。第一轮 681 帧进入 SEARCHING 前，已有当前帧 VISUAL_LOCAL_PROBE：唯一附近同类检测置信度 `0.875`，与 Recent 原始框 IoU `0.752`，Recent/Safe 相互 IoU `0.984`；局部跟踪探针未达直接恢复门限，所以原流程仍搜索。板端原始证据 `/home/neardi/Project/SOT/nt-inflight-a372537/runs/seq1-async30.csv` SHA-256 `7b080ad0286f102fe7973019fe375d584ccfc040e30905a156c632e0d4f205f2`。
+- 本源码把**当前帧唯一且高置信的 detector** 与连续 Recent/Safe 双框三方重合标为仅供存在性判断的证据。来源可为已有可见性探针或 SUSPECTED 全帧检测；控制器仅在已启用试验性成对暂存、当前正要搜索、双头几何和响应形状仍合理时将本帧保持 SUSPECTED，不接受观测、不更新可信运动和模板。类别错误、重复/分离候选、双头分离或已确认遮挡不得借此保留。该分支复用已有检测结果，不额外发起 detector 请求；主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-fresh-pair-full-build.log` / `/tmp/nt-fresh-pair-full-ctest.log` SHA-256 `ffaed95527f1562d8bb03af4df177b782c118a86a051a1b71f7a5e86563be875` / `aa8b3436388c129b9d4f96ae86d51b246974b9422ef956bf1cf2a60bd4fbe16b`。尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、官方权重默认异步完整 seq1 至少两轮，核对 `SUSPECTED_FRESH_DETECTOR_PAIR` 是否实际触发、全段搜索和身份、处理时延。同步零搜索候选保留作对照；未重复稳定通过前不合 main/Debug。
+
 ## 2026-12-02T12:22:16+08:00 异步 detector 在途时的短暂双头等待试验
 
 - 起点 `codex/visible-target-guard@6c0f3c23625592dd2c677b2680b4f530e1afbd14`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一版官方权重默认异步完整 seq1 在 645–1445 共 801 帧 SEARCHING：644 帧请求 detector，645 帧仍 busy；但 645 帧 Recent/Safe 原始框 IoU 0.992、中心连续，分数 0.514/0.664、PSR 5.324/5.824，646 帧才收到来源 644 帧、置信度 0.8955 的同类检测。基线逐帧记录板端 `/home/neardi/Project/SOT/nt-paired-full-b21847e/runs/seq1-async30.csv` SHA-256 `7999737aa993086cab92a9c83c9fe282eacd2e3f473c9dadcc2c8641d3f09104`，主机只读副本 `/tmp/nt-seq1-async-baseline-b21847e.csv`。

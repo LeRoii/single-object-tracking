@@ -1478,6 +1478,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
     next_guard_batch_frame_id = guard_batch->source_frame_id;
     result.guard_matching_candidates = matches;
+    result.plan.fresh_detector_pair_support =
+        guard_config.suspected_tracklet_hold_enabled &&
+        result.plan.tracking_phase == TrackingPhase::kSuspected &&
+        guard_batch->source_frame_id == frame_id &&
+        result.guard_batch_fresh && matches == 1 && match &&
+        match->confidence >= 0.85F &&
+        recent != result.observations.end() &&
+        safe != result.observations.end() &&
+        bbox_iou(recent->bbox, safe->bbox) >= 0.75F &&
+        bbox_iou(match->bbox, recent->bbox) >= 0.50F &&
+        bbox_iou(match->bbox, safe->bbox) >= 0.50F;
     if (matches == 1) {
       next_guard_hits = std::min(next_guard_hits + 1,
           guard_config.suspected_detector_guard_required_hits);
@@ -1518,6 +1529,23 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
            0.5F * (a.width + b.width), 0.5F * (a.height + b.height)},
           image.width, image.height);
     }
+  }
+  if (guard_config.suspected_tracklet_hold_enabled &&
+      result.plan.tracking_phase == TrackingPhase::kSuspected &&
+      visual_hit && visual_batch_valid && !visual_ambiguous &&
+      result.detector.error.empty() &&
+      result.visual_probe_nearby_candidates == 1 &&
+      result.visual_probe_nearest_bbox &&
+      result.visual_probe_nearest_confidence &&
+      *result.visual_probe_nearest_confidence >= 0.85F &&
+      recent != result.observations.end() &&
+      safe != result.observations.end() &&
+      bbox_iou(recent->bbox, safe->bbox) >= 0.75F &&
+      bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.50F &&
+      bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.50F) {
+    // The already completed current-frame visual probe can corroborate both
+    // primary heads even when its local tracker probe is too weak to reanchor.
+    result.plan.fresh_detector_pair_support = true;
   }
   if (!guard_batch) result.raw_pair_detector_presence = confirmed_raw_pair;
   const auto current_guard_box = next_guard_candidate_bbox && next_guard_batch_frame_id

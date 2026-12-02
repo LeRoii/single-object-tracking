@@ -1491,6 +1491,72 @@ void test_detector_full_object_crop(const nanotrack::ImageView& image) {
               "accepted weak NanoTrack evidence can confirm an inference-only crop");
 }
 
+void test_fresh_detector_pair_is_provisional(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox target{80, 50, 60, 50};
+  const auto run = [&](bool matching_class, bool split_safe) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_tracklet_hold_enabled = true;
+    config.recognized_suspect_min_failed_metrics = 1;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 40;
+    config.detector_stale_ms = 150;
+    config.stable_frames_for_update = 999;
+    config.reliable_psr = 5.0F;
+    config.weak_psr = 4.0F;
+    config.weak_peak_margin = 0.02F;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    tracker.reliable_bbox = target;
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      tracker.observation_override.reset();
+      if (plan.frame_id < 4) return;
+      const ResponseMetrics degraded = plan.frame_id < 6
+          ? ResponseMetrics{.98F, .96F, 4.1F, 10.0F, .03F}
+          : ResponseMetrics{.255F, .24F, 4.3F, 11.5F, .07F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, target, degraded,
+           TemplateKind::kRecent, tracker.search_token + 1}};
+      if (plan.frame_id == 6) {
+        tracker.observation_override->push_back({plan.frame_id,
+            plan.timestamp_ms,
+            split_safe ? BBox{140, 50, 60, 50} : BBox{81, 51, 60, 50},
+            ResponseMetrics{.496F, .48F, 5.2F, 15.4F, .09F},
+            TemplateKind::kSafe, tracker.search_token + 1});
+      }
+    };
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.ready = false;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, target, 0, 0);
+    for (std::uint64_t frame = 1; frame <= 5; ++frame)
+      runtime.process_frame(image, frame, frame * 40);
+    DetectorBatch batch;
+    batch.source_frame_id = 6;
+    batch.source_timestamp_ms = 280;
+    batch.purpose = DetectorRequestPurpose::kSuspectedValidation;
+    batch.candidates = {{target, .90F, matching_class ? 2 : 0}};
+    detector.next_batch = batch;
+    const auto result = runtime.process_frame(image, 6, 280);
+    return result;
+  };
+  const auto supported = run(true, false);
+  expect_true(supported.plan.fresh_detector_pair_support &&
+                  supported.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !supported.output.accepted &&
+                  !supported.output.trusted_for_state_update,
+              "fresh same-class detection agrees with the provisional tracker pair");
+  const auto wrong_class = run(false, false);
+  const auto split = run(true, true);
+  expect_true(!wrong_class.plan.fresh_detector_pair_support &&
+                  !split.plan.fresh_detector_pair_support,
+              "wrong class or spatially separate Safe cannot supply pair support");
+}
+
 void test_suspected_detector_crop(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const auto run = [&](bool enabled, bool wrong_class, bool ambiguous,
@@ -4548,6 +4614,7 @@ int main() {
   test_detector_aligned_initialization(image);
   test_continuous_instance_guide(image);
   test_detector_full_object_crop(image);
+  test_fresh_detector_pair_is_provisional(image);
   test_suspected_detector_crop(image);
   test_tracking_safe_retry_opt_in(image);
   test_full_object_tracker_reanchor(image);
