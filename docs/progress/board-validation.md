@@ -4,11 +4,13 @@
 
 ## 2026-12-02T22:33:16+08:00 缩框后显示与检测中心补齐候选
 
-- 起点 `codex/detector-crop-416@f837f09`，承接上一节板端缩框结果。SUSPECTED 验证检测请求在本帧 Recent/Safe 原始框可靠且重合时，以 Recent 中心裁 416 ROI；否则沿用运动预测。检测双路确认缩框后，将 display 框立即对齐该次 detector 框并重置显示变换，避免旧大框继续冻结。主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure` 25/25 PASS；本源码尚待板端回放。
+- 起点 `codex/detector-crop-416@f837f09`，承接上一节板端缩框结果；算法源码提交 `f78e0bfb94070bf1cd2f48a484f92b224f4a0378`。SUSPECTED 验证检测请求在本帧 Recent/Safe 原始框可靠且重合时，以 Recent 中心裁 416 ROI；否则沿用运动预测。检测双路确认缩框后，将 display 框立即对齐该次 detector 框并重置显示变换，避免旧大框继续冻结。主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure` 25/25 PASS。
+- `2026-12-02T22:41:43+08:00` 板端最终候选回放：隔离目录 `/home/neardi/Project/SOT/nt-detector-416-v2-f78e0bf`，源码包 `/tmp/nt-det416-v2-f78e0bf.tar.gz` SHA-256 `34a2cac01c0160aca05414707c9fee424f2e565e65478a9f9d2a4b624699b89d`，构建/回放脚本 `/tmp/nt-det416-v2-f78e0bf-board.sh` SHA-256 `7e473fd74b77a3f485a5b9cb008ef73d6ed4c9cc43adf23997a38d40fb76eb7d`。RK3588、RKNN API 2.1.0/driver 0.9.8、官方 NanoTrack 与 416 detector/manifest/labels（SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`），输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。板端原生 CTest 26/26 PASS；程序 SHA-256 `b982b336916da0f8dcca2de748c08c84cffd32745e77cfaf1804d481d356836c`，`config/replay.conf` SHA-256 `cf7fd0e09724672d0e6651bc97ea060c2a61bccb1c7f2c88fa46569f2fc41f8a`。
+- 在上述隔离目录执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 584.194,428.967,95.397,95.233 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-clickbox.csv --session-metadata runs/seq1-clickbox.json > runs/seq1-clickbox.log 2>&1`。exit0，共 2877 帧：TRACKING 2729、SUSPECTED 135、SEARCHING 13（1058–1070），1071 帧恢复；822 帧触发 `DETECTOR_PAIR_SHRINK_REANCHOR`，跟踪框约 179.55×100.76，display 宽度由上一缩框试验版约 205.82 收到约 173.71，825 与 1011 帧保持 TRACKING。跟踪状态序列与上一缩框试验版相同；不把单次流水线均值差异归为速度收益。板端 `runs/seq1-clickbox.csv`、`.log`、`.json`、`.csv.jsonl` SHA-256 分别 `14b0219959f6e9afb7acfb30e216eb666165cc1bb15002db3462b35b06d5dd78` / `dee3a5f47c796077c8231a617532730661a194368bdeb9e381880d73530344b0` / `ae145630bd3fe9aeca324772f89af70eea13f5ecae7e941f651f4120c0e46745` / `ef35b9c750d7405ae0898c084183c7eaf97299f1c8a0861fcdae19b13a92cbf1`；主机只读副本 `/tmp/nt-det416-v2-seq1.{csv,log,json}`。未保存视频。
 
 ### Handoff
 
-- 新补丁必须完成同视频官方权重完整板端回放，检查 822 帧缩框、1058–1070 搜索及后续身份，再决定是否替换上一试验版；不直接合 main/Debug。
+- 同视频官方权重板端完整回放已完成，822 帧缩框与 display 对齐均实际触发，长期 SUSPECTED 问题解除；1058–1070 帧仍有短暂 SEARCHING。抽样画面 1071 帧重捕的是白车，但本次采用日志舍入的初始框作无界面回放，未重演真实点击，也没有全段真值身份验收。保持试验候选，不直接合 main/Debug；下一步单独分析 1058 帧搜索入口并做人手交互核验。
 
 ## 2026-12-02T22:19:11+08:00 连续检测与双头确认的缩框候选
 
