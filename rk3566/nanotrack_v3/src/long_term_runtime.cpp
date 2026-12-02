@@ -947,13 +947,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     // positive visibility evidence even if Recent's absolute score has
     // dipped. Keep the result provisional; only the controller can accept a
     // tracker observation. A detector hit alone cannot veto search.
-    result.visual_probe_pair_presence = safe_crosscheck &&
+    const bool visual_pair_geometry = safe_crosscheck &&
         result.visual_probe_nearest_bbox &&
         result.visual_probe_nearest_confidence &&
         *result.visual_probe_nearest_confidence >= 0.60F &&
         bbox_iou(recent->bbox, safe->bbox) >= 0.70F &&
         bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.50F &&
-        bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.50F &&
+        bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.50F;
+    const bool strong_safe_presence = visual_pair_geometry &&
         recent->metrics.raw_score < guard_config.reliable_score &&
         recent->metrics.raw_score >= guard_config.weak_score &&
         safe->metrics.raw_score - recent->metrics.raw_score >=
@@ -962,6 +963,39 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         recent->metrics.apce >= guard_config.reliable_apce &&
         recent->metrics.peak_margin >= guard_config.weak_peak_margin &&
         reliable_head(*safe);
+    // When two independent guard batches already confirmed the same object,
+    // the visual probe is a third detector observation. A geometrically
+    // agreeing pair of weak but shaped tracker responses is enough to keep
+    // looking at that visible object for one provisional frame. This does not
+    // turn either weak head or the detector into accepted control evidence.
+    // Guard batches are consumed after this synchronous visual probe. Inspect
+    // their previously confirmed state here; result.plan's current-frame
+    // guard flag is populated later in process_frame().
+    const bool prior_confirmed_guard = guard_config.suspected_detector_guard_enabled &&
+        guard_stream_active_ &&
+        guard_hits_ >= guard_config.suspected_detector_guard_required_hits &&
+        last_guard_source_ms_ && timestamp_ms >= *last_guard_source_ms_ &&
+        timestamp_ms - *last_guard_source_ms_ <= guard_config.detector_stale_ms &&
+        last_guard_candidate_bbox_ && last_guard_confidence_ &&
+        *last_guard_confidence_ >= 0.60F &&
+        result.visual_probe_nearest_bbox &&
+        bbox_iou(*last_guard_candidate_bbox_,
+                 *result.visual_probe_nearest_bbox) >= 0.35F;
+    result.visual_probe_weak_pair_presence = visual_pair_geometry &&
+        prior_confirmed_guard &&
+        guard_config.suspected_tracklet_hold_enabled &&
+        *result.visual_probe_nearest_confidence >= 0.80F &&
+        recent->metrics.raw_score >= guard_config.weak_score &&
+        safe->metrics.raw_score >= guard_config.weak_score &&
+        safe->metrics.raw_score >= recent->metrics.raw_score &&
+        recent->metrics.psr >= guard_config.weak_psr &&
+        safe->metrics.psr >= guard_config.weak_psr &&
+        recent->metrics.apce >= guard_config.reliable_apce &&
+        safe->metrics.apce >= guard_config.reliable_apce &&
+        recent->metrics.peak_margin >= guard_config.weak_peak_margin &&
+        safe->metrics.peak_margin >= guard_config.weak_peak_margin;
+    result.visual_probe_pair_presence = strong_safe_presence ||
+        result.visual_probe_weak_pair_presence;
     result.plan.visual_occlusion_search = !visual_target_corrob &&
         !result.visual_probe_pair_presence &&
         (safe_crosscheck ||

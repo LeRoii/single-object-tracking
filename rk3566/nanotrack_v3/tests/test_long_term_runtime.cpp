@@ -2332,7 +2332,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                       bool expect_local = true, bool extended_reuse = false,
                       bool expanded_decoded = false,
                       bool divergent_safe_decoded = false,
-                      bool weak_recent_strong_safe = false) {
+                      bool weak_recent_strong_safe = false,
+                      bool weak_recent_weak_safe = false,
+                      bool guard_batches = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2348,6 +2350,13 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     config.visual_probe_tracker_diagnostic_enabled = diagnostic;
     config.visual_probe_tracker_recovery_enabled = local_recovery;
     config.suspected_tracklet_hold_enabled = extended_reuse;
+    if (guard_batches) {
+      config.suspected_detector_guard_enabled = true;
+      config.suspected_detector_guard_required_hits = 2;
+      config.detector_stale_ms = 150;
+      config.suspected_tracklet_hold_enabled = true;
+      config.weak_score = 0.55F;
+    }
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
     FakeDetector detector;
@@ -2364,16 +2373,28 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
     const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
     runtime.initialize(image, BBox{40, 30, 20, 20}, 0, 0);
-    for (std::uint64_t frame = 1; frame <= 4; ++frame)
+    for (std::uint64_t frame = 1; frame <= 3; ++frame)
       runtime.process_frame(image, frame, static_cast<std::int64_t>(frame * 40));
+    if (guard_batches) {
+      DetectorBatch guard;
+      guard.source_frame_id = 3;
+      guard.source_timestamp_ms = 120;
+      guard.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      guard.candidates = {{BBox{40, 30, 20, 20}, 0.90F, 2}};
+      detector.next_batch = guard;
+    }
+    runtime.process_frame(image, 4, 160);
     tracker.on_infer = [&] {
       const auto& plan = tracker.inferred_plans.back();
       const ResponseMetrics metrics{0.92F, 0.90F, 7.0F, apce, peak_margin};
-      const bool paired_presence = weak_recent_strong_safe && plan.frame_id >= 6;
+      const bool paired_presence =
+          (weak_recent_strong_safe || weak_recent_weak_safe) && plan.frame_id >= 6;
       const ResponseMetrics recent_metrics = paired_presence
-          ? ResponseMetrics{0.61F, 0.60F, 6.4F, 17.0F, 0.36F} : metrics;
+          ? ResponseMetrics{weak_recent_weak_safe ? 0.59F : 0.61F,
+                            0.60F, 6.4F, 17.0F, 0.36F} : metrics;
       const ResponseMetrics safe_metrics = paired_presence
-          ? ResponseMetrics{0.89F, 0.88F, 7.6F, 20.0F, 0.47F} : metrics;
+          ? ResponseMetrics{weak_recent_weak_safe ? 0.74F : 0.89F,
+                            0.88F, 7.6F, 20.0F, 0.47F} : metrics;
       const BBox shrinking{plan.predicted_bbox.x + 2.0F, plan.predicted_bbox.y,
                            plan.predicted_bbox.width, plan.predicted_bbox.height * 0.95F};
       const bool use_expanded = expanded_decoded && plan.frame_id >= 6;
@@ -2395,6 +2416,14 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
           BBox{267.0F, 240.0F, 53.0F, 53.0F};
     }
     std::fill(pixels.begin(), pixels.end(), 0);
+    if (guard_batches) {
+      DetectorBatch guard;
+      guard.source_frame_id = 4;
+      guard.source_timestamp_ms = 160;
+      guard.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      guard.candidates = {{BBox{40, 30, 20, 20}, 0.91F, 2}};
+      detector.next_batch = guard;
+    }
     const auto suspect = runtime.process_frame(image, 5, 200);
     expect_true(suspect.output.tracking_phase == TrackingPhase::kSuspected,
                 "response dip enters SUSPECTED before the visual probe");
@@ -2414,6 +2443,19 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                       !probed.plan.visual_occlusion_search &&
                       probed.output.tracking_phase != TrackingPhase::kSearching,
                   "detector and strong Safe on the same weak Recent target prevent false occlusion search");
+      return;
+    }
+    if (weak_recent_weak_safe) {
+      const bool supported = guard_batches && detector_confidence >= 0.80F;
+      expect_true(probed.plan.suspected_detector_guard == guard_batches &&
+                      probed.visual_probe_weak_pair_presence == supported &&
+                      probed.visual_probe_pair_presence == supported &&
+                      probed.plan.visual_occlusion_search != supported &&
+                      probed.output.tracking_phase ==
+                          (supported ? TrackingPhase::kSuspected
+                                     : TrackingPhase::kSearching) &&
+                      !probed.output.accepted,
+                  "only a guarded three-way weak pair stays provisional");
       return;
     }
     expect_true(diagnostic
@@ -2497,6 +2539,12 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
   run(12.0F, 0.04F, 0.45F, false, true, true, false);
   run(12.0F, 0.15F, 0.8F, false, false, false, true, false,
       false, false, true);
+  run(12.0F, 0.15F, 0.85F, false, false, false, true, false,
+      false, false, false, true, true);
+  run(12.0F, 0.15F, 0.45F, false, false, false, true, false,
+      false, false, false, true, true);
+  run(12.0F, 0.15F, 0.85F, false, false, false, true, false,
+      false, false, false, true, false);
 }
 
 void test_visual_probe_tracklet_supports_off_motion_target() {

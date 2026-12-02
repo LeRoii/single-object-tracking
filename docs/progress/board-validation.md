@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T08:10:07+08:00 已确认检测轨迹的双弱模板视觉探针试验源码
+
+- 起点 `codex/visible-target-guard@ca46aea2eadd83c112f0dd3f0e4cc31c39da89bc`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。前一板端 CSV 第 679 帧 detector 视觉探针唯一候选置信度 `0.882`、与 Recent IoU `0.739`，Recent/Safe IoU `0.983` 且仍框住白车；两头原始分数 `0.592/0.745` 低于可靠门但 PSR `6.198/6.864`、APCE `16.162/17.838` 及峰差尚有形状响应。此前独立两批 detector guard 已确认同一目标；旧 `visual_probe_pair_presence` 要 Safe 分数≥`0.80`，于本帧发出 `VISUAL_OCCLUSION_SEARCH`。原图对照 `/tmp/nt-76c-failure-montage.jpg` 同时显示 1068 段另有小目标尺寸门问题，本次不混合改动。
+- 本试验在视觉探针**唯一高置信候选**与两 NanoTrack 框三方 IoU 均达门限、此前已有两批独立 detector guard 命中且前一候选与当前候选位置连续、两头分数≥弱门并保有 PSR/APCE/峰差底线时，阻止视觉探针单独强制搜索；Controller 仍决定是否暂存或接受，detector 不直接授权控制/模板学习。确认 guard 的源状态在运行时消费本帧异步批次之前检查，不能误用稍后才填充的 `plan.suspected_detector_guard`。新增 `visual_weak_pair_presence` 事件字段。实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS；运行时单测覆盖两批历史确认加同帧视觉探针正例，以及低置信度和无历史确认的搜索反例。尚无本源码 RK3588 结果。
+
+### Handoff
+
+- 提交源码后在独立 RK3588 目录原生 CTest 和官方权重完整默认异步 seq1，核查 679 段、1068 段及全段 `tracking_phase` 与身份；不据主机测试晋级或合 main/Debug。
+
 ## 2026-12-02T08:02:47+08:00 检测异步短空档试验完整板端回放
 
 - 源码 `codex/visible-target-guard@76c34c859082280c3d118bcde19c6d6bfc9d43ea`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，板端隔离根 `/home/neardi/Project/SOT/nt-gap-bridge-76c34c8`。源码包 `/tmp/nt-gap-bridge-76c34c8.tar.gz` SHA-256 `ab8142b73d5b9069d9a098988e41abf363175e6bb4cf66972536ea83ff2a13f9`，板端构建脚本 SHA-256 `3243315e9137ce605fdf91434237201e2e2602f55443aad22ae7b8b5ee4f585c`。实际 `bash /tmp/nt-gap-bridge-76c34c8-board.sh`，原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `a04ab3833f9e150b4a1a9b040a3ea66dee59512779c8dbf8a0deae94b34abb73`；回放/交互/试验配置 SHA-256 `8c8f5d6e6ef08f4cc061d8bf20df2d6695dbc0984d443ec4fa3cd386b599f883` / `84de603f325a27a58fe83cf8958cd41ddace5eaced4539bcfba9d462014e9dca` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`；`run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方模型、detector、manifest、labels、RKNN API 2.1.0/driver 0.9.8 和 `/home/neardi/Project/SOT/seq1.mov` 身份同下方 `03bb0ad` 记录；本次未换权重、未保存视频。
