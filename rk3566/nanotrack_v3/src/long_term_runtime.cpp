@@ -1026,7 +1026,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         guard_stream_active_ &&
         guard_hits_ >= guard_config.suspected_detector_guard_required_hits &&
         last_guard_source_ms_ && timestamp_ms >= *last_guard_source_ms_ &&
-        timestamp_ms - *last_guard_source_ms_ <= guard_config.detector_stale_ms &&
+        timestamp_ms - *last_guard_source_ms_ <=
+            guard_config.detector_stale_ms +
+                std::min<std::int64_t>(50, guard_config.motion_max_dt_ms) &&
         last_guard_candidate_bbox_ && last_guard_confidence_ &&
         *last_guard_confidence_ >= 0.60F &&
         result.visual_probe_nearest_bbox &&
@@ -1036,7 +1038,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         prior_confirmed_guard &&
         guard_config.suspected_tracklet_hold_enabled &&
         *result.visual_probe_nearest_confidence >= 0.80F &&
-        recent->metrics.raw_score >= guard_config.weak_score &&
+        recent->metrics.raw_score >= 0.80F * guard_config.weak_score &&
         safe->metrics.raw_score >= guard_config.weak_score &&
         safe->metrics.raw_score >= recent->metrics.raw_score &&
         recent->metrics.psr >= guard_config.weak_psr &&

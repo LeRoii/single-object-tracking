@@ -2431,7 +2431,9 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                       bool divergent_safe_decoded = false,
                       bool weak_recent_strong_safe = false,
                       bool weak_recent_weak_safe = false,
-                      bool guard_batches = false) {
+                      bool guard_batches = false,
+                      bool borderline_recent = false,
+                      bool short_guard_gap = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2487,7 +2489,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       const bool paired_presence =
           (weak_recent_strong_safe || weak_recent_weak_safe) && plan.frame_id >= 6;
       const ResponseMetrics recent_metrics = paired_presence
-          ? ResponseMetrics{weak_recent_weak_safe ? 0.59F : 0.61F,
+          ? ResponseMetrics{borderline_recent ? 0.48F :
+                            weak_recent_weak_safe ? 0.59F : 0.61F,
                             0.60F, 6.4F, 17.0F, 0.36F} : metrics;
       const ResponseMetrics safe_metrics = paired_presence
           ? ResponseMetrics{weak_recent_weak_safe ? 0.74F : 0.89F,
@@ -2525,7 +2528,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     expect_true(suspect.output.tracking_phase == TrackingPhase::kSuspected,
                 "response dip enters SUSPECTED before the visual probe");
     if (expanded_decoded) detector.blocking_batch = batch;
-    const auto probed = runtime.process_frame(image, 6, 240);
+    const auto probed = runtime.process_frame(image, 6,
+        short_guard_gap ? 320 : 240);
     expect_true(probed.visual_probe_hit,
                 "same-frame detector sees the tracker-sized target");
     if (expanded_decoded) {
@@ -2638,6 +2642,8 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
       false, false, true);
   run(12.0F, 0.15F, 0.85F, false, false, false, true, false,
       false, false, false, true, true);
+  run(12.0F, 0.15F, 0.85F, false, false, false, true, false,
+      false, false, false, true, true, true, true);
   run(12.0F, 0.15F, 0.45F, false, false, false, true, false,
       false, false, false, true, true);
   run(12.0F, 0.15F, 0.85F, false, false, false, true, false,

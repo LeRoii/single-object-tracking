@@ -2,6 +2,24 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T08:57:40+08:00 短暂弱 Recent 的视觉双模板存在证据试验源码
+
+- 起点 `codex/visible-target-guard@95600f49fe182346d1d055dfbee94c99f69e38ff`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果提交见本节所在提交。前一板端第 676–677 帧先前双批保护检测仍新鲜，视觉探针候选置信度约 `0.87–0.88` 且与 Recent/Safe 框高度重合，暂存成功；678 帧同一可见白车候选置信度 `0.877`、与 Recent IoU `0.746`，Safe 原始分数 `0.713`、PSR `6.252`、APCE `17.043`，Recent 分数短降至 `0.480`（弱门 `0.55`）但 PSR `5.629`、APCE `14.816`、峰差 `0.264` 尚有形状响应。上一批 guard 源帧 673 相隔约 167ms，略超过 150ms 常规新鲜度；旧 `visual_probe_weak_pair_presence` 对 Recent 要求≥`0.55` 且对历史 guard 要求≤150ms，所以视觉探针强制 `VISUAL_OCCLUSION_SEARCH`，下一帧进入搜索裁剪。
+- 仅对**已有两批独立保护检测且最后源帧超时不超过额外 50ms**、当前唯一高置信视觉候选与两头几何重合、Safe 分数≥弱门且双头 PSR/APCE/峰差达底线的情形，将 Recent 暂存分数下限改为 `0.80×weak_score`；当前视觉候选是新鲜第三方证据。仍只暂存观察，不接受 detector 框、不学习运动/模板，也不延长普通重捕候选寿命。假适配器回归新增“Recent 0.48 + Safe 0.74 + guard 短空档”正例，既有低置信及无 guard 反例继续搜索。实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-weak-visual-floor-build.log` / `/tmp/nt-weak-visual-floor-ctest.log` SHA-256 `7c2309bd4e07d707c1644cfdc62acefb3246d83422e3aab81cdf9c0f6bd3972d` / `fcad97401a25f796c0de3812d297fbe9219a2b34f3b40d072488d1b420a4ecfd`，`git diff --check` PASS；尚无本源码板端结果。
+
+### Handoff
+
+- 需新隔离目录 RK3588 原生 CTest 与官方权重默认异步完整 seq1，核查 678 段与全段真实搜索、身份。当前仍 HOLD，不合 main/Debug。
+
+## 2026-12-02T08:57:40+08:00 视觉探针裁剪续期试验板端完整回放
+
+- 源码 `codex/visible-target-guard@95600f49fe182346d1d055dfbee94c99f69e38ff`，板端独立目录 `/home/neardi/Project/SOT/nt-visual-refresh-95600f4`，源码包 `/tmp/nt-visual-refresh-95600f4.tar.gz` SHA-256 `c506be6eefb14b004d2fa1a6f8b2f7d3a80305923397931ee43fb4e460e9ab58`，构建脚本 SHA-256 `c51f0d2660bdee6e1579d355d2b3392d73c767328276bd0945bb7568083caef2`。实际 `bash /tmp/nt-visual-refresh-95600f4-board.sh`，板端原生 CTest 26/26 PASS，程序 SHA-256 `fac7c72c0261bd9ecb403f09d6029decd330222843c3e7b429f47d9d87e906c1`；回放/交互/试验配置 SHA-256 `95b98e008186b6378c73c05d6a137aff07a1cde6df4b5115ca39293c36c3ce21` / `4750abc9e671757d1bc84a8e9c9e35bef00d776b10c19ec522baab55e044dc67` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方权重/VisDrone9 detector/manifest/labels 身份见下方 `03bb0ad`，板端 RKNN API 2.1.0 / driver 0.9.8；未录像。
+- 完整默认异步命令同下节，仅目录换为上述目录；exit0，0–2876 共2877帧。板端 `runs/seq1-async30.{csv,log,json}`、主机副本 `/tmp/nt-visual-refresh-95600f4-evidence/` SHA-256 `d59256c6ef1b396efaea799a2c4021d579e42e0e795d3f17aa9806e44f2ead21` / `18492d7975d5c6c03a9757b9fb94585898f850141076d2580701ba7d8ea2396f` / `56f9e4b4c9fa7d66405c818c1250558ff78fbe5fdbfbaf6b30a83f398d326f15`。真实 `tracking_phase` TRACKING2203、SUSPECTED63、SEARCHING **611**（678–704、862–1445），比上一试验差；新增视觉裁剪续期 5 次（410、647、669、676、677），板端真实触发但不能据此推断其造成全部轨迹变化。第 678 帧白车可见、双模板仍重合、视觉探针命中，却因 Recent 短暂弱分数和历史 guard 刚过普通时效进入搜索。此候选 FAIL/HOLD，不作为新的测试基线。
+
+### Handoff
+
+- 仅对经双批 guard 加本帧视觉探针三方确认的短暂弱 Recent 做下一试验；异步全段重放前不晋级，不改正式 main/Debug。
+
 ## 2026-12-02T08:49:05+08:00 视觉探针续期双模板确认裁剪试验源码
 
 - 起点 `codex/visible-target-guard@036f7bc5f907dbc479573fbee4434e4b03bddc76`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果源码提交见本节所在提交。前一板端回放第 1037 帧：两路原始框约 `33×39` 且高度重合，同帧视觉探针唯一高置信 car 框约 `34×38`，仍覆盖白车；已确认的 detector 推理裁剪约 `31×39` 当帧仍生效，但下一帧恰好超时。1038 帧推理退回约 `241×134` 旧尺度，双头原始分数约 `0.001/0.011`，视觉探针因旧内部大框中心距离约 59px 判为无命中，`VISUAL_OCCLUSION_SEARCH` 导致四帧搜索。只延长检测时效会混淆未见目标的情况。
