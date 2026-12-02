@@ -3435,6 +3435,48 @@ void test_paired_tentative_crop_recovers_lagging_scale() {
   }
 }
 
+void test_stable_paired_decoded_crop_shrinks_only_inference() {
+  using namespace nanotrack;
+  const BBox trusted{100, 80, 240, 135};
+  const BBox provisional{170, 100, 180, 101};
+  const BBox decoded{210, 120, 101, 80};
+  for (int scenario = 0; scenario < 4; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 3;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(trusted, 0, 0, {640, 480},
+                          make_fixed_target_class(2, true));
+    controller.tentative_control_.emplace();
+    auto& tentative = *controller.tentative_control_;
+    tentative.bbox = trusted;
+    tentative.timestamp_ms = 160;
+    tentative.observation_bbox = provisional;
+    tentative.frame_id = 4;
+    tentative.crop_eligible = true;
+    tentative.paired_decoded_crop = scenario == 2
+        ? BBox{210, 120, 220, 120} : decoded;
+    tentative.paired_decoded_streak = scenario == 1 ? 1 : 2;
+    const auto plan = controller.begin_frame(5, 200, false);
+    expect_true(plan.tentative_visual_crop.has_value(),
+                "a fresh known-target provisional tracklet supplies a crop");
+    if (plan.tentative_visual_crop) {
+      const bool should_shrink = scenario == 0;
+      expect_near(plan.tentative_visual_crop->width,
+                  should_shrink ? decoded.width : trusted.width, 1e-4F,
+                  "only two enabled and smaller decoded pair observations shrink crop width");
+      expect_near(plan.tentative_visual_crop->height,
+                  should_shrink ? decoded.height : trusted.height, 1e-4F,
+                  "decoded pair crop does not resize the trusted prediction");
+    }
+    expect_near(plan.predicted_bbox.width, trusted.width, 1e-4F,
+                "decoded pair crop leaves predicted width independent");
+    expect_near(controller.current_bbox().width, trusted.width, 1e-4F,
+                "decoded pair crop cannot accept a new trusted size");
+    controller.abort_frame();
+  }
+}
+
 void test_three_strong_pairs_reanchor_suspected_tracklet() {
   using namespace nanotrack;
   const BBox trusted{70, 50, 30, 30};
@@ -6332,6 +6374,7 @@ int main() {
   test_joint_response_recovery_needs_both_metrics();
   test_tentative_visual_crop_preserves_trusted_geometry();
   test_paired_tentative_crop_recovers_lagging_scale();
+  test_stable_paired_decoded_crop_shrinks_only_inference();
   test_three_strong_pairs_reanchor_suspected_tracklet();
   test_sustained_dual_response_loss_stops_trusted_observations();
   test_car_partial_visibility_needs_shrink_and_motion();

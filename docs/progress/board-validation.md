@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T08:24:06+08:00 连续双模板原始框裁剪试验源码
+
+- 起点 `codex/visible-target-guard@e16a35c6158e12feed73733b6f6b3d07dd266bc5`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果源码提交见本节所在提交。前一板端回放第 895–907 帧 Recent/Safe 原始框由约 `107×87` 收敛到 `101×80` 并持续覆盖白车，原始分数近 `1.0`，但旧可信尺度仍约 `241×135`，临时推理裁剪一直沿用旧尺度；908 帧两头原始框突变到约 `230×142`，Recent 偏离目标并进入 SEARCHING。此处是裁剪尺度反馈，不是缺少 detector 框。
+- 在已有 `SUSPECTED_PAIRED_TRACKLET_CROP` 的双模板连续轨迹中，只有两头各自原始分数达到可靠门、PSR 达弱门、原始框互相 IoU≥0.70、框在图内且各边不小于旧可信框 35%，并且相邻两帧原始框 IoU≥0.50 时，下一帧的临时 NanoTrack 推理裁剪才可用两框平均原始尺寸；只在该尺寸的宽高都小于旧可信尺寸 85% 时生效。预测、可信框、接受门和控制路径不由此更改；证据中断立即退回既有裁剪。新增控制器单测覆盖双帧启用、单帧不足、尺寸不小和开关关闭，并断言预测/可信尺度不变。实际主机命令 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，CTest 25/25 PASS；构建/CTest 日志 `/tmp/nt-stable-pair-build.log` / `/tmp/nt-stable-pair-ctest.log` SHA-256 `5f902c5bd70371f96d755c68e4a38b1322787b1e4a5264071abe0c91fbbf2812` / `cd2e3a5cf343db7ae2b254f40a83a31f3a444a76d233832a14225378769967f9`；`git diff --check` PASS。尚无本源码 RK3588 回放，不能声称 908 或 1074 段已解决。
+
+### Handoff
+
+- 按精确源码提交新建板端隔离目录，原生编译/CTest、官方权重默认异步完整 seq1，检查 895–912 帧裁剪、真实 `tracking_phase` 与全段身份。若 908 修复后 1074 仍进搜索，再单独处理小目标尺度问题；当前保持 HOLD，不合 main/Debug。
+
 ## 2026-12-02T08:19:03+08:00 双弱模板视觉探针试验板端回放与启动脚本核对
 
 - 源码 `codex/visible-target-guard@fb2d4afb7ae5d090301a651b5cd87bff441617e5`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，板端隔离目录 `/home/neardi/Project/SOT/nt-weak-visual-fb2d4af`。源码包 `/tmp/nt-weak-visual-fb2d4af.tar.gz` SHA-256 `92ba8f96c334555107ac805e3946a43e00293d523b04c0445e1d9c10ffd2b16d`；构建脚本 SHA-256 `785282b78c33e793fab1d93fea25799c8c0c005c1e9af71649e86fb4d64ee5e9`。板端原生 CTest 26/26 PASS，`bin/nanotrack_v3` SHA-256 `88a3971e39748037f2c0199f99363977e78b7a12b7ca2e11221df3886fe4deca`；回放、交互、试验配置 SHA-256 依次 `0e7d392555c0a3f703d5e89fc1141ed51da1fcea8889dcedff99cc8e3afeaca0`、`54896c70ca2b7d82bab894c3f5cf55941fed9719b55547c9c0014be3f38855c9`、`b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。板端 RKNN API 2.1.0 / driver 0.9.8；官方权重、VisDrone9 detector、manifest、labels 的精确身份见下方 `03bb0ad` 条目，未使用 g5000。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。

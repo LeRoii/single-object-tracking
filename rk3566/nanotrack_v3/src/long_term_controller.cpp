@@ -413,6 +413,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms) {
     const auto& visual = tentative_control_->observation_bbox;
     BBox extent = current_bbox_;
+    BBox crop_center = visual;
     if (config_.suspected_tracklet_hold_enabled &&
         tentative_control_->paired_extent_verified) {
       // Two independent heads agreed on this provisional size. Let the next
@@ -423,8 +424,21 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       extent.height = std::min(std::max(extent.height, visual.height),
                                2.0F * extent.height);
     }
+    if (config_.suspected_tracklet_hold_enabled &&
+        tentative_control_->paired_decoded_streak >= 2 &&
+        tentative_control_->paired_decoded_crop &&
+        tentative_control_->paired_decoded_crop->width < 0.85F * current_bbox_.width &&
+        tentative_control_->paired_decoded_crop->height < 0.85F * current_bbox_.height) {
+      // A stable pair can keep finding a much smaller visible object while
+      // the last accepted size remains frozen. Use that pair only to place
+      // the next inference crop; prediction and acceptance still use the
+      // independent trusted geometry.
+      crop_center = *tentative_control_->paired_decoded_crop;
+      extent = crop_center;
+    }
     plan.tentative_visual_crop = centered_box(
-        visual.x + 0.5F * visual.width, visual.y + 0.5F * visual.height,
+        crop_center.x + 0.5F * crop_center.width,
+        crop_center.y + 0.5F * crop_center.height,
         extent, frame_size_);
   }
   const bool can_plan_probe = unified && loss_start_ms_ &&
@@ -1754,7 +1768,8 @@ void LongTermController::publish_tentative(
     const SearchPlan& plan, const EvaluatedObservation& recent,
     ControllerOutput& output, bool corroborated_visual_crop,
     bool paired_extent_verified, bool paired_tracklet_crop,
-    bool paired_strong_verified) {
+    bool paired_strong_verified,
+    std::optional<BBox> paired_decoded_crop) {
   // A provisional response breaks the run of trusted frames needed before
   // extracting a new recent template, even when it never starts full search.
   stable_frames_ = 0;
@@ -1804,13 +1819,20 @@ void LongTermController::publish_tentative(
         return plan.timestamp_ms - sample.timestamp_ms <= config_.suspicion_enter_ms;
       }));
   motion_trace.push_back({bbox, plan.motion_predicted_bbox, plan.timestamp_ms});
+  const std::size_t decoded_streak = paired_decoded_crop
+      ? 1 + (continues_episode && tentative_control_->paired_decoded_crop &&
+             bbox_iou(*tentative_control_->paired_decoded_crop,
+                      *paired_decoded_crop) >= 0.50F
+             ? tentative_control_->paired_decoded_streak : 0)
+      : 0;
   tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
                                         bbox, plan.frame_id, std::move(motion_trace),
                                         crop_eligible, paired_extent_verified,
                                         paired_strong_verified
                                             ? 1 + (continues_episode
                                                 ? tentative_control_->paired_strong_streak : 0)
-                                            : 0};
+                                            : 0,
+                                        paired_decoded_crop, decoded_streak};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;
@@ -3722,9 +3744,33 @@ ControllerOutput LongTermController::finish_frame(
       paired_tracklet_reanchor = paired_strong_verified &&
           tentative_control_->paired_strong_streak >= 2;
       if (!paired_tracklet_reanchor) {
+        std::optional<BBox> paired_decoded_crop;
+        if (paired_tracklet_crop && recent && safe &&
+            recent->observation.decoded_bbox &&
+            safe->observation.decoded_bbox &&
+            recent->observation.metrics.raw_score >= config_.reliable_score &&
+            safe->observation.metrics.raw_score >= config_.reliable_score &&
+            recent->observation.metrics.psr >= config_.weak_psr &&
+            safe->observation.metrics.psr >= config_.weak_psr) {
+          const BBox& a = *recent->observation.decoded_bbox;
+          const BBox& b = *safe->observation.decoded_bbox;
+          const auto within_frame = [&](const BBox& raw) {
+            return raw.x >= 0.0F && raw.y >= 0.0F &&
+                raw.width > 0.0F && raw.height > 0.0F &&
+                raw.x + raw.width <= frame_size_.width &&
+                raw.y + raw.height <= frame_size_.height &&
+                raw.width >= 0.35F * current_bbox_.width &&
+                raw.height >= 0.35F * current_bbox_.height;
+          };
+          if (within_frame(a) && within_frame(b) && bbox_iou(a, b) >= 0.70F) {
+            paired_decoded_crop = BBox{
+                0.5F * (a.x + b.x), 0.5F * (a.y + b.y),
+                0.5F * (a.width + b.width), 0.5F * (a.height + b.height)};
+          }
+        }
         publish_tentative(plan, *selected, output, corroborated_visual_crop,
                           paired_extent_verified, paired_tracklet_crop,
-                          paired_strong_verified);
+                          paired_strong_verified, paired_decoded_crop);
         if (safe_spatial_rescue_used)
           output.motion_gate_reason = "SUSPECTED_SAFE_SPATIAL_RESCUE";
         else if (tracklet_hold_used)

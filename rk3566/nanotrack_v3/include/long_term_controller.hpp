@@ -395,7 +395,8 @@ class LongTermController {
                          bool corroborated_visual_crop = false,
                          bool paired_extent_verified = false,
                          bool paired_tracklet_crop = false,
-                         bool paired_strong_verified = false);
+                         bool paired_strong_verified = false,
+                         std::optional<BBox> paired_decoded_crop = std::nullopt);
   void clear_suspicion() noexcept;
   void promote_shadow_prediction() noexcept;
   void restore_prediction_checkpoint() noexcept;
@@ -469,6 +470,8 @@ class LongTermController {
     bool crop_eligible = false;
     bool paired_extent_verified = false;
     std::size_t paired_strong_streak = 0;
+    std::optional<BBox> paired_decoded_crop = std::nullopt;
+    std::size_t paired_decoded_streak = 0;
   };
 
   struct UnknownGraceTrace {
