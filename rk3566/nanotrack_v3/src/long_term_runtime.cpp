@@ -1585,6 +1585,31 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // accepted here as control or trusted geometry.
   if (result.raw_pair_detector_presence)
     result.plan.suspected_detector_presence = true;
+  if (guard_stream && guard_source_fresh &&
+      next_guard_hits >= guard_config.suspected_detector_guard_required_hits &&
+      result.guard_matching_candidates == 1 &&
+      next_guard_candidate_bbox && next_guard_confidence &&
+      *next_guard_confidence >= 0.75F &&
+      recent != result.observations.end() && safe != result.observations.end() &&
+      recent->decoded_bbox && safe->decoded_bbox &&
+      reliable_head(*recent) && reliable_head(*safe)) {
+    const BBox& a = *recent->decoded_bbox;
+    const BBox& b = *safe->decoded_bbox;
+    const BBox& detection = *next_guard_candidate_bbox;
+    const BBox& trusted = controller_.current_bbox();
+    if (bbox_iou(a, b) >= 0.80F &&
+        bbox_iou(a, detection) >= 0.60F &&
+        bbox_iou(b, detection) >= 0.60F &&
+        trusted.width >= 1.20F * a.width &&
+        trusted.height >= 1.20F * a.height &&
+        a.width > 0.0F && a.height > 0.0F &&
+        b.width > 0.0F && b.height > 0.0F) {
+      result.plan.detector_pair_shrink_reanchor_bbox = clip_bbox(
+          {0.5F * (a.x + b.x), 0.5F * (a.y + b.y),
+           0.5F * (a.width + b.width), 0.5F * (a.height + b.height)},
+          image.width, image.height);
+    }
+  }
   if (controller_.recovery_probation_ && result.guard_reused_display &&
       guard_batch && result.guard_batch_fresh &&
       result.guard_source_observation_found && result.guard_trace_continuous &&

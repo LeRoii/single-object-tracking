@@ -2820,8 +2820,15 @@ void LongTermController::accept_observation(
       selected.observation.template_kind == TemplateKind::kRecent &&
       selected.quality == QualityLevel::kReliable &&
       (acceptance_path == AcceptedObservationPath::kDirect || paired_reanchor);
+  const auto shrink_reanchor_bbox = plan.detector_pair_shrink_reanchor_bbox
+      ? plan.detector_pair_shrink_reanchor_bbox
+      : plan.visual_pair_shrink_reanchor_bbox;
   const bool visual_shrink_reanchor =
-      plan.visual_pair_shrink_reanchor_bbox &&
+      shrink_reanchor_bbox &&
+      std::fabs(selected.observation.bbox.x - shrink_reanchor_bbox->x) < 0.01F &&
+      std::fabs(selected.observation.bbox.y - shrink_reanchor_bbox->y) < 0.01F &&
+      std::fabs(selected.observation.bbox.width - shrink_reanchor_bbox->width) < 0.01F &&
+      std::fabs(selected.observation.bbox.height - shrink_reanchor_bbox->height) < 0.01F &&
       selected.observation.template_kind == TemplateKind::kRecent &&
       selected.quality == QualityLevel::kReliable &&
       acceptance_path == AcceptedObservationPath::kDirect;
@@ -2866,7 +2873,7 @@ void LongTermController::accept_observation(
     next_height.filtered = next_height.emitted = scaled_bbox.height;
   }
   if (visual_shrink_reanchor) {
-    scaled_bbox = *plan.visual_pair_shrink_reanchor_bbox;
+    scaled_bbox = *shrink_reanchor_bbox;
     reset_scale_evidence(next_width);
     reset_scale_evidence(next_height);
     next_width.filtered = next_width.emitted = scaled_bbox.width;
@@ -2916,7 +2923,8 @@ void LongTermController::accept_observation(
       reset_motion_input_gate();
       motion_last_clean_trend_ = motion_.snapshot(plan.timestamp_ms);
       output.motion_update_valid = true;
-      output.motion_gate_reason = "VISUAL_PAIR_SHRINK_REANCHOR";
+      output.motion_gate_reason = plan.detector_pair_shrink_reanchor_bbox
+          ? "DETECTOR_PAIR_SHRINK_REANCHOR" : "VISUAL_PAIR_SHRINK_REANCHOR";
     } else if (full_object_reanchor) {
       const MotionSnapshot trend = motion_last_clean_trend_.value_or(
           motion_.snapshot(plan.timestamp_ms));
@@ -3383,13 +3391,16 @@ ControllerOutput LongTermController::finish_frame(
   const bool ordinary_recent =
       (!legacy_anchor_observations_ || recovery_probation_) && !loss_start_ms_ &&
       (plan.mode == TrackingMode::kTracking || plan.mode == TrackingMode::kSuspected);
+  const auto shrink_reanchor_bbox = plan.detector_pair_shrink_reanchor_bbox
+      ? plan.detector_pair_shrink_reanchor_bbox
+      : plan.visual_pair_shrink_reanchor_bbox;
   if (ordinary_recent && plan.tracking_phase == TrackingPhase::kSuspected &&
-      plan.visual_pair_shrink_reanchor_bbox && recent && safe &&
+      shrink_reanchor_bbox && recent && safe &&
       target_class_.status != TargetClassStatus::kUnknown &&
       !recent_probation_ && !recovery_probation_ &&
       !plan.visual_occlusion_search &&
       recent->observation.decoded_bbox && safe->observation.decoded_bbox) {
-    const BBox& paired = *plan.visual_pair_shrink_reanchor_bbox;
+    const BBox& paired = *shrink_reanchor_bbox;
     const auto shaped = [&](const EvaluatedObservation& head) {
       const auto& metrics = head.observation.metrics;
       return metrics.raw_score >= config_.reliable_score &&
@@ -3401,8 +3412,10 @@ ControllerOutput LongTermController::finish_frame(
     if (shaped(*recent) && shaped(*safe) &&
         bbox_iou(*recent->observation.decoded_bbox,
                  *safe->observation.decoded_bbox) >= 0.80F &&
-        current_bbox_.width >= 2.0F * paired.width &&
-        current_bbox_.height >= 2.0F * paired.height) {
+        current_bbox_.width >=
+            (plan.detector_pair_shrink_reanchor_bbox ? 1.20F : 2.0F) * paired.width &&
+        current_bbox_.height >=
+            (plan.detector_pair_shrink_reanchor_bbox ? 1.20F : 2.0F) * paired.height) {
       TrackerObservation tracker_box = recent->observation;
       tracker_box.bbox = paired;
       tracker_box.decoded_bbox = paired;

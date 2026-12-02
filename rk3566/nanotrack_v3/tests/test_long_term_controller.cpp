@@ -3528,6 +3528,41 @@ void test_detector_verified_tracker_pair_shrinks_stale_box() {
               "divergent Safe head cannot authorize a shrink reanchor");
 }
 
+void test_fresh_detector_pair_releases_gradual_scale_lag() {
+  using namespace nanotrack;
+  const BBox stale{40, 40, 120, 80};
+  const BBox target{52, 48, 95, 60};
+  const auto run = [&](bool detector_confirmed, bool split_safe) {
+    ControllerConfig config;
+    config.stable_frames_for_update = 999;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(stale, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    auto plan = controller.begin_frame(1, 40, true);
+    plan.tracking_phase = TrackingPhase::kSuspected;
+    if (detector_confirmed) plan.detector_pair_shrink_reanchor_bbox = target;
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, stale);
+    auto safe = reliable_observation(plan, TemplateKind::kSafe, stale);
+    recent.decoded_bbox = target;
+    safe.decoded_bbox = split_safe ? BBox{180, 60, 95, 60} : target;
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    return std::pair{output, controller.current_bbox()};
+  };
+  const auto [confirmed, accepted_box] = run(true, false);
+  expect_true(confirmed.accepted && accepted_box.width == target.width &&
+                  accepted_box.height == target.height &&
+                  std::string(confirmed.motion_gate_reason) ==
+                      "DETECTOR_PAIR_SHRINK_REANCHOR",
+              "fresh detector and two agreeing heads release a moderate size lag");
+  const auto [unconfirmed, old_box] = run(false, false);
+  expect_true(!unconfirmed.accepted || old_box.width > target.width,
+              "tracker heads alone cannot override the old size reference");
+  const auto [split, split_box] = run(true, true);
+  expect_true(std::string(split.motion_gate_reason) !=
+                  "DETECTOR_PAIR_SHRINK_REANCHOR",
+              "split tracker heads cannot release the old size reference");
+}
+
 void test_three_strong_pairs_reanchor_suspected_tracklet() {
   using namespace nanotrack;
   const BBox trusted{70, 50, 30, 30};
@@ -6469,6 +6504,7 @@ int main() {
   test_paired_tentative_crop_recovers_lagging_scale();
   test_stable_paired_decoded_crop_shrinks_only_inference();
   test_detector_verified_tracker_pair_shrinks_stale_box();
+  test_fresh_detector_pair_releases_gradual_scale_lag();
   test_three_strong_pairs_reanchor_suspected_tracklet();
   test_sustained_dual_response_loss_stops_trusted_observations();
   test_car_partial_visibility_needs_shrink_and_motion();

@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T22:19:11+08:00 连续检测与双头确认的缩框候选
+
+- 分支 `codex/detector-crop-416`、本工作树，基线 `0482013ad8ee4ada484fb05c917c392ccab4e3b8`，起始干净。针对最新手动记录 `trial-20261202-135903-kApz`：805–1010 连续 206 帧 SUSPECTED，825 帧两路原始框约 177×101、检测置信度 0.792，已确认两次且 IoU 0.770；旧可信尺寸约 245×139，75% 尺寸下限导致两路质量 REJECTED。该记录的程序 SHA-256 `378bb1876b1ed02dddee38bc842eb89ae030a8c4325f1d2eb507818ba6a47baa`，CSV 主机副本 `/tmp/nt-det416-latest-frames.csv`，板端原件 `/home/neardi/Project/SOT/nt-detector-416-vis-e9307d0/runs/trial-20261202-135903-kApz/frames.csv` SHA-256 `6d9b5afbb629c43f3786c24995bada77fbb089746c7bcb4e21e242ab1848fdb0`。
+- 本候选仅在 SUSPECTED、当前帧唯一新鲜同类 detector 结果已达到两次独立确认、置信度至少 0.75、Recent/Safe 原始框强响应且互相 IoU≥0.80、各与 detector IoU≥0.60，并相对可信框宽高均至少缩小 20% 时，构造两路原始框均值。控制器再次校验双头并经现有接受流程重设尺寸滤波与运动基准，运动速度不从缩框跳变估计。未确认候选不授权缩框。主机 `cmake --build /tmp/nt-det416-vis-build -j4` 与 `ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure` 25/25 PASS；新增渐缩、无 detector、双头分离单测。
+
+### Handoff
+
+- 此时仅为主机候选；须先在 RK3588 用同一手动初始化框及官方权重回放，核查 805–1011 与后续目标身份，再考虑是否晋级。保留 main/Debug 当前状态。
+
 ## 2026-12-02T21:47:18+08:00 当前 416 视觉规则试验版启动脚本
 
 - 板端在 `/home/neardi/Project/SOT/nt-detector-416-vis-e9307d0/start-current.sh` 安装独立启动包装脚本，SHA-256 `7a9238fd0ddfa6096cc74c7bd2152ee44e1c970a00bd262a62de2953fdfee2b7`。它校验源码记录 `e9307d0e29869d6fb28de0956623eb32bc546b71` 与程序 SHA-256 `378bb1876b1ed02dddee38bc842eb89ae030a8c4325f1d2eb507818ba6a47baa`，设置默认 `NT_DISPLAY=:0`，再执行同目录 `run-experimental.sh` 并转发参数。后者使用官方 NanoTrack 权重、416 detector、默认同步检测，保存帧 CSV/会话/日志，不保存视频；`--video /absolute/path` 可覆盖输入。

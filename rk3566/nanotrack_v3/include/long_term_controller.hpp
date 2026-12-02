@@ -68,6 +68,9 @@ struct SearchPlan {
   // agree on a smaller object after the committed box has lagged in scale.
   // The box comes from the tracker heads, never from the detector candidate.
   std::optional<BBox> visual_pair_shrink_reanchor_bbox;
+  // Two fresh unique detector hits and both decoded NanoTrack heads confirm
+  // a smaller full object. Geometry comes from the tracker pair.
+  std::optional<BBox> detector_pair_shrink_reanchor_bbox;
   // Detector-corroborated full-object inference produced agreeing Recent and
   // Safe decoded extents. The reanchor box comes only from those tracker heads.
   std::optional<BBox> full_object_tracker_reanchor_bbox;
