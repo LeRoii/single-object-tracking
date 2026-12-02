@@ -1304,6 +1304,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.detector.timing = detector_batch->timing;
     }
   }
+  result.plan.detector_in_flight = guard_stream && detector_.available() &&
+      !detector_batch && result.detector.error.empty() &&
+      !detector_.can_submit();
 
   std::optional<DetectorBatch> recovery_batch;
   std::optional<DetectorBatch> display_batch;

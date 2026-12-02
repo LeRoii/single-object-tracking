@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-02T12:22:16+08:00 异步 detector 在途时的短暂双头等待试验
+
+- 起点 `codex/visible-target-guard@6c0f3c23625592dd2c677b2680b4f530e1afbd14`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一版官方权重默认异步完整 seq1 在 645–1445 共 801 帧 SEARCHING：644 帧请求 detector，645 帧仍 busy；但 645 帧 Recent/Safe 原始框 IoU 0.992、中心连续，分数 0.514/0.664、PSR 5.324/5.824，646 帧才收到来源 644 帧、置信度 0.8955 的同类检测。基线逐帧记录板端 `/home/neardi/Project/SOT/nt-paired-full-b21847e/runs/seq1-async30.csv` SHA-256 `7999737aa993086cab92a9c83c9fe282eacd2e3f473c9dadcc2c8641d3f09104`，主机只读副本 `/tmp/nt-seq1-async-baseline-b21847e.csv`。
+- 本源码在已启用 `suspected_tracklet_hold_enabled`、SUSPECTED、有尚未完成的 detector 请求、前一暂存框与两路 NanoTrack 框连续且双路质量达到受控弱门时，允许仅暂存一帧而不立即进入搜索；等待时间受 `min(detector_stale_ms,motion_max_dt_ms)` 限制。此路径不接受框、不更新可信运动或模板，检测不可用、双头分离或超时仍搜索。运行时在 detector poll 后才报告在途状态，已收到批次不会误标。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；日志 `/tmp/nt-inflight-build.log` / `/tmp/nt-inflight-ctest.log` SHA-256 `3f6a46a6842567e0c5aef049ce973308e879d1bdd355744ba839c044cd06ce5e` / `e10cf64edc770b58860e7718934e8fb301488dbc8ed0b27532f8d12d095a3266`。尚无板端结果，不能声称异步全段改善。
+
+### Handoff
+
+- 新隔离板端原生 CTest、官方权重默认异步完整 seq1；核查 645 帧等待、646 帧检测到达后的状态、全段 SEARCHING 和身份。若仅推迟搜索而不降低全段搜索，撤回或调整试验；不得据主机单测合 main/Debug。
+
 ## 2026-12-02T11:57:56+08:00 交互试验改用当前帧同步 detector
 
 - 起点 `codex/visible-target-guard@b21847eb86eb0fcdf347f6289f6af2428096d5ad`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。隔离板端目录 `/home/neardi/Project/SOT/nt-paired-full-b21847e`，源码包 `/tmp/nt-paired-full-b21847e.tar.gz` SHA-256 `526dfa63d4290e9072bbcd92b69c467931d82fa65928d3b12fee46f0f4fae7b6`，构建脚本 SHA-256 `7bd15cf440b42f8a47ea20af22934c71f0eee9206da762a109dc6ecd338e0c02`。实际 `bash /tmp/nt-paired-full-b21847e-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `3731cdf223b93c53d5711d4aa9c69a813ba76cc97cae7d91d745c5f0072ff83a`，回放/交互/试验配置及脚本 SHA-256 `d281d5c657168a973a8b49d19e851da4c45d9ecbf21a9de296b8d294e0c8c882` / `b51ff8da1ebedfb9405518b3f50a7369248ecaa53ca8c21864f12337e1b76c1d` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c` / `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。模型、视频和 RKNN 身份同下方记录；未录像。

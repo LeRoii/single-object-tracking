@@ -56,6 +56,9 @@ struct SearchPlan {
   bool suspected_detector_presence = false;
   // One fresh unique match allows a short wait for the independent second hit.
   bool suspected_detector_pending = false;
+  // A detector request is still running while SUSPECTED tracker heads agree.
+  // This may defer a provisional loss briefly; it never confirms identity.
+  bool detector_in_flight = false;
   // A unique fresh detector batch agrees with the already accepted staged
   // recovery head and the still spatially aligned old Recent head.
   std::optional<std::uint64_t> recovery_probation_detector_source_frame_id;

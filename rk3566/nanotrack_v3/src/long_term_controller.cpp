@@ -3632,6 +3632,7 @@ ControllerOutput LongTermController::finish_frame(
     }
     bool tracklet_hold_used = false;
     bool safe_spatial_rescue_used = false;
+    bool detector_wait_hold_used = false;
     // In SUSPECTED, a lagging motion model can reject a continuous tracklet.
     // The frozen Safe head may carry a collapsing Recent response, or confirm
     // a stronger Recent response on the same nearby object. Two strong but
@@ -3756,6 +3757,46 @@ ControllerOutput LongTermController::finish_frame(
             recent_spatial_break && !paired && !recent_response_split;
       }
     }
+    if (config_.suspected_tracklet_hold_enabled &&
+        disposition == RecentDisposition::kSearch &&
+        plan.detector_in_flight && recent && safe &&
+        plan.tracking_phase == TrackingPhase::kSuspected &&
+        target_class_.status != TargetClassStatus::kUnknown &&
+        !recent_probation_ && !recovery_probation_ &&
+        !plan.visual_occlusion_search && !output.tentative_motion_conflict &&
+        tentative_control_ && response_degraded_since_ms_ &&
+        tentative_control_->frame_id + 1 == plan.frame_id &&
+        plan.timestamp_ms > tentative_control_->timestamp_ms &&
+        plan.timestamp_ms - tentative_control_->timestamp_ms <=
+            config_.motion_max_dt_ms &&
+        plan.timestamp_ms - *response_degraded_since_ms_ <=
+            std::min(config_.detector_stale_ms, config_.motion_max_dt_ms)) {
+      const auto& prior = tentative_control_->observation_bbox;
+      const auto& r = recent->observation;
+      const auto& s = safe->observation;
+      const auto pair_valid = [&](const EvaluatedObservation& head,
+                                  float score_floor) {
+        const auto& m = head.observation.metrics;
+        return head.center_gate && head.area_gate && head.aspect_gate &&
+            m.raw_score >= score_floor && m.psr >= config_.weak_psr &&
+            m.apce >= config_.reliable_apce &&
+            m.peak_margin >= config_.weak_peak_margin &&
+            bbox_iou(prior, head.observation.bbox) >= 0.70F &&
+            bbox_iou(current_bbox_, head.observation.bbox) >= 0.50F;
+      };
+      if (bbox_iou(r.bbox, s.bbox) >= 0.75F &&
+          pair_valid(*recent, 0.90F * config_.weak_score) &&
+          pair_valid(*safe, config_.weak_score)) {
+        // Wait only for the already running detector. Keep the pair
+        // provisional, without motion correction or template learning.
+        selected = safe;
+        if (selected->quality == QualityLevel::kRejected)
+          selected->quality = QualityLevel::kWeak;
+        disposition = RecentDisposition::kTentative;
+        corroborated_visual_crop = true;
+        detector_wait_hold_used = true;
+      }
+    }
     if (disposition == RecentDisposition::kTentative &&
         plan.suspected_detector_guard && recent && safe &&
         plan.tracking_phase == TrackingPhase::kSuspected &&
@@ -3847,7 +3888,9 @@ ControllerOutput LongTermController::finish_frame(
         publish_tentative(plan, *selected, output, corroborated_visual_crop,
                           paired_extent_verified, paired_tracklet_crop,
                           paired_strong_verified, paired_decoded_crop);
-        if (safe_spatial_rescue_used)
+        if (detector_wait_hold_used)
+          output.motion_gate_reason = "SUSPECTED_WAIT_DETECTOR";
+        else if (safe_spatial_rescue_used)
           output.motion_gate_reason = "SUSPECTED_SAFE_SPATIAL_RESCUE";
         else if (tracklet_hold_used)
           output.motion_gate_reason = "SUSPECTED_TRACKLET_HOLD";
