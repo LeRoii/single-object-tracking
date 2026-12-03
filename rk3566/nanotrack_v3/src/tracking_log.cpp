@@ -1407,11 +1407,6 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "TRACKING_SAFE_RETRY";
   }
-  if (result.detector_scale_probe_attempted) {
-    if (!row.note.empty()) row.note += ";";
-    row.note += result.detector_scale_probe_verified
-        ? "DETECTOR_SCALE_PROBE_VERIFIED" : "DETECTOR_SCALE_PROBE_REJECTED";
-  }
   if (result.visual_raw_pair_crop_refreshed) {
     if (!row.note.empty()) row.note += ";";
     row.note += "VISUAL_RAW_PAIR_CROP_REFRESHED";
