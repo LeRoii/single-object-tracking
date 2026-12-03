@@ -3680,9 +3680,7 @@ ControllerOutput LongTermController::finish_frame(
           safe_metrics.raw_score - recent_metrics.raw_score >=
               0.5F * (config_.reliable_score - config_.weak_score);
       const bool strong_safe_response =
-          // RKNN score quantization can put an otherwise reliable Safe peak
-          // a few units in the fifth decimal place below the threshold.
-          safe_metrics.raw_score + 0.0001F >= config_.reliable_score &&
+          safe_metrics.raw_score >= config_.reliable_score &&
           safe_metrics.psr >= 0.8F * config_.weak_psr &&
           safe_metrics.apce >= config_.reliable_apce &&
           safe_metrics.peak_margin >= config_.weak_peak_margin;
