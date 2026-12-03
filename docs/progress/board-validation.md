@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-03T09:12:15+08:00 1021 帧中心关联与检测尺寸验证候选
+
+- 分支 `codex/detector-crop-416`、本工作树，基线 `fed8ed642355b047c72fbd844a1e5c0106b74d85`，起始无本地修改；结果提交见本条所在提交。仅官方 NanoTrack，未生成视频。
+- 对第 1021 帧误搜索设计限一次的中心关联暂缓：唯一高置信检测须与已提交框及 Recent/Safe 中心接近，检测尺寸须与已提交框相容，双头位置一致且 Safe 响应良好。暂缓只保留 SUSPECTED，不授权可信运动或模板。检测引导的本帧 NanoTrack 局部验证改用检测尺寸的 1.5 倍与可信框尺寸中较大者，仍需现有双头可靠验证才可替换观察；主日志增加 `visual_center_bridge`。
+- 主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`：25/25 PASS。板端完整回放、1021 帧行为、1376–1385 帧局部框风险和身份评测尚待验证；此提交为候选，不进入 main/Debug 或正式 handoff。
+
+### Handoff
+
+- 待完成同一视频的板端 A/B 与旧失败片段检查，再决定保留或撤回。
+
 ## 2026-12-02T23:05:48+08:00 长 guard 流下显示框纠偏候选
 
 - 分支 `codex/detector-crop-416`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，起点 `b484ebdb4cd556bb716d18d42d9dc98b56139431` 且无本地修改。RK3588 手动记录 `/home/neardi/Project/SOT/nt-detector-416-v2-f78e0bf/runs/trial-20261202-144812-HuSM/` 使用源码 `f78e0bf` 和程序 SHA-256 `b982b336916da0f8dcca2de748c08c84cffd32745e77cfaf1804d481d356836c`；手动点击 `(627,479)` 初始化框 `(584.621,429.542,99.046,96.416)`。原件 `frames.csv` SHA-256 `e2491e69a30bf76cadd878e8e7f1202c1833d97d1ac12845e8514b3e3770d410`，主机只读副本 `/tmp/nt-det416-manual-144812-frames.csv`。1437 最后一次 DISPLAY_REFRESH 修正，1460 从 SUSPECTED 返回 TRACKING 后 guard 持续工作；1812 跟踪框约 133×111、display 约 194×187，1811 唯一 guard 检测置信度 0.866、来源 IoU 0.822，却因批次用途为 SUSPECTED_VALIDATION 未进入 display 修正。

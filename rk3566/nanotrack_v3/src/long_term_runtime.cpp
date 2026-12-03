@@ -401,6 +401,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   guard_stream_active_ = false;
   guard_protection_active_ = false;
   guarded_visual_misses_ = 0;
+  visual_center_bridge_streak_ = 0;
   previous_output_phase_ = TrackingPhase::kTracking;
   last_initialization_ = result;
   initialization_seed_pending_ = result.detector_aligned_seed;
@@ -882,8 +883,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.visual_probe_nearby_candidates == 1) {
     const auto& detection = *result.visual_probe_nearest_bbox;
     const auto& original = result.plan.predicted_bbox;
-    const float width = std::max(detection.width, original.width);
-    const float height = std::max(detection.height, original.height);
+    // A bloated prediction must not force the verification crop to stay
+    // bloated. Allow the detector to propose scale; only a reliable NanoTrack
+    // pair below may authorize using its result.
+    const float width = std::min(original.width,
+        std::max(detection.width * 1.5F, controller_.current_bbox().width));
+    const float height = std::min(original.height,
+        std::max(detection.height * 1.5F, controller_.current_bbox().height));
     const float center_x = detection.x + 0.5F * detection.width;
     const float center_y = detection.y + 0.5F * detection.height;
     result.visual_local_probe_crop = clip_bbox(
@@ -1084,6 +1090,38 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         bbox_iou(recent->bbox, safe->bbox) >= 0.70F &&
         bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.50F &&
         bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.50F;
+    // A small detection inside an oversized tracker envelope has low IoU by
+    // construction. Give one provisional frame to verify its scale, provided
+    // the two tracker heads and the last committed target remain centered on
+    // the same unique detection. This never accepts motion or a template.
+    const auto& committed = controller_.current_bbox();
+    const auto& detection = *result.visual_probe_nearest_bbox;
+    const auto center_distance = [&](const BBox& a, const BBox& b) {
+      return std::hypot(a.x + 0.5F * a.width - b.x - 0.5F * b.width,
+                        a.y + 0.5F * a.height - b.y - 0.5F * b.height);
+    };
+    const float committed_diagonal = std::hypot(committed.width, committed.height);
+    const bool center_bridge = result.visual_probe_nearby_candidates == 1 &&
+        *result.visual_probe_nearest_confidence >= 0.70F &&
+        visual_center_bridge_streak_ == 0 &&
+        safe_crosscheck &&
+        bbox_iou(recent->bbox, safe->bbox) >= 0.70F &&
+        center_distance(detection, committed) <=
+            std::min(24.0F, 0.35F * committed_diagonal) &&
+        center_distance(detection, recent->bbox) <= 0.35F * committed_diagonal &&
+        center_distance(detection, safe->bbox) <= 0.35F * committed_diagonal &&
+        detection.width >= 0.55F * committed.width &&
+        detection.height >= 0.55F * committed.height &&
+        detection.width <= 1.5F * committed.width &&
+        detection.height <= 1.5F * committed.height &&
+        recent->metrics.raw_score >= 0.65F * guard_config.weak_score &&
+        recent->metrics.psr >= 0.75F * guard_config.weak_psr &&
+        safe->metrics.raw_score >= 0.95F * guard_config.reliable_score &&
+        safe->metrics.psr >= guard_config.weak_psr &&
+        safe->metrics.apce >= guard_config.reliable_apce &&
+        safe->metrics.peak_margin >= guard_config.weak_peak_margin;
+    result.visual_probe_center_bridge = center_bridge;
+    if (center_bridge) result.plan.suspected_detector_presence = true;
     const bool strong_safe_presence = visual_pair_geometry &&
         recent->metrics.raw_score < guard_config.reliable_score &&
         recent->metrics.raw_score >= guard_config.weak_score &&
@@ -1144,7 +1182,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.visual_probe_pair_presence = strong_safe_presence ||
         result.visual_probe_weak_pair_presence ||
         result.visual_probe_decoded_pair_presence ||
-        result.visual_raw_pair_crop_refreshed;
+        result.visual_raw_pair_crop_refreshed || center_bridge;
     // A detector miss or failed corroboration is inconclusive. Existing
     // observation and identity gates decide when the track must search.
     if (visual_target_corrob) {
@@ -2490,6 +2528,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   instance_guide_ = std::move(next_instance_guide);
   instance_guide_seed_pending_ = next_instance_guide_seed_pending;
   previous_output_phase_ = result.output.tracking_phase;
+  if (result.output.tracking_phase == TrackingPhase::kSuspected &&
+      result.visual_probe_center_bridge) {
+    ++visual_center_bridge_streak_;
+  } else if (result.output.tracking_phase != TrackingPhase::kSuspected ||
+             !result.visual_probe_hit) {
+    visual_center_bridge_streak_ = 0;
+  }
   if (result.output.tracking_phase == TrackingPhase::kSuspected &&
       result.visual_local_verified) {
     if (result.visual_local_probe_crop) {
