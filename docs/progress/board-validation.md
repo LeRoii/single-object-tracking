@@ -1,5 +1,15 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-12-03T23:32:00+08:00 异步视觉请求让守卫检测延迟，改用守卫结果复核
+
+- 分支 `codex/async-visual-nextframe`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`；本次修正起点 `4d403c28fc2a0b4b5f5e511974a08b28a19f89e1`。候选 `da9e677ffa3f6c40750f49b1def2b5bcb3df19f5` 在 RK3588 `/home/neardi/Project/SOT/nt-async-visual-da9e677` 的原生程序 SHA-256 `4683ad18a278bb3e53c03e200fd1c258fe3515d6e5123caecacf63c0c8ea9fe7`，`26/26 CTest PASS`。输入 `seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`；官方 NanoTrack manifest/template/search/head SHA-256 `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261` / `eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55` / `d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee` / `4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5`；416 detector/model manifest/labels SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。板端 Linux 6.1.84、RKNN API 2.1.0/driver 0.9.8；输入与工件身份沿用上节已核验值。
+- 同初框 `584.385132,429.466919,92.884399,92.910461`、同 `config/smoke.conf`、`--detector-class-id 2 --replay-fps 30 --output-video ''` 全段：旧 Debug 程序 CSV `/home/neardi/Project/SOT/nt-async-visual-da9e677/runs/seq1-baseline-same-cli/frames.csv` SHA-256 `1ebe14aca8244cfbd1fe4fc5a2aa60c7f40a20cc6ab2ca375b028fa0fc02b5ce`，候选 CSV `runs/seq1-manual-seed/frames.csv` SHA-256 `aa5c1ec8b86f4c3e8c7137f2092c2296892e947cfb20a10cd44579711258ada1`，两次各 2877 行、exit0。旧版 0 次重捕；候选 685–690 帧 UNCERTAIN、691 帧重捕。候选日志显示 683 帧检测提示、684 帧正常双模板验证，关闭提示的 700 帧消融仍复现 685–691；关闭整条视觉亮度检测的 700 帧消融不复现。对应配置 SHA-256 `bcfa56e468de61a1bedf2ae12ce47488a0c16b5d8a4675bb21c5e1285ed21d30` / `b00f8905498851baddf97604e701028377d3dbec5d8eef58e8877aeb892fcbc78a`，CSV SHA-256 `cd91ab7998aa64624eee126c523bb7abd147b89da5f56673f0a91302eb167cc2` / `3a7585c8b46535e0e701028377d3dbec5d8eef58e8877aeb892fcbc53c9651a4`。这些消融指向共享 detector 请求竞争，不能仅归因于下一帧搜索提示。
+- 修正：当 SUSPECTED 守卫启用时，不再提交独立视觉 detector 请求；将守卫流的异步结果留一帧供视觉几何/亮度复核，保留守卫结果的原有确认时序。守卫关闭时仍对原图方形 ROI 直接输入 416 模型。无论哪条路径，检测结果不能直接作为控制框，下一帧裁剪验证失败即丢弃观察。主机 `cmake --build /tmp/nt-async-visual-host -j4` 与 `ctest --test-dir /tmp/nt-async-visual-host --output-on-failure` 实际 `25/25 PASS`；新修正待 RK3588 原生回放，不能以旧候选结果称通过。
+
+### Handoff
+
+- 对新修正重跑同初框至少 700 帧，核查 645–691；再跑全段及两目标真值回归。若守卫继续被视觉请求挤占或重捕不稳定，继续保留在候选分支，不合 main/Debug。
+
 ## 2026-12-03T23:08:00+08:00 异步视觉提示与直接 416 裁剪候选（主机阶段）
 
 - 分支 `codex/async-visual-nextframe`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，基线 `Debug@d259ee08136fd7732374bba959b4dc675aea7fb8`；源码提交见本条所在 Git 提交。调试交互沿用 Debug，算法变更尚未合入 main/Debug。

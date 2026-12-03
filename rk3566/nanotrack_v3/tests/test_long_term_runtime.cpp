@@ -1694,11 +1694,11 @@ void test_suspected_detector_crop(const nanotrack::ImageView& image) {
                   wrong_next_plan.predicted_bbox.width == 40.0F &&
                   duplicate_next_plan.predicted_bbox.width == 40.0F,
               "wrong-class or duplicate new detection cannot preserve raw-pair presence");
-  expect_true(visual_confirmed && visual_guided.visual_probe_ran &&
+  expect_true(visual_confirmed && !visual_guided.visual_probe_ran &&
                   visual_guided.output.tracking_phase == TrackingPhase::kSuspected &&
                   !visual_guided.output.accepted &&
                   visual_plan.predicted_bbox.width == 40.0F,
-              "one matching visual detection refreshes an already confirmed raw-pair inference crop: " +
+              "guarded crop does not launch a competing visual detector request: " +
                   std::to_string(visual_confirmed) + "/" +
                   std::to_string(visual_guided.visual_probe_ran) + "/" +
                   std::to_string(visual_guided.visual_raw_pair_crop_refreshed) + "/" +
@@ -1706,10 +1706,10 @@ void test_suspected_detector_crop(const nanotrack::ImageView& image) {
                   std::to_string(visual_guided.output.accepted) + "/" +
                   std::to_string(visual_plan.predicted_bbox.width) + "/" +
                   std::to_string(visual_guided.visual_probe_nearest_bbox.has_value()));
-  expect_true(duplicate_visual_confirmed && duplicate_visual_guided.visual_probe_ran &&
+  expect_true(duplicate_visual_confirmed && !duplicate_visual_guided.visual_probe_ran &&
                   !duplicate_visual_guided.visual_raw_pair_crop_refreshed &&
                   duplicate_visual_plan.predicted_bbox.width == 40.0F,
-              "duplicate visual candidates cannot refresh the confirmed crop");
+              "guarded crop keeps its detector worker priority");
 }
 
 void test_tracking_safe_retry_opt_in(const nanotrack::ImageView& image) {
@@ -2602,6 +2602,15 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     if (expanded_decoded) detector.blocking_batch = batch;
     const auto probed = runtime.process_frame(image, 6,
         short_guard_gap ? 320 : 240);
+    if (guard_batches) {
+      expect_true(detector.blocking_calls == 0 &&
+                      !probed.visual_probe_ran &&
+                      (probed.detector.request_submitted ||
+                       probed.detector.batch_received ||
+                       probed.guard_stream_active),
+                  "guarded visual evidence reuses asynchronous guard work");
+      return;
+    }
     expect_true(probed.visual_probe_hit,
                 "same-frame detector sees the tracker-sized target");
     if (expanded_decoded) {
@@ -3102,9 +3111,10 @@ void test_visual_probe_preserves_pending_guard_detection() {
     if (variant==2) detector.fail_next_poll = true;
     const auto deferred = runtime.process_frame(image,7,280);
     expect_true(detector.blocking_calls == 0 &&
-                    (deferred.visual_probe_deferred_pending_detector ||
-                     deferred.detector.batch_received || !detector.enabled),
-                "visual request does not discard pending guard work");
+                    !deferred.visual_probe_ran &&
+                    (!detector.ready || deferred.detector.batch_received ||
+                     !detector.enabled),
+                "guard work keeps detector priority without an extra visual request");
     if (variant==2) {
       expect_true(!deferred.detector.error.empty() && !detector.enabled,
                   "pending detector failure reaches normal runtime error handling");
@@ -3125,9 +3135,10 @@ void test_visual_probe_preserves_pending_guard_detection() {
                 "the original guard result is consumed and contributes one confirmation");
     const auto local=runtime.process_frame(image,next,next*40);
     expect_true(detector.blocking_calls == 0 &&
-                    (local.visual_probe_ran || local.detector.batch_received ||
-                     local.detector.request_submitted),
-                "visual work resumes asynchronously after guard work is consumed");
+                    !local.visual_probe_ran &&
+                    (local.detector.batch_received || local.detector.request_submitted ||
+                     local.guard_stream_active),
+                "guard continues asynchronously after its prior result is consumed");
   }
 }
 
@@ -3199,37 +3210,17 @@ void test_guarded_visual_miss_revocation() {
                   [](const RuntimeFrameResult& frame) {
                     return frame.suspected_detector_guard_applied;
                   }), "test fixture must first corroborate a visible NanoTrack target");
-  int misses = 0;
-  bool two_misses_searched = false;
-  for (const auto& frame : guarded) {
-    if (frame.visual_probe_ran && !frame.visual_probe_hit) {
-      ++misses;
-      if (misses == 2 && !frame.plan.visual_occlusion_search) {
-        two_misses_searched = true;
-      }
-    } else {
-      misses = 0;
-    }
-  }
-  expect_true(two_misses_searched,
-              "two fresh visual misses do not alone force search");
+  expect_true(std::none_of(guarded.begin(), guarded.end(),
+                  [](const RuntimeFrameResult& frame) {
+                    return frame.visual_probe_ran;
+                  }),
+              "guarded suspicion does not submit a competing visual request");
   const auto paired = run(true, true);
-  int paired_misses = 0;
-  bool paired_miss_preserved = false;
-  for (const auto& frame : paired) {
-    if (frame.visual_probe_ran && !frame.visual_probe_hit) {
-      ++paired_misses;
-      if (paired_misses == 2 && !frame.plan.visual_occlusion_search &&
-          frame.output.tracking_phase != TrackingPhase::kSearching) {
-        paired_miss_preserved = true;
-      }
-    } else {
-      paired_misses = 0;
-    }
-  }
-  expect_true(paired_miss_preserved,
-              "detector misses cannot veto two strong continuous tracker heads: misses=" +
-                  std::to_string(paired_misses) + " last_phase=" +
+  expect_true(std::none_of(paired.begin(), paired.end(),
+                  [](const RuntimeFrameResult& frame) {
+                    return frame.output.tracking_phase == TrackingPhase::kSearching;
+                  }),
+              "detector guard misses cannot veto two strong continuous tracker heads: last_phase=" +
                   std::to_string(static_cast<int>(paired.back().output.tracking_phase)) +
                   " last_visual=" +
                   std::to_string(paired.back().plan.visual_occlusion_search));

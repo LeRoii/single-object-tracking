@@ -236,6 +236,7 @@ class LongTermRuntime {
   };
   std::optional<VisualSearchHint> pending_visual_hint_;
   bool visual_request_pending_ = false;
+  std::optional<DetectorBatch> pending_guard_visual_batch_;
   struct GuardObservation {
     std::uint64_t frame_id = 0;
     BBox recent_bbox{};

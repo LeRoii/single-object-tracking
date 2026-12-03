@@ -337,6 +337,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   visual_streak_ambiguous_ = false;
   pending_visual_hint_.reset();
   visual_request_pending_ = false;
+  pending_guard_visual_batch_.reset();
   guard_observations_.clear();
   last_guard_request_ms_.reset();
   last_guard_batch_frame_id_.reset();
@@ -742,9 +743,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // evidence. Neither establishes that the tracker has lost its target.
   (void)lower_band_crossing;
   std::optional<DetectorBatch> visual_batch;
+  if (pending_guard_visual_batch_)
+    visual_batch = pending_guard_visual_batch_;
   if (visual_request_pending_ && !detector_.available())
     visual_request_pending_ = false;
-  if (visual_request_pending_) {
+  if (!visual_batch && visual_request_pending_) {
     try {
       if (prefetched_batch) {
         visual_batch = std::move(prefetched_batch);
@@ -821,6 +824,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       // A completed visual request may inform this frame's visibility logic;
       // any new request runs in the worker for a later frame.
       if (visual_batch &&
+          (visual_batch->purpose == DetectorRequestPurpose::kVisualOcclusion ||
+           visual_batch->purpose == DetectorRequestPurpose::kSuspectedValidation) &&
           visual_batch->source_frame_id <= frame_id &&
           timestamp_ms >= visual_batch->source_timestamp_ms &&
           timestamp_ms - visual_batch->source_timestamp_ms <=
@@ -922,7 +927,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           result.visual_raw_pair_crop_refreshed = true;
         }
         const bool motion_hit =
-            detected.purpose == DetectorRequestPurpose::kVisualOcclusion &&
+            visual_batch_valid &&
             nearest_distance <= visual_suspect_max_center_px_ &&
             nearest_confidence >= visual_suspect_min_confidence_;
         // A stale motion center may lag a still-visible car. A unique
@@ -949,7 +954,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           result.visual_probe_nearest_distance_px = nearest_distance;
         }
       }
-      if (!result.detector.request_submitted && detector_.can_submit()) {
+      // The SUSPECTED guard already runs local detector requests and needs
+      // consecutive fresh results. Do not let a second visual request occupy
+      // its single worker or delay the guard confirmation.
+      if (!guard_config.suspected_detector_guard_enabled &&
+          !result.detector.request_submitted && detector_.can_submit()) {
         const auto crop = make_visual_crop(image, result.plan.motion_predicted_bbox);
         const DetectorRequest request{frame_id, timestamp_ms,
             BBox{static_cast<float>(crop.left), static_cast<float>(crop.top),
@@ -965,7 +974,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         } catch (const std::exception& error) {
           result.detector.error = error.what();
         }
-      } else if (!result.detector.request_submitted) {
+      } else if (!guard_config.suspected_detector_guard_enabled &&
+                 !result.detector.request_submitted) {
         result.visual_probe_deferred_pending_detector = true;
       }
     }
@@ -2555,6 +2565,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   instance_guide_ = std::move(next_instance_guide);
   instance_guide_seed_pending_ = next_instance_guide_seed_pending;
   if (visual_suspect_bright_ratio_ > 0.0F &&
+      !guard_config.suspected_detector_guard_enabled &&
       previous_output_phase_ != TrackingPhase::kSuspected &&
       result.output.tracking_phase == TrackingPhase::kSuspected &&
       result.target_class.target_class_id == 2 &&
@@ -2609,6 +2620,15 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (result.output.accepted && result.output.observation_valid)
     initialization_seed_pending_ = false;
   result.initialization_seed_unverified = initialization_seed_pending_;
+  pending_guard_visual_batch_.reset();
+  if (guard_config.suspected_detector_guard_enabled && detector_batch &&
+      detector_batch->purpose == DetectorRequestPurpose::kSuspectedValidation &&
+      detector_batch->source_frame_id <= frame_id &&
+      result.output.tracking_phase == TrackingPhase::kSuspected) {
+    // Reuse the guard's fresh detector output as next frame's visual evidence.
+    // This avoids a competing detector request on the single worker.
+    pending_guard_visual_batch_ = *detector_batch;
+  }
   if (initialization_seed_pending_) {
     result.output.control_valid = false;
     result.output.motion_control_authorized = false;
