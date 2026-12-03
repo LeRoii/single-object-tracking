@@ -2,6 +2,18 @@
 
 **当前用户范围：后续只测试官方 NanoTrack 权重，不再测试 g5000；2026-12-03 的录像回放保存并压缩视频，随后异步 detector 对照明确要求不保存视频。历史 g5000 证据原样保留。**
 
+
+## 2026-12-03T22:25:51+08:00 最新 Debug 独立部署 RK3588
+
+- 本分支 `Debug`、工作树 `/home/u20/.codex/worktrees/integrate-adaptive-debug/single-object-tracking`，开始 HEAD/source commit `5e623e08b5261d850bb53ab47a8c4078e126c7f1`，工作区干净；本条为部署记录提交，不改变算法源码。部署目录 `/home/neardi/Project/SOT/nt-debug-5e623e0`，`source.tar.gz` SHA-256 `2663e062b35bc95baaf182691f1dc3b1af73d03d2376da9dd825bb617242fcf2`，`bin/nanotrack_v3` SHA-256 `b74278b7b99f32ff66cc08e7b9351c4b7fa11797ae54614139b9909ba988127b`，`start-debug.sh` SHA-256 `7314f4326972b0a95b5fe3470ef5bd7f0fc6c01274b88cbc990e311c6b49da9c`。已核对 main/Debug 通用算法源码一致，差异限交互代码。
+- RK3588 Linux 6.1.84、RKNN API 2.1.0/driver 0.9.8，运行库 SHA-256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。官方 NanoTrack manifest/template/search/head SHA-256 `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261` / `eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55` / `d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee` / `4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5`；416 detector RKNN/manifest/labels SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。`config/interactive.conf` SHA-256 `23c48332ffb7ecd421e792dccc7c91d75e6540f7e341c65b303189e16ec4d495`，控制器配置 SHA-256 `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`。
+- 板端原生 `cmake -S rk3566/nanotrack_v3 -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=ON -DRKNN_INCLUDE_DIR=/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets -DRKNN_LIBRARY=/usr/lib/librknnrt.so`、`cmake --build build -j4`、`ctest --test-dir build --output-on-failure -j4`：26/26 PASS，日志留根目录。初次烟测因部署根缺控制器配置失败，已从精确源码归档补齐并复测；用 `config/smoke.conf`（仅 `interactive=false`）、官方权重、`--bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 10 --output-video ''` 真正推理 exit0，CSV 12 行（表头、初始化及 10 帧），SHA-256 `ec0cb94bdd550f142c7f7a1927ee775abd092524c5f79db1420215da72329ceb`，日志 SHA-256 `a70c39f8ac113750711fc10eb998ea596bae031a136f96603bb3f5afe3984ea1`，session SHA-256 `66a20b03c1d2adfd565c42846a1f7d1c302e6c0226fd2bec35a0d24939482f87`，保留 `runs/deploy-smoke/`。`bash -n start-debug.sh` 与 `./start-debug.sh --help` 均 exit0。未自动点击 GUI，也未进行吊舱验收。
+- 人工启动：`cd /home/neardi/Project/SOT/nt-debug-5e623e0 && ./start-debug.sh official`。默认 `DISPLAY=:0`；按 R 后单击选目标、D 切换显示/调试、Q 退出。脚本每次创建 `runs/manual-official-*`，保存 `frames.csv`、`session.json`、`run.log`，不保存视频。本部署是用户交互试验程序，正式两目标真值评分未因部署变为通过；生产 handoff 仍 HOLD。
+
+### Handoff
+
+- 后续人工结果请携带本部署目录中的运行子目录；算法来源固定为 `5e623e0`，源码/程序/config/model/输入身份见上文。
+
 ## 2026-12-03T22:12:00+08:00 异步漂移纠偏候选 RK3588 双次回放及真值回归
 
 - 消费源码提交 `codex/async-drift-correction@1d78784b5cabb5275ed139e30fee8b6fcf82d695`；隔离板端根 `/home/neardi/Project/SOT/nt-async-drift-1d78784`，`source.tar.gz` SHA-256 `db90dbb16d498ae8001234656b65b032f3eef6054ebeb3435cca254d8fb7c878`，原生程序 `build/nanotrack_v3` SHA-256 `b74278b7b99f32ff66cc08e7b9351c4b7fa11797ae54614139b9909ba988127b`。Linux 6.1.84、RKNN API 2.1.0/driver 0.9.8、`/usr/lib/librknnrt.so` SHA-256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。`cmake -S rk3566/nanotrack_v3 -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=ON -DRKNN_INCLUDE_DIR=/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets -DRKNN_LIBRARY=/usr/lib/librknnrt.so`、`cmake --build build -j4`、`ctest --test-dir build --output-on-failure -j4`：26/26 PASS；保留 `cmake.log`、`build.log`、`ctest.log`。
