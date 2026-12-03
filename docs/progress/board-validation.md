@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-03T10:59:07+08:00 精确同初框旧基线与保守中心候选
+
+- RK3588 上使用旧程序 `/home/neardi/Project/SOT/nt-display-guard-74a185e/bin/nanotrack_v3`，SHA-256 `04b2b24db7f25a3f08392d520b4333f98ce278e4d3b6e60fcecb46a5f7516d17`，配置 SHA-256 `13b1316dbb5c139a134d4a51372f03be1b10c03e648ae33d0325b50af8fbd3cb`，官方 NanoTrack、同一 416 detector 与 `seq1.mov`，用 `/tmp/nt-baseline-exact-run.sh`（SHA-256 `a8d1efd175142c7a20046b12de6f096a9fbd10c3bf42dffda186c3d946063385`）执行与候选相同的 `--bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video ''` 全段回放。exit0、2877 帧，**仅 1056–1058 搜索，1059 重捕**，后段持续 TRACKING；CSV/log/json `/home/neardi/Project/SOT/nt-display-guard-74a185e/runs/seq1-exact-584952.{csv,log,json}` SHA-256 `49cad70e18fe0f3921e4360d34bf186502a2f7d249e0ea32455ceee349a758a8` / `77b13e435ed186e63d0c2427b4dc76a3b525902553d68afc4e36ddb9b4b523b6` / `8d054fd9139f85852658e3ae53c3deecd06c9b4932b3f2ca22c2f35cb8e996f8`，主机只读副本 `/tmp/nt-baseline-exact-584952.{csv,log,json}`。这才是后续候选的同初框全段安全对照；较早 `74a185e` CSV 的初框不同。
+- 在上节 20% 限步候选基础上，局部 Recent/Safe 两路只验证同一目标，内部位置使用原始 NanoTrack Recent 中心，避免探针裁剪改变响应峰位置而把运动中心推走；要求两路相对原始中心也近。主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`：25/25 PASS；单测额外确认探针中心偏移 10px 时仍保留原始中心。算法提交为本条所在提交，板端完整回放待补。
+
+### Handoff
+
+- 本保守候选若搜索和后段身份仍差于同初框旧基线，就撤回，不合 main/Debug。
+
 ## 2026-12-03T10:55:57+08:00 直接缩至 detector 尺寸引发后段长搜索；改成限步尺寸试验
 
 - 修正源码 `codex/position-first-scale-correction@5f4c92820354627bf4655e92bed31721b63b17ed`，从首轮失败分支承接，主机 CTest 25/25、RK3588 隔离目录 `/home/neardi/Project/SOT/nt-position-5f4c928` 原生 CTest 26/26。源码包 `/tmp/nt-position-5f4c928.tar.gz` SHA-256 `16228c2e1f561590fcbd451e1206d7dd69e280d5fad11e69dca735ce52d4580f`、脚本 `/tmp/nt-position-5f4c928-board.sh` SHA-256 `e1e9f6e3b23dbdc0ee44d14ddab21a83b9807b6e8bf564903ba048f23f466efb`、程序 SHA-256 `1e04dfc80fa26cdde813dbcc01975f6e1f56c806fcff6223c90f9ccc8072b87b`。416 detector/manifest/labels、官方 NanoTrack、`seq1.mov` 身份同上节；回放配置 SHA-256 `bf7b84dfef25eb10d1fe842a608fd9fb93c4089a62d69bf4625c7a39efbc1111`。执行同上节精确初框与完整 2877 帧无录像命令，exit0；板端 CSV/log/json SHA-256 `82abf736e0399858a43372b3bfe1ccaa691611e2e7abfd51db260df204c4a1ec` / `9a05c03b44f3e89e730c8318542aa7ecc6768a7e6c1480b91ca18bdc715ef327` / `bc3990c3a6f48e41c94562226c8d3c73421c20a9b6753325294378f9d4f49ea9`，主机只读副本 `/tmp/nt-position-5f4c928.{csv,log,json}`。

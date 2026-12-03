@@ -728,11 +728,18 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             bbox_iou(a->bbox, b->bbox) >= 0.80F &&
             center_distance(a->bbox, b->bbox) <= 0.12F * diagonal &&
             center_distance(a->bbox, detection) <= 0.18F * diagonal &&
-            center_distance(b->bbox, detection) <= 0.18F * diagonal) {
-          const float cx = 0.5F * (a->bbox.x + 0.5F * a->bbox.width +
-                                   b->bbox.x + 0.5F * b->bbox.width);
-          const float cy = 0.5F * (a->bbox.y + 0.5F * a->bbox.height +
-                                   b->bbox.y + 0.5F * b->bbox.height);
+            center_distance(b->bbox, detection) <= 0.18F * diagonal &&
+            center_distance(a->bbox, original_recent->bbox) <=
+                0.18F * diagonal &&
+            center_distance(b->bbox, original_recent->bbox) <=
+                0.18F * diagonal) {
+          // Keep the already accepted observation's center trajectory. The
+          // local probe has a different crop and may shift its peak despite
+          // verifying the same object.
+          const float cx = original_recent->bbox.x +
+                           0.5F * original_recent->bbox.width;
+          const float cy = original_recent->bbox.y +
+                           0.5F * original_recent->bbox.height;
           // Move internal size at most 20% per independent detector update.
           // Keep a margin around the detector envelope so a partial-object
           // detection cannot immediately collapse the next search crop.

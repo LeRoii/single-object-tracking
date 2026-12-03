@@ -3714,6 +3714,7 @@ void test_display_hit_before_suspicion(const nanotrack::ImageView& image) {
 
 void test_position_verified_detector_scale(const nanotrack::ImageView& image) {
   using namespace nanotrack;
+  struct ScaleResult { bool applied; float width; float center_x; };
   const auto run = [&](bool weak_probe, bool ambiguous_detection,
                        bool displaced_probe = false) {
     ControllerConfig config;
@@ -3731,12 +3732,12 @@ void test_position_verified_detector_scale(const nanotrack::ImageView& image) {
     tracker.on_infer = [&] {
       const auto& plan = tracker.inferred_plans.back();
       tracker.observation_override.reset();
-      if ((!weak_probe && !displaced_probe) || !plan.tentative_visual_crop) return;
+      if (!plan.tentative_visual_crop) return;
       const ResponseMetrics metrics = weak_probe
           ? ResponseMetrics{0.40F, 0.40F, 2.0F, 3.0F, 0.02F}
           : ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F};
       const BBox probe_box = displaced_probe ? BBox{100, 20, 80, 80}
-                                               : BBox{50, 20, 80, 80};
+                                               : BBox{60, 20, 80, 80};
       tracker.observation_override = std::vector<TrackerObservation>{
           TrackerObservation{plan.frame_id, plan.timestamp_ms,
                              probe_box, metrics,
@@ -3755,26 +3756,32 @@ void test_position_verified_detector_scale(const nanotrack::ImageView& image) {
     runtime.initialize(image, BBox{50, 20, 80, 80}, 0, 0);
     bool applied = false;
     float corrected_width = 0.0F;
+    float corrected_center_x = 0.0F;
     for (int frame = 1; frame <= 8; ++frame) {
       const auto result = runtime.process_frame(image, frame, frame * 40);
-      if (result.detector_verified_scale_applied && !applied)
+      if (result.detector_verified_scale_applied && !applied) {
         corrected_width = runtime.controller().current_bbox().width;
+        corrected_center_x = runtime.controller().current_bbox().x +
+            0.5F * corrected_width;
+      }
       applied = applied || result.detector_verified_scale_applied;
     }
-    return std::pair{applied, applied ? corrected_width :
-        runtime.controller().current_bbox().width};
+    const auto& final = runtime.controller().current_bbox();
+    return ScaleResult{applied, applied ? corrected_width : final.width,
+        applied ? corrected_center_x : final.x + 0.5F * final.width};
   };
-  const auto [accepted, accepted_width] = run(false, false);
-  expect_true(accepted && std::fabs(accepted_width - 64.0F) < 0.01F,
-              "two detector hits and position-consistent tracker heads correct internal size");
-  const auto [weak, weak_width] = run(true, false);
-  expect_true(!weak && weak_width >= 79.0F,
+  const auto [accepted, accepted_width, accepted_center] = run(false, false);
+  expect_true(accepted && std::fabs(accepted_width - 64.0F) < 0.01F &&
+                  std::fabs(accepted_center - 90.0F) < 0.01F,
+              "two detector hits correct internal size without shifting original tracker center");
+  const auto weak = run(true, false);
+  expect_true(!weak.applied && weak.width >= 79.0F,
               "weak local tracker heads cannot authorize detector size");
-  const auto [ambiguous, ambiguous_width] = run(false, true);
-  expect_true(!ambiguous && ambiguous_width >= 79.0F,
+  const auto ambiguous = run(false, true);
+  expect_true(!ambiguous.applied && ambiguous.width >= 79.0F,
               "ambiguous detections cannot authorize internal size");
-  const auto [displaced, displaced_width] = run(false, false, true);
-  expect_true(!displaced && displaced_width >= 79.0F,
+  const auto displaced = run(false, false, true);
+  expect_true(!displaced.applied && displaced.width >= 79.0F,
               "strong but position-inconsistent tracker heads cannot authorize size");
 }
 
