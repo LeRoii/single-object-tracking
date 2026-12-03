@@ -731,8 +731,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           result.plan.detector_verified_scale_bbox = clip_bbox(
               {cx - 0.5F * detection.width, cy - 0.5F * detection.height,
                detection.width, detection.height}, image.width, image.height);
-          result.observations = std::move(probe);
-          result.template_heads = probe_heads;
+          // Keep the ordinary observation for controller quality and motion
+          // evaluation. The local crop changes response statistics and box
+          // size; substituting it can spuriously enter SEARCHING even though
+          // the original observation is reliable.
         }
       }
     }

@@ -2,6 +2,15 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-03T10:47:00+08:00 首轮板端回放发现探针观测替换回归，修正后复测
+
+- 首轮源码 `codex/position-first-scale-correction@3b3b2e700b96071f326b4a6234f6bf8c678217a1`，隔离板端目录 `/home/neardi/Project/SOT/nt-position-3b3b2e7`。源码包 `/tmp/nt-position-3b3b2e7.tar.gz` SHA-256 `c7a22b66bcb66fb35e6681e02b4a6575c46a7cacaf186f260526d510888f1058`；构建脚本 `/tmp/nt-position-3b3b2e7-board.sh` SHA-256 `27628e74f457e43a037feb71a72dd42a848f1b97c07c6624d70557f3c62330af`。RK3588 原生 CTest 26/26 PASS，程序 SHA-256 `1921b65192f8b591702b96c723e288c5a06299d731cc720e0547bbe4fd35963c`。416 detector/manifest/labels SHA-256 分别 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`，官方 NanoTrack、`seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`、回放配置 SHA-256 `15903e6f519b5823243440b12fb8e91705d28a8aca051bd109bebf96cfaec0c1`。命令：`./bin/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-manual-init.csv --session-metadata runs/seq1-manual-init.json`，exit0、2877 帧、不录像。CSV/log/json SHA-256 `f6e5f6fb772a68b4854302acade02b6e06118ddd2cbc89935b8260be86813dfc` / `129116cd34751d907e8341ea12cdf14528124fda5da044439e60fb1a30d98d3a` / `855d41738494f5e8fb40e925e1f7f86644dcd920f7aea948802c6b92e193cf23`；主机只读副本 `/tmp/nt-position-3b3b2e7.{csv,log,json}`。
+- 与同初框旧诊断回放比，0–934 帧跟踪框/状态逐行一致；935 帧首次差异，旧版 TRACKING 且接受，新版因把局部探针框替换原始观测而以 `OBSERVATION_LOST` 进入 SEARCHING，持续 935–947，948 重捕。尺度修正只在 961、1495、2665 触发，错过 935 的第一机会。**首轮判定失败**，不部署为用户启动版。下个源码提交保留局部探针仅用于身份/中心验证，不替换控制器的原始观测，重新跑同命令。
+
+### Handoff
+
+- 首轮 `3b3b2e7` 不供 main/Debug/生产消费；修正后的板端整段结果决定是否继续。
+
 ## 2026-12-03T10:39:19+08:00 位置优先的内部尺度修正候选
 
 - 工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，新分支 `codex/position-first-scale-correction`，基线为已撤回不安全探针的恢复提交 `acd35c89249d1fbdc3113c6dd0850d9cf5ea5e44`，起始工作树干净。算法提交为本条所在提交；`main@f882283`、`Debug@659f65b` 和协调契约 `6d052b` 均未自动接纳此候选。
