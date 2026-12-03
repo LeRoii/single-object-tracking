@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-03T10:55:57+08:00 直接缩至 detector 尺寸引发后段长搜索；改成限步尺寸试验
+
+- 修正源码 `codex/position-first-scale-correction@5f4c92820354627bf4655e92bed31721b63b17ed`，从首轮失败分支承接，主机 CTest 25/25、RK3588 隔离目录 `/home/neardi/Project/SOT/nt-position-5f4c928` 原生 CTest 26/26。源码包 `/tmp/nt-position-5f4c928.tar.gz` SHA-256 `16228c2e1f561590fcbd451e1206d7dd69e280d5fad11e69dca735ce52d4580f`、脚本 `/tmp/nt-position-5f4c928-board.sh` SHA-256 `e1e9f6e3b23dbdc0ee44d14ddab21a83b9807b6e8bf564903ba048f23f466efb`、程序 SHA-256 `1e04dfc80fa26cdde813dbcc01975f6e1f56c806fcff6223c90f9ccc8072b87b`。416 detector/manifest/labels、官方 NanoTrack、`seq1.mov` 身份同上节；回放配置 SHA-256 `bf7b84dfef25eb10d1fe842a608fd9fb93c4089a62d69bf4625c7a39efbc1111`。执行同上节精确初框与完整 2877 帧无录像命令，exit0；板端 CSV/log/json SHA-256 `82abf736e0399858a43372b3bfe1ccaa691611e2e7abfd51db260df204c4a1ec` / `9a05c03b44f3e89e730c8318542aa7ecc6768a7e6c1480b91ca18bdc715ef327` / `bc3990c3a6f48e41c94562226c8d3c73421c20a9b6753325294378f9d4f49ea9`，主机只读副本 `/tmp/nt-position-5f4c928.{csv,log,json}`。
+- 0–934 帧与同初框诊断旧回放完全一致；935 帧实际 `DETECTOR_VERIFIED_SCALE`，仍 TRACKING。1000 帧内部/输出框约 59×61，旧版同初框 0–1024 诊断约 89×87，显示约 43×48；尺寸差得到纠正。但 1436 帧 `SUSPICION_ESCALATED` 进入 SEARCHING，此后直至 2876 仍未重捕，共 **1441 帧搜索**，身份连续性明显退化，判定失败。935 帧从约 137×103 直接缩到检测约 72×72，使后续搜索裁剪过紧，是与轨迹相符的风险解释；尚未用真值逐帧判定唯一根因。
+- 本提交改为每次独立 detector 尺寸更新最多缩小内部宽高 20%，且保留至少检测宽高的 115% 范围；同一检测来源不重复重设，探针要求实际执行 Recent 与 Safe 两个不同模板。主机重新 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`，25/25 PASS；单测期望改为 80→64 的限步修正。新版仅是候选，板端结果待补。
+
+### Handoff
+
+- `5f4c928` 不供 main/Debug/生产消费。下一候选须用同初框整段回放，重点比较 935、900–1024、1376–1436、后半段和重捕；若仍长搜索则撤回。
+
 ## 2026-12-03T10:47:00+08:00 首轮板端回放发现探针观测替换回归，修正后复测
 
 - 首轮源码 `codex/position-first-scale-correction@3b3b2e700b96071f326b4a6234f6bf8c678217a1`，隔离板端目录 `/home/neardi/Project/SOT/nt-position-3b3b2e7`。源码包 `/tmp/nt-position-3b3b2e7.tar.gz` SHA-256 `c7a22b66bcb66fb35e6681e02b4a6575c46a7cacaf186f260526d510888f1058`；构建脚本 `/tmp/nt-position-3b3b2e7-board.sh` SHA-256 `27628e74f457e43a037feb71a72dd42a848f1b97c07c6624d70557f3c62330af`。RK3588 原生 CTest 26/26 PASS，程序 SHA-256 `1921b65192f8b591702b96c723e288c5a06299d731cc720e0547bbe4fd35963c`。416 detector/manifest/labels SHA-256 分别 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`，官方 NanoTrack、`seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`、回放配置 SHA-256 `15903e6f519b5823243440b12fb8e91705d28a8aca051bd109bebf96cfaec0c1`。命令：`./bin/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-manual-init.csv --session-metadata runs/seq1-manual-init.json`，exit0、2877 帧、不录像。CSV/log/json SHA-256 `f6e5f6fb772a68b4854302acade02b6e06118ddd2cbc89935b8260be86813dfc` / `129116cd34751d907e8341ea12cdf14528124fda5da044439e60fb1a30d98d3a` / `855d41738494f5e8fb40e925e1f7f86644dcd920f7aea948802c6b92e193cf23`；主机只读副本 `/tmp/nt-position-3b3b2e7.{csv,log,json}`。

@@ -381,6 +381,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   tracking_size_candidate_hits_ = 0;
   confirmed_tracking_size_candidate_.reset();
   confirmed_tracking_size_source_ms_.reset();
+  last_detector_scale_source_ms_.reset();
   last_tracking_size_batch_frame_id_.reset();
   pending_full_object_crop_.reset();
   pending_full_object_crop_ms_.reset();
@@ -665,6 +666,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     // the same target. The detector must already have two independent hits.
     if (confirmed_tracking_size_candidate_ &&
         confirmed_tracking_size_source_ms_ &&
+        (!last_detector_scale_source_ms_ ||
+         *confirmed_tracking_size_source_ms_ > *last_detector_scale_source_ms_) &&
         result.plan.tracking_phase == TrackingPhase::kTracking &&
         !controller_.recent_probation_ && !controller_.recovery_probation_ &&
         !result.full_object_crop_applied && !result.instance_guide_applied &&
@@ -718,7 +721,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
               m.apce >= guard_config.reliable_apce &&
               m.peak_margin >= guard_config.reliable_peak_margin;
         };
-        if (a != probe.end() && b != probe.end() &&
+        if (probe_heads.recent && probe_heads.safe &&
+            !probe_heads.safe_reused_recent &&
+            a != probe.end() && b != probe.end() &&
             reliable(*a) && reliable(*b) &&
             bbox_iou(a->bbox, b->bbox) >= 0.80F &&
             center_distance(a->bbox, b->bbox) <= 0.12F * diagonal &&
@@ -728,9 +733,16 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                    b->bbox.x + 0.5F * b->bbox.width);
           const float cy = 0.5F * (a->bbox.y + 0.5F * a->bbox.height +
                                    b->bbox.y + 0.5F * b->bbox.height);
+          // Move internal size at most 20% per independent detector update.
+          // Keep a margin around the detector envelope so a partial-object
+          // detection cannot immediately collapse the next search crop.
+          const float width = std::max(0.80F * trusted.width,
+                                       1.15F * detection.width);
+          const float height = std::max(0.80F * trusted.height,
+                                        1.15F * detection.height);
           result.plan.detector_verified_scale_bbox = clip_bbox(
-              {cx - 0.5F * detection.width, cy - 0.5F * detection.height,
-               detection.width, detection.height}, image.width, image.height);
+              {cx - 0.5F * width, cy - 0.5F * height,
+               width, height}, image.width, image.height);
           // Keep the ordinary observation for controller quality and motion
           // evaluation. The local crop changes response statistics and box
           // size; substituting it can spuriously enter SEARCHING even though
@@ -1783,6 +1795,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   result.detector_verified_scale_applied =
       std::string_view(result.output.motion_gate_reason) ==
       "DETECTOR_VERIFIED_SCALE";
+  if (result.detector_verified_scale_applied)
+    last_detector_scale_source_ms_ = confirmed_tracking_size_source_ms_;
   result.full_object_tracker_reanchored =
       result.output.accepted && result.plan.full_object_tracker_reanchor_bbox &&
       (std::string_view(result.output.motion_gate_reason) ==

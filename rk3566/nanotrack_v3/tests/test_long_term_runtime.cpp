@@ -3765,7 +3765,7 @@ void test_position_verified_detector_scale(const nanotrack::ImageView& image) {
         runtime.controller().current_bbox().width};
   };
   const auto [accepted, accepted_width] = run(false, false);
-  expect_true(accepted && std::fabs(accepted_width - 50.0F) < 0.01F,
+  expect_true(accepted && std::fabs(accepted_width - 64.0F) < 0.01F,
               "two detector hits and position-consistent tracker heads correct internal size");
   const auto [weak, weak_width] = run(true, false);
   expect_true(!weak && weak_width >= 79.0F,
