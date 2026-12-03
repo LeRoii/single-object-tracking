@@ -2654,6 +2654,25 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
         expect_true(!probed.visual_local_verified &&
                         !probed.plan.visual_occlusion_search,
                     "weak local response or detector confidence is inconclusive");
+        if (apce == 7.0F && detector_confidence == 0.8F)
+          expect_true(probed.visual_local_probe_crop.has_value(),
+                      "strong unique detection still supplies a tentative hint");
+        if (probed.visual_local_probe_crop) {
+          const auto continued = runtime.process_frame(image, 7, 280);
+          if (apce == 7.0F && detector_confidence == 0.8F) {
+            expect_true(continued.visual_local_crop_reused &&
+                            !continued.visual_local_verified,
+                        "weak next-frame heads must reject a fresh detector search hint");
+          }
+          if (continued.visual_local_crop_reused &&
+              !continued.visual_local_verified) {
+            expect_true(continued.observations.empty() &&
+                            continued.visual_primary_observations.size() == 2 &&
+                            !continued.output.accepted &&
+                            !continued.output.control_valid,
+                        "unverified next-frame crop cannot authorize control");
+          }
+        }
         return;
       }
       expect_true(!probed.visual_local_verified &&

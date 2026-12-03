@@ -1289,6 +1289,12 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     if (result.visual_local_verified) {
       result.plan.visual_local_verified = true;
       result.plan.visual_occlusion_search = false;
+    } else if (result.visual_local_crop_reused) {
+      // The detector hint changed the ordinary tracker search location. If
+      // Recent and Safe do not verify it, keep their outputs for diagnostics
+      // but do not let this speculative crop update tracking or control.
+      result.visual_primary_observations = result.observations;
+      result.observations.clear();
     }
   }
   if (guard_stream && !result.detector.request_submitted &&

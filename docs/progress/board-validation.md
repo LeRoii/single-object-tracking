@@ -5,6 +5,7 @@
 - 分支 `codex/async-visual-nextframe`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，基线 `Debug@d259ee08136fd7732374bba959b4dc675aea7fb8`；源码提交见本条所在 Git 提交。调试交互沿用 Debug，算法变更尚未合入 main/Debug。
 - 怀疑遮挡时 detector 使用原始图像中的正方形 ROI，交由 416 模型直接缩放填满输入；删除 640 灰色画布及 320 中央缩放。结果保持原图坐标。检测通过 worker 异步提交和轮询；初始化分类、交互点击也通过 worker 执行，其中初始化必须等待类别结果。移除命令行同步 detector 入口。
 - 检测候选仅提示下一帧正常 NanoTrack 搜索位置；删除同帧额外 NanoTrack 局部推理。提示仅使用一帧，仍由 Recent/Safe 和控制器校验，未验证则清除。提交视觉请求前检查共享 detector 的空闲状态，保留已有恢复及守卫结果。
+- 主机审查后补强失败回退：若提示改变了正常搜索裁剪而 Recent/Safe 未共同验证，保留原始观察供诊断，但本帧不向控制器提交这些观察，避免错误框被接受；对应单测已覆盖。第一候选 `b7e8244e2adf73b3288464981a06ddddd0d4e162` 已在 RK3588 隔离目录 `/home/neardi/Project/SOT/nt-async-visual-b7e8244` 原生编译，`26/26 CTest PASS`，源码包 SHA-256 `560b71508bd5819fef3503c42ed7e719bed2127809658fd37d285338d96bf8de`，程序 SHA-256 `e2debb0f8a7796a87cea18b2eeb2c988e47b81b4397fc95ff18c51033d1a3df7`；该程序尚未跑视频，且不含本次补强，因此不是最终效果证据。
 - 主机命令 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-async-visual-host -DBUILD_TESTING=ON -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-async-visual-host -j4`、`ctest --test-dir /tmp/nt-async-visual-host --output-on-failure`；实际 `25/25 PASS`。本条不构成 RK3588 效果、真值或吊舱验收。
 
 ### Handoff
