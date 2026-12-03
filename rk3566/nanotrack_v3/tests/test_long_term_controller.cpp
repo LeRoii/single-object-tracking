@@ -3027,7 +3027,7 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
   using namespace nanotrack;
   const BBox target{100, 80, 80, 60};
   const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
-  for (int scenario = 0; scenario < 21; ++scenario) {
+  for (int scenario = 0; scenario < 22; ++scenario) {
     ControllerConfig config;
     config.motion_search_enabled = true;
     config.suspected_tracklet_hold_enabled = scenario != 0;
@@ -3067,7 +3067,9 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
     auto recent = reliable_observation(plan, TemplateKind::kRecent,
         scenario == 5 || (scenario >= 9 && scenario != 13 && scenario < 18)
             ? BBox{102, 82, 80, 60} : BBox{10, 190, 80, 60}, 6);
-    recent.metrics = scenario == 18 || scenario == 19 || scenario == 20
+    recent.metrics = scenario == 21 || scenario == 22
+        ? ResponseMetrics{.45F, .43F, 3.0F, 7.0F, .01F}
+        : scenario == 18 || scenario == 19 || scenario == 20
         ? ResponseMetrics{scenario == 19 ? .90F : .79F, .77F,
                           scenario == 20 ? 3.2F : 4.3F, 11.7F, .15F}
         : scenario == 16 || scenario == 17
@@ -3099,6 +3101,9 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
         : scenario == 11 || scenario == 12
         ? ResponseMetrics{.70F, .68F, scenario == 12 ? 3.0F : 4.1F,
                           10.0F, .01F}
+        : scenario == 21 || scenario == 22
+            ? ResponseMetrics{scenario == 21 ? .79999F : .799F,
+                              .78F, 4.5F, 10.0F, .05F}
         : scenario == 6 || scenario == 9 || scenario == 10
             ? ResponseMetrics{.65F, .63F, 4.1F, 10.0F, .05F}
         : scenario == 7
@@ -3108,7 +3113,8 @@ void test_suspected_tracklet_hold_requires_safe_continuity() {
                 : ResponseMetrics{.90F, .88F, 5.0F, 13.0F, .10F};
     const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
     if (scenario == 1 || scenario == 5 || scenario == 6 ||
-        scenario == 9 || scenario == 13 || scenario == 14 || scenario == 16) {
+        scenario == 9 || scenario == 13 || scenario == 14 || scenario == 16 ||
+        scenario == 21) {
       expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
                       output.selected_template ==
                           (scenario == 16 ? TemplateKind::kRecent : TemplateKind::kSafe) &&

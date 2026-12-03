@@ -146,7 +146,6 @@ struct RuntimeFrameResult {
   bool visual_probe_pair_presence = false;
   bool visual_probe_decoded_pair_presence = false;
   bool visual_probe_weak_pair_presence = false;
-  bool visual_probe_center_bridge = false;
   bool visual_probe_decoded_pair_corrob = false;
   int visual_probe_nearby_candidates = 0;
   std::optional<float> visual_probe_nearest_distance_px;
@@ -292,7 +291,6 @@ class LongTermRuntime {
   bool guard_stream_active_ = false;
   bool guard_protection_active_ = false;
   int guarded_visual_misses_ = 0;
-  int visual_center_bridge_streak_ = 0;
   TrackingPhase previous_output_phase_ = TrackingPhase::kInvalid;
 };
 

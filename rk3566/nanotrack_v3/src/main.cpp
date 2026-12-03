@@ -975,7 +975,6 @@ int main(int argc, char** argv) {
                   << " visual_confidence=" << result.visual_probe_nearest_confidence.value_or(-1.0F)
                   << " visual_corrob=" << result.visual_probe_target_corrob
                   << " visual_pair_presence=" << result.visual_probe_pair_presence
-                  << " visual_center_bridge=" << result.visual_probe_center_bridge
                   << " visual_weak_pair_presence=" << result.visual_probe_weak_pair_presence
                   << " decoded_pair=" << result.visual_probe_decoded_pair_corrob
                   << " accepted=" << result.output.accepted
