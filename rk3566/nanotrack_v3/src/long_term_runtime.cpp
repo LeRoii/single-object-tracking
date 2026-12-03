@@ -337,7 +337,6 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   visual_streak_ambiguous_ = false;
   pending_visual_hint_.reset();
   visual_request_pending_ = false;
-  pending_guard_visual_batch_.reset();
   guard_observations_.clear();
   last_guard_request_ms_.reset();
   last_guard_batch_frame_id_.reset();
@@ -743,8 +742,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // evidence. Neither establishes that the tracker has lost its target.
   (void)lower_band_crossing;
   std::optional<DetectorBatch> visual_batch;
-  if (pending_guard_visual_batch_)
-    visual_batch = pending_guard_visual_batch_;
   if (visual_request_pending_ && !detector_.available())
     visual_request_pending_ = false;
   if (!visual_batch && visual_request_pending_) {
@@ -824,8 +821,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       // A completed visual request may inform this frame's visibility logic;
       // any new request runs in the worker for a later frame.
       if (visual_batch &&
-          (visual_batch->purpose == DetectorRequestPurpose::kVisualOcclusion ||
-           visual_batch->purpose == DetectorRequestPurpose::kSuspectedValidation) &&
+          visual_batch->purpose == DetectorRequestPurpose::kVisualOcclusion &&
           visual_batch->source_frame_id <= frame_id &&
           timestamp_ms >= visual_batch->source_timestamp_ms &&
           timestamp_ms - visual_batch->source_timestamp_ms <=
@@ -2622,15 +2618,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (result.output.accepted && result.output.observation_valid)
     initialization_seed_pending_ = false;
   result.initialization_seed_unverified = initialization_seed_pending_;
-  pending_guard_visual_batch_.reset();
-  if (guard_config.suspected_detector_guard_enabled && detector_batch &&
-      detector_batch->purpose == DetectorRequestPurpose::kSuspectedValidation &&
-      detector_batch->source_frame_id <= frame_id &&
-      result.output.tracking_phase == TrackingPhase::kSuspected) {
-    // Reuse the guard's fresh detector output as next frame's visual evidence.
-    // This avoids a competing detector request on the single worker.
-    pending_guard_visual_batch_ = *detector_batch;
-  }
   if (initialization_seed_pending_) {
     result.output.control_valid = false;
     result.output.motion_control_authorized = false;

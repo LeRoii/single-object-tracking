@@ -2605,10 +2605,13 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     if (guard_batches) {
       expect_true(detector.blocking_calls == 0 &&
                       !probed.visual_probe_ran &&
+                      !probed.visual_probe_hit &&
+                      !probed.visual_raw_pair_crop_refreshed &&
+                      !probed.visual_local_probe_crop &&
                       (probed.detector.request_submitted ||
                        probed.detector.batch_received ||
                        probed.guard_stream_active),
-                  "guarded visual evidence reuses asynchronous guard work");
+                  "guard work remains async and does not enter the visual crop path");
       return;
     }
     expect_true(probed.visual_probe_hit,
