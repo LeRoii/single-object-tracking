@@ -308,11 +308,17 @@ std::optional<BBox> AdaptiveDisplayBox::select_candidate(
   for (const DetectorCandidate& candidate : batch.candidates) {
     if (candidate.class_id != *class_id || !valid_box(candidate.bbox)) continue;
     const BBox clipped = clip_bbox(candidate.bbox, frame_size_.width, frame_size_.height);
-    if (clipped.width <= 0.0F || clipped.height <= 0.0F ||
-        tx < clipped.x || tx > clipped.x + clipped.width ||
-        ty < clipped.y || ty > clipped.y + clipped.height) continue;
-    const float score = 0.7F * intersection_over_union(expected, padded(clipped, class_id)) +
-                        0.3F * candidate.confidence;
+    if (clipped.width <= 0.0F || clipped.height <= 0.0F) continue;
+    const float distance = std::hypot(tx - center_x(clipped),
+                                      ty - center_y(clipped));
+    // The detector can be a frame behind the tracker. A slightly displaced
+    // tracker center must not make the correct, shrinking object invisible.
+    const float scale = std::max(24.0F,
+        std::hypot(clipped.width, clipped.height));
+    if (distance > 0.65F * scale) continue;
+    const float score = 0.50F * (1.0F - distance / scale) +
+                        0.30F * intersection_over_union(expected, padded(clipped, class_id)) +
+                        0.20F * candidate.confidence;
     if (score > best_score) {
       runner_score = best_score;
       best_score = score;

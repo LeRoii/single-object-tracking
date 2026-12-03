@@ -263,7 +263,8 @@ class LongTermRuntime {
   int tracking_size_candidate_hits_ = 0;
   std::optional<BBox> confirmed_tracking_size_candidate_;
   std::optional<std::int64_t> confirmed_tracking_size_source_ms_;
-  bool detector_scale_corrected_ = false;
+  std::optional<std::int64_t> last_detector_scale_source_ms_;
+  std::optional<std::int64_t> last_detector_scale_applied_ms_;
   std::optional<std::uint64_t> last_tracking_size_batch_frame_id_;
   struct FullObjectCropSupport {
     BBox detector_bbox{};

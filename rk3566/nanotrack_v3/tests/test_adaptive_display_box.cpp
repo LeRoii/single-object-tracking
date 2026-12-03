@@ -797,7 +797,46 @@ void test_static_image_anchor_releases_on_local_edge_motion() {
 
 }  // namespace
 
+void test_detector_recovers_slightly_outside_tracker_center() {
+  using namespace nanotrack;
+  auto value = config();
+  value.display_detector_blend_alpha = 1.0F;
+  value.display_max_size_step_ratio = 1.0F;
+  value.display_center_smoothing_alpha = 1.0F;
+  AdaptiveDisplayBox display(value);
+  const BBox tracked{100, 80, 40, 40};
+  TargetClassState target = established(2, tracked);
+  target.selected_candidate.reset();
+  display.initialize(tracked, target, FrameSize{300, 200});
+  ControllerOutput output = tracking_output(tracked);
+  DetectorBatch batch;
+  batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+  batch.candidates = {{BBox{80, 85, 35, 30}, 0.9F, 2}};
+  AdaptiveDisplayDiagnostics diagnostics;
+  batch.source_frame_id = 1;
+  display.ingest(batch, output, target);
+  display.update(output, target, diagnostics);
+  batch.source_frame_id = 2;
+  display.ingest(batch, output, target);
+  display.update(output, target, diagnostics);
+  expect_true(diagnostics.correction_applied,
+              "consistent car detection can correct a displaced tracker center");
+  // A second nearby car must still prevent an ambiguous correction.
+  AdaptiveDisplayBox ambiguous(value);
+  ambiguous.initialize(tracked, target, FrameSize{300, 200});
+  batch.candidates.push_back({BBox{82, 85, 35, 30}, 0.9F, 2});
+  batch.source_frame_id = 1;
+  ambiguous.ingest(batch, output, target);
+  ambiguous.update(output, target, diagnostics);
+  batch.source_frame_id = 2;
+  ambiguous.ingest(batch, output, target);
+  ambiguous.update(output, target, diagnostics);
+  expect_true(!diagnostics.correction_applied,
+              "nearby ambiguous car detections do not correct the display");
+}
+
 int main() {
+  test_detector_recovers_slightly_outside_tracker_center();
   test_detector_envelope_and_initialization();
   test_confirmed_guard_restores_display_after_suspicion();
   test_confirmation_and_search_freeze();

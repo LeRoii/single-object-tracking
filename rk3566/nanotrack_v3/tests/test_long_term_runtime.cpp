@@ -3771,9 +3771,9 @@ void test_position_verified_detector_scale(const nanotrack::ImageView& image) {
         applied_count ? corrected_center_x : final.x + 0.5F * final.width};
   };
   const auto [accepted_count, accepted_width, accepted_center] = run(false, false);
-  expect_true(accepted_count == 1 && std::fabs(accepted_width - 64.0F) < 0.01F &&
+  expect_true(accepted_count == 2 && std::fabs(accepted_width - 64.0F) < 0.01F &&
                   std::fabs(accepted_center - 90.0F) < 0.01F,
-              "one detector-confirmed size step preserves original tracker center");
+              "fresh detector batches permit a later bounded correction");
   const auto weak = run(true, false);
   expect_true(weak.applied_count == 0 && weak.width >= 79.0F,
               "weak local tracker heads cannot authorize detector size");

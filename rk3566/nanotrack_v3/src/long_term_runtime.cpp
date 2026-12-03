@@ -381,7 +381,8 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   tracking_size_candidate_hits_ = 0;
   confirmed_tracking_size_candidate_.reset();
   confirmed_tracking_size_source_ms_.reset();
-  detector_scale_corrected_ = false;
+  last_detector_scale_source_ms_.reset();
+  last_detector_scale_applied_ms_.reset();
   last_tracking_size_batch_frame_id_.reset();
   pending_full_object_crop_.reset();
   pending_full_object_crop_ms_.reset();
@@ -666,7 +667,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     // the same target. The detector must already have two independent hits.
     if (confirmed_tracking_size_candidate_ &&
         confirmed_tracking_size_source_ms_ &&
-        !detector_scale_corrected_ &&
+        (!last_detector_scale_source_ms_ ||
+         *confirmed_tracking_size_source_ms_ > *last_detector_scale_source_ms_) &&
+        (!last_detector_scale_applied_ms_ ||
+         timestamp_ms - *last_detector_scale_applied_ms_ >= 200) &&
         result.plan.tracking_phase == TrackingPhase::kTracking &&
         !controller_.recent_probation_ && !controller_.recovery_probation_ &&
         !result.full_object_crop_applied && !result.instance_guide_applied &&
@@ -687,7 +691,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           });
       // A tiny detector hit may represent only a visible part or a different
       // car. This correction is limited to a resolvable, moderate shrink.
-      if (detection.width >= 45.0F && detection.height >= 45.0F &&
+      if (detection.width >= 24.0F && detection.height >= 24.0F &&
           detection.width <= 0.75F * trusted.width &&
           detection.height <= 0.75F * trusted.height &&
           detection.width * detection.height >=
@@ -1801,8 +1805,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   result.detector_verified_scale_applied =
       std::string_view(result.output.motion_gate_reason) ==
       "DETECTOR_VERIFIED_SCALE";
-  if (result.detector_verified_scale_applied)
-    detector_scale_corrected_ = true;
+  if (result.detector_verified_scale_applied) {
+    last_detector_scale_source_ms_ = confirmed_tracking_size_source_ms_;
+    last_detector_scale_applied_ms_ = timestamp_ms;
+  }
   result.full_object_tracker_reanchored =
       result.output.accepted && result.plan.full_object_tracker_reanchor_bbox &&
       (std::string_view(result.output.motion_gate_reason) ==

@@ -2,6 +2,12 @@
 
 **当前用户范围：后续只测试官方 NanoTrack 权重，不再测试 g5000；2026-12-03 的录像回放保存并压缩视频，随后异步 detector 对照明确要求不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-03T21:58:14+08:00 异步漂移纠偏候选主机验证
+
+- 分支 `codex/async-drift-correction`，本工作树，基线 `6a49aa8a08e732b7f55219a35a9c2723eadce91e`，结果为本条所在提交。允许新的 detector 来源在至少 200 ms 后再次触发最多 20% 的验证缩框；同一来源不能重复应用。可辨尺寸下限由 45×45 改为 24×24，仍保留两次独立检测、双模板探针、中心和响应门。显示框关联改为有界中心距离、重叠和置信度综合评分；保留同类、连续两次与候选歧义门。没有改变控制授权规则。
+- 主机 `cmake --build /tmp/nt-det416-vis-build -j4` 与 `ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`：25/25 PASS；`git diff --check` PASS。测试覆盖新检测来源可重复缩框、中心稍偏出检测框仍能关联，以及相邻歧义候选拒绝。主机测试不证明板端不漂移。
+- 下一步在 RK3588 使用官方权重与同一初框重放 `seq1.mov`，检查 900–1250 帧和双车邻近区。若身份/搜索退化，保留候选并回退设计。尚未合入 `main`/`Debug`，不作为生产 handoff。
+
 ## 2026-12-03T21:09:48+08:00 同初框异步 detector 双次整段回放
 
 - 分支 `codex/position-first-scale-correction`、本工作树，开始 HEAD `c25f0f0a49e23274f603c95b1fbd0d2b9436d7fd`、工作区干净；RK3588 仍用源码 `f357a46af2c2702706696dc3eeca357e1ddd5836`、程序 SHA-256 `dfb61f42f0156cee84fa7a28fe6e528c56d56d449223bc5d5c45ca3a64715ffd`、配置 SHA-256 `6a909bba365b7f789d4b2c60ad00d0bef8c5249d28da5547f6b5dec73191a35f`、视频 SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。板端重新校验官方 NanoTrack manifest/template/search/head、416 detector RKNN/manifest/labels，哈希与下方 11:26 节一致；Linux/RKNN/runtime 同该节。板端回放脚本 `/tmp/nt-async-detector-replay.sh` SHA-256 `166ac4ef7e7464e81dc833a360341d003affa90c9c6159c67a6c484016d00c3a`。
