@@ -30,7 +30,6 @@
 namespace nanotrack {
 namespace {
 
-constexpr int kInputSize = 640;
 constexpr int kPadValue = 114;
 
 struct TensorContract {
@@ -42,6 +41,7 @@ struct TensorContract {
 };
 
 struct DetectorManifest {
+  int input_size = 0;
   std::string target_platform;
   std::string model_file;
   std::string model_sha256;
@@ -234,15 +234,18 @@ DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
   require_float_triplet(conversion, "mean_values", 0.0F);
   require_float_triplet(conversion, "std_values", 255.0F);
 
-  if (read_shape(input, "input") !=
-          std::vector<std::int64_t>({1, kInputSize, kInputSize, 3}) ||
+  const auto input_shape = read_shape(input, "input");
+  if (input_shape[0] != 1 || input_shape[1] != input_shape[2] ||
+      input_shape[1] < 32 || input_shape[1] % 32 != 0 ||
+      input_shape[3] != 3 ||
       read_string(input, "dtype", "input") != "uint8" ||
       read_string(input, "layout", "input") != "NHWC" ||
       read_string(input, "color_order", "input") != "RGB" ||
       read_int(input, "pad_value", "input") != kPadValue) {
     throw std::runtime_error(
-        "detector manifest input must be RGB UINT8 NHWC 1x640x640x3 with pad 114");
+        "detector manifest input must be square RGB UINT8 NHWC with pad 114");
   }
+  manifest.input_size = static_cast<int>(input_shape[1]);
 
   const cv::FileNode outputs = require_node(root, "outputs", "manifest");
   if (!outputs.isSeq() || (outputs.size() != 6 && outputs.size() != 9)) {
@@ -251,7 +254,7 @@ DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
   const bool score_sum = outputs.size() == 9;
   std::size_t output_index = 0;
   for (const int stride : {8, 16, 32}) {
-    const int grid = kInputSize / stride;
+    const int grid = manifest.input_size / stride;
     const std::vector<std::pair<std::string, int>> roles = score_sum
         ? std::vector<std::pair<std::string, int>>{
               {"box_s" + std::to_string(stride), 4 * manifest.dfl_bins},
@@ -424,21 +427,22 @@ class YoloRknnEngine::Impl {
                         image.stride_bytes);
     const cv::Rect roi_rect(left, top, right - left, bottom - top);
     const cv::Mat crop = frame(roi_rect);
+    const int input_size = manifest_.input_size;
     const float scale = std::min(
-        static_cast<float>(kInputSize) / static_cast<float>(crop.cols),
-        static_cast<float>(kInputSize) / static_cast<float>(crop.rows));
+        static_cast<float>(input_size) / static_cast<float>(crop.cols),
+        static_cast<float>(input_size) / static_cast<float>(crop.rows));
     const int resized_width = std::clamp(
-        static_cast<int>(std::lround(crop.cols * scale)), 1, kInputSize);
+        static_cast<int>(std::lround(crop.cols * scale)), 1, input_size);
     const int resized_height = std::clamp(
-        static_cast<int>(std::lround(crop.rows * scale)), 1, kInputSize);
-    const int pad_left = (kInputSize - resized_width) / 2;
-    const int pad_top = (kInputSize - resized_height) / 2;
+        static_cast<int>(std::lround(crop.rows * scale)), 1, input_size);
+    const int pad_left = (input_size - resized_width) / 2;
+    const int pad_top = (input_size - resized_height) / 2;
     cv::Mat resized_bgr;
     cv::resize(crop, resized_bgr, cv::Size(resized_width, resized_height), 0.0,
                0.0, cv::INTER_LINEAR);
     cv::Mat resized_rgb;
     cv::cvtColor(resized_bgr, resized_rgb, cv::COLOR_BGR2RGB);
-    cv::Mat input(kInputSize, kInputSize, CV_8UC3,
+    cv::Mat input(input_size, input_size, CV_8UC3,
                   cv::Scalar(kPadValue, kPadValue, kPadValue));
     resized_rgb.copyTo(
         input(cv::Rect(pad_left, pad_top, resized_width, resized_height)));
@@ -498,8 +502,8 @@ class YoloRknnEngine::Impl {
         scales.push_back(std::move(scale_tensors));
       }
       YoloV8DecodeOptions options;
-      options.input_width = kInputSize;
-      options.input_height = kInputSize;
+      options.input_width = input_size;
+      options.input_height = input_size;
       options.confidence_threshold = config_.confidence_threshold;
       options.nms_threshold = config_.nms_threshold;
       options.class_id = config_.class_id;
@@ -590,7 +594,7 @@ class YoloRknnEngine::Impl {
     }
 
     const rknn_tensor_attr& input = input_attrs_.front();
-    validate_actual_shape(input, {1, kInputSize, kInputSize, 3},
+    validate_actual_shape(input, {1, manifest_.input_size, manifest_.input_size, 3},
                           RKNN_TENSOR_NHWC, "input");
     if ((input.type != RKNN_TENSOR_FLOAT32 &&
          input.type != RKNN_TENSOR_FLOAT16)) {

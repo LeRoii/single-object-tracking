@@ -1,6 +1,1210 @@
 # 开发板验证任务进度（当前 RK3588）
 
-**当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
+**当前用户范围：后续只测试官方 NanoTrack 权重，不再测试 g5000；2026-12-03 的录像回放保存并压缩视频，随后异步 detector 对照明确要求不保存视频。历史 g5000 证据原样保留。**
+
+## 2026-12-03T22:12:00+08:00 异步漂移纠偏候选 RK3588 双次回放及真值回归
+
+- 消费源码提交 `codex/async-drift-correction@1d78784b5cabb5275ed139e30fee8b6fcf82d695`；隔离板端根 `/home/neardi/Project/SOT/nt-async-drift-1d78784`，`source.tar.gz` SHA-256 `db90dbb16d498ae8001234656b65b032f3eef6054ebeb3435cca254d8fb7c878`，原生程序 `build/nanotrack_v3` SHA-256 `b74278b7b99f32ff66cc08e7b9351c4b7fa11797ae54614139b9909ba988127b`。Linux 6.1.84、RKNN API 2.1.0/driver 0.9.8、`/usr/lib/librknnrt.so` SHA-256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。`cmake -S rk3566/nanotrack_v3 -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=ON -DRKNN_INCLUDE_DIR=/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets -DRKNN_LIBRARY=/usr/lib/librknnrt.so`、`cmake --build build -j4`、`ctest --test-dir build --output-on-failure -j4`：26/26 PASS；保留 `cmake.log`、`build.log`、`ctest.log`。
+- 板端重新核验官方 NanoTrack manifest/template/search/head SHA-256 `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261` / `eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55` / `d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee` / `4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5`，416 detector RKNN/manifest/labels 为 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。`seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。
+- 复用原 `config/replay.conf`（SHA-256 `6a909bba365b7f789d4b2c60ad00d0bef8c5249d28da5547f6b5dec73191a35f`），两次执行 `./build/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/repeatN/frames.csv --session-metadata runs/repeatN/session.json >runs/repeatN/run.log 2>&1`。两次 exit0、各 2877 帧、SEARCHING 0；`DETECTOR_VERIFIED_SCALE` 分别 7/8 次。对照原视频 967、1046、1223、1442、1460 帧，新两轮在 1223/1225 的跟踪与显示框都覆盖原车，未复现上轮 repeat1 的护栏漂移；1442/1460 两轮仍覆盖白车，但尺度和中心有差异。文本证据在 `runs/repeat{1,2}`；CSV SHA-256 `75c8804f9a9c1427d8a5ef2afd8b295c2a74ce997ea3d46e525d53fd730ebb0d` / `6781d19fb76f8a5ed5c4f00349cbde1f8002bd44f25e3445170cc2969857d185`，日志 SHA-256 `f34dc65831fdfa012d5b991da9d551517d73e1e6eab19de0716526e01b4f43de` / `f75bd19cfa2c9a95c3370d1c6e4621f0b945d5e836e9c31661b557464f7464c6`。无视频、无此手点目标的正式真值，不能宣称全段身份验收。
+- 用 `occ_video_1/1.mp4`（SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`）及首帧 GT 框 car001 `992.449,582.139,36.601,39.417`、car002 `967,513,42,42` 各跑 271 帧；`config/ground-truth.conf` SHA-256 `eada4262f6ebf5fbc10e32e0fd22252e4eb9e6453aa9fe253b39797c2d841a3d`，沿用旧 `smoke.conf` 控制器路径与本次 416 detector。正式评估均 FAIL；car001 新版 181 帧提前重捕且后续 identity_proxy FAIL，car002 232 帧重捕但遮挡语义及预测连续性未过。用旧程序 `nt-position-f357a46/bin/nanotrack_v3`、相同 GT 配置与初框重跑，两目标也均 FAIL；car001 旧版 182 帧重捕，car002 同为 232 帧。新旧均未触发尺寸修正，此 GT 配置不是已批准的两目标基线，不能把这些 FAIL 单因果归于本次改动，也不能称回归通过。新 GT CSV SHA-256 `6dca77f2a5a9ae8ee7321b8304061e4ace94604ea98cb1b35352a3aefa0f996a` / `eea916c776f9cfa820b0055ab02b157d08695866400eedd3de98c066c172f30d`；报告 `runs/car_001/report.json` / `runs/car_002/report.json` SHA-256 `e7f656f8a168be1af239ae06e53f21daed2db00a7479fecb37e366b88db9c3fb` / `d5473cf442f74ad103e9b5199547fdc650ad6b7e3d123849c01ab0703e62a682`。旧版对照保留 `runs/old_car_001`、`runs/old_car_002`。
+
+### Handoff
+
+- 本候选只证明在同初框 `seq1.mov` 两次异步回放中修复了已知 1223 帧护栏漂移；正式两目标门未通过，也未完成搜索区域与模板更新策略的独立验证。继续留在任务分支，不合 `main`/`Debug`，不替换开发或生产基线。下一步用已批准两目标配置做同源消融，核对 car001 遮挡前后身份及多次尺寸修正对搜索裁剪的影响。
+
+## 2026-12-03T21:58:14+08:00 异步漂移纠偏候选主机验证
+
+- 分支 `codex/async-drift-correction`，本工作树，基线 `6a49aa8a08e732b7f55219a35a9c2723eadce91e`，结果为本条所在提交。允许新的 detector 来源在至少 200 ms 后再次触发最多 20% 的验证缩框；同一来源不能重复应用。可辨尺寸下限由 45×45 改为 24×24，仍保留两次独立检测、双模板探针、中心和响应门。显示框关联改为有界中心距离、重叠和置信度综合评分；保留同类、连续两次与候选歧义门。没有改变控制授权规则。
+- 主机 `cmake --build /tmp/nt-det416-vis-build -j4` 与 `ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`：25/25 PASS；`git diff --check` PASS。测试覆盖新检测来源可重复缩框、中心稍偏出检测框仍能关联，以及相邻歧义候选拒绝。主机测试不证明板端不漂移。
+- 下一步在 RK3588 使用官方权重与同一初框重放 `seq1.mov`，检查 900–1250 帧和双车邻近区。若身份/搜索退化，保留候选并回退设计。尚未合入 `main`/`Debug`，不作为生产 handoff。
+
+## 2026-12-03T21:09:48+08:00 同初框异步 detector 双次整段回放
+
+- 分支 `codex/position-first-scale-correction`、本工作树，开始 HEAD `c25f0f0a49e23274f603c95b1fbd0d2b9436d7fd`、工作区干净；RK3588 仍用源码 `f357a46af2c2702706696dc3eeca357e1ddd5836`、程序 SHA-256 `dfb61f42f0156cee84fa7a28fe6e528c56d56d449223bc5d5c45ca3a64715ffd`、配置 SHA-256 `6a909bba365b7f789d4b2c60ad00d0bef8c5249d28da5547f6b5dec73191a35f`、视频 SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。板端重新校验官方 NanoTrack manifest/template/search/head、416 detector RKNN/manifest/labels，哈希与下方 11:26 节一致；Linux/RKNN/runtime 同该节。板端回放脚本 `/tmp/nt-async-detector-replay.sh` SHA-256 `166ac4ef7e7464e81dc833a360341d003affa90c9c6159c67a6c484016d00c3a`。
+- 在 `/home/neardi/Project/SOT/nt-position-f357a46` 连续两次运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes <run>/frames.csv --session-metadata <run>/session.json > <run>/run.log 2>&1`；唯一的运行开关变化是**去掉 `--synchronous-detector`**，日志确认 `detector_synchronous=0`。运行根 `/home/neardi/Project/SOT/nt-position-f357a46/runs/seq1-async-20261203-130155`，`<run>` 分别为该目录下 `repeat1` 和 `repeat2`；两次 exit0、各覆盖 frame 0–2876，未保存视频。repeat1 CSV/log/session SHA-256 `3887858dde38f34906299816c3bc496c638201baa6a0ea7625d71127c8dff50e` / `9dc87e16495703e05c0751e20e5b25972c518ce92b684cf941b5ccb9563d1f2c` / `9338ed22acd2228e2a4df52a4709a3c766adc5a48b813c183a048274af95cb35`；repeat2 对应 `4f03502954c7c2de467bd8e26bd38d61b9b85dc062612ee2af52c6bd16cf6ea1` / `7f475bebe3106dc502d054b3cf861d8e684a73afc5b0bdbec2ab243afdba8146` / `323c5250c3584415ed3677109d0201418101edb650f1e942db78ad275aba04df`。主机只读副本 `/tmp/nt-async-repeat{1,2}-{frames.csv,run.log,session.json}`。
+- 同初框、无视频同步基线 `/tmp/nt-position-f357a46.{csv,log,json}` 为 18.841 end-to-end FPS、`TRACKING` 2740 / `SUSPECTED` 137、`SEARCHING` 0、重捕 0、935 帧一次 `DETECTOR_VERIFIED_SCALE`。异步 repeat1 为 **25.776 FPS**、`TRACKING` 2853 / `SUSPECTED` 24、`SEARCHING` 0、重捕 0、校正帧 832；repeat2 为 **26.390 FPS**、`TRACKING` 2718 / `SUSPECTED` 159、`SEARCHING` 0、重捕 0、校正帧 988。异步检测结果平均帧龄分别 37.7/42.7 ms，95 分位约 67/66 ms；两轮 phase 有 157 帧不同。相对同步基线，repeat1 的显示框中心在 1155–1315 连续 161 帧相差大于 20 像素、1223–1265 连续 43 帧大于 50 像素；repeat2 对应长期偏离较少，但 1441–1465 的双车邻近处也有明显差异。
+- 从原始 `seq1.mov` 抽取 1225、1442、1460 帧，按各 CSV 的 `display_bbox` 叠加比较，主机诊断图 `/tmp/nt-async-compare-f{1225,1442,1460}.jpg`。**1225 帧 repeat1 显示框和 tracking 框均落在目标白车右侧背景，CSV 仍记 `TRACKING/accepted=1/control_valid=1`**；同步和 repeat2 同帧仍覆盖白车。1442 帧有两辆邻近车辆，三路显示框分叉，不能仅凭状态计数宣称身份稳定。异步调度使检测结果在后续帧被消费、一次尺度校正帧改变，且两次异步运行轨迹不同；这些是可观察的时序差异，尚未逐帧证明每一次偏离的具体因果。`seq1.mov` 无本次精确目标的正式逐帧真值，本项是板端回放与抽帧人工核查，不作正式 GT PASS 判定。
+
+### Handoff
+
+- 异步相对同条件同步回放约快 37%–40%，但 repeat1 已观察到目标可见时跟到背景且 `control_valid=1`。本次不将异步开关作为可晋级默认或生产 handoff；后续须先处理异步时序下的身份/控制有效性，再做多次回归。
+
+## 2026-12-03T20:54:08+08:00 使用既有 CSV 重画 display_bbox 视频
+
+- 用户指出前一压缩视频里的跟踪框抖动，要求只把显示框画在视频上。沿用本分支 `codex/position-first-scale-correction`、开始 HEAD `1d086043fca184c37cf7e14645a07c5be5d78251`，工作区干净；**没有重新运行 NanoTrack 或 detector**。使用同一板端运行目录 `/home/neardi/Project/SOT/nt-position-f357a46/runs/seq1-video-20261203-122905` 的原始输入 `seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`）和逐帧 `frames.csv`（SHA-256 `77d57739619f72605470843b1c69919982f78c126a4669323e5dd70481d57c35`）。源视频实际为 1280×720、约 29.96 FPS；前次程序输出 AVI 是放大至 1920×1080，故这次从源视频原分辨率重画。
+- 板端保存绘制源码 `render-display-bbox.cpp`，SHA-256 `9834489284baa006ce7a4de00db31b26f3b11058745e931bba659264b4c9a381`；在 RK3588 执行 `g++ -std=c++17 -O2 render-display-bbox.cpp -o render-display-bbox $(pkg-config --cflags --libs opencv4) && ./render-display-bbox`（首次实际源码和可执行文件位于 `/tmp/nt_display_bbox_overlay.cpp`、`/tmp/nt_display_bbox_overlay`，随后将源码原样留存在运行目录）。程序验证 CSV frame 0–2876 连续且框坐标有效，依序解码原视频，仅绘制 CSV `display_x/y/width/height`；非搜索帧画白框，搜索帧画红框，编码为 720p H.264 CRF 24。新视频 `/home/neardi/Project/SOT/nt-position-f357a46/runs/seq1-video-20261203-122905/output-display-720p.mp4`，51,112,561 字节，SHA-256 `f43b054d0f72625dd4817848bd9d711216ee3afc1b098928a3cd2e26d36a40b6`。
+- `ffprobe` 确认 H.264 1280×720、容器 2877 帧，`-count_frames` 实读 2877 帧；`ffmpeg -v error -i output-display-720p.mp4 -f null -` exit0，编码日志 0 字节。抽取第 1000 帧 `/tmp/nt-display-f1000.jpg` 并人工查看，白色显示框落在目标白车上。原先 `output.avi` 与 `output-720p-h264.mp4` 均保留；这只是既有结果的可视化，不构成新算法回归或逐帧人工身份验收。
+
+### Handoff
+
+- 新 MP4 供人工观察显示框；不改变候选算法、`main`/`Debug` 或生产 handoff 裁决。
+
+## 2026-12-03T20:40:23+08:00 同初框整段录像与 720p 压缩
+
+- 分支 `codex/position-first-scale-correction`、工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，本次开始 HEAD `5ff07e6a17794b4ea9de96d9da6fabb22d39f964`、工作区干净；板端使用源码标记 `f357a46af2c2702706696dc3eeca357e1ddd5836`、程序 SHA-256 `dfb61f42f0156cee84fa7a28fe6e528c56d56d449223bc5d5c45ca3a64715ffd`、配置 SHA-256 `6a909bba365b7f789d4b2c60ad00d0bef8c5249d28da5547f6b5dec73191a35f`，均在执行前核对。RK3588 Linux/RKNN/runtime 身份同下节。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。本次重新核对的官方 NanoTrack manifest/template/search/head 与 416 detector RKNN/manifest/labels 哈希均与下节相同。
+- 在 `/home/neardi/Project/SOT/nt-position-f357a46` 执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video runs/seq1-video-20261203-122905/output.avi --output-boxes runs/seq1-video-20261203-122905/frames.csv --session-metadata runs/seq1-video-20261203-122905/session.json > runs/seq1-video-20261203-122905/run.log 2>&1`。板端 exit0，2877 帧；AVI 为 MJPEG 1920×1080、2877 帧，`ffprobe -count_frames` 得 2877，`ffmpeg -v error -i output.avi -f null -` exit0。原视频位于该运行目录，约 1.1 GB，SHA-256 `6a62c55d5a7cbb35c30f267cc31d6b837dede1f062b04e54bbef3246da664ac4`。
+- 按用户要求在板端执行 `ffmpeg -hide_banner -loglevel error -y -i output.avi -vf scale=1280:720 -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p -an -movflags +faststart output-720p-h264.partial.mp4`，成功后改名为 `output-720p-h264.mp4`。压缩视频绝对路径 `/home/neardi/Project/SOT/nt-position-f357a46/runs/seq1-video-20261203-122905/output-720p-h264.mp4`；H.264 1280×720、48 MB，`ffprobe -count_frames` 得 2877，`ffmpeg -v error -i ... -f null -` exit0，SHA-256 `b999f3904339df884258fae1cc0929c1d7c48c27553cf0b9837c895a54ea5360`。原始 AVI 保留供逐帧证据回查。
+- 同目录 `frames.csv` / `run.log` / `session.json` SHA-256 分别为 `77d57739619f72605470843b1c69919982f78c126a4669323e5dd70481d57c35` / `207c2f4b1c6ca1410f99a8602c3a34d1ab6868b2265c9ea236c22e3055ee804f` / `391507c95cc3ff6739367daaace5c187ed7170fa816883e1b513ffe86f3e6d1a`；主机只读副本 `/tmp/nt-position-video-{frames.csv,run.log,session.json}`。CSV 覆盖 frame 0–2876，`TRACKING` 2740、`SUSPECTED` 137、`SEARCHING` 0、重捕 0；与下节同初框无录像回放的 `tracking_phase/accepted/reacquired/tracking_bbox/display_bbox` 逐帧 0 差异。保存和转码的视频只是板端回放证据，尚未作逐帧人工身份审核或吊舱验收。
+
+### Handoff
+
+- 压缩 MP4 可供人工查看；本次只补录像证据，不改变候选算法晋级与生产 handoff 裁决。
+
+## 2026-12-03T11:26:29+08:00 一次位置验证缩框候选板端回归
+
+- 本分支 `codex/position-first-scale-correction`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，源码 `f357a46af2c2702706696dc3eeca357e1ddd5836`，起点 `acd35c89249d1fbdc3113c6dd0850d9cf5ea5e44`。RK3588 Linux 6.1.84、RKNN API 2.1.0/driver 0.9.8，`/usr/lib/librknnrt.so` SHA-256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。隔离目录 `/home/neardi/Project/SOT/nt-position-f357a46` 的 `source-commit.txt` 实读为上述完整源码提交；源码包 `/tmp/nt-position-f357a46.tar.gz` SHA-256 `b48b94165d5102b6ad56f6f1a54c5924a8c3934ae6de21903af9c4836eadaf2c`，原生构建/回放脚本 `/tmp/nt-position-f357a46-board.sh` SHA-256 `694a3f038c4ae2549da188fb4d6202c547f9744058f5fb782973b7b4f92a5302`。主机 CTest 25/25、板端原生 CTest **26/26**；板端程序 SHA-256 `dfb61f42f0156cee84fa7a28fe6e528c56d56d449223bc5d5c45ca3a64715ffd`，`config/replay.conf` SHA-256 `6a909bba365b7f789d4b2c60ad00d0bef8c5249d28da5547f6b5dec73191a35f`。
+- 官方 NanoTrack 模型根 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models` 的 manifest/template/search/head SHA-256 分别 `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261` / `eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55` / `d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee` / `4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5`，在板端重新校验。416 detector RKNN/manifest/labels SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`；`occ_video_1/1.mp4` 板端 SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`。
+- `seq1.mov` 主回放在该隔离目录执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-manual-init.csv --session-metadata runs/seq1-manual-init.json`，exit0、2877 帧；**935 帧一次 `DETECTOR_VERIFIED_SCALE`，全段 SEARCHING 0、reacquired 0**。1000 帧跟踪输出 59.33×57.26、旧同初框 88.98×86.98；1021 帧候选 TRACKING/accepted，旧 SUSPECTED/not accepted。1000、1021、1435 帧原视频抽帧和框坐标抽样仍对准白车；这不等于逐帧人工身份验收。板端 `runs/seq1-manual-init.{csv,log,json}` SHA-256 `70e2ccc26ce5ab7c76df67aef0603914fdb0c299264ceefabe2af305fb599cc8` / `f2fd50b644616e37e470765137d4f788ffffc179ca11d696eb39374f4df3cbcb` / `20278af01be284922b11550f24cbf4afdf4b0f86c2709a0c4ab963e5b28ba8dd`，主机只读副本 `/tmp/nt-position-f357a46.{csv,log,json}`。同初框旧基线的 1056–1058 搜索、1059 重捕及哈希见前节。
+- 一致性脚本 `/tmp/nt-position-stability-run.sh` SHA-256 `6ce84f7253216890107692cbdd50c872e31925a35aa3aa125c9de7d9c9c3ab07`，同程序/配置、官方权重、无录像，再执行完全相同初框以及相邻人工点击初框 `584.620972,429.541992,99.045998,96.416000` 各 2877 帧，均 exit0、**SEARCHING 0**；校正帧分别 935、834。相同初框两次 `tracking_phase/accepted/reacquired/tracking_bbox/display_bbox` 逐帧 0 差异；原始 CSV 哈希不同仅因时间记录。相邻初框旧版 1395–1428 搜索 34 帧，1429 重捕。板端重复 `runs/seq1-exact-repeat.{csv,log,json}` SHA-256 `b1ffe20789f0f077ffec11775be772ae56f7173e4f0df15994aceb79a5c2c774` / `f9037609a801a73971332aebe37d42709a9c182eeb5db041b2ff32a7c8215753` / `717b865161a66a1e16c666c5186340d36caa0fcef09ef942aa420f0734c15022`；相邻 `runs/seq1-near-click.{csv,log,json}` SHA-256 `33431753805a47620f51d43e8faa2d57611179de50a47c49d0ad11a204cb6559` / `bc618d2bd85f4a400d6bd51874f7cf24c0fb249a3949600990831735a2890708` / `90c07c5b918d0fa87b14b8bb19a9a18c09c48036857cfea038c81e380d688d49`；主机只读副本 `/tmp/nt-position-{exact-repeat,near-click}.{csv,log,json}`。
+- 真值回归脚本 `/tmp/nt-gt-pair-run.sh` SHA-256 `fbc707ce8036cf2a72ab04531e1500a4eb80abedda422a1ae9af0dac3f2f0768`，在旧版与候选版分别使用同一 `config/replay.conf` 配置值、CLI 覆盖视频至上述 `occ_video_1/1.mp4`，用 car001 首帧 GT `992.448960,582.138900,36.600960,39.416760` 和 car002 `966.999360,512.999460,42.000000,42.000120` 初始化，`--max-frames 270 --replay-fps 30 --camera-motion true --synchronous-detector --output-video ''`。四次 exit0、每次 271 帧；同目标的两版 11 个核心字段逐帧 **0 差异**，尺寸校正在这两个小目标上均未触发。板端旧版 car001/car002 CSV SHA-256 `2d4be7dc8a8300495a8c2db3f52285e5e7640bbb2fdbefe1fea66fc31cdd2bf7` / `e442e76af9407943f00b692563fbb0690ac23c506e543f46a0ab8bd4dc2671e3`，候选版 `3cc15cbe4c49c98046c370868763ebcea4fd0462058f76738869b469cafe1959` / `9a427f5369ca0e73ac2b8022e765d70f29d1dadccc704a83c91b897309763cc0`；对应会话/日志哈希保留在 `/tmp/nt-gt-pair-deploy.log` 的每次完成记录，板端路径分别为两根目录的 `runs/gt-{car001,car002}-same-profile.{csv,log,json}`，主机只读副本 `/tmp/nt-gt-{base,candidate}-{car001,car002}.{csv,log,json}`。
+- 使用 `python3 scripts/evaluate_occ_video_1.py --dataset-root /home/u20/single-object-tracking/data/occ_video_1 --target-id car_001|car_002 --boxes <上述CSV> --session-metadata <上述JSON> --scope full --output-json <score.json> --output-markdown <score.md>` 四次评分。car001/002 两版报告按目标各自完全同哈希 `32cd8d5ffadba2ec3f5a3a5c63bd3d85de8b0fe37ca1022f3663d91ba649ef45` / `6372023fdbb810f4409b15b3fa132d59e9b9c0d7cf2db59c9fbed3c96c45becf`，均 **FAIL**，仅失败门为既存 `full_occlusion_semantics`（car001 172–173，car002 213–216）；可见框、身份代理和重捕门通过，重捕分别 189、234。评测进程以 FAIL 的 exit1 退出，运行 CSV 程序 exit0。此对照只证明未引入两目标差异，不表示当前 profile 通过正式真值总门。
+- 板端 `bash -n run-experimental.sh`、`./run-experimental.sh --help` exit0，脚本 SHA-256 `bb427bb4b7564ebb439af2d5199e8319ab5c37e71bf6c7325477c9b7f2d06a22`；未在真实显示 `:0` 上做人工点击或吊舱验收，未保存视频。
+
+### Handoff
+
+- 一次校正候选在本次 `seq1` 两种初框和两目标真值对照中没有新增已见身份错误，900–1024 尺寸和搜索指标改善；保持独立试验分支与板端隔离目录。请协调者决定是否进一步做交互人工复核、更多目标和场景验证以及合 main/Debug；生产 handoff 仍 HOLD。
+
+## 2026-12-03T11:07:36+08:00 保守多次缩框重捕正确但搜索增加；改试一次校正
+
+- 源码 `codex/position-first-scale-correction@1e5379895ccc3c72f2053e3aa0e2a1df48871ec9`，RK3588 隔离目录 `/home/neardi/Project/SOT/nt-position-1e53798`，源码包 SHA-256 `e1177ab7b6e2bb6a74cfdb0934604d53905874fad7e58c429092278bff7580b5`，构建回放脚本 `/tmp/nt-position-1e53798-board.sh` SHA-256 `2829042ea5dd325758bc93554297141ccfbd3a2cae9b6ecd0a74531a33e7a94f`。原生 CTest 26/26 PASS，程序 SHA-256 `ff7b8a376ffb97a1c7dda14714cd3b2d560b5c066d13384cf0620e43848c9b89`，回放配置 SHA-256 `8a3492d81d2f7cd2b37a03c7198a8935fd34c9e17faa269e552c944ec6d826b3`；官方 NanoTrack、416 detector/manifest/labels 与视频哈希同上节。执行同一精确初框、同步 detector、2877 帧全段、无录像回放，exit0；CSV/log/json SHA-256 `f99a68c54ea7843072953d6c5cfd39c879c675bfb5f80281d1aebb6f2ec32b09` / `6d846bb8cea119a7f29b2dc7e9b767f256f32a2389026ce138e10f8d8e0035af` / `cf8562de4d375737b03454c413f3007c92963114df357b807cf0abf73505427c`；主机只读副本 `/tmp/nt-position-1e53798.{csv,log,json}`。
+- 935、959、989、2657 帧实际触发限步内部尺寸校正；1000 帧跟踪输出约 57.8×57.7，旧同初框约 89.0×87.0。1369–1381 帧 SEARCHING 共 **13 帧**，1382 重捕，后段持续 TRACKING；旧基线只有 1056–1058 的 3 帧搜索。抽取原视频 1382、1400 帧局部图 `/tmp/nt-seq1-f1382.jpg` / `/tmp/nt-seq1-f1400.jpg` SHA-256 `802ad44c1c2ac2e28e21077837f20575fd440c45db16dc33191240c27738cecf` / `d1cc9b254a261c7083e0035fca8f9753bef4b2651a73a37ea429e51296ef9a68`，人工核对 1382 重捕框仍覆盖原白车；但多了 13 帧可见目标搜索，尚不作为晋级版。
+- 本提交仅允许一次验证过的 20% 内部缩框，直到重新初始化前不再重复提交 detector 尺寸，避免 959/989 的多次缩框继续压小后续搜索裁剪。主机重新 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`，25/25 PASS，单测检查一次性门限。板端结果待补。
+- 上节 `5f4c928` 的源码包和可执行文件对应提交正确，但其部署脚本把 `source-commit.txt` 误写为 `5f4c92800b96071f326b4a6234f6bf8c678217a1`；该标记不可作来源证据，实际来源以源码包 SHA-256、脚本和 Git 提交为准。此处保留原文件与失败记录不改写。
+
+### Handoff
+
+- 本一次校正候选仍须同初框完整板端回放并检查 1369 附近身份；未验证前不合 main/Debug。
+
+## 2026-12-03T10:59:07+08:00 精确同初框旧基线与保守中心候选
+
+- RK3588 上使用旧程序 `/home/neardi/Project/SOT/nt-display-guard-74a185e/bin/nanotrack_v3`，SHA-256 `04b2b24db7f25a3f08392d520b4333f98ce278e4d3b6e60fcecb46a5f7516d17`，配置 SHA-256 `13b1316dbb5c139a134d4a51372f03be1b10c03e648ae33d0325b50af8fbd3cb`，官方 NanoTrack、同一 416 detector 与 `seq1.mov`，用 `/tmp/nt-baseline-exact-run.sh`（SHA-256 `a8d1efd175142c7a20046b12de6f096a9fbd10c3bf42dffda186c3d946063385`）执行与候选相同的 `--bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video ''` 全段回放。exit0、2877 帧，**仅 1056–1058 搜索，1059 重捕**，后段持续 TRACKING；CSV/log/json `/home/neardi/Project/SOT/nt-display-guard-74a185e/runs/seq1-exact-584952.{csv,log,json}` SHA-256 `49cad70e18fe0f3921e4360d34bf186502a2f7d249e0ea32455ceee349a758a8` / `77b13e435ed186e63d0c2427b4dc76a3b525902553d68afc4e36ddb9b4b523b6` / `8d054fd9139f85852658e3ae53c3deecd06c9b4932b3f2ca22c2f35cb8e996f8`，主机只读副本 `/tmp/nt-baseline-exact-584952.{csv,log,json}`。这才是后续候选的同初框全段安全对照；较早 `74a185e` CSV 的初框不同。
+- 在上节 20% 限步候选基础上，局部 Recent/Safe 两路只验证同一目标，内部位置使用原始 NanoTrack Recent 中心，避免探针裁剪改变响应峰位置而把运动中心推走；要求两路相对原始中心也近。主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`：25/25 PASS；单测额外确认探针中心偏移 10px 时仍保留原始中心。算法提交为本条所在提交，板端完整回放待补。
+
+### Handoff
+
+- 本保守候选若搜索和后段身份仍差于同初框旧基线，就撤回，不合 main/Debug。
+
+## 2026-12-03T10:55:57+08:00 直接缩至 detector 尺寸引发后段长搜索；改成限步尺寸试验
+
+- 修正源码 `codex/position-first-scale-correction@5f4c92820354627bf4655e92bed31721b63b17ed`，从首轮失败分支承接，主机 CTest 25/25、RK3588 隔离目录 `/home/neardi/Project/SOT/nt-position-5f4c928` 原生 CTest 26/26。源码包 `/tmp/nt-position-5f4c928.tar.gz` SHA-256 `16228c2e1f561590fcbd451e1206d7dd69e280d5fad11e69dca735ce52d4580f`、脚本 `/tmp/nt-position-5f4c928-board.sh` SHA-256 `e1e9f6e3b23dbdc0ee44d14ddab21a83b9807b6e8bf564903ba048f23f466efb`、程序 SHA-256 `1e04dfc80fa26cdde813dbcc01975f6e1f56c806fcff6223c90f9ccc8072b87b`。416 detector/manifest/labels、官方 NanoTrack、`seq1.mov` 身份同上节；回放配置 SHA-256 `bf7b84dfef25eb10d1fe842a608fd9fb93c4089a62d69bf4625c7a39efbc1111`。执行同上节精确初框与完整 2877 帧无录像命令，exit0；板端 CSV/log/json SHA-256 `82abf736e0399858a43372b3bfe1ccaa691611e2e7abfd51db260df204c4a1ec` / `9a05c03b44f3e89e730c8318542aa7ecc6768a7e6c1480b91ca18bdc715ef327` / `bc3990c3a6f48e41c94562226c8d3c73421c20a9b6753325294378f9d4f49ea9`，主机只读副本 `/tmp/nt-position-5f4c928.{csv,log,json}`。
+- 0–934 帧与同初框诊断旧回放完全一致；935 帧实际 `DETECTOR_VERIFIED_SCALE`，仍 TRACKING。1000 帧内部/输出框约 59×61，旧版同初框 0–1024 诊断约 89×87，显示约 43×48；尺寸差得到纠正。但 1436 帧 `SUSPICION_ESCALATED` 进入 SEARCHING，此后直至 2876 仍未重捕，共 **1441 帧搜索**，身份连续性明显退化，判定失败。935 帧从约 137×103 直接缩到检测约 72×72，使后续搜索裁剪过紧，是与轨迹相符的风险解释；尚未用真值逐帧判定唯一根因。
+- 本提交改为每次独立 detector 尺寸更新最多缩小内部宽高 20%，且保留至少检测宽高的 115% 范围；同一检测来源不重复重设，探针要求实际执行 Recent 与 Safe 两个不同模板。主机重新 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`，25/25 PASS；单测期望改为 80→64 的限步修正。新版仅是候选，板端结果待补。
+
+### Handoff
+
+- `5f4c928` 不供 main/Debug/生产消费。下一候选须用同初框整段回放，重点比较 935、900–1024、1376–1436、后半段和重捕；若仍长搜索则撤回。
+
+## 2026-12-03T10:47:00+08:00 首轮板端回放发现探针观测替换回归，修正后复测
+
+- 首轮源码 `codex/position-first-scale-correction@3b3b2e700b96071f326b4a6234f6bf8c678217a1`，隔离板端目录 `/home/neardi/Project/SOT/nt-position-3b3b2e7`。源码包 `/tmp/nt-position-3b3b2e7.tar.gz` SHA-256 `c7a22b66bcb66fb35e6681e02b4a6575c46a7cacaf186f260526d510888f1058`；构建脚本 `/tmp/nt-position-3b3b2e7-board.sh` SHA-256 `27628e74f457e43a037feb71a72dd42a848f1b97c07c6624d70557f3c62330af`。RK3588 原生 CTest 26/26 PASS，程序 SHA-256 `1921b65192f8b591702b96c723e288c5a06299d731cc720e0547bbe4fd35963c`。416 detector/manifest/labels SHA-256 分别 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`，官方 NanoTrack、`seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`、回放配置 SHA-256 `15903e6f519b5823243440b12fb8e91705d28a8aca051bd109bebf96cfaec0c1`。命令：`./bin/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-manual-init.csv --session-metadata runs/seq1-manual-init.json`，exit0、2877 帧、不录像。CSV/log/json SHA-256 `f6e5f6fb772a68b4854302acade02b6e06118ddd2cbc89935b8260be86813dfc` / `129116cd34751d907e8341ea12cdf14528124fda5da044439e60fb1a30d98d3a` / `855d41738494f5e8fb40e925e1f7f86644dcd920f7aea948802c6b92e193cf23`；主机只读副本 `/tmp/nt-position-3b3b2e7.{csv,log,json}`。
+- 与同初框旧诊断回放比，0–934 帧跟踪框/状态逐行一致；935 帧首次差异，旧版 TRACKING 且接受，新版因把局部探针框替换原始观测而以 `OBSERVATION_LOST` 进入 SEARCHING，持续 935–947，948 重捕。尺度修正只在 961、1495、2665 触发，错过 935 的第一机会。**首轮判定失败**，不部署为用户启动版。下个源码提交保留局部探针仅用于身份/中心验证，不替换控制器的原始观测，重新跑同命令。
+
+### Handoff
+
+- 首轮 `3b3b2e7` 不供 main/Debug/生产消费；修正后的板端整段结果决定是否继续。
+
+## 2026-12-03T10:39:19+08:00 位置优先的内部尺度修正候选
+
+- 工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，新分支 `codex/position-first-scale-correction`，基线为已撤回不安全探针的恢复提交 `acd35c89249d1fbdc3113c6dd0850d9cf5ea5e44`，起始工作树干净。算法提交为本条所在提交；`main@f882283`、`Debug@659f65b` 和协调契约 `6d052b` 均未自动接纳此候选。
+- 两次独立新鲜且唯一的同类 detector 结果确认尺寸；仅对检测宽高均不超过可信框 75%、面积不少于 20%、宽高至少 45 像素且中心连续的中等缩框启动局部 Recent/Safe 探针。双路的强响应、彼此重合及相对 detector 和原跟踪中心的位置验证目标身份；**不以双路预测宽高接近 detector 作为通过条件**。通过后使用双路中心加 detector 尺寸更新内部框与尺寸滤波，运动位置重设时沿用已有速度，不把尺寸突变估为运动。事件记录 `DETECTOR_VERIFIED_SCALE`。
+- 主机实际 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`：25/25 PASS；`git diff --check` PASS。单测覆盖成功、弱响应、检测歧义、强响应但位置错误。输入/输出模型身份沿用上节板端证据，本条尚无新板端程序哈希或回放结论；不供 main/Debug 或生产消费。
+
+### Handoff
+
+- 下一步 RK3588 原生构建、CTest 和官方权重同初框完整 `seq1.mov` 回放，对比 900–1024 缩框及 1056、1376–1429、1435 后身份连续性。若后段错误重捕或局部车体框加剧，则撤回候选。
+
+## 2026-12-03T10:09:14+08:00 detector 尺度双头探针板端失败并撤回
+
+- 候选 `b4e156c` 在 RK3588 隔离目录 `/home/neardi/Project/SOT/nt-scale-probe-b4e156c` 原生 CTest 26/26；官方 NanoTrack、416 detector、同一 `seq1.mov` 和最新手动记录初框 `584.952332,428.787628,96.360596,93.378143` 完整回放 2877 帧，未保存视频。源码包 `/tmp/nt-scale-probe-b4e156c.tar.gz` SHA-256 `c734eaf798cd0de81a70601ef6e3c80f699836da4044b3b94d126908865a15b9`，板端程序 SHA-256 `c3524a47c1d15921adcbb991971adbf977dc75a0e623882288c05dbfae861354`，CSV/log SHA-256 `5d14ee15278eb06058e8e4c93cbdc9e666c872ad990566afdc19f551b390f253`/`afaa82ff0a4c88e99fbe062820b9e9a26f243a26c8d8f13431e4b49ccf40e91e`；模型/manifest/labels SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2`/`b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4`/`41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。
+- 探针尝试 28 次，唯有 1160 帧通过并 `DETECTOR_PAIR_SHRINK_REANCHOR`，把内部框约 29.4×30.3 缩至 28.0×29.5；900、950、1000、1021 的框与手动基线完全相同，未解决大框。基线仅 1056–1058 搜索、1059 重捕，后续持续跟踪；候选又在 1435–1440 搜索，后半段 1412 帧处于 ASSISTED_RECOVERY，身份/跟踪连续性明显退化。判定失败，本提交恢复全部算法源码至起点 `7f08c78`，保存原始输出，不供 main/Debug 或用户启动脚本使用。
+
+### Handoff
+
+- 单纯小尺度双头探针没有形成安全的内部尺寸校正。下一候选必须先记录探针失败门限，限定适用尺度，并用同初框整段回放排除后段错误重捕；正式 handoff HOLD。
+
+## 2026-12-03T10:03:17+08:00 detector 确认尺度的 NanoTrack 双头探针候选
+
+- 分支 `codex/detector-crop-416`，本工作树，基线 `7f08c7851a532ee7c1819e3ef6db939aabb105df`，开始时干净。仅在两次独立显示检测已经确认尺寸、检测框较内部跟踪框宽高均至少小 30%、中心仍近、检测新鲜，且无模板试用或其他引导裁剪时运行一次候选尺度的 Recent/Safe 推理。两路分数/PSR/APCE/峰差可靠、互相重叠且各自中心和尺寸与检测相容后，才用 NanoTrack 两路均值走现有内部缩框重设入口；检测框本身不成为跟踪/控制框。日志输出探针尝试和通过状态。
+- 主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4` 为 25/25 PASS，`git diff --check` PASS。下一步在 RK3588 同官方权重与 416 detector、相同精确初框全视频回放，比对 900–1024 内部尺度、1021 搜索及 1376–1429 身份风险。此时仅是候选，不供 main/Debug 集成。
+
+### Handoff
+
+- 板端结果及精确工件身份待补；正式 handoff 保持 HOLD。
+
+## 2026-12-03T09:34:28+08:00 同命令 A/B 复核与试验撤回
+
+- 纠正下节因混用手动点击与命令行回放所作的归因：`47649e8` 与旧版 `74a185e` 使用完全相同 `--bbox 584.621,429.542,99.046,96.416` 回放时，2877 帧 `state/x/y/width/height/reacquired` 均 0 差异。1376、1385、1395 帧局部车身框在旧版已经存在，不能归因 `47649e8` 的缩裁剪试验。第一次试验没有改善或恶化这条同口径轨迹。
+- Safe 临界容差候选 `a3aea7f8e372e8ea735c785825acf392532cc015` 在 RK3588 隔离目录 `/home/neardi/Project/SOT/nt-safe-edge-a3aea7f` 原生 CTest 26/26；程序 SHA-256 `0f7239112e8acd08851d32c27ff24a2454a8f381f96788e4b42c9e49eacb9869`。同 `584.621,...` 回放 2877 帧与旧版输出完全一致，CSV SHA-256 `f92200d1f2fc109f0ba8ac388afe229945de598814cb57a266d5f55728be1305`。改用手动记录精确初框 `584.285522,429.280640,95.246765,93.012695`，两版运行相同 `config/replay.conf`、同步 detector、官方权重、`--replay-fps 30 --output-video ''`：旧版 1021–1023 搜索、1024 重捕；候选 1024–1026 搜索，额外 1377–1382 搜索、1390 重捕。旧版 CSV SHA-256 `fcadea243654a4b94aaaa995a36b1a825c36cc2c70bf146e01f4626c0c396b10`，候选 `5ef808ae6d5eed1b7cac741e7153bd1f375eedc9559ea4765b08a3ede8ca2c54`；两版状态差 38 帧。候选只推迟首次搜索并增加后段搜索，判定失败。
+- 本提交恢复 `rk3566/nanotrack_v3` 的算法和测试源码至 `74a185e`，保留失败提交与板端全部原始记录；不合入 main/Debug，不更换用户当前启动程序。问题仍待解决：中心支持、尺寸验证与响应判断需结合设计，同口径板端整段验证通过后才能晋级。
+
+### Handoff
+
+- 两候选均撤回；协调者/下游不应消费 `47649e8` 或 `a3aea7f` 作为算法 handoff。
+
+- 追加 `47649e8` 精确初框完整回放：同 `584.285522,429.280640,95.246765,93.012695` 与旧版比，1021–1023 仍 SEARCHING，1024 仍重捕；1376/1385 框相同，后段状态差 20 帧、框轨迹分叉，未证明身份改善。板端 CSV `/home/neardi/Project/SOT/nt-center-47649e8/runs/seq1-exact-click.csv` SHA-256 `b5317691c06891d2bdf5a441613aada9e570ef85ff482a19759c00b3560b3207`，log SHA-256 `d5082efe3796b84f54d6e859cba09d1cb7552d7e52c5dcb62745cb2866563d0a`。这补足首次试验在目标初框上的证据，不改变撤回结论。
+
+## 2026-12-03T09:35:00+08:00 撤回检测缩裁剪试验，改测 Safe 临界分数
+
+- 试验 `47649e8` 在 RK3588 隔离目录 `/home/neardi/Project/SOT/nt-center-47649e8` 原生 CTest 26/26，通过同一视频、同一 `--bbox 584.621,429.542,99.046,96.416`、官方权重、同步 416 detector 完整 2877 帧回放；程序 SHA-256 `f832ac402c22730136b70b04b266fb563c2caa5c0e4c40931a7ffe679e83127c`，CSV/log SHA-256 `58b97ca0e3acc5335b24fbc38444c9369bf41495683069c7c9d5aa2a0888d085`/`fb23ebd41a1b6d665ca7954ef54648c093e39a7631901d6e87687257bebd129f`。状态含 SEARCHING 6 帧（1395–1400），1429 重捕；1021 未搜索，但画面核对 1376、1385、1395 显示框只套车身局部。故撤回该提交的全部算法改动，保存原始试验记录，不供集成。
+- 本次较窄修正只允许 Safe 原始分数距可靠阈值不超过 0.0001 时通过既有强 Safe 响应检查，其他时序、位置、尺寸、PSR/APCE 门仍须满足；测试补临界值情形。主机 `cmake --build /tmp/nt-det416-vis-build -j4` 与 `ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4` 为 25/25 PASS。结果提交见本条所在提交；板端同初始化完整回放待验证。
+
+### Handoff
+
+- 检测缩裁剪试验已否决。Safe 临界值修正仍是候选，须看板端 1021 及后段身份后决定。
+
+## 2026-12-02T23:05:48+08:00 长 guard 流下显示框纠偏候选
+
+- 分支 `codex/detector-crop-416`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，起点 `b484ebdb4cd556bb716d18d42d9dc98b56139431` 且无本地修改。RK3588 手动记录 `/home/neardi/Project/SOT/nt-detector-416-v2-f78e0bf/runs/trial-20261202-144812-HuSM/` 使用源码 `f78e0bf` 和程序 SHA-256 `b982b336916da0f8dcca2de748c08c84cffd32745e77cfaf1804d481d356836c`；手动点击 `(627,479)` 初始化框 `(584.621,429.542,99.046,96.416)`。原件 `frames.csv` SHA-256 `e2491e69a30bf76cadd878e8e7f1202c1833d97d1ac12845e8514b3e3770d410`，主机只读副本 `/tmp/nt-det416-manual-144812-frames.csv`。1437 最后一次 DISPLAY_REFRESH 修正，1460 从 SUSPECTED 返回 TRACKING 后 guard 持续工作；1812 跟踪框约 133×111、display 约 194×187，1811 唯一 guard 检测置信度 0.866、来源 IoU 0.822，却因批次用途为 SUSPECTED_VALIDATION 未进入 display 修正。
+- 本候选仅当当前帧新鲜、唯一、已达到独立连续确认、类别匹配且与已接受跟踪框 IoU≥0.60 的 guard 检测出现时，将该已选候选复用于 display；从 SUSPECTED 回到 TRACKING 时立即重置旧显示映射，后续确认更新映射。新增 `DISPLAY_GUARD_CORRECTION` 事件记录 detector/跟踪原框及是否立即重设。不额外推理 detector，不改跟踪/控制接受规则。主机 `cmake --build /tmp/nt-det416-vis-build -j4` 和 `ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`，25/25 PASS；单测覆盖显示映射恢复与未接受观测拒绝。板端结果待同视频完整回放。
+- `2026-12-02T23:17:57+08:00` 首版试验源码 `57f6347` 已在 RK3588 隔离目录 `/home/neardi/Project/SOT/nt-display-guard-57f6347` 构建，源码包 `/tmp/nt-display-guard-57f6347.tar.gz` SHA-256 `6d9d13010789e52efdc7f4602a1b7b5be777b6630e892995fa920099320eed14`，构建脚本 `/tmp/nt-display-guard-57f6347-board.sh` SHA-256 `5b5a513d282fdf22a7ecbebdcf701a7d77aeb40c2bcb40f5ae20ea52cc7740dd`。板端原生 CTest 26/26 PASS，程序 SHA-256 `3c681d757cbb2f0a7c22c5262717f9a8f467229b1080783a902057960fdc4d71`，回放配置 SHA-256 `67a2d9c0c15da360a3b564c454d91ad0c3fbce609401c0d3dc29a6bab9f3f89b`；模型与输入身份沿用上一节。无界面官方权重同步完整 seq1 回放 exit0、2877 帧，TRACKING 2825/SUSPECTED 18/SEARCHING 34，1812 帧 display 约 107×99；板端 `runs/seq1-manual-init.{csv,log,json}` SHA-256 `e110ae21bd0eb16b6e814f8cbf1aeba2568518efcdf624186ddf4b312fea3b9b` / `22f59ef29f7c08e7db65eaf88918aaf626fc2c027a2052cc9fb19600ca3d5957` / `67e13d0576a65ee2356d579386a892b2ef9db2257fb2dcfbc05c565c5d04964e`。
+- 同程序又在 `Xvfb` 模拟 `R`、单击 `(627,479)`、播放至 2405 帧，点击实际解析为 `(584.621,429.542,99.046,96.416)`，与用户手动记录一致；2406 行的 `tracking_bbox` 与 `tracking_phase` 对用户原记录差异均为 **0**。1812 display 从原 `(600.47,383.50,193.68,186.52)` 变为 `(681.15,455.39,106.80,101.96)`；2405 仍约 83.78×100.97。`DISPLAY_GUARD_CORRECTION` 事件 240 次，1811 检测框 `(676.548,456.261,110.258,109.558)`，但 1460 恢复首帧因已接受框与检测框 IoU 未达 0.60 没有立即重设，1469 才首修正。因此补充允许仅在 SUSPECTED→TRACKING 且当前验证检测与本帧原始 Recent IoU≥0.60 时立即重设显示；同样要求当前帧、唯一、两次确认和已接受。首版 Xvfb `frames.csv`/`run.log`/`session.json` SHA-256 `267e4c478d8a8848aaaba059403aee64f3cc25e10e44520f62351cdf5885f089` / `9b4c21c572290a1bd7cd64d66fcab8178a53e7958a3bd2ba18177d0d96985b7f` / `8a657b2cfb2fa8151ae754dc45c8f86c1816dbd7959465473c7a3fd01f0567de`；无录像。补充改动后主机 CTest 25/25 PASS，板端最终版本待验证。
+- `2026-12-02T23:28:20+08:00` 最终候选源码 `codex/detector-crop-416@74a185ef5fbe62d56c6c2c7f36d236b8a15e36c8`，RK3588 新隔离目录 `/home/neardi/Project/SOT/nt-display-guard-74a185e`。源码包 `/tmp/nt-display-guard-74a185e.tar.gz` SHA-256 `bf96c868d4bf866e9eafba317d7c796a3a5a2593e8db42e1db1c6acd49d2fe23`，构建回放脚本 `/tmp/nt-display-guard-74a185e-board.sh` SHA-256 `0abe82da9c569f32c30d0897cbb64d443b40e5fa90205de207e8ecdee94b253d`，交互输入脚本 `/tmp/nt-display-guard-click.py` SHA-256 `847833364a09d7de207b7918986c01ff1339285acf7fa732184fb87cc9464aec`，Xvfb 脚本 `/tmp/nt-display-guard-74a185e-xvfb.sh` SHA-256 `131a104addb30ab7a1c03230e243593ed16e8172ae842b640261a8e0e587d505`。RK3588 RKNN API 2.1.0/driver 0.9.8、官方 NanoTrack、416 detector/manifest/labels 与 seq1 输入哈希沿用上节。板端原生 CTest **26/26 PASS**，程序 SHA-256 `04b2b24db7f25a3f08392d520b4333f98ce278e4d3b6e60fcecb46a5f7516d17`；回放/交互配置 SHA-256 `13b1316dbb5c139a134d4a51372f03be1b10c03e648ae33d0325b50af8fbd3cb` / `a473c20c318964124d44a40120eb9a5792afa46a9652e6b67173a7ae2d0a79eb`。`bash -n run-experimental.sh` 与 `./run-experimental.sh --help` PASS，脚本 SHA-256 `bb427bb4b7564ebb439af2d5199e8319ab5c37e71bf6c7325477c9b7f2d06a22`。
+- 固定初始框完整回放命令同首版，只换隔离目录；exit0，2877 帧，TRACKING 2825/SUSPECTED 18/SEARCHING 34，输出 `/home/neardi/Project/SOT/nt-display-guard-74a185e/runs/seq1-manual-init.{csv,log,json}` SHA-256 `b483a4408da3bf7e836017ad9d7e2ef37ca60196e27c00d65c9eee0d216dd9e9` / `40d24e83d7fc654883167c217e5f0bdb2b90fcbffa8692cb2ae5c7e922ef8f4f` / `6e537151aa560aa469e630d87bcb48db411d5955c671fc78d4ab367829fa327b`。随后执行 `bash /tmp/nt-display-guard-74a185e-xvfb.sh`，Xvfb `:0` 之外模拟 `R`、点 `(627,479)`、播放至 2405；exit0，输出 `/home/neardi/Project/SOT/nt-display-guard-74a185e/runs/xvfb-click/{frames.csv,run.log,session.json}` SHA-256 `989e76eb5ac734f5efe217b09f830b98f7bf1e29e5585e4c1d8ddf178824ad92` / `0b287e7d5c06ffe8263e97699d1f5003924a6509cb5a4c328c5ba826d774f1fd` / `e25d559d73e422121ab7151012e85f7c0da9d8c7ea488d9721b51015351d0405`；主机只读副本 `/tmp/nt-display-guard-v2-{xvfb,replay}.{csv,log,json}`。与原手动记录 0–2405 帧相比，跟踪框和状态逐行差异均 **0**，状态 TRACKING 2246/SUSPECTED 135/SEARCHING 25。1460 `DISPLAY_GUARD_CORRECTION snap=1`，候选 `(576.492,421.884,131.331,137.377)`，显示从原约 96.73×123.21 立即对齐至约 131.33×137.38；1812 display `(681.150,455.395,106.798,101.956)`，原为 `(600.466,383.497,193.680,186.524)`。1811 已复用当帧验证检测 `(676.548,456.261,110.258,109.558)`。虚拟显示证实此点击轨迹上的显示修正与跟踪轨迹隔离；仍需用户在 `:0` 判断观看效果，未保存视频，未做全段真值身份验收。
+
+### Handoff
+
+- 最终版 1460 首帧对齐和 1812 纠偏均已在板端模拟相同点击验证，2406 帧跟踪框和状态与原记录逐帧一致。交互试验目录及 `run-experimental.sh` 已就绪；用户在真实 `:0` 手测显示体验后，再决定是否集成 main/Debug。剩余搜索帧与全段身份验收仍需单独处理。
+
+## 2026-12-02T22:33:16+08:00 缩框后显示与检测中心补齐候选
+
+- 起点 `codex/detector-crop-416@f837f09`，承接上一节板端缩框结果；算法源码提交 `f78e0bfb94070bf1cd2f48a484f92b224f4a0378`。SUSPECTED 验证检测请求在本帧 Recent/Safe 原始框可靠且重合时，以 Recent 中心裁 416 ROI；否则沿用运动预测。检测双路确认缩框后，将 display 框立即对齐该次 detector 框并重置显示变换，避免旧大框继续冻结。主机 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure` 25/25 PASS。
+- `2026-12-02T22:41:43+08:00` 板端最终候选回放：隔离目录 `/home/neardi/Project/SOT/nt-detector-416-v2-f78e0bf`，源码包 `/tmp/nt-det416-v2-f78e0bf.tar.gz` SHA-256 `34a2cac01c0160aca05414707c9fee424f2e565e65478a9f9d2a4b624699b89d`，构建/回放脚本 `/tmp/nt-det416-v2-f78e0bf-board.sh` SHA-256 `7e473fd74b77a3f485a5b9cb008ef73d6ed4c9cc43adf23997a38d40fb76eb7d`。RK3588、RKNN API 2.1.0/driver 0.9.8、官方 NanoTrack 与 416 detector/manifest/labels（SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2` / `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`），输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。板端原生 CTest 26/26 PASS；程序 SHA-256 `b982b336916da0f8dcca2de748c08c84cffd32745e77cfaf1804d481d356836c`，`config/replay.conf` SHA-256 `cf7fd0e09724672d0e6651bc97ea060c2a61bccb1c7f2c88fa46569f2fc41f8a`。
+- 在上述隔离目录执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 584.194,428.967,95.397,95.233 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-clickbox.csv --session-metadata runs/seq1-clickbox.json > runs/seq1-clickbox.log 2>&1`。exit0，共 2877 帧：TRACKING 2729、SUSPECTED 135、SEARCHING 13（1058–1070），1071 帧恢复；822 帧触发 `DETECTOR_PAIR_SHRINK_REANCHOR`，跟踪框约 179.55×100.76，display 宽度由上一缩框试验版约 205.82 收到约 173.71，825 与 1011 帧保持 TRACKING。跟踪状态序列与上一缩框试验版相同；不把单次流水线均值差异归为速度收益。板端 `runs/seq1-clickbox.csv`、`.log`、`.json`、`.csv.jsonl` SHA-256 分别 `14b0219959f6e9afb7acfb30e216eb666165cc1bb15002db3462b35b06d5dd78` / `dee3a5f47c796077c8231a617532730661a194368bdeb9e381880d73530344b0` / `ae145630bd3fe9aeca324772f89af70eea13f5ecae7e941f651f4120c0e46745` / `ef35b9c750d7405ae0898c084183c7eaf97299f1c8a0861fcdae19b13a92cbf1`；主机只读副本 `/tmp/nt-det416-v2-seq1.{csv,log,json}`。未保存视频。
+
+### Handoff
+
+- 同视频官方权重板端完整回放已完成，822 帧缩框与 display 对齐均实际触发，长期 SUSPECTED 问题解除；1058–1070 帧仍有短暂 SEARCHING。抽样画面 1071 帧重捕的是白车，但本次采用日志舍入的初始框作无界面回放，未重演真实点击，也没有全段真值身份验收。保持试验候选，不直接合 main/Debug；下一步单独分析 1058 帧搜索入口并做人手交互核验。
+
+## 2026-12-02T22:19:11+08:00 连续检测与双头确认的缩框候选
+
+- 分支 `codex/detector-crop-416`、本工作树，基线 `0482013ad8ee4ada484fb05c917c392ccab4e3b8`，起始干净。针对最新手动记录 `trial-20261202-135903-kApz`：805–1010 连续 206 帧 SUSPECTED，825 帧两路原始框约 177×101、检测置信度 0.792，已确认两次且 IoU 0.770；旧可信尺寸约 245×139，75% 尺寸下限导致两路质量 REJECTED。该记录的程序 SHA-256 `378bb1876b1ed02dddee38bc842eb89ae030a8c4325f1d2eb507818ba6a47baa`，CSV 主机副本 `/tmp/nt-det416-latest-frames.csv`，板端原件 `/home/neardi/Project/SOT/nt-detector-416-vis-e9307d0/runs/trial-20261202-135903-kApz/frames.csv` SHA-256 `6d9b5afbb629c43f3786c24995bada77fbb089746c7bcb4e21e242ab1848fdb0`。
+- 本候选仅在 SUSPECTED、当前帧唯一新鲜同类 detector 结果已达到两次独立确认、置信度至少 0.75、Recent/Safe 原始框强响应且互相 IoU≥0.80、各与 detector IoU≥0.60，并相对可信框宽高均至少缩小 20% 时，构造两路原始框均值。控制器再次校验双头并经现有接受流程重设尺寸滤波与运动基准，运动速度不从缩框跳变估计。未确认候选不授权缩框。主机 `cmake --build /tmp/nt-det416-vis-build -j4` 与 `ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure` 25/25 PASS；新增渐缩、无 detector、双头分离单测。
+- `2026-12-02T22:29:10+08:00` RK3588 试验补记：源码 `45998b355335424de857ab06e54c541f38f094f7`，隔离目录 `/home/neardi/Project/SOT/nt-detector-416-shrink-45998b3`，源码包 `/tmp/nt-det416-shrink-45998b3.tar.gz` SHA-256 `1cf0144126256b4883d6060c8ef3cc766e152d11b8b6de77ee3d67dd25002c36`，构建/回放脚本 `/tmp/nt-det416-shrink-45998b3-board.sh` SHA-256 `bfbd87a42de45dab6ee449879a2e0744354f1cd4cc5edbf1d63312fa2396f892`。同 RK3588、RKNN API 2.1.0/driver 0.9.8、官方 NanoTrack、416 detector/manifest/labels，后者哈希同上一节；`config/replay.conf` SHA-256 `ec663b6ccaf599edf72b17a7c502c3485a06f9d49c4534d1a7bcdd4e1edc2df1`。原生 CTest 26/26 PASS，程序 SHA-256 `06da0dd8ada0a1c039dd19c196c6dc617fb99793d18c7b3412fddc4d09517d47`。
+- 完整视频回放命令：`./bin/nanotrack_v3 --config config/replay.conf --bbox 584.194,428.967,95.397,95.233 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-clickbox.csv --session-metadata runs/seq1-clickbox.json`；初始化框来自上一手动点击日志的三位小数输出，未复现界面点击时序。exit0，2877 帧，TRACKING 2729、SUSPECTED 135、SEARCHING 13（1058–1070），1071 帧重捕。822 帧发生 `DETECTOR_PAIR_SHRINK_REANCHOR`，可信框缩至约 180×101；825、1011 帧 TRACKING。与上一手动运行共同的 0–1181 帧窗口：原运行 TRACKING 737/SUSPECTED 274/SEARCHING 171（1011 起至退出），本回放 1045/124/13（结束时 TRACKING）。这只是固定初始化框的无界面回放比较，时间、点击输入精度与人手运行不完全相同。板端 CSV/log/session SHA-256 `57d8a3a226951644d45a8dfd897d145a510164b361732e9b390843d55d3ac8db` / `3f85f1a710248f3946b6f2ab4be9f5af8de4ff21cdaf5b5fccf2ee1c4b34f026` / `280dcb14698c8e7f10f8af8bc397c2ca2cddd8739c057f3769fd69e85315d990`；主机只读副本 `/tmp/nt-det416-shrink-seq1.{csv,log,json}` 同哈希，抽样帧图 `/tmp/nt-det416-shrink-check.jpg`。未保存视频。
+
+### Handoff
+
+- 板端回放证明缩框路径实际触发并解除 805–1010 长 SUSPECTED，但 1058–1070 仍误入 SEARCHING；抽样画面中重捕仍是白车，未做全段真值身份验收。保持试验状态，不替换 main/Debug 或原启动脚本。后续单独分析 1058 搜索入口。
+
+## 2026-12-02T21:47:18+08:00 当前 416 视觉规则试验版启动脚本
+
+- 板端在 `/home/neardi/Project/SOT/nt-detector-416-vis-e9307d0/start-current.sh` 安装独立启动包装脚本，SHA-256 `7a9238fd0ddfa6096cc74c7bd2152ee44e1c970a00bd262a62de2953fdfee2b7`。它校验源码记录 `e9307d0e29869d6fb28de0956623eb32bc546b71` 与程序 SHA-256 `378bb1876b1ed02dddee38bc842eb89ae030a8c4325f1d2eb507818ba6a47baa`，设置默认 `NT_DISPLAY=:0`，再执行同目录 `run-experimental.sh` 并转发参数。后者使用官方 NanoTrack 权重、416 detector、默认同步检测，保存帧 CSV/会话/日志，不保存视频；`--video /absolute/path` 可覆盖输入。
+- 板端实际执行 `bash -n start-current.sh`、`./start-current.sh --help`、`sha256sum start-current.sh bin/nanotrack_v3`、`cat source-commit.txt` 均成功，哈希与上面相符。启动包装脚本未做人手点击 GUI 测试；算法板端完整回放结果见下一节。使用命令：`cd /home/neardi/Project/SOT/nt-detector-416-vis-e9307d0 && ./start-current.sh`。
+
+### Handoff
+
+- 脚本仅启动当前隔离试验版，不改变 main/Debug 或算法源码。
+
+## 2026-12-02T21:09:12+08:00 416 局部检测的视觉搜索规则修正候选
+
+- 分支 `codex/detector-crop-416`、工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，起点 `67d555a086ce5bd64ab6ef1012c1c4632efc861d`，起始干净。消费已提交的 416 源码 `139ff19eed0dfa2b812c232d52e583bee73150f9`（应用其源码差异），对应 RK3588 试验模型 SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2`、manifest `b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4`、labels `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。此次取消跨线亮度、未通过可见性佐证及连续两次探针未命中直接设置 `visual_occlusion_search` 的路径；亮度仍可触发探针，搜索仍由控制器独立观测和身份规则决定。
+- 主机执行 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-det416-vis-build -DCMAKE_BUILD_TYPE=Release -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure`，25/25 PASS。旧单测中把亮度或探针失败直接搜索视为正确行为的断言已改为检查不直接搜索。
+- `2026-12-02T21:17:50+08:00` 板端验证补记：源码提交 `e9307d0e29869d6fb28de0956623eb32bc546b71`，源码包 `/tmp/nt-det416-vis-e9307d0.tar.gz` SHA-256 `d296912093bf78f9fb6cc1997fdeccb33c1d38ab50720b6089c8bff0b55db6e8`，隔离目录 `/home/neardi/Project/SOT/nt-detector-416-vis-e9307d0`，构建脚本 `/tmp/nt-det416-vis-e9307d0-board.sh`。同一 RK3588，RKNN API 2.1.0、driver 0.9.8；输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方 NanoTrack 权重身份沿用 `b47a582`；416 detector、manifest、labels 哈希同上。板端原生 CTest **26/26 PASS**，程序 SHA-256 `378bb1876b1ed02dddee38bc842eb89ae030a8c4325f1d2eb507818ba6a47baa`，回放配置 SHA-256 `d90afe369adba6efce28a8aef3af25ebcaed1ccc647d27b136ee08f53d152d1a`。
+- 板端同视频同步检测完整回放：`./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-sync416-vis.csv --session-metadata runs/seq1-sync416-vis.json`；exit0，2877 帧，TRACKING 2473、SUSPECTED 401、SEARCHING **3（1037–1039，SUSPICION_ESCALATED）**，1040 帧重捕，未录像。577 次 detector 请求均值 `42.25 ms`，流水线均值 `54.89 ms`，换算 `18.22 FPS`。相同 416 基线 `139ff19` 为 98 帧 SEARCHING（655–706、1447–1492），640 同步基线 `b47a582` 为 0。抽查 655、1037、1447、1460 帧图像与输出框：新版框仍覆盖白车，但 1037 框过大且控制器短暂搜索，不能称为零搜索或全段身份验收。图像主机分析副本 `/tmp/nt-det416-visual-compare.jpg`，非正式真值。板端 CSV/log/session SHA-256 `39691f96071e01df0ec7947a740b09985b3d1b24946b788d131f1ad3b71dde36` / `409d0119bdc83c450b5389be7b0a8ff190fef2a933e645fe78453209c30206dd` / `1b771efe028c5b792b2426a7fcca3b8315524d9159ab468a4b91ee48715d19df`；主机只读副本 `/tmp/nt-det416-vis-seq1.{csv,log,json}` 同哈希。
+
+### Handoff
+
+- 候选保持实验状态：误搜索大幅减少，但 1037–1039 仍有 3 帧搜索且没有逐帧真值身份验收，不直接合入 main/Debug。后续针对 `SUSPICION_ESCALATED` 与框尺度过大单独分析，不以降低搜索次数替代身份检验。
+
+## 2026-12-02T12:53:07+08:00 当前帧三方重合规则板端失败并撤回
+
+- 试验源码 `codex/visible-target-guard@fa796fa41098b6e3e9f3daa46eb0ba6808102321` 在 RK3588 新隔离目录 `/home/neardi/Project/SOT/nt-fresh-pair-fa796fa` 原生构建，`bash /tmp/nt-fresh-pair-fa796fa-board.sh` 的 CTest 26/26 PASS；源码包 `/tmp/nt-fresh-pair-fa796fa.tar.gz` SHA-256 `fd3787173466feb90fc76cc2dad36487ade2bc244118c56a6bd1160ab1ad871a`，构建脚本 SHA-256 `7e676b7d859a26c30dfe6b5c9fdd5c24a64b775c27f973adeee6cb9de540e795`。程序 SHA-256 `be1634a4f1b478fd92773bdf4b1123a3aeb2b46f29e6c64a690cf06a79f68cc4`；回放配置、试验配置和脚本 SHA-256 分别 `42f1e5d6aa69bb398797a5717989911301a40e1a8e88dbd447d300783677f164`、`9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`、`3a01384a09684c806c5ea71e35c95305a6be096d9c19ce6984958d9126e7b252`。输入视频、官方权重、detector、运行时身份沿用下方 `b47a582` 同板记录；此次未保存视频。
+- 两轮实际命令均在该隔离目录执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`；第二轮仅将两处输出前缀改成 `runs/seq1-async30-b`，两轮均重定向标准输出到同前缀 `.log`。两次均 exit0、2877 帧。第一轮 TRACKING 2488、SUSPECTED 375、SEARCHING **14**（1413–1426）；第二轮 TRACKING 1277、SUSPECTED 114、SEARCHING **1486**（650–704、1446–2876）。`SUSPECTED_FRESH_DETECTOR_PAIR` 两轮均触发 **0** 次，不能将差异归因于该规则。第一轮 1413 帧目标白车仍可见，两路原始框从前帧约 79×85 同时缩到约 47×44，PSR 从 7.47/7.58 降到 2.96/2.89；detector 请求当帧刚提交，异步结果尚不可用，故原逻辑直接 `OBSERVATION_LOST`。第二轮 1446 帧后一直搜索，说明异步返回时序与轨迹仍有重大不稳定性。
+- 板端第一轮 `runs/seq1-async30.{csv,log,json}` SHA-256 `ba2985c2cdd580849e34cbb3d50cfe53068c729d00f36bff75e25c151116415d` / `594172fa346fe2d50991a4ae2280f96ed74557a0c9441e404a6bf7c3f16cfadc` / `d707084af92de426ab13d1af4696d79ce5c35bc3529d41372e1a4072c79b3b94`；第二轮 `runs/seq1-async30-b.{csv,log,json}` SHA-256 `ed680ea96be8d3f7c1e8cae59c22dae6b7eb3382da01b59507456206756f1fc4` / `e20309e49dd5c52b59393e62470b4a46c8d533ca36a7e5718275a3cabd4f71df` / `dc74bf79a7dbf985ca530d9b7ab4e914fcd2f91a0a1e511e3ecaa83053637265`。本次提交撤回 `fa796fa` 的五个算法及单测文件，使源码回到 `d92a568` 的同步试验版；历史提交和板端证据保留，未合 main/Debug。
+- `2026-12-02T12:55:55+08:00` 第二轮追加诊断：主机只读副本 `/tmp/nt-fresh-pair-async-b.csv` 与板端原件 SHA-256 相同。视频 1441 帧白车完整可见，但 Recent 仅 `(684.05,475.41,62.33,45.10)`，视觉上主要落在车顶附近；Safe 分数 `0.00635`，两路已经无法给出完整车体。来自 1438 帧的 detector 候选置信度 `0.87598`，与 Recent 的来源 IoU 仅 `0.11099`，因此 `SUSPECTED_GUARD matches=0`。1446 帧检测置信度 `0.90674`，来源 IoU 仍仅 `0.10302`，且 Safe 分数 `0.00967`，进入搜索后不能安全地直接信任 detector 重捕。之后 1431 帧中 `IDENTITY_CONFLICT` 872、`AWAITING_CONFIRMATION` 377、`NO_ELIGIBLE_CANDIDATE` 178，说明长期搜索不只是进入门限的问题；推断检测框与缩小的跟踪框尺度语义不一致，使身份关联和 NanoTrack 验证卡住。该诊断没有改变算法或板端文件。
+
+### Handoff
+
+- 已验证的同步试验版在隔离目录 `/home/neardi/Project/SOT/nt-sync-interactive-b47a582`，两次无界面全段与一次 Xvfb 单击全段均 0 SEARCHING；实测约 12.3 FPS，需人工衡量显示流畅度。默认异步不能宣称达标。下一步应分析异步 detector 完成时序，并在搜索入口等待或验证当前目标存在性；不能仅增加未触发的高置信三方重合门限。
+
+## 2026-12-02T12:42:49+08:00 当前帧 detector 与双头一致时保留可见目标
+
+- 起点 `codex/visible-target-guard@d92a568974561c4917159534d83d634d5733a66a`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一异步试验三轮分别 24、0、21 帧 SEARCHING 且在途等待触发 0 次，已经撤回。第一轮 681 帧进入 SEARCHING 前，已有当前帧 VISUAL_LOCAL_PROBE：唯一附近同类检测置信度 `0.875`，与 Recent 原始框 IoU `0.752`，Recent/Safe 相互 IoU `0.984`；局部跟踪探针未达直接恢复门限，所以原流程仍搜索。板端原始证据 `/home/neardi/Project/SOT/nt-inflight-a372537/runs/seq1-async30.csv` SHA-256 `7b080ad0286f102fe7973019fe375d584ccfc040e30905a156c632e0d4f205f2`。
+- 本源码把**当前帧唯一且高置信的 detector** 与连续 Recent/Safe 双框三方重合标为仅供存在性判断的证据。来源可为已有可见性探针或 SUSPECTED 全帧检测；控制器仅在已启用试验性成对暂存、当前正要搜索、双头几何和响应形状仍合理时将本帧保持 SUSPECTED，不接受观测、不更新可信运动和模板。类别错误、重复/分离候选、双头分离或已确认遮挡不得借此保留。该分支复用已有检测结果，不额外发起 detector 请求；主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-fresh-pair-full-build.log` / `/tmp/nt-fresh-pair-full-ctest.log` SHA-256 `ffaed95527f1562d8bb03af4df177b782c118a86a051a1b71f7a5e86563be875` / `aa8b3436388c129b9d4f96ae86d51b246974b9422ef956bf1cf2a60bd4fbe16b`。尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、官方权重默认异步完整 seq1 至少两轮，核对 `SUSPECTED_FRESH_DETECTOR_PAIR` 是否实际触发、全段搜索和身份、处理时延。同步零搜索候选保留作对照；未重复稳定通过前不合 main/Debug。
+
+## 2026-12-02T12:22:16+08:00 异步 detector 在途时的短暂双头等待试验
+
+- 起点 `codex/visible-target-guard@6c0f3c23625592dd2c677b2680b4f530e1afbd14`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一版官方权重默认异步完整 seq1 在 645–1445 共 801 帧 SEARCHING：644 帧请求 detector，645 帧仍 busy；但 645 帧 Recent/Safe 原始框 IoU 0.992、中心连续，分数 0.514/0.664、PSR 5.324/5.824，646 帧才收到来源 644 帧、置信度 0.8955 的同类检测。基线逐帧记录板端 `/home/neardi/Project/SOT/nt-paired-full-b21847e/runs/seq1-async30.csv` SHA-256 `7999737aa993086cab92a9c83c9fe282eacd2e3f473c9dadcc2c8641d3f09104`，主机只读副本 `/tmp/nt-seq1-async-baseline-b21847e.csv`。
+- 本源码在已启用 `suspected_tracklet_hold_enabled`、SUSPECTED、有尚未完成的 detector 请求、前一暂存框与两路 NanoTrack 框连续且双路质量达到受控弱门时，允许仅暂存一帧而不立即进入搜索；等待时间受 `min(detector_stale_ms,motion_max_dt_ms)` 限制。此路径不接受框、不更新可信运动或模板，检测不可用、双头分离或超时仍搜索。运行时在 detector poll 后才报告在途状态，已收到批次不会误标。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；日志 `/tmp/nt-inflight-build.log` / `/tmp/nt-inflight-ctest.log` SHA-256 `3f6a46a6842567e0c5aef049ce973308e879d1bdd355744ba839c044cd06ce5e` / `e10cf64edc770b58860e7718934e8fb301488dbc8ed0b27532f8d12d095a3266`。尚无板端结果，不能声称异步全段改善。
+- `2026-12-02T12:33:52+08:00` 板端结果与撤回：源码提交 `a372537b1a31c3d7514e647505f007ed0a4585d3`，隔离目录 `/home/neardi/Project/SOT/nt-inflight-a372537`，源码包 `/tmp/nt-inflight-a372537.tar.gz` SHA-256 `2c25cc8b9b098aec6c66ca233f6cad92a327a43bf6d61f0b0cfc5bb174932106`，构建脚本 `/tmp/nt-inflight-a372537-board.sh` SHA-256 `da3abc6e0873c730a93e5638709e1aecd8dbd36e039f462231d88c4d34dbdc0a`。实际 `bash /tmp/nt-inflight-a372537-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `deca50ec43034e3b044a19e04f72cbcc06be8789be32d4c51a49528d834ac0b0`，回放/交互/试验配置 SHA-256 `1089a42e9a2e4791f3f0594406e944c21f94e63ec0518a7f30b6ed1dae22e861` / `f4ff003a6acb1b5508023692d76c1e13b5e1e15c85e50746d9006e476cd34a3d` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`；视频、模型、运行时身份同前节，未录像。实际官方权重默认异步完整 seq1 三轮均 exit0、2877 帧，`tracking_phase=SEARCHING` 依次 **24**（681–704）、**0**、**21**（684–704）；对应板端 `runs/seq1-async30{,-r2,-r3}.{csv,log,json}` SHA-256 分别为第一轮 `7b080ad0286f102fe7973019fe375d584ccfc040e30905a156c632e0d4f205f2` / `1ca6c51f9c9e4bacab9f039ad44bcf9bd2392fe8cd6d4e1d582c1e3807f47224` / `232c08837907c259f5d829019f6aa4389c5b7044381288f85b943483480bd107`，第二轮 `24c2d625d6b948a164b12d75a147e196fd170c0234a093ec45082dd6927fc3ee` / `8949c1cecd183e82f25b79ddc5b2ec21f9ccfd1b428dbeaa6c8963234a74a92c` / `180f40737db91b047b7e1f3352c0c1ae5df404c491ef1b126b9d745745e49787`，第三轮 `a017532878dd493107bb005a7c0517176f2475996a3099ab7c945f4b971fc915` / `8d300c54605654cac08d572c967b793c28fe14d6c645d036f3a1fda5a4f5e554` / `4443c5fe9e85b892cffd8c60f02b9b028ddff1768222bb992971e8d1926eb695`。三轮 `SUSPECTED_WAIT_DETECTOR` 实际触发均为 **0**，搜索差异来自检测工作线程时序；因此本试验没有证据支持收益。下一提交只撤回本节四个源码/单测文件的增量，保留本节历史证据。
+
+### Handoff
+
+- 在途等待试验已撤回；异步 worker 时序的 0/24/21 搜索波动仍待解决。继续试只在确有风险的 SUSPECTED 帧取得当前帧 detector 结果，并在板端重复整段验证成本和身份。
+
+## 2026-12-02T11:57:56+08:00 交互试验改用当前帧同步 detector
+
+- 起点 `codex/visible-target-guard@b21847eb86eb0fcdf347f6289f6af2428096d5ad`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。隔离板端目录 `/home/neardi/Project/SOT/nt-paired-full-b21847e`，源码包 `/tmp/nt-paired-full-b21847e.tar.gz` SHA-256 `526dfa63d4290e9072bbcd92b69c467931d82fa65928d3b12fee46f0f4fae7b6`，构建脚本 SHA-256 `7bd15cf440b42f8a47ea20af22934c71f0eee9206da762a109dc6ecd338e0c02`。实际 `bash /tmp/nt-paired-full-b21847e-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `3731cdf223b93c53d5711d4aa9c69a813ba76cc97cae7d91d745c5f0072ff83a`，回放/交互/试验配置及脚本 SHA-256 `d281d5c657168a973a8b49d19e851da4c45d9ecbf21a9de296b8d294e0c8c882` / `b51ff8da1ebedfb9405518b3f50a7369248ecaa53ca8c21864f12337e1b76c1d` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c` / `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。模型、视频和 RKNN 身份同下方记录；未录像。
+- 实际官方权重完整 seq1 同步 detector 回放 exit0、2877 帧，`tracking_phase` TRACKING 2441、SUSPECTED 436、**SEARCHING 0**。1400 帧 `SUSPECTED_PAIRED_FULL_OBJECT_REANCHOR` 输出两路原始框平均约 77.48×76.01，1401 帧仍 TRACKING，末帧框目视仍覆盖白车。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `9f1e8be25fcd7bfdf2703d8af093be9604ab31a6059a8062bd60b71ec251801d` / `5aa34fd80fb8d99244cad5f41ed0108bc4cbe42b9bb95986226ab8be49771dd9` / `88357f5d6455e5e2184da45d7311fd6ffb1f326fcb22cb80a4e9522977ad1c28`。同一程序默认异步回放 exit0、2877 帧，TRACKING 2041、SUSPECTED 35、SEARCHING **801**（645–1445）；板端 `runs/seq1-async30.{csv,log,json}` SHA-256 `7999737aa993086cab92a9c83c9fe282eacd2e3f473c9dadcc2c8641d3f09104` / `caf4197cd854568e51331be10a6a7cbd788db8337e683046204265f7bea59759` / `c4c213610c6122b58554afdd322161c3b894239237710f437e6d732559ce2fc9`。异步 644 帧申请检测，645 帧仍 busy 并进入 SEARCHING，646 帧才完成；同步避免此时序空档。同步每帧 `pipeline_ms` 中位/95 分位约 64.24/169.82 ms，异步约 41.77/67.24 ms。零搜索只证明这一次固定初始化的离线同步回放，交互点击和帧时延仍待实测。
+- 本源码开放 `--synchronous-detector` 给交互模式，实验启动脚本默认使用同步，`--async-detector` 可对照旧时序；正式默认程序仍使用异步。脚本维持官方权重、不录像、逐次记录 CSV/日志/源码提交。主机实际 `bash -n .../run_rk3588_seq1_experimental.sh`、`--help`、`cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；CLI 单测覆盖交互同步参数。
+- `2026-12-02T12:00:52+08:00` 板端部署补记：源码提交 `b47a5825e35a7b26786d356444d14fbb4e74031e`，新隔离目录 `/home/neardi/Project/SOT/nt-sync-interactive-b47a582`。`git archive HEAD rk3566/nanotrack_v3 | gzip -1` 生成 `/tmp/nt-sync-interactive-b47a582.tar.gz`，SHA-256 `23bfad79ae87299f27ed675bb3b337334c19f0baa234d6fc04a2e3d89903bab9`；板端执行 `/tmp/nt-sync-interactive-b47a582-board.sh`，脚本 SHA-256 `5b8f5757903e65bd5c6163275974b55ea0d8e4f48c1acdc9ca79ac3c30a3964a`，校验源码包、原生构建、`run-experimental.sh --help`、CTest **26/26 PASS**。程序 SHA-256 `4052ddbf7bb30308aa0a2e26b0bb9568f4205d3b699e6948b37658ea984eb3ab`；回放/交互/试验配置及启动脚本 SHA-256 依次 `aad872497221dedb91e53ff28fe99435b0488e0b2c163fd7b18dbb5b15dc4946` / `edc3fd306f539670ca37804e5af29cb785bc6b86cc3c715c7d38c657a8fba88a` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c` / `3a01384a09684c806c5ea71e35c95305a6be096d9c19ce6984958d9126e7b252`。板端 `launcher-help.txt`、`cmake.log`、`build.log`、`ctest.log`、`evidence.sha256` 留在该目录；交互点击和显示响应尚未实测。
+- `2026-12-02T12:06:16+08:00` 最终程序自身再执行官方权重完整同步回放，命令为在该隔离目录运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-sync30.csv --session-metadata runs/seq1-sync30.json`，exit0、2877 帧，TRACKING 2441、SUSPECTED 436、**SEARCHING 0**；1400 帧完整尺度重设 77.48×76.01，末帧框 575.06,475.01,142.48,140.88，与白车位置一致。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `2af4f16e8b6ca065a59f492272972051a790ecedea892c5da64f655a7dfe62c3` / `998770455a9b07410284b881b24e56eb20a4908d266c5c9dab321171ba07d51d` / `0c6febc77c7366acb038e3ac8f161fbc3fb77e97d66691d74435e84838961271`；不保存视频。此为第二次完整同步零搜索回放，交互真实点击和显示流畅度仍需人工确认。
+- `2026-12-02T12:17:22+08:00` 同一二进制在独立 `Xvfb :199` 显示中实际走交互单击路径。先试的 `--replay-fps 30` 被 CLI 按设计拒绝（该参数仅限无界面），无帧输出；修正后执行 `DISPLAY=:199 QT_QPA_PLATFORM=xcb ./bin/nanotrack_v3 --config config/interactive.conf --synchronous-detector --end-frame 2876 --output-video '' --output-boxes runs/seq1-xvfb-click-v2/frames.csv --session-metadata runs/seq1-xvfb-click-v2/session.json`，临时 X11 输入脚本 `/tmp/nt-xvfb-click.py` SHA-256 `d73ecbe120c644aa180e43e0a83c19b537004dd0a5bffa25d4d9b61715eb38ad` 模拟 R、首帧点 `(632,478)`、空格播放。调试事件确认为 detector 框 `(585.637,433.198,92.070,90.182)`、类别 2，与无界面初始化框一致；`end_frame_reached` exit0，0–2876 共 2877 行，TRACKING 2441、SUSPECTED 436、**SEARCHING 0**。逐行比较 `tracking_phase/accepted/reacquired/tracking_bbox` 与同二进制同步无界面 CSV，差异 0 行。输出目录 `/home/neardi/Project/SOT/nt-sync-interactive-b47a582/runs/seq1-xvfb-click-v2/`，`frames.csv` / `frames.csv.jsonl` / `run.log` / `session.json` SHA-256 `3216981ba8cb11b077cf9ea31fec5b1aa64a943abd18a8a831555de1a51b0db6` / `7f081098bddf0a8a1387d81a6264dc2749406f7d74d186edabccf3fa2fcf4b37` / `a1d9a9276e4133af02a943e6567478ea269e11091d3c0f8e10d3e8fb3bba2f2e` / `870109f04f020911a719eefb190d118373c062f6bd05d93f82840bafdd001dc0`。程序报告 `p95_pipeline_ms=174.933`、`end_to_end_fps=12.312`，这是明显的流畅度代价；虚拟显示不能代替人在 `:0` 上评估视觉体验或真实吊舱验收，仍未录像。
+
+### Handoff
+
+- 新隔离板端原生 CTest、脚本 `--help`、最终二进制同步回放及 Xvfb 模拟点击全段均已验证；需用户在 `:0` 评价约 12 FPS 的显示体验和实际身份。默认异步仍有 801 帧搜索，未作为最终方案；人工确认前不合 main/Debug。
+
+## 2026-12-02T11:44:48+08:00 SUSPECTED 成对恢复时保留检测确认的完整车体尺度
+
+- 起点 `codex/visible-target-guard@7682d80bd581882dbb286c5cf64866a3ec3cba35`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一隔离板端目录 `/home/neardi/Project/SOT/nt-shrink-center-7682d80`，源码包 `/tmp/nt-shrink-center-7682d80.tar.gz` SHA-256 `163e7e37c7ca404974cb2a2b206b3f17eeb5f03b196062070c26773e89a91de5`，构建脚本 SHA-256 `8ea099a8dbe31b8090343b5395a6d040e8f0c0433cfd522377eeb24282`。实际原生 CTest 26/26 PASS，程序 SHA-256 `cb4b74e6a14b37b4e174709884b3e6d80f00a30a43ee85804294db8b43eccf8c`，回放/交互/试验配置 SHA-256 `6815893400b7bf12c99d55db486e450c7037fe7446d08407ccba1ce1d0e6a0cc` / `712b7bae6c56fbe35ac47ce4a3dd1cff362108911f955316c9339c4c4d84ea8f` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`。模型、视频和运行时身份同下方记录；未录像。
+- 实际同步 detector 官方权重完整 seq1 命令同前节只换目录，exit0、0–2876 共 2877 帧，TRACKING 968、SUSPECTED 433、SEARCHING **1476**（1401–2876），FAIL/HOLD。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `624a9afba5b5b269e8a8f1e297472fd0ffe6d720ac41b69ee033d7600d0c8927` / `57e8ddc50e5d191ca7478d1fbb87b01c2b6ae90be0114dd4c7abf7348ad12d77` / `a727e7dcd136e9647e0ea37f279eb69bd03633824d6ec6716268726374629b15`。1034 帧 `VISUAL_PAIR_SHRINK_REANCHOR` 已触发，1054 帧仍 TRACKING。1400 帧最新唯一 detector 和两路原始 NanoTrack 框位于车体约 77×76 的完整范围，但 `SUSPECTED_PAIRED_REANCHOR` 将旧受限 41×38 框作为可信框；1401 帧双路 PSR 降至 3.17/3.09，直接搜索。主机抽帧 `/tmp/nt-seq1-f1400.jpg` SHA-256 `316220c35e9866f6ed6f50d5cab227b962962f31778ad3bd684004f912a46d50` 可核对车仍可见。
+- 本源码只在**当前帧唯一新检测**、已确认的 SUSPECTED 检测裁剪、两路原始框和该检测高度重合、两路原始框均明显大于受限框时，将两路原始框的平均尺度提交给既有三帧成对恢复；detector 仅验证，不能直接输出控制框。普通成对恢复和其他模式保持原门限。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，控制器单测覆盖扩展尺度和旧路径。本源码尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、同步和默认异步完整 seq1；确认 1400 帧使用原始框、后续真实搜索与身份。零搜索且重复验证前不合 main/Debug。
+
+## 2026-12-02T11:32:43+08:00 长 SUSPECTED 段双头重设中心门校正
+
+- 起点 `codex/visible-target-guard@efcac474a0992dfb5c49baaf4140c011b72fe1e9`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一隔离板端目录 `/home/neardi/Project/SOT/nt-safe-retry-efcac47`，源码包 `/tmp/nt-safe-retry-efcac47.tar.gz` SHA-256 `6a5a589caa371b770849cde3d03d448912506d5bc40032b7fd972432718bf095`，构建脚本 SHA-256 `83e867385cc4a817faa0575aa7d133469bc6fe72819a3269eae4a014c2e079c3`。实际 `bash /tmp/nt-safe-retry-efcac47-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `1018bc04bac4969c71101ea5ec40cbdecb061bb62c7bc6b69f8aec25c92151c6`，回放/交互/试验配置 SHA-256 `0f4e0821ca3d239756db964f87e00a5470e9cbd62ff3e06e587d7d33c452347e` / `c5d1c8e7e4a66e19e12702cdb84147efd4b50f49f550ef0b33f4e4183e960ca1` / `9c71303d173bb316d331d03a35f919c22f512810f7855bfb4f52ad61b926eb7c`。模型、视频和 RKNN 身份同前节；未录像。
+- 实际同步 detector 完整 seq1 命令同前节只换目录，exit0、2877帧，TRACKING611、SUSPECTED443、SEARCHING **1823**（1054–2876），FAIL/HOLD。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `2b5657665014fde1d271d0d3edf6fea4eff3f64a8e3a2edb6ac530e9395cd24a` / `2241b8aed01651569543c637c419378708408a92180b508906e511c8b9741b78` / `dd1139a5a3004863b57f69c13c38ac91fc3113a12aacaf9657ccb76d931c13a6`，CSV 主机副本 `/tmp/nt-safe-retry-efcac47-evidence/`。`TRACKING_SAFE_RETRY` 实际触发 26 帧；额外推理改变了后续暂存轨迹。第 1034–1035 帧当前 detector 唯一候选与可靠双路 NanoTrack 原始小框持续吻合（`decoded_pair=1`、`decoded_pair_presence=1`），但上一可信提交停在 806 帧，可信中心与当前目标中心的 x/y 差约为旧框宽高的 `0.16/0.16`，旧尺度重设门限 `0.15/0.15` 拦下了重设；1054 帧旧大裁剪再次使双路响应归零并搜索。已失败试验不再追加默认异步回放，不能作为候选。
+- 新源码只把**同时有当前唯一检测、可靠双头原始框、近期已确认视觉身份、宽高至少两倍的旧框**时的中心差允许值从旧框宽高的 `0.15` 调到 `0.25`；绝对框来自两路 NanoTrack 平均，检测不直接成为控制框。这个范围覆盖本次约 `0.16` 的历史可信中心落后，仍要求小框中心接近旧大框。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4` 和 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-shrink-center-build.log` / `/tmp/nt-shrink-center-ctest.log` SHA-256 `7e71f2c5842a024f437609025a1eb8b7a0a856b3382c05b40d1486d3b2602778` / `f56059d627cff5a6a8d064b7e9c5057b69f6d2b2e3a23e1d8e84897883aaadf2`；本源码尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、同步及默认异步完整 seq1；确认 1034 小框重设、后续真实搜索与身份。零搜索且重复验证前不合 main/Debug。
+
+## 2026-12-02T11:21:55+08:00 健康帧保持单头、异常帧当帧补跑 Safe 试验源码
+
+- 起点 `codex/visible-target-guard@759d2814ed1a43f3f77f04397ffb13e8ee0de873`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净，结果提交见本节所在提交。上一隔离板端目录 `/home/neardi/Project/SOT/nt-always-safe-759d281`，源码包 `/tmp/nt-always-safe-759d281.tar.gz` SHA-256 `f502e19d6d67ecab303aca64944bf132ae317561362428f058a7aa3e1a0d5a81`，构建脚本 SHA-256 `11c947b8cf1df4e5d7df34ae7132d1dbd1e3190353ba53f75ee6d32e13528a89`，实际 `bash /tmp/nt-always-safe-759d281-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `25b155b5fea9b98970a70b3f8fe7f14a0a6c43247ac4bc136d84da87d1b4f933`，回放/交互/试验配置 SHA-256 `39d0d9eafe1bd76523cf486ddd96a2f5cc0a9de927c2feaa0a0ca7a862ed025c` / `83114a717ed46031d451d5de99af6596382eb3b8c73242c847a9c40dae406093` / `82e74d665c8fbf05018f58ac299839e23cc5928da63e67cb574bcb7326de1a1b`。模型、视频与 RKNN 身份见前节；未录像。
+- 已执行官方权重同步 detector 完整 seq1（命令同前节只换目录），exit0、2877帧，TRACKING2628、SUSPECTED160、SEARCHING **89**（685–706、893–944、1150–1164），FAIL/HOLD。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `300edee2df72b7ceec49043ff3e461fc87b3a177def6768ae6011be155b07790` / `c9e76ddc74af549f68ac0816fa711812a1ec42076c265ca8d6703009775a51ac` / `11df02befa2b31d2c32a9a840f169e7793dbbc5f00033c3978b7e159bb14883b`，CSV 主机副本 `/tmp/nt-always-safe-759d281-evidence/`。Safe 执行 2696 帧，上一同步基线 429 帧；pipeline 每帧 p50/p95 从约 `56.93/160.58 ms` 升至 `65.86/173.26 ms`，tracker p50/p95 从约 `10.46/16.77 ms` 升至 `11.71/17.37 ms`。每帧双头使目标轨迹改变且搜索增多；没有再跑该已失败试验的异步模式，不把成本换来更差结果当作候选。
+- 新源码将试验配置改为 `tracking_safe_retry_enabled=true`（默认 `false`）：普通已识别 TRACKING 帧先按原逻辑只运行 Recent；仅当 Recent 原始分数、PSR、APCE 或峰差低于弱门时，**同一帧**以同一搜索计划再执行 Recent+Safe，并以第二次结果进入控制器。健康帧不增加 Safe 推理；没有放宽控制/身份门；事件 `TRACKING_SAFE_RETRY` 可查。与每帧双头相比，异常帧多运行一次搜索骨干，故需板端耗时验证。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-safe-retry-build.log` / `/tmp/nt-safe-retry-ctest.log` SHA-256 `3aa0faed896504396d496704f0c04ad063295b5947fce1bd7719582711f52661` / `a99ea00955c77e58bb80e2096d0a243c79aaa1f2a4aaa564c3c935e8e268a35c`；配置单测覆盖 opt-in/非法值，运行时单测覆盖健康/异常帧和启停。本源码尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、同步及默认异步完整回放；检查 391/1417 帧的 Safe 当帧结果、全段搜索、身份和异常帧额外耗时。零搜索和重复验证前不合 main/Debug。
+
+## 2026-12-02T11:11:41+08:00 普通跟踪帧双模板执行试验源码
+
+- 起点 `codex/visible-target-guard@cb3c3092441896676e0e96a364bfac8653e920ad`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一板端隔离目录 `/home/neardi/Project/SOT/nt-deep-visual-cb3c309`，源码包 `/tmp/nt-deep-visual-cb3c309.tar.gz` SHA-256 `c2a52774b288621e294eeee3cdcd4e34b4940f65b1e86880a1761b2020273b8f`、构建脚本 SHA-256 `b8630c204684c262b97b0f61b7fc110e1437b1ee89f5541bb7db8791f0134210`，实际 `bash /tmp/nt-deep-visual-cb3c309-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `5ed9781064f6b29fc1c25f3b3d9e80ba235909e4a7b539c719c156c2a47e65e7`，回放/交互/试验配置 SHA-256 `1758ba9078778534c0d6d42dea897cb609409a7bd66823d3b24de9c9278e8f1d` / `13a4d29aac5a439bfece32b01028c4f5b2844abee1d47159bf459859c7273241` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入与板端 RKNN 身份同前节；未录像。
+- 默认异步完整回放命令同前节仅目录不同，exit0、2877帧，TRACKING2440、SUSPECTED68、SEARCHING **369**（391–438、950–954、1181–1373、1450–1572），仍 FAIL/HOLD。板端 `runs/seq1-async30.{csv,log,json}` SHA-256 `a859efd462768f8eb9593a0793785b2d97dcb7691d5fa36c6ebdf14d8a0cb7f1` / `716fec5dda1d09d99e559a2477c6c12f4c2bfd45c440893a00640f2edfdb6fab` / `b3d61090c317fa85b4a3d9c839795521f53a69aedf792b422c993f0fae578a44`，CSV 主机副本 `/tmp/nt-deep-visual-cb3c309-evidence/`。本次异步轨迹在 684 帧正常 TRACKING，但 391 帧首次搜索，不能据此证明深分数门使 684 帧通过。391 帧仅 Recent 运行，分数 `0.507`、峰差 `0.031`，后一帧异步 detector 才返回；950 帧检测与内部受限框不一致；1181 帧双头高分仍因长 SUSPECTED 累积升级；1450 帧视觉探针因异步 detector 占用而延后。
+- 同程序同步 detector 完整回放命令加 `--synchronous-detector`，exit0、2877帧，TRACKING2475、SUSPECTED389、SEARCHING **13**（1417–1429）；板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `811557254d3ace174453776944f6acd0a396f48f0225b782124fef764fe00f2c` / `ed4e882173b375aa8500469573cba24949e41ed0d54be779e5ef312850972a89` / `a9b19bcd8b63f9f3e85a26f62699b69c76257882f6e1d2cbd3c78e98db503ad8`，CSV 主机副本同上。1417 帧仅 Recent 执行，原始分数 `0.935`、PSR `2.851`，目标可见却直接 `OBSERVATION_LOST`，下一帧才运行 Safe。深分数双头门不适用此处。
+- 新源码增加 `tracking_safe_head_always_enabled`，默认 `false`，只在 `rk3588-seq1-tracklet-hold.conf` 试验配置设 `true`。已识别目标的普通 TRACKING 帧执行 Recent+Safe；不改 detector 身份授权或控制质量门，代价是一帧多执行一个模板头。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-always-safe-build.log` / `/tmp/nt-always-safe-ctest.log` SHA-256 `d1919de8224b063cbedfb25200225c0c74a4b521b3a2a73f67c9e0c188b9d461` / `2cf947b852433dd665fb9858899ef98c9c426626086f2887f311108b67f785a4`；配置单测覆盖 opt-in、非法值和指纹，运行时单测覆盖启用与关闭的模板头选择。本源码尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离板端原生 CTest、默认异步与同步全段回放；核查双头代价、第 1417 帧和整段搜索及身份。零搜索与重复验证前不合 main/Debug。
+
+## 2026-12-02T10:58:36+08:00 高置信检测佐证双路短暂深分数跌落
+
+- 起点 `codex/visible-target-guard@649587565a26768824b6b2d4e84912db5f055744`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一板端隔离目录 `/home/neardi/Project/SOT/nt-shrink-shadow-6495875`，源码包 `/tmp/nt-shrink-shadow-6495875.tar.gz` SHA-256 `50c811e113a98bd38a73bbb3f56b40a8a8ff5176fedf8962bdd2b99a42887c36`、构建脚本 SHA-256 `b48ac2e4d04a0cc1f74feac8ba7f2452dc5fd3604d801842d706a4eeb89e22cb`，实际 `bash /tmp/nt-shrink-shadow-6495875-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `1ab6f6d14d9b3aa81b60381354854222e77d0543874d3e84464c9dda5b2fe19e`，回放/交互/试验配置 SHA-256 `ca6a59b9e0ca23c4f9b8d2e589bdb0e9cb174b8d20710798df43ef614208e985` / `214c576049119c4ba72aef917c8685a52aec75f8ae476df7a313be1f745b3b78` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入视频和 RKNN 身份同前述 `0b8c53d`；未录像。
+- 实际默认异步命令同 `0b8c53d`、只换目录，exit0，2877帧，TRACKING2045、SUSPECTED70、SEARCHING **762**（684–1445）；板端 `runs/seq1-async30.{csv,log,json}` SHA-256 `e018d81850521ddddc59a8c52ec3ec3e7d4cb3ded4966166d32452b35a797b11` / `b6598dc813030bd413e939d2418692787e9fc66a8a43174f059fed4d2be04546` / `26488faf6618d2a87b77b4418bca91af433575f2036403708f2da803e6333abd`，CSV 主机副本 `/tmp/nt-shrink-shadow-6495875-evidence/`。尺度重设未触发，因本异步轨迹已于 684 帧搜索。684 帧视觉 detector 当前唯一候选置信度 `0.872`、与两路框约 IoU `0.75`，并与前几帧确认裁剪吻合；Recent/Safe 原始分数短降至 `0.383/0.537`，低于旧暂存下限 `0.44/0.55`，但 PSR/APCE/峰差仍有形状响应，旧视觉探针强制 `VISUAL_OCCLUSION_SEARCH`。
+- 实际同步命令同 `0b8c53d` 加 `--synchronous-detector`、只换目录，exit0，2877帧，TRACKING2475、SUSPECTED389、SEARCHING **13**（1417–1429）；板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `15d39733d681eaff93b3a38a7b99623975407b1f7ca7a0a54e80a331af4bb54e` / `e7b0aed37023bf0d8f7dca632cc1850305b89822287237879eb04cd1553a8492` / `3e8935fa398c4bd770d3f46b85771b3f4a22a45fcad9df1f5fc7dd41e99614ab`，CSV 主机副本同上。1034 帧双头确认小框重设后 1035 帧不再丢失，证明旧影子预测清理有效；1417 帧目标仍可见但仅 Recent 执行、原始分数 `0.935`、PSR `2.851`，直接 `OBSERVATION_LOST`，下一帧才有 Safe 和 detector；同步诊断依旧未达零搜索。
+- 新源码只对已有近期已确认检测或视觉裁剪历史身份、本帧唯一 detector 置信度≥`0.85`、检测框与两路受限框各 IoU≥`0.70`、两头互相 IoU≥`0.80` 且 PSR/APCE/峰差仍达原形状底线时，把 Recent/Safe 的短暂原始分数下限分别放到 `0.65×weak_score` / `0.90×weak_score`；仅暂存可见性，不接受 detector 框或学习运动/模板。旧普通分数门不变；检测或 Safe 缺失不能启用。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-deep-visual-build.log` / `/tmp/nt-deep-visual-ctest.log` SHA-256 `f6cfd02e2f502223acac296054165211c0f9ad7017ad882e754ad1295efec6a9` / `d4dc1a1d7cb57426f2667c4165b384adda4c51820317173d09832e5752b267e4`；单测覆盖守卫双头深跌落与缺历史守卫反例。当前源码未上板，未达零搜索。
+
+### Handoff
+
+- 提交后在新隔离板端目录原生 CTest、默认异步全段 seq1，检查第 684 帧是否暂存、随后搜索段和身份；同步 1417 单头硬丢失需另查。零搜索及重复验证前不合 main/Debug。
+
+## 2026-12-02T10:44:12+08:00 双路小框重设后清理旧影子预测
+
+- 上一试验源码 `codex/visible-target-guard@24f885c38b67b389991ef4b7f8a92ba07a2e5cf8`，板端隔离目录 `/home/neardi/Project/SOT/nt-shrink-motion-24f885c`；源码包 `/tmp/nt-shrink-motion-24f885c.tar.gz` SHA-256 `a4e7823ff98d90307c180d7b86a98d5022aaf808016ccd135b67b068012e0c91`，构建脚本 SHA-256 `57b803fd380db43612b5b33a7525d40daa89cbf22ea604f468fb07c9d5deab83`。实际 `bash /tmp/nt-shrink-motion-24f885c-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `f0cbff82925aeebb79148d9f09a1422bc6337939182df9dc46075a74c4d9dce7`；回放/交互/试验配置 SHA-256 `fc6888463ce8faff2fc84f46c19545148b56a24fdb2e70c9a4bbb0ff450dd3a4` / `8e23b1432c472ba66871fc75e7e1bda0a63b245a71667593652766d9bf3ed034` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入、RKNN 身份同前节。
+- 实际同步 detector 完整回放命令同前节、只换目录，exit0，0–2876 共2877帧，`tracking_phase` TRACKING2379、SUSPECTED391、SEARCHING **107**（1035–1141），仍 FAIL/HOLD。板端 `runs/seq1-sync30.{csv,log,json}` SHA-256 `e517d8246d7d1faaf28ad6766539f1111ab8a2336761ad527506c187a31b10dd` / `0aa809d38ecf8936f1fabe9c7d1c7f83725b5bad110edd81235de42ecc908f41` / `b9534d748e8ae039baa78b9efeb4a0f0c08b4eeebc26271d44e86371ceb1cd1a`，CSV/log 主机副本 `/tmp/nt-shrink-motion-24f885c-evidence/`；未录像。1034 帧实际 `VISUAL_PAIR_SHRINK_REANCHOR` 将框重设到 `(660.225,462.195,33.126,38.859)`，两路原始框仍在白车；1035 帧计划/输出却跳到约 `(689,414)`，原始 NanoTrack 大框响应几乎零，随即搜索。根因是 `publish_tentative` 保存的旧大框 `shadow_motion_` 在新早返回路径未清除；下一帧 `begin_frame` 优先使用它。当前源码在早返回前清理影子预测及旧 SUSPECTED/UNKNOWN 暂存，随后才用两路小框重启运动；单测加入“旧影子预测存在时下一帧仍以小框为中心”。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4` 和 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-shrink-shadow-build.log` / `/tmp/nt-shrink-shadow-ctest.log` SHA-256 `a0927eb3f64cb12127d9bbb69a7a51bae2bb27ed0a7fd9db99ef972ef0e71158` / `e61a0dc6031f39cbea87e09888763f2b82c7bc179441c36dfa80cd1e208f4ae5`；当前修复尚无板端结果。
+
+### Handoff
+
+- 提交后新隔离目录原生 CTest、默认异步及同步全段 seq1；核查 1034 后的裁剪、总搜索帧数、身份，零搜索并重复验证前不合 main/Debug。
+
+## 2026-12-02T10:34:57+08:00 首次尺度重设路径的板端异常与运动重启修复
+
+- 上一试验源码 `codex/visible-target-guard@04e06cdf7bed91f30b63535ee0e6226c14a4f910`，板端隔离目录 `/home/neardi/Project/SOT/nt-visual-shrink-04e06cd`，源码包 `/tmp/nt-visual-shrink-04e06cd.tar.gz` SHA-256 `13e1009b35c1af71cf671353fdd37519822f0da15d9d642a483d4975b4700552`，构建脚本 SHA-256 `da25b123b58269b8dd5b155b344615b0dbf582b9b4db8d200edfca9f6968ccb8`。实际 `bash /tmp/nt-visual-shrink-04e06cd-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `b98d88af90ee90dc55eaeb963229b0218dbffc623849886aa0e7394bc7103788`，回放/交互/试验配置 SHA-256 `24b26ebbbf8f83bdbc8075a4d53beaab2b389929cee551fdb0cb5f74d4e15dba` / `f79b43a58890bebf0d0c45c094dc9d8627aeee116da58479b8b17d2ebb48cfa5` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。模型、输入视频、板端运行时身份见前节；未录像。
+- 同步 detector 完整回放命令同前节、只换板端目录；程序 **exit1**，CSV 仅帧 0–1033 共 1034 行，板端 `runs/seq1-sync30.csv` SHA-256 `042fb3350ea86aec1b9d8ac1eb2ea0e0db2bda4a0444ef7e102dcddf3a5e453d`、日志 SHA-256 `7200e93eb85b69d220631f062e3a8f82c0dbaf524ede1a58e4a56e705dc841db`；主机副本 `/tmp/nt-visual-shrink-04e06cd-evidence/`。实际错误 `ERROR: motion reanchor requires a matching prediction`，发生在 1034 帧首次尝试尺度重设；此前仍处于长期 SUSPECTED。该运行不能用于全段搜索评估，session JSON 未生成。
+- 当前修复：尺度从约 `181×101` 到约 `30×35` 的重设放弃旧大框速度，用双头确认的 NanoTrack 小框重新初始化运动状态；这种长 SUSPECTED 段旧运动轨迹不满足 `reanchor_preserving_velocity` 的预测前提，旧速度也不适合作小框控制起点。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-visual-shrink-motion-build.log` / `/tmp/nt-visual-shrink-motion-ctest.log` SHA-256 `27455355de3d920ba17a16a687d35b797cf0c9773934c3f60c717dd9f442dbfe` / `a8efdea1422e1d33810060468bf79674bc421f44527202f6546ab54fbd960398`；本修复尚无板端结果。
+
+### Handoff
+
+- 提交后重建隔离板端程序，重跑完整同步和默认异步 seq1，核查尺度重设事件、零搜索与身份；前一运行 exit1，不得用于通过宣称。
+
+## 2026-12-02T10:29:26+08:00 检测佐证双路 NanoTrack 原始小框的尺度重设试验源码
+
+- 起点 `codex/visible-target-guard@eff5c271ac106a3c289a3634d2d635ea808a9b7b`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 干净；结果提交见本节所在提交。上一节同步回放 1052–1057 帧每帧有当前唯一同类检测与两路高响应 NanoTrack 原始框对准白车，车框约 `30×35`，内部可信框约 `181×101`，旧尺度限制一直拒绝收缩，1058 帧两路响应骤降而进入搜索。新路径要求已进入 SUSPECTED、已确认的新鲜检测或视觉裁剪历史身份、当前唯一检测与两路可靠原始框互相 IoU≥门槛、两路均有完整可靠分数/PSR/APCE/峰差、原始框中心仍在旧可信框中心附近，且旧宽高均至少为双路原始框两倍；再用**两路 NanoTrack 原始框的平均**重设可信框及下一帧裁剪尺度。检测框仅作佐证，不直接成为控制框；拒绝分离的 Safe 头，重设当帧冻结响应基线与模板学习，事件 `VISUAL_PAIR_SHRINK_REANCHOR` 可查。
+- 实际主机 `cmake --build /tmp/nt-visible-guard-build -j4` 与 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-visual-shrink-build2.log` SHA-256 `b90d9175a9e7f04ec7fd12bac68c5c56cc816ca520fe2fa011f4272a513174eb`、`/tmp/nt-visual-shrink-ctest.log` SHA-256 `808b431e826b3055650957cfd5a5c80560ca6be91c30633b54fc279c25f02209`；控制器单测涵盖成功重设、没有检测授权不重设、Safe 分离不重设，`git diff --check` PASS。尚无本源码开发板结果，不宣称达到零搜索。
+
+### Handoff
+
+- 提交后在新隔离目录 RK3588 原生 CTest、官方权重同步诊断及默认异步完整 seq1，检查 1052–1058 是否实际重设、全段真实 SEARCHING 与目标身份；不同检测时序必须分开报告，零搜索及重复验证前不合 main/Debug。
+
+## 2026-12-02T10:22:22+08:00 连续可见检测支持双路试验板端回放
+
+- 源码 `codex/visible-target-guard@0b8c53da68e76b75725fc076c04780a6f4dc0412`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，板端隔离目录 `/home/neardi/Project/SOT/nt-visible-det-0b8c53d`，源码包 `/tmp/nt-visible-det-0b8c53d.tar.gz` SHA-256 `62d2598b8ecbb18a8bd095fd3130eafbe9e053708fddadf6e01ccac44476227e`，构建脚本 SHA-256 `e3e6d8c8549844f270c7a9c605599a3bd09f8a22875a41b0cfd6cb3ca0bed29c`。实际 `bash /tmp/nt-visible-det-0b8c53d-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `da97ce5f89a76c4319a56c0d8688ff972b02e9f9261bcbbd39c95fef9ddd34ad`；回放/交互/试验配置和启动脚本 SHA-256 依次 `6ca8c13db6461557f0666aeb19495f01fdb7e56486f53a377d138066eb096023` / `c49e9ebcaf5959474e91c7c8af8bb6948528265b411f1a5748dbfc1ec8d1c08d` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634` / `ed38c3e577061332b77b52b8078ead421b66f1539b9a9113a55089bb50b`。官方 NanoTrack/VisDrone9 模型与 manifest/labels 的 SHA、输入 `/home/neardi/Project/SOT/seq1.mov` SHA `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`、板端 RKNN API2.1.0/driver0.9.8 同前述已记录基线；未保存视频。
+- 默认异步完整回放实际命令：`./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json > runs/seq1-async30.log 2>&1`；exit0，2877帧，`tracking_phase` TRACKING614、SUSPECTED71、SEARCHING **2192**（685–2876），FAIL/HOLD。板端 `runs/seq1-async30.{csv,log,json}` SHA-256 `2a6963c9950aa7d6379d95beffb80296b903e3c5a826b525634ff0c31e6bc67e` / `b5f6f80474fbdd7f774e47f0d0b2dee1bf87356dc74cb9a7e2293cff40125554` / `d4d7007caa6933fe00bc8c6c082913318553e2cc6cb5444e8d2b63859cf93bb0`，CSV/log 主机副本 `/tmp/nt-visible-det-0b8c53d-evidence/`。685 帧搜索前 684 帧两路原始分数 `0.455/0.585`、当前没有视觉探针输出；搜索后持续收到 detector 批次，但恢复大多停在 `AWAITING_CONFIRMATION`，部分 `IDENTITY_CONFLICT`。异步结果与上一源码的 62 帧差距包含返回时序及轨迹变化，不可归因这次代码修改单独造成。
+- 同一程序额外诊断命令仅增加 `--synchronous-detector`，输出改为 `runs/seq1-sync30.{csv,log,json}`；exit0，2877帧，TRACKING2447、SUSPECTED414、SEARCHING **16**（1058–1060、1387–1399），仍 FAIL/HOLD。板端 CSV/log/session SHA-256 `2a6732aded04003d07e46c3ed4cb699b1209195743d8e8cf99e0fd840208b647` / `51b89a524d1bfc763da4a7494768988b816d4724f198e5eaff04e1d978f80dd8` / `383a38cd3dbe3e7941d96c0e8b79fce3f0252c888bea02d3ed2c534899946fe8`，CSV/log 主机副本同上。1053–1057 帧两路原始框仍紧贴白车约 `(659,465,29,30)`，但运行时 `tracking_bbox` 仍约 `(584,432,241,134)`，框尺度和中心不一致；1058 帧两路原始响应几乎为零并进入搜索，1061 恢复。1387 帧原始框仍在白车附近，但峰差 `0.0148` 触发 `OBSERVATION_LOST`；1388–1398 连续恢复因 `SEARCH_MIN_AGE` 被等待，1400 恢复。同步路径是无界面诊断，不等于交互版性能或身份验收；逐帧图见主机 `/tmp/nt-visible-frame-{1053,1057,1058,1061,1386,1387,1388,1400}.png`。
+
+### Handoff
+
+- 高度依赖及时 detector 有明显潜力，但必须把 detector、双路原始框和先前身份联用，并解决已在车上的小原始框与过大内部跟踪框的尺度脱节；还需审查同步模式的实际耗时及默认异步返回时序。先在试验分支验证零搜索和身份，不合 main/Debug，不把无界面同步诊断当成板端交互验收。
+
+## 2026-12-02T10:08:26+08:00 连续可见检测支持两路跟踪的试验源码
+
+- 起点 `codex/visible-target-guard@ff8e25c04d7577009a101a275bf249e4802e44bd`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果提交见本节所在提交。上一板端隔离目录 `/home/neardi/Project/SOT/nt-probation-commit-ff8e25c`，源码包 `/tmp/nt-probation-commit-ff8e25c.tar.gz` SHA-256 `194d4fb49c0072eddfcc235622df79595fd6b9608f64b98402a302f45dad50ed`，构建脚本 SHA-256 `e9e9031a37e9b3a98bd8b8682cac812b2e951ced1479a2cc30bfe85953cc1c96`，实际 `bash /tmp/nt-probation-commit-ff8e25c-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `8bed25983a843a5b75305d1de2368f79d80dcd34d7f489d6da6c2d3df23f1f26`，回放/交互/试验配置 SHA-256 依次 `e6dbae2c750d05f39c2c38f43ade84abb9e0f63941ab8e1be7ade57a2df33e3b` / `b2da6c545b7b0c99e7dcd8194be5de1a127ab4706aa01842cb82083b4f643086` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方权重/检测模型/manifest/labels、板端运行时与输入视频身份同下方 `ac2a84d` 记录。完整默认异步回放命令同 `ac2a84d` 仅目录不同，exit0，0–2876 共2877帧；板端 `runs/seq1-async30.{csv,log,json}`，CSV/log 主机副本 `/tmp/nt-probation-commit-ff8e25c-evidence/`，SHA-256 分别 `55850ab3b1ea1ea33357f486aaae24f0b0bacfc95ae9e4d975d21b617bd75fcc` / `12ad6035ce0752789d1780f87d51f62a92743642fb031bc5b3a683bcec94b692` / `9facc3b2d48dfaff799a1d07f73552a64f6d7257a667898581b085b4e73a1724`。真实 `tracking_phase` TRACKING2494、SUSPECTED321、SEARCHING **62**（684–707、950–957、1295–1315、1508–1516）；仍 FAIL/HOLD。恢复试用期独立检测支持于 714、720 帧实际触发，第 720 帧发生 `DETECTOR_CORROBORATED_PROBATION`，旧版 860 帧后长期回滚搜索不再出现。异步轨迹不同，不能把 2041→62 全部归因该提交；本轮没有全段人工身份验收。
+- 本轮四个搜索入口均有当前目标的视觉检测与双头 NanoTrack 证据：684 帧唯一检测置信度 `0.873`，与双头原始框 IoU `0.769/0.775`，Recent/Safe 分数 `0.473/0.585`、两头 IoU `0.990`，此前 682 帧已刷新经双批确认的检测裁剪，但旧 `visual_probe_weak_pair_presence` 只认常规 guard 源时效；950 帧 detector 置信度 `0.735`、与双头原始框 IoU `0.829/0.803`，`decoded_pair=1`，但 945–949 帧每帧刷新过的确认裁剪未被 `decoded_pair_presence` 认作历史证据；1295 帧 detector 置信度 `0.893`、与双头原始框 IoU `0.607/0.620`，Recent 峰差 `0.022` 处于弱门以上但低于可靠门，前帧已有经双头验证的视觉裁剪；1508 帧 detector 置信度 `0.745`、与双头原始框 IoU `0.587/0.558`，`decoded_pair=1`，前帧亦有视觉裁剪验证。上述仅是搜索入口逐帧佐证，不证明整段输出准确。
+- 新试验允许**新鲜、与本帧唯一候选重合的已确认检测裁剪或双头验证视觉裁剪**作为历史身份依据，供弱双头可见性暂存和原始双头可见性暂存使用；原有双批 detector guard 路径保留。若已有更强的 `decoded_pair=1`（两可靠头、原始框和 detector 各 IoU≥0.50、中心在检测框内），暂存路径使用该几何门；否则仍要求两个原始框与 detector 各 IoU≥0.60。当前检测、双头和历史身份必须共同满足，单个 detector 框不授权控制/模板/运动。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-visible-det-build.log` / `/tmp/nt-visible-det-ctest.log` SHA-256 `ea9176a2f8fd39dbbb33be131ea79eb4775b52f3c95954d8f0e27cc8374bf61d` / `17e5774f2eb94144896b5f9ee45aef2db5d419ea88ee93ad7b10984e8e91887f`，`git diff --check` PASS；尚无本源码板端回放。
+
+### Handoff
+
+- 提交后在新隔离目录 RK3588 原生 CTest、官方权重默认异步完整 seq1，核查四个断点是否由三方证据保留、全段真实 SEARCHING 与目标身份；需重复以排除异步轨迹偶然性。仍不合 main/Debug。
+
+## 2026-12-02T10:00:15+08:00 恢复试用期独立检测确认提交试验源码
+
+- 起点 `codex/visible-target-guard@8d6557eed1bf2dccaa7ccf6582720414df335cc3`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果提交见本节所在提交。上一隔离板端目录 `/home/neardi/Project/SOT/nt-decoded-presence-8d6557e`，源码包 `/tmp/nt-decoded-presence-8d6557e.tar.gz` SHA-256 `ed61b4fcd358b10dae7d99482a1adab4ed78994387a3035d846747b2d9f601a0`，构建脚本 SHA-256 `c9e55fdbadb59babc9e964a140a758c4e83a902e0830dca7b9eba874e797abf7`，实际 `bash /tmp/nt-decoded-presence-8d6557e-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `7867bb9d895ddf01f1ffa8aece8ce59e422086a15f72beb81e7233df1119b052`，回放/交互/试验配置 SHA-256 `b501bf74c620f6ae399c922352622a95ce5996d9dfb1330de4132634332facbc` / `45cdc7edce869bef8f22288639e179b993e7bb12084cb7406506404dcba4f0e9` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方权重/检测模型/manifest/labels、板端运行时、`seq1.mov` SHA 同下方 `ac2a84d` 记录。完整默认异步回放命令同 `ac2a84d` 仅目录变化，exit0，0–2876 共2877帧；板端 `runs/seq1-async30.{csv,log,json}`，CSV/log 主机副本 `/tmp/nt-decoded-presence-8d6557e-evidence/`，SHA-256 分别 `87715d2607950737431962204d693f051eaf3b09e6160fe72fa958cb04fa7278` / `d28d2ddce0d8ae8c763fd01ce3206066d06e9b5e753b36433b00a8843a88e824` / `585b30005ea334434bfcc5af97af3431333580c2dd089f3381a450cea8c8c038`。真实 `tracking_phase` TRACKING775、SUSPECTED61、SEARCHING **2041**（682–705、860–2876），仍 FAIL/HOLD。新增 `decoded_pair_presence=1` 在 412、428 帧实际触发；异步轨迹又改变，不能以这轮总搜索数直接归因新增门。682 帧视觉探针有检测但 Safe 分数 `0.504`，三方强佐证条件不满足；其后 706 帧恢复，再在 860 帧试用期回滚。
+- 706 帧后 Staged 模板连续 153 帧被接受，期间收到 36 个显示 detector 批次；旧 Recent 响应逐渐衰减，`probation_templates_agree` 一直因 Recent 非可靠而无法提交 Staged。712、718 两个不同源帧的 detector 批次各只有一个目标匹配候选，置信度约 `0.892/0.894`，与 Recent 当前框 IoU 约 `0.551/0.584`，Staged 与 Recent IoU 约 `0.967/0.945`，Staged 分数约 `1.0`。860 帧 Staged 首次回退即 `PROBATION_REJECTED`，原始目标附近的跟踪状态被重捕前旧运动快照覆盖，后续长期 SEARCHING。新试验只在恢复试用期已接受 Staged 且质量可靠、两头空间 IoU≥0.70、旧 Recent 的 PSR/APCE/峰差有形状响应、唯一同类候选置信度≥0.80且与两头各 IoU≥0.50、检测源新鲜且轨迹连续时，记录该 detector 源帧；500ms 内两个**不同源帧**确认后提交 Staged 模板。无匹配、同源重复、双头分离或未接受的观察不能计数。检测不直接成为控制框或运动输入。输出事件 `RECOVERY_PROBATION_DETECTOR_SUPPORT` 和模板转移原因 `DETECTOR_CORROBORATED_PROBATION` 可审计。主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-probation-commit-build.log` / `/tmp/nt-probation-commit-ctest.log` SHA-256 `c1979914874f4d624269d26de11f45ff888783cd8a27e75058da11172a312516` / `ad8b5a5c9268870f03e4d5b5da0a8eaad31d492eb3ec1246d3a898176df97995`，`git diff --check` PASS；控制器单测覆盖两批确认与同源重复不计数。尚无本源码 RK3588 结果。
+
+### Handoff
+
+- 在新隔离目录原生 CTest、官方权重默认异步完整 seq1，确认恢复试用期是否确实在失效前提交、全段 SEARCHING 和目标身份；特别核查 682 和 860 断点。零搜索及重复验证前不合 main/Debug。
+
+## 2026-12-02T09:50:06+08:00 原始双头与检测全目标框的可见性暂存试验源码
+
+- 起点 `codex/visible-target-guard@86ce3ed39662c7b70e9b3cfedf9106694f0d1078`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果提交见本节所在提交。前一板端原生完整异步回放：隔离目录 `/home/neardi/Project/SOT/nt-deep-gap-86ce3ed`，源码包 `/tmp/nt-deep-gap-86ce3ed.tar.gz` SHA-256 `6533264335865cf122ce5ad4b928b99403291dd4507b6610c881c82be961466e`，构建脚本 SHA-256 `35cca5972052364f724b6c4f660576691eb427eeb8b07db0bcfe4e529782775c`，实际 `bash /tmp/nt-deep-gap-86ce3ed-board.sh` 原生 CTest 26/26 PASS，程序 SHA-256 `c2f39cb144d2c5c3d6051fae77667a087ef2cea1985e49dab354bb175b474630`，回放/交互/试验配置 SHA-256 依次 `781022c3d35558bbd62957eb6fc310f6c8cdc62bf9f97c8af6ddf4563e1c074b` / `e406e8819b5340f432d66b20e97d882a60861bb368f5086c7b89003925d6a7d6` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型、detector、manifest/labels、视频与板端运行时身份同下方 `ac2a84d` 记录。实际完整回放命令同 `ac2a84d` 仅目录不同；exit0，0–2876 共2877帧，板端 `runs/seq1-async30.{csv,log,json}`，CSV/log 主机副本 `/tmp/nt-deep-gap-86ce3ed-evidence/`。SHA-256 `d6d7e0f381e7b9734d632122008367907e811af95b3a66b2e748accb279cf934` / `dd8bf7bdcca1e08d7bede01d812b8163d4674d4a99271c7ee2a14524c7ba7717` / `2d0f429ca34289e588640136bb7678f27423f09a0274ab0e353e67407ad0056b`。真实 `tracking_phase` TRACKING2701、SUSPECTED66、SEARCHING **110**（405–447、938–942、1448–1509），仍 FAIL/HOLD。第 402 帧短空档 bridge 实际触发并回 TRACKING，但异步检测时序与上次不同，不能把 2048→110 的全量差归因于单项代码。
+- 原视频与本次输出叠框抽样 `/tmp/nt-deep-critical-montage.jpg` 显示 405、938、1448 帧目标白车仍可见。405 帧此前 TRACKING 仅运行 Recent，分数 `0.495`、峰差 `0.0186` 略低弱门，直接 `OBSERVATION_LOST`；938 帧两路原始框与检测框 IoU 约 `0.864/0.825`、检测置信度 `0.744`，但受限内部框与检测框 IoU `0.344`，日志已有 `decoded_pair=1` 仍触发 `VISUAL_OCCLUSION_SEARCH`。1448 帧两路原始框与检测框 IoU 约 `0.630/0.648`、检测置信度 `0.497`，前两帧已验证视觉裁剪；检测置信度刚低于旧 `0.5` 强佐证门，内部框与检测框 IoU `0.363`，也触发视觉搜索。第 1447 帧视觉探针一次未命中，仍需保持错目标风险警惕，不能仅凭抽帧宣称全段身份正确。
+- 新试验在**本帧唯一同类视觉检测**、两路 NanoTrack 原始框均可靠且互相 IoU≥0.70、分别与检测框 IoU≥0.60，且近期已确认的独立检测双批或视觉裁剪与本帧检测重合时，设置 `visual_probe_decoded_pair_presence`，仅阻止视觉探针强制搜索；不直接接受 detector 框、不授权运动或模板学习，控制器质量/几何/身份门仍执行。当前检测置信度须≥配置 `visual_suspect_min_confidence=0.40`，已确认身份的历史源有时效限制。事件 `VISUAL_PROBE` 增加 `decoded_pair_presence`。假适配器单测覆盖双头原始框正例和原始框分离反例；实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-decoded-presence-build.log` / `/tmp/nt-decoded-presence-ctest.log` SHA-256 `3484da8654735071fbcb41ef8491c996d6cbc47fd7dbd9abaa2dea9380cb6255` / `91f4e8ef8a0128dd3636a52a9dc5462afd56231759db1b5dfa54e4f63d4340ab`，`git diff --check` PASS；本源码尚无 RK3588 回放。
+
+### Handoff
+
+- 提交后在新隔离目录 RK3588 原生 CTest、官方权重默认异步完整 seq1，核查 `decoded_pair_presence` 是否在真实搜索断点触发、全段 `tracking_phase` 与身份。405 帧首次无 Safe 头的硬丢失仍须单独处理；零搜索和重复验证前不合 main/Debug。
+
+## 2026-12-02T09:38:25+08:00 已确认检测短空档的深 Recent 分数跌落试验源码
+
+- 起点 `codex/visible-target-guard@0ec179012d9d2b75ec8470673bb96a6093e396f5`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果源码提交见本节所在提交。该版板端 CSV 第 650 帧白车仍被 Recent/Safe 框覆盖、两头 IoU `0.989`，Recent 原始分数 `0.376`、PSR `5.259`、APCE `13.766`、峰差 `0.266`，Safe 分数 `0.713`、PSR `6.895`、APCE `18.414`；第 647 帧两批 detector guard 已确认，647 批源时间至 650 约 167ms，超过普通 150ms 但仍在旧短空档额外 50ms 内。旧 bridge 要 Recent≥`0.80×weak_score=0.44`，故 650 帧 `SUSPICION_ESCALATED`。原视频与 CSV 蒙版 `/tmp/nt-critical-ac2a84d.jpg` 显示 650 帧白车在框内；884 帧白车仍在 Recent 原始框内，恢复试用期 `PROBATION_REJECTED` 将状态回滚到 705 帧前的旧运动轨迹，控制框偏至右下，后续长期搜索。这两个断点机制不同；蒙版是四帧抽查，不是全段身份验收。
+- 仅在原有双批确认、短异步空档、同类、双模板高度重合并同时符合 PSR/APCE/峰差和检测几何门时，把 bridge 的 Recent 分数下限由 `0.80×weak_score` 调到 `0.65×weak_score`，并把 Safe 分数下限从 `weak_score` 提到 `0.85×reliable_score`；仍仅暂存，不接受 detector 框、不学习运动或模板。假适配器单测增加 Recent `0.38`/Safe `0.72` 正例、Safe `0.60` 反例。实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-deep-gap-build.log` / `/tmp/nt-deep-gap-ctest.log` SHA-256 `925bea4d05f11e019980114f32e096f4affc88553a5c1fd49a2af84b7133da16` / `7ea4ccc1142afd119b006f2e62f2452911fb3077b2ff542db79f294cfcf04545`，`git diff --check` PASS；尚无该源码 RK3588 回放。
+
+### Handoff
+
+- 在新隔离目录用官方权重原生 CTest、完整默认异步 seq1 回放，检查 650 帧 bridge 是否实际触发、全段真实 SEARCHING 和白车身份。884 帧试用期回滚需单独处理；不因本源码主机测试合 main/Debug。
+
+## 2026-12-02T09:07:31+08:00 当前试验版启动脚本部署与完整回放
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，本节起点源码 `ac2a84d6bf9125de3ffa337ba95b768174b571e1`，板端独立目录 `/home/neardi/Project/SOT/nt-weak-visual-ac2a84d`。`git archive` 源码包 `/tmp/nt-weak-visual-ac2a84d.tar.gz` SHA-256 `d3ed17fcc5d7f7fc6c9df2cf2bf6756e84803d467fa2a67ad268f6e8ddfa811f`；板端构建脚本 `/tmp/nt-weak-visual-ac2a84d-board.sh` SHA-256 `05bbcbfc59b209db2893b1ebfbe713404a10234d17f4bba866b72f0e688210a4`。实际 `bash /tmp/nt-weak-visual-ac2a84d-board.sh`，RK3588 原生 CTest 26/26 PASS；程序 `bin/nanotrack_v3` SHA-256 `645e383f73cee2bc5e6a6e87cfc57b9351af9dcf79d009691ba4081fd475daae`。回放/交互/试验配置 SHA-256 依次 `9f27f9d7aad3211869ff60e8cbee2fe6257c2477227ecd476128ea467ce5855f` / `e477c21f1d50e6e7ef36bfa9bd9ab2195e4551ddfaf78bf23bf876d91475261c` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方权重及 detector 模型/manifest/labels、RKNN API 2.1.0 / driver 0.9.8 身份同下方 `03bb0ad` 记录；输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。
+- 板端启动脚本 `/home/neardi/Project/SOT/nt-weak-visual-ac2a84d/run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`；`bash -n` 与 `--help` PASS。实际短时命令 `timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh --video /home/neardi/Project/SOT/seq1.mov'`，日志 `launcher-smoke.log` SHA-256 `5c4be537f5ace01d916f33a9cd2cd776a1fa71edc3482839891916a2f4f2487e`，报告官方模型路径、`Video recording: disabled`、`interactive_ready playing=0 initialized=0`；15 秒无人点击，timeout 退出 124，未验证实际鼠标选择。人工使用命令 `cd /home/neardi/Project/SOT/nt-weak-visual-ac2a84d && ./run-experimental.sh`；可追加 `--video /absolute/path`，CSV/日志在 `runs/trial-*`，不录像。
+- 完整默认异步回放实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit0，0–2876 共 2877 帧。板端 `runs/seq1-async30.{csv,log,json}`，CSV 主机副本 `/tmp/nt-weak-visual-ac2a84d-evidence/seq1-async30.csv`；SHA-256 分别 `701859d5a52d2bfafae8c474ebe0569c18d6ea05bb833b47d1129df216e24e3d` / `ea6ef70069c71c11b1a50546687514361abb15e86d5c075c87075d9c01a54df5` / `d7fce40f2f5ecbba62a8f5fb70e1de7ef4c796e25693dd885b70a98a6c1f8e7d`。按真实 `tracking_phase` 统计 TRACKING 784、SUSPECTED 45、SEARCHING **2048**（650–704、884–2876）。默认异步时序与上次不同；本版仍 FAIL/HOLD，身份全段未人工验收，不能作为新基线或合 main/Debug。
+
+### Handoff
+
+- 试验版交互脚本已在上述独立目录部署，可供人工测试；算法仍须定位第 650 帧及第 884 帧后的真实失观测，再以官方权重重复完整异步回放。不得将脚本烟测或本次 FAIL 结果报作吊舱验收。
+
+## 2026-12-02T08:57:40+08:00 短暂弱 Recent 的视觉双模板存在证据试验源码
+
+- 起点 `codex/visible-target-guard@95600f49fe182346d1d055dfbee94c99f69e38ff`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果提交见本节所在提交。前一板端第 676–677 帧先前双批保护检测仍新鲜，视觉探针候选置信度约 `0.87–0.88` 且与 Recent/Safe 框高度重合，暂存成功；678 帧同一可见白车候选置信度 `0.877`、与 Recent IoU `0.746`，Safe 原始分数 `0.713`、PSR `6.252`、APCE `17.043`，Recent 分数短降至 `0.480`（弱门 `0.55`）但 PSR `5.629`、APCE `14.816`、峰差 `0.264` 尚有形状响应。上一批 guard 源帧 673 相隔约 167ms，略超过 150ms 常规新鲜度；旧 `visual_probe_weak_pair_presence` 对 Recent 要求≥`0.55` 且对历史 guard 要求≤150ms，所以视觉探针强制 `VISUAL_OCCLUSION_SEARCH`，下一帧进入搜索裁剪。
+- 仅对**已有两批独立保护检测且最后源帧超时不超过额外 50ms**、当前唯一高置信视觉候选与两头几何重合、Safe 分数≥弱门且双头 PSR/APCE/峰差达底线的情形，将 Recent 暂存分数下限改为 `0.80×weak_score`；当前视觉候选是新鲜第三方证据。仍只暂存观察，不接受 detector 框、不学习运动/模板，也不延长普通重捕候选寿命。假适配器回归新增“Recent 0.48 + Safe 0.74 + guard 短空档”正例，既有低置信及无 guard 反例继续搜索。实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，日志 `/tmp/nt-weak-visual-floor-build.log` / `/tmp/nt-weak-visual-floor-ctest.log` SHA-256 `7c2309bd4e07d707c1644cfdc62acefb3246d83422e3aab81cdf9c0f6bd3972d` / `fcad97401a25f796c0de3812d297fbe9219a2b34f3b40d072488d1b420a4ecfd`，`git diff --check` PASS；尚无本源码板端结果。
+
+### Handoff
+
+- 需新隔离目录 RK3588 原生 CTest 与官方权重默认异步完整 seq1，核查 678 段与全段真实搜索、身份。当前仍 HOLD，不合 main/Debug。
+
+## 2026-12-02T08:57:40+08:00 视觉探针裁剪续期试验板端完整回放
+
+- 源码 `codex/visible-target-guard@95600f49fe182346d1d055dfbee94c99f69e38ff`，板端独立目录 `/home/neardi/Project/SOT/nt-visual-refresh-95600f4`，源码包 `/tmp/nt-visual-refresh-95600f4.tar.gz` SHA-256 `c506be6eefb14b004d2fa1a6f8b2f7d3a80305923397931ee43fb4e460e9ab58`，构建脚本 SHA-256 `c51f0d2660bdee6e1579d355d2b3392d73c767328276bd0945bb7568083caef2`。实际 `bash /tmp/nt-visual-refresh-95600f4-board.sh`，板端原生 CTest 26/26 PASS，程序 SHA-256 `fac7c72c0261bd9ecb403f09d6029decd330222843c3e7b429f47d9d87e906c1`；回放/交互/试验配置 SHA-256 `95b98e008186b6378c73c05d6a137aff07a1cde6df4b5115ca39293c36c3ce21` / `4750abc9e671757d1bc84a8e9c9e35bef00d776b10c19ec522baab55e044dc67` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方权重/VisDrone9 detector/manifest/labels 身份见下方 `03bb0ad`，板端 RKNN API 2.1.0 / driver 0.9.8；未录像。
+- 完整默认异步命令同下节，仅目录换为上述目录；exit0，0–2876 共2877帧。板端 `runs/seq1-async30.{csv,log,json}`、主机副本 `/tmp/nt-visual-refresh-95600f4-evidence/` SHA-256 `d59256c6ef1b396efaea799a2c4021d579e42e0e795d3f17aa9806e44f2ead21` / `18492d7975d5c6c03a9757b9fb94585898f850141076d2580701ba7d8ea2396f` / `56f9e4b4c9fa7d66405c818c1250558ff78fbe5fdbfbaf6b30a83f398d326f15`。真实 `tracking_phase` TRACKING2203、SUSPECTED63、SEARCHING **611**（678–704、862–1445），比上一试验差；新增视觉裁剪续期 5 次（410、647、669、676、677），板端真实触发但不能据此推断其造成全部轨迹变化。第 678 帧白车可见、双模板仍重合、视觉探针命中，却因 Recent 短暂弱分数和历史 guard 刚过普通时效进入搜索。此候选 FAIL/HOLD，不作为新的测试基线。
+
+### Handoff
+
+- 仅对经双批 guard 加本帧视觉探针三方确认的短暂弱 Recent 做下一试验；异步全段重放前不晋级，不改正式 main/Debug。
+
+## 2026-12-02T08:49:05+08:00 视觉探针续期双模板确认裁剪试验源码
+
+- 起点 `codex/visible-target-guard@036f7bc5f907dbc479573fbee4434e4b03bddc76`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果源码提交见本节所在提交。前一板端回放第 1037 帧：两路原始框约 `33×39` 且高度重合，同帧视觉探针唯一高置信 car 框约 `34×38`，仍覆盖白车；已确认的 detector 推理裁剪约 `31×39` 当帧仍生效，但下一帧恰好超时。1038 帧推理退回约 `241×134` 旧尺度，双头原始分数约 `0.001/0.011`，视觉探针因旧内部大框中心距离约 59px 判为无命中，`VISUAL_OCCLUSION_SEARCH` 导致四帧搜索。只延长检测时效会混淆未见目标的情况。
+- 新试验复用**当前帧已运行的视觉探针**：仅在先前两批独立检测确认的裁剪仍新鲜、两路原始框互相 IoU≥0.70 且响应分数/PSR/APCE/峰差合格、唯一匹配双头的同类视觉候选置信度≥0.75 并与两路原始框 IoU≥0.50、与先前确认裁剪 IoU≥0.35，且没有另一候选在旧运动中心竞争时，用该当前帧检测框续期**下一帧 NanoTrack 推理裁剪**。记录 `visual_raw_pair_crop_refreshed`，并把三方一致视作可见目标的暂存证据；检测框不直接成为观测/控制框，不更新可信运动或恢复候选。假适配器单测覆盖唯一候选续期与重复候选否决。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，日志 `/tmp/nt-visual-raw-refresh-build.log` / `/tmp/nt-visual-raw-refresh-ctest.log` SHA-256 `ab0379e2a5e1cf9e670d1b98b11bbe3bc32fa7cf4e5ae8c3d390451cb20690e8` / `14370accf22a89af1af97bf950abd235f3e59d67cfa1fa265ca98fd7425cb318`，`git diff --check` PASS；尚无本源码板端回放。
+
+### Handoff
+
+- 提交后在新隔离目录原生 CTest、官方权重默认异步完整 seq1，检查 1037–1042、全段真实 SEARCHING 和目标身份；结果未达零搜索前 HOLD，不合 main/Debug。
+
+## 2026-12-02T08:49:05+08:00 双模板原始框与检测存在证据板端完整回放
+
+- 源码 `codex/visible-target-guard@036f7bc5f907dbc479573fbee4434e4b03bddc76`，板端隔离目录 `/home/neardi/Project/SOT/nt-raw-presence-036f7bc`，源码包 `/tmp/nt-raw-presence-036f7bc.tar.gz` SHA-256 `85da0effc1afba95a38a3e6340c856c43f6479e4a408ba05c00ecad7238c6be9`，构建脚本 SHA-256 `ad553f5be81db7e61c0092e0e894ca79f70db2edfee7cb4233606e82ecc5cda8`。实际 `bash /tmp/nt-raw-presence-036f7bc-board.sh`，板端原生 CTest 26/26 PASS，程序 SHA-256 `cff9bf054c04577e62f49552f32f5f1efcf5ef598f682749b68bac5c0a2f8f41`；回放/交互/试验配置 SHA-256 `dd7b4d8f0a49f4493e1879fbda527cea66b1881b9ac3eff155b08c6373f61d60` / `f3f95f648e34bb7d66209375d52db3d8adc58cd40b6d988abf99fbbf0ba5cb5a` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方权重/VisDrone9 detector/manifest/labels 身份见下方 `03bb0ad`，板端 RKNN API 2.1.0 / driver 0.9.8；未录像。
+- 完整默认异步命令同下节、目录换为上述目录，exit0，0–2876 共2877帧。板端 `runs/seq1-async30.{csv,log,json}`，主机副本 `/tmp/nt-raw-presence-036f7bc-evidence/`，SHA-256 `939644f39f5b3159517e7002d4184fe36b29505fa50b86ae9fd3981c77d6b371` / `2e9a110a48ab5a45145a6f6475dcbe12ba421255d832e913a54f96281e60cdf7` / `7c7a635d562b1599d6fcd8d6485d9846f6c250f029bafe5a366e3ca066569c50`。真实 `tracking_phase` TRACKING2488、SUSPECTED385、SEARCHING **4**（1038–1041）；新增 `RAW_PAIR_DETECTOR_PRESENCE` 205 帧实际触发，979 段及 1428 段本轮未搜索。默认异步时序仍有轨迹差异，不能把 16→4 全部归因于单一门。
+- 第 1034–1037 帧视觉探针连续得到与两路原始框高度重合的 car 候选，但按旧内部框中心计算 `visual_hit=0`；确认裁剪到 1038 帧超时，推理瞬间回到旧大框并搜索。当前试验未达零搜索；长 SUSPECTED 段和全段目标身份仍需核查。
+
+### Handoff
+
+- 针对 1038 的裁剪时效边界作下一试验，保持 detector 只提供推理裁剪/暂存证据；结果不合 main/Debug，生产 handoff 继续 HOLD。
+
+## 2026-12-02T08:38:26+08:00 已确认检测裁剪与双模板原始框的存在证据试验源码
+
+- 起点 `codex/visible-target-guard@d97137a`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净，结果提交见本节所在提交。前一板端第 979 帧仍有检测裁剪 `52×57` 和两路约 `53×56` 的同目标 NanoTrack 原始框，但 guard 与约 `242×135` 的旧内部框算检测 IoU 仅 `0.1429`，将确认命中清零并搜索；原图 `/tmp/nt-725-search-montage.jpg` 显示白车可见。此处不能只延长旧大框的 IoU 门。
+- 新试验在已有**两批独立检测确认的 SUSPECTED 推理裁剪**仍新鲜、当前 Recent/Safe 原始框在图内且两路 IoU≥0.70、各自与已确认检测框 IoU≥0.50、原始响应分数/PSR/APCE/峰差均过底线时，允许新鲜唯一同类检测候选用双原始框几何匹配，避免只因旧内部尺度导致保护批次被丢弃；若本帧没有新批次，已确认裁剪和双头证据仅提供当帧存在信号。新批次需置信度≥0.60、与两路原始框 IoU≥0.50、与已确认检测框 IoU≥0.35，源帧距当前≤2帧；错类、重复候选、双头分离或超时不触发。该信号只使 Controller 保留暂存观测，不直接接受 detector、更新可信运动或授权控制。新增 `raw_pair_detector_presence` 事件/日志字段。
+- 主机实际执行 `cmake --build /tmp/nt-visible-guard-build -j4` 和 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；构建/CTest 日志 `/tmp/nt-raw-presence-build.log` / `/tmp/nt-raw-presence-ctest.log` SHA-256 `01f3ae3a5dce03249e8c4e96a31585e286c0c6677122ecf149e9a3b3d338a3d8` / `44c49172c20a6163fd80bbc17b3bdc060b1e25007a918efb34e53f534f45a20d`，`git diff --check` PASS。假适配器单测验证尺度降到旧框 IoU<0.15 后仍有暂存存在证据，且错误类别、重复候选与双头分离均不能借用该证据。尚无本源码板端结果。
+
+### Handoff
+
+- 精确提交后新建 RK3588 隔离目录，原生 CTest 与官方权重完整默认异步 seq1，检查 979 段、1428 段和全段目标身份；零搜索未证实前 HOLD，不合 main/Debug。
+
+## 2026-12-02T08:32:29+08:00 连续双模板原始框裁剪板端完整回放
+
+- 精确源码 `codex/visible-target-guard@7259766a03573058f25e097f69159aa89bba8b11`，板端独立目录 `/home/neardi/Project/SOT/nt-paired-raw-7259766`，源码包 `/tmp/nt-paired-raw-7259766.tar.gz` SHA-256 `7e612dc2bbb00596831b78588815ca6da52632ae0e49c835d5a41806300e9fb6`，板端构建脚本 SHA-256 `7f3f653b37dbfff53b93c1c22644b731973291f7069ecb12f3c71546eaadda17`。实际执行 `bash /tmp/nt-paired-raw-7259766-board.sh`，板端原生 CTest 26/26 PASS，程序 SHA-256 `41ca29b563d1c9c82fb09698458e3042c0b8377991df29907afa7ca0a7d27d06`；回放/交互/试验配置 SHA-256 `ce1851cf1dceae826cb256054bcc599ae1ab7b158b9e2f222f9d1d78b337c195` / `d9c0e22e3e0865ef58b8334f2aeffca105114879f53407d40593f1243d371daf` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`，`run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`；官方权重/VisDrone9 detector/manifest/labels 身份见下方 `03bb0ad`，板端 RKNN API 2.1.0 / driver 0.9.8。
+- 实际完整默认异步回放命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit0，0–2876 共2877帧。板端 `runs/seq1-async30.{csv,log,json}`，主机副本 `/tmp/nt-paired-raw-7259766-evidence/`，SHA-256 依次 `987c8e3ef86579b0066034f1782fecbb645f46cb012c782e0accada415b1ee93` / `2ccbb527a5567a37776f1d230b0cb289dd909f12045e947541c2cb9d8ba19e26` / `9594af6ce9d8315817f674be9211f0a96fd92bf9d258de048b99aefcd2d8178e`；无视频输出。真实 `tracking_phase`：TRACKING2524、SUSPECTED337、SEARCHING **16**（979–982、1428–1439）。908 帧附近原始双头约 `101×80` 且持续覆盖白车，原先 908–911 搜索未出现；1074 附近本轮亦保持 TRACKING。但异步轨迹与上轮不同，不能将全部变化归因于修正。目标仍 FAIL/HOLD。
+- 第 979 帧两头原始框约 `53×56`，分数均约 `1.0`、PSR约 `7.8`，原图仍框住白车；独立 detector 裁剪 `52.5×57.1` 已在 974–979 帧用于推理，却因 guard 以旧约 `242×135` 的内部参考框算检测 IoU，检测源帧 978 的 IoU 跌至 `0.1429<0.15`、命中清零，最终 `SUSPICION_ESCALATED`。第 1428 帧是另一段：白车变大，前几帧两头原始框约 `83×103` 而可信跟踪框仅 `53×44`；1427–1428 两头响应变弱/空间分离，随后进入搜索，1440 帧重捕。原图对照 `/tmp/nt-725-search-montage.jpg` 为抽帧核对，不代表全段身份验收。
+
+### Handoff
+
+- 下一试验针对 979 帧用新鲜、唯一且已连续确认的检测框与双模板**原始框**重新确认同一目标，不能让检测单独批准控制；1428 段另查可信框尺寸与原始框分歧。重复完整默认异步回放前保持 HOLD，不合 main/Debug。
+
+## 2026-12-02T08:24:06+08:00 连续双模板原始框裁剪试验源码
+
+- 起点 `codex/visible-target-guard@e16a35c6158e12feed73733b6f6b3d07dd266bc5`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果源码提交见本节所在提交。前一板端回放第 895–907 帧 Recent/Safe 原始框由约 `107×87` 收敛到 `101×80` 并持续覆盖白车，原始分数近 `1.0`，但旧可信尺度仍约 `241×135`，临时推理裁剪一直沿用旧尺度；908 帧两头原始框突变到约 `230×142`，Recent 偏离目标并进入 SEARCHING。此处是裁剪尺度反馈，不是缺少 detector 框。
+- 在已有 `SUSPECTED_PAIRED_TRACKLET_CROP` 的双模板连续轨迹中，只有两头各自原始分数达到可靠门、PSR 达弱门、原始框互相 IoU≥0.70、框在图内且各边不小于旧可信框 35%，并且相邻两帧原始框 IoU≥0.50 时，下一帧的临时 NanoTrack 推理裁剪才可用两框平均原始尺寸；只在该尺寸的宽高都小于旧可信尺寸 85% 时生效。预测、可信框、接受门和控制路径不由此更改；证据中断立即退回既有裁剪。新增控制器单测覆盖双帧启用、单帧不足、尺寸不小和开关关闭，并断言预测/可信尺度不变。实际主机命令 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，CTest 25/25 PASS；构建/CTest 日志 `/tmp/nt-stable-pair-build.log` / `/tmp/nt-stable-pair-ctest.log` SHA-256 `5f902c5bd70371f96d755c68e4a38b1322787b1e4a5264071abe0c91fbbf2812` / `cd2e3a5cf343db7ae2b254f40a83a31f3a444a76d233832a14225378769967f9`；`git diff --check` PASS。尚无本源码 RK3588 回放，不能声称 908 或 1074 段已解决。
+
+### Handoff
+
+- 按精确源码提交新建板端隔离目录，原生编译/CTest、官方权重默认异步完整 seq1，检查 895–912 帧裁剪、真实 `tracking_phase` 与全段身份。若 908 修复后 1074 仍进搜索，再单独处理小目标尺度问题；当前保持 HOLD，不合 main/Debug。
+
+## 2026-12-02T08:19:03+08:00 双弱模板视觉探针试验板端回放与启动脚本核对
+
+- 源码 `codex/visible-target-guard@fb2d4afb7ae5d090301a651b5cd87bff441617e5`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，板端隔离目录 `/home/neardi/Project/SOT/nt-weak-visual-fb2d4af`。源码包 `/tmp/nt-weak-visual-fb2d4af.tar.gz` SHA-256 `92ba8f96c334555107ac805e3946a43e00293d523b04c0445e1d9c10ffd2b16d`；构建脚本 SHA-256 `785282b78c33e793fab1d93fea25799c8c0c005c1e9af71649e86fb4d64ee5e9`。板端原生 CTest 26/26 PASS，`bin/nanotrack_v3` SHA-256 `88a3971e39748037f2c0199f99363977e78b7a12b7ca2e11221df3886fe4deca`；回放、交互、试验配置 SHA-256 依次 `0e7d392555c0a3f703d5e89fc1141ed51da1fcea8889dcedff99cc8e3afeaca0`、`54896c70ca2b7d82bab894c3f5cf55941fed9719b55547c9c0014be3f38855c9`、`b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。板端 RKNN API 2.1.0 / driver 0.9.8；官方权重、VisDrone9 detector、manifest、labels 的精确身份见下方 `03bb0ad` 条目，未使用 g5000。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。
+- 完整默认异步回放实际运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit 0，0–2876 共 2877 帧。板端 `runs/seq1-async30.{csv,log,json}`，主机副本 `/tmp/nt-weak-visual-fb2d4af-evidence/`，SHA-256 依次 `30aaa83d487047c9d6ae0fbc51bac506963c74a3bddf150d9b6505491018b7de`、`2fe7b65f0d3e07efea5e6428a1898b51cd7d877a47c8d430199f6f3eb25fdfb1`、`7520cc716f0c48b99237d3be2da2182f3d2e38b431d2b56ecaa76f6ba77e9943`；无视频输出。按真实 `tracking_phase` 统计 TRACKING 2597、SUSPECTED 270、SEARCHING **10** 帧（908–911、1074–1079）。`visual_weak_pair_presence=1` 在 428、651、685、694、704 帧共 5 次；前版 679 段长搜索未在本次复现，但异步时序差异不能把搜索帧数变化完全归因于单一修正。
+- 抽帧对照 `/tmp/nt-fb2-search-montage.jpg`：第 908 帧在前一帧双头约 `101×80` 框住白车后，两头突然放大到约 `230×142`，Recent 偏离车，触发 `SUSPICION_ESCALATED`，912 帧恢复；第 1074–1079 帧白车可见，两头框的尺度明显大于小车，1079 帧重新缩至约 `32×35`，1080 帧恢复。抽帧只是局部身份核对，不能证明全段目标身份正确。本试验仍未达到“全程不进入 SEARCHING”，维持 FAIL/HOLD，不合 main/Debug。
+- 板端 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，`bash -n` 与 `--help` 均通过；核对默认 `video=/home/neardi/Project/SOT/seq1.mov`、试验配置和官方模型路径存在，脚本明确 `--output-video ''` 并按次保存 `runs/trial-*` 记录。人工命令 `cd /home/neardi/Project/SOT/nt-weak-visual-fb2d4af && ./run-experimental.sh`，可选 `--video /absolute/path`；未在本目录做真实鼠标点击验收，脚本就绪不等于算法通过。
+
+### Handoff
+
+- 下一步分别处理第 908 帧双头裁剪突变和第 1074 帧小目标尺度门；重复默认异步全段并检查身份。当前候选只供试验，生产 handoff 和吊舱验收均未批准。
+
+## 2026-12-02T08:10:07+08:00 已确认检测轨迹的双弱模板视觉探针试验源码
+
+- 起点 `codex/visible-target-guard@ca46aea2eadd83c112f0dd3f0e4cc31c39da89bc`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。前一板端 CSV 第 679 帧 detector 视觉探针唯一候选置信度 `0.882`、与 Recent IoU `0.739`，Recent/Safe IoU `0.983` 且仍框住白车；两头原始分数 `0.592/0.745` 低于可靠门但 PSR `6.198/6.864`、APCE `16.162/17.838` 及峰差尚有形状响应。此前独立两批 detector guard 已确认同一目标；旧 `visual_probe_pair_presence` 要 Safe 分数≥`0.80`，于本帧发出 `VISUAL_OCCLUSION_SEARCH`。原图对照 `/tmp/nt-76c-failure-montage.jpg` 同时显示 1068 段另有小目标尺寸门问题，本次不混合改动。
+- 本试验在视觉探针**唯一高置信候选**与两 NanoTrack 框三方 IoU 均达门限、此前已有两批独立 detector guard 命中且前一候选与当前候选位置连续、两头分数≥弱门并保有 PSR/APCE/峰差底线时，阻止视觉探针单独强制搜索；Controller 仍决定是否暂存或接受，detector 不直接授权控制/模板学习。确认 guard 的源状态在运行时消费本帧异步批次之前检查，不能误用稍后才填充的 `plan.suspected_detector_guard`。新增 `visual_weak_pair_presence` 事件字段。实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS；运行时单测覆盖两批历史确认加同帧视觉探针正例，以及低置信度和无历史确认的搜索反例。尚无本源码 RK3588 结果。
+
+### Handoff
+
+- 提交源码后在独立 RK3588 目录原生 CTest 和官方权重完整默认异步 seq1，核查 679 段、1068 段及全段 `tracking_phase` 与身份；不据主机测试晋级或合 main/Debug。
+
+## 2026-12-02T08:02:47+08:00 检测异步短空档试验完整板端回放
+
+- 源码 `codex/visible-target-guard@76c34c859082280c3d118bcde19c6d6bfc9d43ea`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，板端隔离根 `/home/neardi/Project/SOT/nt-gap-bridge-76c34c8`。源码包 `/tmp/nt-gap-bridge-76c34c8.tar.gz` SHA-256 `ab8142b73d5b9069d9a098988e41abf363175e6bb4cf66972536ea83ff2a13f9`，板端构建脚本 SHA-256 `3243315e9137ce605fdf91434237201e2e2602f55443aad22ae7b8b5ee4f585c`。实际 `bash /tmp/nt-gap-bridge-76c34c8-board.sh`，原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `a04ab3833f9e150b4a1a9b040a3ea66dee59512779c8dbf8a0deae94b34abb73`；回放/交互/试验配置 SHA-256 `8c8f5d6e6ef08f4cc061d8bf20df2d6695dbc0984d443ec4fa3cd386b599f883` / `84de603f325a27a58fe83cf8958cd41ddace5eaced4539bcfba9d462014e9dca` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`；`run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方模型、detector、manifest、labels、RKNN API 2.1.0/driver 0.9.8 和 `/home/neardi/Project/SOT/seq1.mov` 身份同下方 `03bb0ad` 记录；本次未换权重、未保存视频。
+- 实际完整默认异步命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit0，0–2876 共2877帧。板端 `runs/seq1-async30.csv` / `.log` / `.json`，主机副本 `/tmp/nt-gap-bridge-76c34c8-evidence/`，SHA-256 依次 `12735d22ac9e5bc3c6883fecac54291b4dddb2ccebfb987c0aea6c0fddca68f0` / `8fed8043790993a20cbfa7786b5d6447f2b1a437515879ac1ea6ed3a68e0c7df` / `edd808a452226e3f8e377fdf62ac2cedfbace8e89d3a05857b3cb250c68d71d0`。按**真实 `tracking_phase`** 统计：TRACKING 2576、SUSPECTED 80、SEARCHING **221**（679–892、1068–1074）；`guard_short_gap_bridge=1` 实际 3 次（407、672、1359）。异步路径本次轨迹与旧版不同，不能把 2225→221 的搜索数量差全部归因于本补丁；但新机制确实介入。目标仍 FAIL/HOLD。
+- 第 679 帧单帧视觉探针显示唯一同类候选，置信度 `0.882`、与 Recent IoU `0.739`；Recent/Safe IoU `0.983`，分数 `0.592/0.745`、PSR `6.198/6.864`，源于 677 帧的保护检测仍为新鲜双击确认。旧 `visual_probe_pair_presence` 要求 Safe 达可靠分数 `0.80`，故本帧 `VISUAL_OCCLUSION_SEARCH`，之后裁剪进入搜索路径、两头响应迅速退化，至 893 帧才重捕。第 1068～1074 帧是另一个小目标与检测框尺寸不一致的短搜索段；须分别诊断，不把两者混为同一原因。目标身份尚未做全段人工验收。
+
+### Handoff
+
+- 下一试验考虑在视觉探针唯一高置信、双模板与检测三方重合且已有双批检测确认时，保留两头弱分数但形状响应合格的暂存路径；不能让 detector 直接授权控制。还需独立处理 1068 段和默认异步重复。保持 main/Debug 不变。
+
+## 2026-12-02T07:56:24+08:00 双模板保护的检测异步短空档试验源码
+
+- 起点 `codex/visible-target-guard@508f1d64c16bc9f237d614c80c416ee50e783f8a`，工作树起初干净，结果源码提交见本节所在提交。对下节板端 CSV 按 `tracking_phase` 重算：第 652 帧已是 `SEARCHING`，外层 `state=UNCERTAIN` 只是搜索子模式；此前“0 帧 SEARCHING”仅统计了错误的列。原视频抽帧 `/tmp/nt-a1bb-critical-montage.jpg` 显示 640～700 帧目标白车持续可见且两头框大体覆盖车，800～900 帧运动预测框已离开目标。649 帧收到源帧 647 的 detector 批次，650 帧双模板与检测重合后短暂恢复 TRACKING，651 帧 Recent 单头响应转弱，652 帧该检测源时间已超过 `detector_stale_ms=150`，新批次到 653 帧才返回；652 帧 Recent/Safe IoU `0.989`、分数 `0.496/0.744`、PSR `5.171/5.921`，均仍在白车附近，却因检测单帧空档进入真正搜索。旧 `pending_guard_frame` 只覆盖未消费的确认，650 帧已接受的确认不能保护 652 帧。
+- 新试验只在 **已有两个独立同类检测确认**、当前无新检测批次/报错、源检测超时不超过额外 50 ms、Recent/Safe 同帧 IoU≥0.70、两头均与上一检测对齐框 IoU≥0.50，且两头响应形状仍达底线时，暂时延长 `suspected_detector_guard` 到下一帧。它只允许保留 `SUSPECTED` 的暂存观测，不直接接受 detector 框或更新可信运动；新批次歧义、错类、模板分离、响应形状不足或超时仍走原搜索门。新增 `guard_short_gap_bridge` 事件字段。实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS；运行时单测覆盖接受后重新进入疑似、单帧空档续期、下一批检测到达、无新批次超时、双头分离和错类反例。尚无本源码的板端结果。
+
+### Handoff
+
+- 提交源码后在独立 RK3588 目录原生编译/CTest、官方权重完整默认异步 seq1；必须按 `tracking_phase`、有效观测和目标身份检验全段，不能仅按外层 `state` 计数。此前试验和本试验均 HOLD，不合 main/Debug。
+
+## 2026-12-02T07:44:27+08:00 当前试验版交互启动脚本部署和完整回放
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点干净，源码 `a1bbf72708f241052ddaa8c5cdd5c59c0a9a042e`，板端独立目录 `/home/neardi/Project/SOT/nt-pair-visual-a1bbf72`。传输源码包 `/tmp/nt-pair-visual-a1bbf72.tar.gz` SHA-256 `fef21f8e47a48513f59e731b04bd0288fc6f8cbde2330ee901c4c93781188be3`，构建脚本 `/tmp/nt-pair-visual-a1bbf72-board.sh` SHA-256 `4e89bb67b85aafce7e8c88e5aec624080b8d7b19f7625a1963fa12ad28be259d`；实际执行 `bash /tmp/nt-pair-visual-a1bbf72-board.sh`，原生 CTest **26/26 PASS**。程序 `bin/nanotrack_v3` SHA-256 `42ae3c007271b5004dae17ab0ba7cbe348f4953c791ec962a9a802338ff63ab2`；回放/交互/试验配置 SHA-256 依次 `4f78dda64c9fe1f040f63e5b24eb98dd6e184eaf7fab14e9c342b489b1cf38e3` / `35c282ce3552bac77b732924a04ac56b47a7e8b6e4ca67242146457e4bb2ff5d` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方 NanoTrack / VisDrone9 detector 模型、manifest、labels 和 RKNN API 2.1.0 / driver 0.9.8 身份见下方 `03bb0ad` 条目；输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。
+- 板端 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，绑定此目录程序、官方模型和试验配置。`bash -n`、`--help` PASS。实际执行 `timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh --video /home/neardi/Project/SOT/seq1.mov'`，启动日志板端 `launcher-smoke.log`、主机 `/tmp/nt-pair-visual-a1bbf72-evidence/launcher-smoke.log` SHA-256 `2faaf47a936466e2a665820e91bb42a107ae1b3f57d1e9daf7182525fa8af1f7`：实报官方模型路径、`Video recording: disabled`、`interactive_ready playing=0 initialized=0`；无人点击，timeout 退出 124。人工运行命令 `cd /home/neardi/Project/SOT/nt-pair-visual-a1bbf72 && ./run-experimental.sh`，换视频追加 `--video /absolute/path`，记录在 `runs/trial-*`，不录像。烟测未验证真实鼠标点击。
+- 同目录完整默认异步回放实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit 0，0–2876 共 2877 帧。CSV / log / session SHA-256 `06b6f0bfa1414f2d0d7518356ecc77419044f69329d6082469cb536f93752c2d` / `e9251a38a4aba937eaafe42077f0acd2f368621d7f86fbcaaab5b7eef93f4f11` / `f66753c32c5420468dd65c1f7369b83b8c1f15ccfcccbb96fe291549d25dabc1`；板端 `runs/seq1-async30.*`，主机副本 `/tmp/nt-pair-visual-a1bbf72-evidence/`，无视频输出。**勘误：外层 `state` 没有字面 `SEARCHING`，但真实 `tracking_phase` 从 652 帧起连续 2225 帧为 `SEARCHING`**，其外层子模式为 652–657 帧 `UNCERTAIN`、658–681 帧 `LOCAL_RECOVERY`、682–2876 共 2195 帧 `ASSISTED_RECOVERY`；这些帧 `control_source=MOTION_SEARCH`、`observation_valid=0`。650 帧 `visual_pair_presence=1` 后曾回 TRACKING，652 帧失去可靠观测；末帧预测框停在 `(1044.929,584.818,235.071,135.182)`。此试验 FAIL/HOLD，不合 main/Debug，也不作为新的基线。
+
+### Handoff
+
+- 人工交互启动脚本已部署可用；当前算法仍需解决 652 帧后的持续失观测，再做默认异步重复和逐帧身份核验。启动烟测和回放都不是吊舱验收。
+
+## 2026-12-02T07:35:04+08:00 可见目标视觉探针误触发搜索的三方佐证修正试验
+
+- 起点 `codex/visible-target-guard@c61b9500bb578ac753b59d578d7bd577f64ebfd1`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。该上一试验源码包 `/tmp/nt-suspect-crop-c61b950.tar.gz` SHA-256 `4260974454081655a9d3bc8dff14b36e2fe0eef820954ed570a1191736beb1ef`，板端构建脚本 SHA-256 `3868055435fd05226726cd8235bfb33f3ff616e59ca4242aa1354f6e8489f2ec`；板端隔离目录 `/home/neardi/Project/SOT/nt-suspect-crop-c61b950` 原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `9f0373c765e35832740d4b5cf002a9bfa2ddd7d8dd669424d88ebc3c21b571d7`，回放/交互/试验配置 SHA-256 `5b95cc79b146b56451878191763f03401b8ac0624ef385015856979bec6e49e9` / `e9718429ee57ce3ec1160138d784e921b0dff3c6d1487121a034a9ddc1da5485` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型、seq1、RKNN runtime 身份同下节；无视频输出。
+- 完整默认异步命令同下方记录，仅试验目录不同；exit0，0–2876 共 2877 帧。板端 `runs/seq1-async30.csv` SHA-256 `918e649cf65cd49242f6791ce6038b9226de1268ed8470399d4957aa1be35358`，日志 SHA-256 `a73d383cf426f1846ce8d65e03365f44533b2a7b21df8d7ef9e297322cbbfe66`，主机副本 `/tmp/nt-suspect-crop-c61b950-evidence/seq1-async30.{csv,log}`。SEARCHING **642** 帧（649–705、862–1446）；新增 `SUSPECTED_DETECTOR_CROP` 4 次确认、4 次应用，但未使本轮零搜索。逐帧原视频/输出蒙版 `/tmp/nt-c61-failure-montage.jpg` 显示 648 帧白车仍被两头框中；649 帧推理裁剪已应用，Recent 分数 `0.611`、PSR `6.367`，Safe 分数 `0.890`、PSR `7.648`，两头高度重合，视觉探针唯一候选 IoU `0.757`、置信度 `0.885`，仍以 `VISUAL_OCCLUSION_SEARCH` 强制搜索。862 帧另因 `RECOVERY_PROBATION_REJECTED` 回滚进入搜索，属于不同断点；抽帧目视不代表全段身份验收。
+- 新试验仅在视觉探针唯一同类高置信候选、Recent 与 Safe IoU≥0.70 且两头各自与检测框 IoU≥0.50、Recent 原始分数处于弱门与可靠门之间但其余形状响应达标、Safe 本身可靠且分数明显高于 Recent 时，认定仍有**暂存的可见目标证据**，不让“Recent 非可靠”单独强制 `visual_occlusion_search`。控制器的接受、运动、模板门禁照旧；检测框不直接输出为跟踪/控制框。`SUSPECT_EVIDENCE visual_pair_presence` 记录该证据。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS；新增弱 Recent/强 Safe 正例，旧的共同响应退化和低检测置信度反例继续要求搜索，`git diff --check` PASS。此源码尚无 RK3588 结果。
+
+### Handoff
+
+- 提交后在独立 RK3588 目录原生构建/CTest、官方权重完整默认异步 seq1，核查 649 帧视觉探针是否合理保留目标、862 帧回滚及全段身份/搜索。零搜索和身份未验证前 HOLD，不合 main/Debug。
+
+## 2026-12-02T07:25:31+08:00 疑似状态双批检测引导 NanoTrack 裁剪试验源码
+
+- 起点 `codex/visible-target-guard@676e72f82915d153fcc8cd3213ebac02ffaa1301`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。该旧版源码包 `/tmp/nt-pair-tracklet-676e72f.tar.gz` SHA-256 `8ea590c84dcdcdd8d538fff2e9be79b4dcb03c90aae21ea2273607bdc1840783`，板端构建脚本 SHA-256 `0bb311e201eae0458429f762907fd0b4b6be65a1e8ccb73cde472fd1cb285b55`。板端 `/home/neardi/Project/SOT/nt-pair-tracklet-676e72f` 原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `1f74ba55981897caec70ef24d11fd69ae1098b0125948d2c84f1bb077d604639`；回放/交互/试验配置 SHA-256 `ea85228a6a1822fdd72839d907ced332d14c62f8269d1cd5fed0d50b06756045` / `3c25dc1d52b1b8058757225c60e8423be7e797bcade9a251a778aa257eb4c7d8` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型/输入/RKNN 身份见下节，未录视频。
+- 完整默认异步 seq1 0–2876，exit0，CSV `/home/neardi/Project/SOT/nt-pair-tracklet-676e72f/runs/seq1-async30.csv` SHA-256 `8df88abbfa63eccbcfb6278962f558ea6bd709cb71706d7d51cbe78070ab7685`，日志 SHA-256 `d418b7a80643d542f7ffed141225dbddb0c5fff4d30540ebdd0a4375b4b42ecb`，主机 CSV 副本 `/tmp/nt-pair-tracklet-676e72f-async30.csv`。SEARCHING **729** 帧（645–919、966–1419），重锚新路径零次；轨迹在 645 帧已与上次异步运行分叉，不能把搜索数量差当作改动因果。固定检测时序诊断命令在同目录运行 `--max-frames 1600 --synchronous-detector`，其余选项同下方完整命令；exit0，0–1600 共 1601 帧，CSV `runs/seq1-sync1600.csv` SHA-256 `1e673ce3bfac7afef1ba4fa441b854aa808590e67b74f03e07b2e7a7b6bdc750`，日志 SHA-256 `5b3709653daaac5ab5132ab994ac2b279dd743cef4835272178652494bd71361`。该同步诊断有 936–938 共 3 帧 SEARCHING，新双头重锚两次；同步结果不是默认异步验收。
+- 同步 928–936 帧 Recent 分数约 `0.014–0.025`，Safe `0.43–0.70`，两路原始框约 `225–241×135–147`、均过大；939 帧通过重捕恢复到同一白车。detector 有连续同类唯一候选，但旧逻辑只按 `≥1.3×` 两维的更大完整目标框引导 TRACKING 推理裁剪，不能在 SUSPECTED 时用更小的检测候选重新聚焦。新试验在 SUSPECTED 且检测候选唯一、同类、置信度≥0.60、与源跟踪框符合既有守卫几何门时，要求**两个独立源帧批次的检测框互相 IoU≥0.35 且间隔≤400 ms**，再于下一个疑似帧临时以最近检测框作为 NanoTrack 推理裁剪；有效期仍受 `detector_stale_ms` 限制。原控制器预测与质量/重捕门不变，检测框不直接成为跟踪/控制观测；检测歧义、错类、低置信度、离开 SUSPECTED 都清空候选。`SUSPECTED_DETECTOR_CROP` 记录确认与应用及实际裁剪框。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS，`git diff --check` PASS；新增运行时单测覆盖两批确认、推理路径与控制器计划分离、关闭/错类/歧义反例。尚无本版本 RK3588 运行结论。
+
+### Handoff
+
+- 新源码精确提交后在独立 RK3588 目录原生构建/CTest，官方权重完整默认异步 seq1；确认疑似裁剪真实触发、NanoTrack 是否重新锁定白车及全段零 SEARCHING，重复运行排除异步偶然性。未满足前 HOLD，不合 main/Debug。
+
+## 2026-12-02T07:10:47+08:00 连续双头恢复可信跟踪及 Safe 跳变救援试验源码
+
+- 起点 `codex/visible-target-guard@8637c810f9fe800ba8dbb2300749248ca5c5912d`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。精确诊断输入 `/tmp/nt-full-weak-21199c2-async30.csv` SHA-256 `8a931f778b8241af3db8279ee82bcc3f8a49edaaee4399cf3fcaba0d325adfc8`，原视频主机副本 `/tmp/nt-seq1-20261201.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。逐帧原图和框检查：900 帧两头框住白车但过大；1110 帧两头仍在白车上，连续暂存后 1119 帧 Safe 原始分数单项跌至 `0.487` 而进入搜索；1375 帧 Recent 仍指白车、Safe 偏向右侧；1449–1450 帧两头框同一白车，1450 帧 Safe PSR `2.948`/APCE `6.971` 略低于原暂存门，搜索预测框则跳至车右上方。六帧诊断蒙版 `/tmp/nt-full-weak-diagnostic.jpg` 是目视抽查，不等于整段身份验收。
+- 新试验只在 SUSPECTED 的连续双头视觉轨迹通过几何、尺寸、质量门且 Recent 绝对响应可靠时，将三帧一致作为内部重锚证据；Safe 允许低于可靠门但需过双头暂存的最低响应门，视觉局部探针另有门控不混入。Safe 与前一暂存位置连续而 Recent 跳远时，允许 Safe 的明显 PSR 优势替代原分数差作为暂存依据，不直接更新可信运动。检测框没有被用作跟踪观测或控制框。主机实际执行 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS；单测覆盖较弱但连续的 Safe 正例、两头分叉、低于最低门及 Safe PSR 优势救援；`git diff --check` PASS。此处还没有本版本 RK3588 结果。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，用官方权重跑完整默认异步 seq1，逐帧核查四段搜索及身份；零搜索与身份未证明前不合 main/Debug。
+
+## 2026-12-02T07:04:00+08:00 最新试验版脚本板端启动及完整异步回放
+
+- 试验源码 `codex/visible-target-guard@21199c286505f694411ec3ebcd73ec3fb073931c`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`。源码包 `/tmp/nt-full-weak-21199c2.tar.gz` SHA-256 `596b92415e0000e5a7b28492223b66c2c8c63720d1007843789305ffa4c138ba`，构建脚本 `/tmp/nt-full-weak-21199c2-board.sh` SHA-256 `45fa6da48c1ebc9df25c8eb7f886f9e0b451744f105a90a22282272497efaac6`；板端新隔离目录 `/home/neardi/Project/SOT/nt-full-weak-21199c2`，实际执行原生构建脚本，CTest 26/26 PASS。程序 `bin/nanotrack_v3` SHA-256 `ecdb13c650835400279e507e5d9ab902223474da01926447a10b15611f06c416`；回放/交互/试验配置 SHA-256 `6d4add581e382f92644854b0e7bda2c21f3870ba2bb1537724e7117b54b92466` / `c5a5d2e011e8c91ba3dce575470a5659813629db1c6b635c51ed2b2445e42f63` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。官方模型 manifest、输入 `seq1.mov`、RKNN runtime 与驱动证据边界同下方 `03bb0ad` 记录；本轮未切权重、未保存视频。
+- 实际运行下方相同的完整默认异步命令，仅目录改为本目录；exit0，0–2876 共 2877 帧。板端 `runs/seq1-async30.csv` SHA-256 `8a931f778b8241af3db8279ee82bcc3f8a49edaaee4399cf3fcaba0d325adfc8`，日志 SHA-256 `e078a64e3dda5ec73a45e249f1c313d3ef2cdb173c5bc970ecc66a434a0f8155`，主机 CSV 副本 `/tmp/nt-full-weak-21199c2-async30.csv`。SEARCHING **55** 帧（919–922、1119–1127、1375–1380、1450–1485），仍 FAIL 全程零搜索。`FULL_OBJECT_CROP` 日志 0，说明新门控未实际触发，不能把相比另一异步运行的搜索减少归因于新代码；检测调度与轨迹在两次运行中不同。
+- 最新目录 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，构建时 `bash -n` 和 `--help` PASS。实际执行 `timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh --video /home/neardi/Project/SOT/seq1.mov'`，输出 `/tmp/nt-full-weak-21199c2-launcher-smoke.log` SHA-256 `016a4649e9ff6274c8df20ea27737a6d978c8ef745759c524635506cf457e1a6`；看到本目录试验配置、官方模型、seq1、`Video recording: disabled` 与 `interactive_ready playing=0 initialized=0`，无人点击后 timeout 退出 124。此为启动烟测，非真实 GUI 选目标验收。人工可运行 `cd /home/neardi/Project/SOT/nt-full-weak-21199c2 && ./run-experimental.sh`，换视频追加 `--video /absolute/path`；每次保存 `runs/trial-*` 的 CSV、日志和元数据，不保存视频。
+
+### Handoff
+
+- 搜索仍有四段且完整车体候选规则未触发，继续按精确批次和原始框定位候选过滤条件；零 SEARCHING 与身份安全未验证前不合 main/Debug，也不推进生产 handoff。
+
+## 2026-12-02T06:57:18+08:00 异步完整车体候选时序修正试验源码
+
+- 起点 `codex/visible-target-guard@03bb0ad3b5c5f3f8a72bbe9c40660acd8b8d667d`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净；结果提交见本节所在提交。上次完整异步结果 `/tmp/nt-full-reanchor-03bb0ad-async30.csv` SHA-256 `147f9da3fcb19c423b2c66d70d96a7c8245b3274e8dbfdc79fa3481b2a5a987a`：1385–1395 帧 NanoTrack 观测仍被接受但质量为 WEAK，期间 1386、1390、1393 帧有异步检测批次；旧逻辑只在 RELIABLE 时累计完整车体候选，导致 `FULL_OBJECT_CROP` 零次应用。另有同帧检测批次在当前帧观察历史尚未入队前无法匹配源框。
+- 试验改为在 TRACKING、已接受 Recent 的 WEAK/RELIABLE 帧均可累计唯一、同类、包含源跟踪框且几何连续的完整车体候选；两独立批次确认后仍仅引导下一帧 NanoTrack 推理裁剪。当前帧完成的检测批次直接使用该帧 Recent 框，不依赖稍后写入的历史。检测框仍不成为控制/跟踪观测，内部重锚继续要求两路 NanoTrack 原始框可靠且一致。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS，`git diff --check` PASS；新增单测覆盖已接受弱观测和同帧检测批次。此处尚无新版本板端结论。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，用官方权重完整默认异步 seq1 回放，核查两批确认、推理裁剪、双头重锚、全段 SEARCHING 与身份；未达零搜索不合 main/Debug。
+
+## 2026-12-02T06:55:20+08:00 双解码框重锚试验板端异步失败及启动脚本核验
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，试验源码 `03bb0ad3b5c5f3f8a72bbe9c40660acd8b8d667d`。板端隔离目录 `/home/neardi/Project/SOT/nt-full-reanchor-03bb0ad`；源码包 `/tmp/nt-full-reanchor-03bb0ad.tar.gz` SHA-256 `c7ba1ed93dd64650360d5ff84719423672fbf0895df7a5a7895ff87747d67de0`，构建脚本 `/tmp/nt-full-reanchor-03bb0ad-board.sh` SHA-256 `27025c0af9c92e2fa54055c4fd1c903a6f11fe9d3c515197956cf1275fa71b74`。RK3588 原生 CTest 26/26 PASS，程序 `bin/nanotrack_v3` SHA-256 `0f6b7904051f50a8549bddf03f1ebe54814ecfe680f4fc51ca344ce97731971c`。官方模型 manifest、输入 `seq1.mov`、RKNN runtime 身份同下节；配置 `config/replay.conf` / `config/interactive.conf` / `config/rk3588-seq1-tracklet-hold.conf` SHA-256 分别为 `840cb07926201ad68fd7e605b81f0647918c507c2fafd9a6660cff3504a141ce` / `3d18a64153870083f09004eeed76b7608cd1bf5160767b48d5e9b163a8533a97` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`。
+- 实际完整默认异步命令同下节，试验目录改为本目录；exit0，0–2876 共 2877 帧。板端 `/home/neardi/Project/SOT/nt-full-reanchor-03bb0ad/runs/seq1-async30.csv` SHA-256 `147f9da3fcb19c423b2c66d70d96a7c8245b3274e8dbfdc79fa3481b2a5a987a`，日志 SHA-256 `93a018f9b7522ef47bd379131b863dc45d41b4980ac12942db1aeffb75a0a615`，主机副本 `/tmp/nt-full-reanchor-03bb0ad-async30.{csv,log}`；未保存视频。SEARCHING **1491** 帧（894–898、1071–1077、1398–2876）。本轮 `FULL_OBJECT_CROP` 应用与重锚均为 0，故该异步运行没有测到新重锚路径；第 1396 帧 SUSPECTED，第 1397 帧短暂 TRACKING，第 1398 帧开始长搜索。不能据此断言重锚规则有效或无效，目标仍 FAIL/HOLD。
+- 板端本目录已含可执行 `run-experimental.sh`，SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，实际登录执行 `bash -n run-experimental.sh` 与 `./run-experimental.sh --help` 均通过；`source-commit.txt` 核对为 `03bb0ad3b5c5f3f8a72bbe9c40660acd8b8d667d`。默认输入 `/home/neardi/Project/SOT/seq1.mov`，绑定官方权重及本目录试验配置，输出 `runs/trial-*` 中的帧记录、元数据和日志，不保存视频。人工启动 `cd /home/neardi/Project/SOT/nt-full-reanchor-03bb0ad && ./run-experimental.sh`；换视频追加 `--video /absolute/path`。脚本静态检查不构成人工 GUI 跟踪验收。
+
+### Handoff
+
+- 先处理异步 detector 批次在当前帧和 SUSPECTED 前后的证据累积时序，再以官方权重在独立目录做完整默认异步重复回放；逐帧核对双头、重锚和身份。未达全段零 SEARCHING 及身份安全前不合 main/Debug，生产 handoff 不推进。
+
+## 2026-12-02T06:46:28+08:00 双 NanoTrack 原始完整车框恢复内部裁剪尺寸试验源码
+
+- 起点 `codex/visible-target-guard@0f47d6744f9401313c3f5e073876f858c766fee3`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。该版源码包 `/tmp/nt-full-crop-0f47d67.tar.gz` SHA-256 `b0a8c6ee7ad6dddb200f09762f2c8acc3954416a9ebdb588f61f9557c745b5c9`，板端构建脚本 `/tmp/nt-full-crop-0f47d67-board.sh` SHA-256 `4c6f3364e696cb4b3024985702e26af52fce200a2a5727622dd4c78d5b9a7f09`；RK3588 隔离目录 `/home/neardi/Project/SOT/nt-full-crop-0f47d67` 原生 CTest 26/26 PASS，程序 SHA-256 `dfe70b5d34be86ff29210f607a24ccffce4ee99e23eba10dbc6197c9a671df57`。回放/交互/试验配置 SHA-256 `a67b86f3a03614e5c9fb7a030f88f4c1fa4a9510039190819183a5aaabbb5c60` / `b4fdc75db86994605eae2ee247f9b1089524cf5a1f4211226aa53086ec7c521b` / `b14b4edcce68b41bfa0cd995fde5d70233ff2a7bbd23c88cc60a35fbc9987634`，官方模型、seq1 输入和 RKNN runtime/driver 边界同上一节，无视频输出。
+- 实际完整默认异步命令与上一节相同，仅目录和输出文件所在位置变化。板端 `runs/seq1-async30.csv` SHA-256 `cbf1d36fa26196da7dbb902c501bf571710919ad01cc3e35a8d4efa4264a1675`、日志 SHA-256 `1bcc7d135a790a4567dc5e997964f4751c471b03aba84dd83e27aaaa295f6215`；主机副本 `/tmp/nt-full-crop-0f47d67-async30.{csv,log}`。exit0，0–2876 共 2877 帧，SEARCHING **564** 帧（903–906、1076–1085、1435–1524、1565–2024），2025 后回 TRACKING，第 2876 帧框在原白车附近；仍 FAIL 全程零搜索。日志 `FULL_OBJECT_CROP` 应用 93 帧、双批确认 17 次。异步调度不同，不能把上一版 1461 帧与本轮 564 帧直接当成同帧因果对照。
+- 第 1425–1434 帧，裁剪提议覆盖完整车体，Recent/Safe 两路原始解码框约 `86–104 × 95–106`，相互 IoU 大多 `0.87–0.94`、PSR 约 `4.5–6.1`，仍连续框住同一白车；控制器处理/输出框却被旧尺寸状态约束在 `47–66 × 38–52`。1435 帧两路都跳到约 `(724,531,53,39)` 并 PSR 降到 `2.96/2.81`，于是 `SUSPICION_ESCALATED`，后续长搜索。仅扩大推理裁剪能看到正确完整车体，**内部尺寸限制未释放**是下一处明确断点。
+- 新试验仅当已双批确认的完整车体裁剪实际运行、Recent/Safe 原始解码框都可靠并高度重合、且各自与独立检测提议框重合时，以两路 **NanoTrack** 原始框均值恢复内部跟踪尺寸和裁剪状态；检测框只门控，不直接输出为跟踪/控制框，分叉头不生效。`FULL_OBJECT_CROP reanchored` 事件记录实际应用。输出框仍受既有每帧平滑限制，不能把输出框立刻变大误当作该门生效。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`：25/25 PASS，`git diff --check` PASS；合成运行时测试检查内部框恢复及 Safe 分叉反例。**新源码尚未上板**。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，用官方权重重复完整默认异步 seq1；逐帧检查 `reanchored`、内部裁剪/原始双头、1435 之后是否仍为同一白车，以及全段 SEARCHING。未达零搜索且身份安全前 HOLD，不合 main/Debug。
+
+## 2026-12-02T06:35:53+08:00 双批完整车体检测引导推理裁剪试验源码
+
+- 起点 `codex/visible-target-guard@eaba5d142201f5f4b188123d0c07f023e2e4b434`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。上一异步回放在 1396/1404/1411/1418/1425 帧多次有完整车体检测确认，NanoTrack 框却持续缩至右侧局部；第 1428 帧跟踪原始框约 `(739.6,496.1,33.6,40.4)`，显示的完整车框约 `(674.7,484.2,84.6,105.4)`，随后第 1432 帧开始长搜索。参考的精确板端 CSV SHA-256 `df7cbb766d146022be6bca2e58ad0445f4b19996d296e77cebe5399a92a15939`，原帧截图 SHA-256 `81437acc377c4795f9fa331e65d880c044dde6ba4c6e9d1254c1896c4bce94e0`。
+- 新增默认关闭的 `detector_full_object_crop_enabled`，只在 seq1 试验配置打开。直接从 detector 原始批次找同类、唯一、源帧连续且包含小 NanoTrack 框的较大候选；两批空间一致且当前 Recent 仍可靠时，短时保存完整车体提议。下一帧仅把推理裁剪移到完整车体中心并扩大到检测尺寸上限 `2.5×` 当前可信框，同时运行 Recent/Safe 两头；`result.plan` 和控制器原有几何/质量门不变，检测/显示框不作为跟踪观测或控制输出。搜索、重捕、无 NanoTrack 接受或候选歧义都会清空提议。`FULL_OBJECT_CROP` 日志记录命中、确认、应用和裁剪框。这是试验，并不预设全车跟踪能由局部模板自行恢复。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`：25/25 PASS；`git diff --check` PASS。配置解析测试覆盖默认关闭、开启指纹及非法值；运行时测试覆盖两批确认后的推理裁剪、错类/歧义拒绝及仅检测而没有 NanoTrack 观测时不接受。主机 RKNN-off 构建不覆盖板端 `main.cpp`，尚无此源码板端结果，目标仍 HOLD。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，用官方权重默认异步完整 seq1 回放，核查 `FULL_OBJECT_CROP` 实际触发、原始 NanoTrack 框、1418–1432 帧身份及全段 SEARCHING；失败版仅留档，不合 main/Debug。
+
+## 2026-12-02T06:29:36+08:00 普通模板 PSR 试验板端异步回放仍失败
+
+- 试验源码 `codex/visible-target-guard@3b7b7442f47c269c3ae9f25a6ede401fe554b8f0`，源码包 `/tmp/nt-probation-3b7b744.tar.gz` SHA-256 `305ac4d459a89160a97334125dcec0d9903474c59045996cfee8132a3afe4034`，构建脚本 `/tmp/nt-probation-3b7b744-board.sh` SHA-256 `7f1423ffcde40a73e6182a6360029235f534078fd12b343f1e657e4a5ea656fb`；RK3588 新隔离目录 `/home/neardi/Project/SOT/nt-probation-3b7b744` 原生 CTest 26/26 PASS。程序 SHA-256 `73c805478db26db11c38234f89dc1092f8d0edf993aa3c98f2fdee9430bc0d8c`；回放/交互/试验配置 SHA-256 `51b4d4c1b483008c7605993dbe8f9fbb749c5f45d2573b1f13ef01f6c7a45666` / `59626bcd450a446fb06c53add306b52f4f1a5a2039e5510abb5d965453469924` / `ba444737e4db37a8f4ad278eb41baa2b63bc9e19ecbf821586ca1bc54b1a3385`，交互脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方模型 manifest、RKNN runtime、视频 SHA-256 与上节相同，未切权重、未保存视频；RKNN runtime 2.1.0，驱动版本本轮未独立重查（先前同板为 0.9.8）。
+- 实际完整默认异步命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`，exit0，0–2876 共 2877 帧。板端 CSV SHA-256 `df7cbb766d146022be6bca2e58ad0445f4b19996d296e77cebe5399a92a15939`，日志 SHA-256 `c46cf1069aedd43956aec1860c5d53ff8e8219f17a8c9040a1b792771c03abc4`，主机 CSV 副本 `/tmp/nt-probation-3b7b744-async30.csv`。SEARCHING **1461** 帧：901–907、1074–1082、1432–2876。与上一异步运行检测调度不同，不能把第 1415 帧的 TRACKING 直接归因于新门控；本次仍 **FAIL/HOLD**，不合 main/Debug。
+- 本次第 1425 帧内部跟踪框约 `(733.9,500.9,36.7,37.7)`，同帧检测确认的显示框约 `(677.8,489.4,76.4,94.9)`；中心约差 36 像素。第 1428 帧原画面 `/tmp/nt-probation-3b7b744-f1428.jpg` SHA-256 `81437acc377c4795f9fa331e65d880c044dde6ba4c6e9d1254c1896c4bce94e0` 可见完整白车，NanoTrack 原始框约 `(739.6,496.1,33.6,40.4)` 只覆盖车顶右侧。第 1432 帧 Recent PSR `3.050563`、APCE `7.137906`，`OBSERVATION_LOST`；此前跟踪区域已持续缩至局部。检测显示框只是诊断完整车体的佐证，本轮没有把它喂回跟踪/控制。仅改模板试用期的单项 PSR 门没有解决局部漂移。
+
+### Handoff
+
+- 下一试验需要在跟踪仍有效且检测连续确认同一完整车体时，解决 NanoTrack 裁剪/模板长期只围绕车顶局部的问题，并保持检测候选不能单独授权跟踪或控制。须用独立验证和完整默认异步重复证明身份安全及零 SEARCHING；本次失败版只保留证据，不作为人工推荐版。
+
+## 2026-12-02T06:21:38+08:00 普通模板试用期的单项 PSR 下探试验源码
+
+- 起点 `codex/visible-target-guard@c3492c5c85627af3f29f1b2574cbe110ec84cfc9`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard` 起初干净。上一板端异步第 1412 帧进入普通模板试用期，1415 帧 Recent 原始分数 `0.964489`、PSR `4.193734`（可靠门 `4.2`、弱门 `4.0`）、APCE `10.940928`、峰边差 `0.123009`，暂存模板 PSR `7.688055`，两头 IoU `0.773799` 且连续覆盖白车。仅因试用期要求两头都可靠，当前帧跳过 `assess_recent`，回滚模板并以 `OBSERVATION_LOST` 开始长搜索。精确 CSV `/tmp/nt-safe-reanchor-3f7b0b2-async30.csv` SHA-256 `f893f2ef32a3b1cfd40ae484214ec9bc2f63b22ce611d09a00bac1db75bc45fe`。
+- 新试验仅对已知类别、普通模板试用期的 **Recent 单项 PSR 低于可靠门但高于弱门**放开进入既有 `assess_recent`：其余响应指标仍须可靠，两头几何门都过，暂存头本身可靠，头间 IoU ≥0.70，Recent 对上一内部框 IoU ≥0.70，且既有候选几何一致。正常模板试用仍须双头可靠才能提交；该帧保持已提交 Recent 位置、回滚暂存槽，不把 detector/display 框作为观察。分叉头和低于弱门的 PSR 仍走原拒绝路径。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`：25/25 PASS；`git diff --check` PASS。新增运行时测试覆盖正例及分叉/低弱门反例。**尚无此源码的 RK3588 运行结果**，不因单测把零搜索目标标为通过。
+
+### Handoff
+
+- 精确提交后以官方权重在新 RK3588 隔离目录原生构建/CTest，先跑默认异步完整 seq1，检查 1415 帧及后段身份；再核查前段 914、1053 搜索。若仍有搜索，继续定位原因，不合 main/Debug。
+
+## 2026-12-02T06:16:32+08:00 Safe 接管板端完整回放失败，试验启动脚本可用
+
+- 试验源码 `codex/visible-target-guard@3f7b0b232170a6ecc485c625d4b79bd2644b84db`，源码包 `/tmp/nt-safe-reanchor-3f7b0b2.tar.gz` SHA-256 `53dacced3a54aeae315e8e7d5eb3bc20282fede5164a2e062e0b0bace2635d71`；板端目录 `/home/neardi/Project/SOT/nt-safe-reanchor-3f7b0b2`，原生 CTest **26/26 PASS**，程序 `bin/nanotrack_v3` SHA-256 `59a62872ef7b065571b5292996085e6bfc29243fb618e0c92d98cd517b4dae8c`。板端构建脚本 `/tmp/nt-safe-reanchor-3f7b0b2-board.sh` SHA-256 `dfa7455b1228015f2ebd4f7dc640e0b5a4fb4cdb4971e54da52577b483045744`；构建/CTest 完成后其哈希步骤因漏 `cd` 失败，随后手动在正确目录核对以下哈希，未影响构建产物。官方模型 manifest SHA-256 `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261`；RKNN runtime `/usr/lib/librknnrt.so` SHA-256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`，库内版本字串 `2.1.0 (967d001cc8@2024-08-07T19:28:19)`；同板此前记录驱动版本 `0.9.8`，本轮未能从用户权限重新读取驱动版本。seq1 输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。回放/交互/试验配置 SHA-256 `ad45c164ec487416eb4242110e2bfeebacfeffccc10eeeac833e62e5e207d760` / `896ef8087e07caa8bcfbdc647fe89796d0f5b1a745433476467403db003d86a5` / `ba444737e4db37a8f4ad278eb41baa2b63bc9e19ecbf821586ca1bc54b1a3385`。
+- 完整同步命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-sync30.csv --session-metadata runs/seq1-sync30.json`；默认异步命令仅去掉 `--synchronous-detector` 并改输出前缀为 `seq1-async30`。均 exit0、0–2876 共 2877 帧。同步 CSV SHA-256 `5062a41e43042cbaa913687a6ad53f8ac6fa079fa76daf56dfb6393afdec9466`，日志 `4a71d4b57318cb3b427bec80b088f94dc0a2253d6bfc006499aa4d35adcd9698`：SEARCHING **21** 帧（936–938、1163–1165、1425–1439），Safe 接管 51 次；异步 CSV SHA-256 `f893f2ef32a3b1cfd40ae484214ec9bc2f63b22ce611d09a00bac1db75bc45fe`，日志 `a2317f87f53564f919e8e5e809886000c9db2c0964f73d4e582b3755a7aecace`：SEARCHING **1476** 帧（914–918、1053–1061、1415–2876），Safe 接管 53 次，后段预测框离开白车。CSV/日志/元数据留在板端相应 `runs/` 路径，主机 CSV 副本 `/tmp/nt-safe-reanchor-3f7b0b2-{sync,async}30.csv`。该接管门虽频繁触发，但同步退于上一无引导对照的 12 帧搜索，异步仍长时间丢失，**FAIL/HOLD**；不合 main/Debug，不用作人工推荐版。
+- 新目录也已部署 `run-experimental.sh`，SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`；`bash -n`、`--help` PASS。实际执行 `timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh --video /home/neardi/Project/SOT/seq1.mov'`，日志 `/tmp/nt-safe-reanchor-3f7b0b2-launcher-smoke.log` SHA-256 `c8ef8881d31d68d59431a0e1912696d516b88b478660e8373b450e95f01078c5`，显示官方权重、seq1、`Video recording: disabled` 和 `interactive_ready playing=0 initialized=0`，无人点击后 timeout 124；并非真实 GUI 跟踪验收。人工仍推荐此前异步全程可恢复的试验目录 `/home/neardi/Project/SOT/nt-instance-seed-6fcd4e6/run-experimental.sh`，该目录仍有 118–129 帧 SEARCHING，不能说零搜索达成。
+
+### Handoff
+
+- 分析第 1415 帧前的裁剪位置和检测时序分叉；新的改动必须在独立目录做完整默认异步重复并核实身份，当前试验只保留证据。启动脚本已可供人工使用，换视频加 `--video /absolute/path`，每次保存 CSV/日志/元数据但不保存视频。
+
+## 2026-12-02T06:04:06+08:00 双检测确认后的 Safe 接管试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `d6b5c00ef2416d6e83a7136049c410438e3aa06d`；本节算法提交以同一文档的 Git 提交为准。诊断版源码包 `/tmp/nt-suspect-log-d6b5c00.tar.gz` SHA-256 `a5094c0fddd5a4b4373b5c275a0fcb5a1fcfb02b9078decde9b31f2080df6b18`，板端构建脚本 `/tmp/nt-suspect-log-d6b5c00-board.sh` SHA-256 `54b85320eb31ed0317e712e0f91e7dfc3e4381a4d8dc4c0f864a950700fcc693`。RK3588 隔离目录 `/home/neardi/Project/SOT/nt-suspect-log-d6b5c00` 原生 CTest 26/26 PASS，程序 SHA-256 `e147e4dbb4112b9f5b2fefff8816813d507ae18b91dac52e8838b92656d52311`；官方权重和 seq1 输入与上一对照相同，无视频输出。
+- 板端实际使用关闭实例引导的配置，分别运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 720 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-sync720.csv --session-metadata runs/seq1-sync720.json`，以及去掉 `--synchronous-detector`、输出名改为 `seq1-async720` 的异步对照。板端 CSV 同名文件、主机副本 `/tmp/nt-suspect-log-d6b5c00/seq1-{sync,async}720.csv` SHA-256 `bd97a1b7b085ced4b4202ed15329dc48a1059e8049d932e77cd4652106c7e28f` / `9ae3a129a10b8aa97f411885864b7f4962f9c0b1b43b72c6d0f95f5631390af0`；日志同目录 SHA-256 `b40b4e9ec003f1c275318249642de12ffacf075d34f7b51197c97c38be6425bc` / `1e9ea836af8740b58cca3d80e5c164b06354b79ab0b7553e9d6f409b22523334`。两次均 0–720 共 721 帧、SEARCHING 0 帧；短段不代表完整通过。
+- 645–704 帧诊断显示 22–23 个检测关联批次均为唯一同类候选、源帧连续且有 2 次确认，源/当前目标 IoU 约 0.7–0.8，置信度约 0.89–0.91。`suspected_detector_guard_applied` 多帧为 0 的主要原因是 Recent 原始响应未达到可靠阈值 0.80；例如第 660 帧 Recent 原始分数 0.735，Safe 0.881，两头框仍重合并覆盖白车。新试验仅在 SUSPECTED、检测已双批确认、无视觉遮挡/运动冲突/重捕 probation、Recent 至少弱响应且两头原始框与上一暂定框连续、Safe 自身可靠时，用 **NanoTrack Safe** 框接受并记录 `DETECTOR_PAIRED_SAFE_REANCHOR`；检测框只门控，不直接变成跟踪框。试验配置关闭此前板端已证实恶化的实例引导，便于与无引导对照。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`：25/25 PASS；`git diff --check` PASS。合成运行时测试覆盖双检测确认与双头重合正例、错类别和 Safe 分叉反例。尚无新接管源码的板端完整回放结果，零搜索目标仍 HOLD。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建/CTest，使用官方权重跑完整同步与默认异步重复 seq1；统计 SEARCHING 和接管事件，并核对全程同一白车身份。未通过前不合 main/Debug，试验脚本仍保留在独立目录且不保存视频。
+
+## 2026-12-02T05:52:27+08:00 首次异步分叉的只读判定日志
+
+- 以上轮 `4ff08ff6f61e6a9346b738bec4b6e780f6c505cb` 为起点，仅在 `main.cpp` 的现有控制台诊断中增加 `SUSPECT_EVIDENCE`，当 guard 收到检测批次或遮挡视觉探针运行时打印：源帧连续性、同类候选数、源/当前/对齐 IoU、置信度、确认命中和视觉佐证结论，以及本帧接受/状态原因。算法判定、配置和模型不变；`git diff --check` PASS。主机 RKNN-off 构建不覆盖此板端入口，本条不声称构建通过或行为改变。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建，使用同官方模型及关闭实例引导的诊断配置，跑到第 700 帧左右读取 f645–698 的具体拦截门；再决定针对哪条门做最小可验证修正。零搜索目标仍 FAIL/HOLD。
+
+## 2026-12-02T05:51:09+08:00 同程序关闭实例引导的同步/异步对照
+
+- 隔离源码 `codex/visible-target-guard@0352734102472de95402d93169fc1c543a2ff5d5`，源码包 `/tmp/nt-guide-rebind-only-0352734.tar.gz` SHA-256 `d5803528ee132435f538de5a2a8310dba527b6f9ad8d23ab98777c12f93f61cc`，板端脚本 `/tmp/nt-guide-rebind-only-0352734-board.sh` SHA-256 `42e6a0e3d66fd77fad7f19be16d1420ceb181b9ffbc762aae3c90383c58d3cb9`。板端新目录 `/home/neardi/Project/SOT/nt-guide-rebind-only-0352734` 原生 CTest 26/26 PASS，程序 SHA-256 `70439af02195c5e61d4f2735b3f4b2e98feaf33c075a5425fc2170eb4f0e799b`。回放/交互/原试验配置 SHA-256 `918bf75e46fd8a9c98a260d28789b439a56fbd469029c03eeaf7206727786cc3` / `73463bdfcf74adda5e8c4a73c511c5082b186423ae9fa6b2b368bbaceb4d973b` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方权重、同一 seq1 输入，无视频输出。
+- 原试验配置的完整同步回放命令与上节相同，CSV `runs/seq1-sync30.csv` SHA-256 `07dcb842fb7b876050220a69e0e3f9b77388057cc308cb9214835ebf6aa60503`；0–2876 共 2877 帧，SEARCHING **1471** 帧：908–912、1087–1089、1414–2876。重建事件 8 次，引导实际应用 35 帧，故重建单独保留也未改善，FAIL。
+- 在**同一二进制**下复制配置，只改 `tracking_instance_guide_enabled=false`：`config/rk3588-seq1-noguide.conf` SHA-256 `ba444737e4db37a8f4ad278eb41baa2b63bc9e19ecbf821586ca1bc54b1a3385`，入口 `config/replay-noguide.conf` SHA-256 `bdfd837fded248bfb0f211f5c744e5d1bfd286e019dcaad81fb0d5ef0e77ea40`。同参数命令仅将 `--config` 指向此入口，输出改 `seq1-noguide-*`，同步运行加 `--synchronous-detector`、异步运行不加。三次均 exit0、完整 2877 帧：同步 CSV SHA-256 `fb0ac1b9d13e19ebccd5040cc80764be9174603d9742ed94405341cf3c6ed7bc`，SEARCHING **12** 帧（918–920、1061–1069），第 1746、2000、2876 帧跟踪框仍在同一白车附近；默认异步首轮 CSV SHA-256 `5bed208f42f6c69ef1308ac4370a856d2bfe515ce3af9b846f443252c5c47371`，SEARCHING **583** 帧（698–704、870–1445），1446 帧恢复后第 1746、2000、2876 帧跟踪位置仍在白车附近；异步重复 CSV SHA-256 `9792e2cf417c1be33eaba089edb3c4783aedad8b68c9fd75eeeb0ff44c0856e2`，SEARCHING **1496** 帧（904–910、1080–1087、1396–2876），最终未恢复。无引导同步明显较好，但默认异步并不稳定，不能以同步 12 帧晋级。
+- 第 698、918、1061 帧原画面临时截图 `/tmp/nt-seq1-critical-{1,2,3}.jpg` SHA-256 分别 `c83e553b2e95b2534e6a215492a1adbdbaf28f3b8d4d1bc2fa588e87979ce3e1` / `0f5af1132303714e97571083818ef9673e8f40ca1f4d73db2ca7e3e34e360488` / `7b7d61ccced53910b72aa17616f6659b294cf2f27f86426ec8fe64449470a176`，均可见白车。异步首轮 645–698 帧 Recent/Safe 原始框多帧 IoU 约 0.95–0.99，中心仍在白车，未获信任而第 698 帧 `SUSPICION_ESCALATED`；第 870 帧是 698–704 搜索后 probation 失败触发 `RECOVERY_STATE_RESTORED`，其后长搜索属于已分叉轨迹。同步第 1061 帧 Recent/Safe 原始框约 `66×70` 且重合，检测框约 `34×31` 在车上，旧视觉佐证因尺度差拒绝并 `VISUAL_OCCLUSION_SEARCH`。第 918 帧双头响应弱，不宜仅改状态标签掩盖不确定性。
+
+### Handoff
+
+- 试验版不合 main/Debug，板端人工仍建议用之前的 `nt-instance-seed-6fcd4e6/run-experimental.sh`，不得把同步 12 帧称为默认交互通过。下一步针对可见白车的连续双头一致及独立检测中心证据，改进 SUSPECTED 到 TRACKING 的接管；同时处理异步批次到达差异，不能只提高超时阈值或关闭搜索。当前零搜索和身份安全均未验证。
+
+## 2026-12-02T05:32:17+08:00 单独保留引导重建的隔离试验源码
+
+- 从 `bdcd4ee8cd3ac2fefd1932f1ca0fd47b67e250a8` 撤下“疑似状态用完整 detector 实例尺寸扩大 NanoTrack 推理裁剪”的实验代码和 `expanded` 日志字段，保留已通过单测的双检测确认后重建引导器。与 `6fcd4e6` 的运行算法差异仅余重建分支；被撤下试验的提交与板端结果仍保留。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。尚无此隔离变体的板端回放结果，不能推定它改善长搜索。
+
+### Handoff
+
+- 提交后在新 RK3588 目录原生构建/CTest，先同参数同步完整回放对照 1173、1422、1746 帧，再做默认异步重复与画面核对。未通过前不合 main/Debug。
+
+## 2026-12-02T05:30:58+08:00 引导重建叠加扩框的板端同步回放失败
+
+- 源码 `codex/visible-target-guard@bdcd4ee8cd3ac2fefd1932f1ca0fd47b67e250a8`，源码包 `/tmp/nt-guide-rebind-bdcd4ee.tar.gz` SHA-256 `223ee42d0d1ae39a0cf388c8e0d080037021651da97353bc2760d5558d784ef8`，板端脚本 `/tmp/nt-guide-rebind-bdcd4ee-board.sh` SHA-256 `20a62dba938cd9b1502dd063082598fad97f717e4b39506c18930b8af1cc2f00`。RK3588 新目录 `/home/neardi/Project/SOT/nt-guide-rebind-bdcd4ee` 原生 CTest 26/26 PASS，程序 SHA-256 `fd6f52896fc931c3655afad710c32916d969fd5910f11c05e4aacccd06eaeb67`；回放/交互/试验配置 SHA-256 分别 `612cc12045aa26400be7fd5b9c74f175ce250b3066c9e3e996b0e9b18d4344de` / `4f5adb5930f994895d840e8268e8c88236dea6b47ce6c4cc4f4dd4900155dbc5` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`。官方权重、同一 seq1 输入，无视频输出。
+- 实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-sync30.csv --session-metadata runs/seq1-sync30.json`。CSV SHA-256 `14f198bcb0f47feb45945294dfaf6f5432ea9c45c83c8dc52d2bbd4ef35600e9`，0–2876 共 2877 帧，SEARCHING **1463** 帧：908–912、1087–1089、1422–2876；日志 SHA-256 `4802411f7a49eeb79d2b672efec57761a244cf1a94482aefd6eee26775ffd568`。`TRACKER_CORROBORATED_REBIND` 8 次，`expanded=1` 26 次，故两条新路径确实介入。1371–1419 帧多次扩大裁剪；1418–1420 帧 Recent/Safe PSR 升高但框仍小，1421 帧回 TRACKING，1422 帧 Recent PSR 降到约 2.76 并 `OBSERVATION_LOST`。此对照不能区分重建和扩框各自效果；不能把高 PSR 当作目标身份确认。目标 FAIL/HOLD。
+
+### Handoff
+
+- 下一试验仅撤下本轮叠加的扩大裁剪，保留有独立双检测确认的重建，按相同同步协议隔离两项影响；仍须默认异步重复与画面核验。两条路径均未获准合 main/Debug。
+
+## 2026-12-02T05:21:20+08:00 实例引导过期定位与受双检测确认的重建试验
+
+- 起点 `codex/visible-target-guard@2881dbe50f3daa8ef6c7adb0d770a6c0474dabfa`，工作树起初干净。相同 `752ef11` 板端程序/官方权重/同一 seq1 在 `/home/neardi/Project/SOT/nt-guide-extent-752ef11` 运行上一节完整命令，仅增加 `--synchronous-detector` 并换输出为 `runs/seq1-sync30.*`；CSV SHA-256 `622beef59024d22a955110530e0e394c3f5fe2e0e09fb85b0ec469d06900ce7a`，0–2876 共 2877 帧，SEARCHING **1139** 帧：908–912、1087–1089、1746–2876。日志 SHA-256 `ee3af3cb2d301e9b7f5e358587e5c95f961d1c70ac031654732110b8651d82bf`，`expanded=1` 零次；引导器第 1154 帧后无成功关联，第 1173 帧 `ASSOCIATION_EXPIRED`。同提交同步/异步路径均出现此过期，且搜索时段仍随时序变化。
+- 原视频帧 1157/1176/1437/1746 临时截图分别为 `/tmp/nt-seq1-review-{1,2,3,4}.jpg`，SHA-256 分别 `3beccc4e73b82526579bfc4161d071b6da4e0c73c04179667e405a995c6d0ead` / `2681d1166ad7ca73ce165ab0ff36ff1d9b52999002897c017bd99e53a0ab2efc` / `daaeafca037b439ebce5c7888a1b11a42e326fed34907857f974913aec6b4ebc` / `da77c9b3a6cf7026cd0337ab5271eef4d0d9a81b0319d03d55ff7261a68c9a42`。1157 帧白车确实约 `25×30`，引导器的 `24×28` 并非必然局部框；后续相机接近，车体快速变大。旧引导器在 500 ms 内无几何一致检测时清空，此后除重捕外不会重建；这解释本轮扩框分支零触发，但并不单独证明搜索原因。
+- 新试验仅当原引导器已无新鲜提议、当前 NanoTrack Recent 帧可靠且被接受并获运动更新、两次独立 detector 批次确认同类同位置尺寸候选、相机输入有效时，以**控制器内部已接受的 NanoTrack 框**重新绑定独立裁剪引导器。检测框只参与门控，不作为绑定框、控制或观察；日志记 `TRACKER_CORROBORATED_REBIND`。新增合成运行时测试验证初始无相机、后续双检测确认时建立裁剪引导，绑定宽度仍来自内部跟踪框。实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。代码尚未上板，无效果声明。
+
+### Handoff
+
+- 提交后新 RK3588 隔离目录原生构建/CTest，先做可重复同步全段，再做默认异步重复全段。逐段核查重建事件、新鲜提议、裁剪范围、目标身份和 SEARCHING；未达零搜索之前 HOLD，不合 main/Debug。
+
+## 2026-12-02T05:10:00+08:00 疑似状态扩大裁剪板端失败，交互脚本已核对
+
+- 源码 `codex/visible-target-guard@752ef1194cb6bc1e4f9f16fa4f5313e03e8ed039`，源码包 `/tmp/nt-guide-extent-752ef11.tar.gz` SHA-256 `606ac706d5dd7d7effa3d23b1756c04c74feb9f6c5654202fcfc183b26d839aa`，板端构建脚本 `/tmp/nt-guide-extent-752ef11-board.sh` SHA-256 `4d88490730d6690fa9d3069933cb2d05e0840d79a626ef4652353b24c913be2c`。RK3588 新目录 `/home/neardi/Project/SOT/nt-guide-extent-752ef11` 原生 CTest 26/26 PASS，程序 SHA-256 `6d0913db4bbbb82c1c4aaa5ed64f5d766bac22b3b1d629d3916ab83e1274d2e6`；回放/交互/试验配置 SHA-256 分别 `2a29ce963da83343cb518a70673e307ae5926bcfbe9deabd56a02ceae6f29c43` / `2a0f4e728f1e29170d4b8841bc414fdc0264ca12865c7f4bc78c077448a43168` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。官方权重和同一 seq1 输入，无视频输出。实际命令为 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-async30.csv --session-metadata runs/seq1-async30.json`。
+- CSV `runs/seq1-async30.csv` SHA-256 `53606f49ca6960c296ecf0fd6510cf4969da735b39b403ea6142a31df63bc7c7`，0–2876 共 2877 帧，SEARCHING **1454** 帧：913–916、1088–1097、1437–2876；日志 SHA-256 `1d7ae88a8ec1c6117f863aa4f52ee0ac98f6adbd79a793465d109944cf7a401f`。`INSTANCE_GUIDE expanded=1` 零次；1425–1437 帧引导器 `ASSOCIATION_EXPIRED` 且 `source=0`，本轮扩大裁剪代码没有实际介入关键区间。因此不能将退步归因于扩大裁剪本身，异步检测时序的差异还需受控对照。此版 FAIL/HOLD，不作为推荐人工试验版。
+- 新目录也有 `run-experimental.sh`，与上一目录同 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`；构建时 `bash -n`、`--help` PASS。用户要的试验版交互脚本在上一版 `/home/neardi/Project/SOT/nt-instance-seed-6fcd4e6/run-experimental.sh` 已经板端登录复核，当前推荐继续用该目录手测：`cd /home/neardi/Project/SOT/nt-instance-seed-6fcd4e6 && ./run-experimental.sh`；换视频追加 `--video /absolute/path`。默认只保存帧记录、日志与元数据，不保存视频。
+
+### Handoff
+
+- 下一步查明实例关联过期的触发与重建门槛，在受控同步时序及异步重复回放中验证裁剪实际触发后，再评估是否保留此试验。零搜索目标及身份安全未达，不合 main/Debug。
+
+## 2026-12-02T05:05:00+08:00 默认异步重复回放与疑似状态裁剪尺度试验
+
+- 已提交源码 `codex/visible-target-guard@6fcd4e608c0ae27d4b4481b9b62bde6256a6199c` 的板端独立目录 `/home/neardi/Project/SOT/nt-instance-seed-6fcd4e6` 原生 CTest 26/26 PASS，程序 SHA-256 `4d03fc7625a1e1831ad03f99a1c5e5192bf86e32a5917ab6430788876f117898`，源码包 `/tmp/nt-instance-seed-6fcd4e6.tar.gz` SHA-256 `14547b10611c321f93c854bdfb50d2795420ae00b06cb72ee0964245064834cd`。官方权重、VisDrone9 detector、seq1 输入不变；默认异步 30 FPS、无视频输出。两次均覆盖 0–2876 共 2877 帧：`runs/seq1-async30.csv` SHA-256 `b0d080370a7d510007d5f33211888f9b768e7c75acb8de1e46062b295285144a`，SEARCHING 129 帧（901–917、1157–1162、1375–1382、1441–1538）；`runs/seq1-async-repeat30.csv` SHA-256 `b6385d4da35bfc3755ea5e1e288bd9e5ba60e35bc72083799f60394c5e1c1dad`，SEARCHING 118 帧（910–916、1089–1096、1377–1387、1440–1531）。因果改进明显，但零搜索仍 FAIL；不同异步调度的搜索区间不能当成逐帧同条件比较。
+- 1437–1450 帧画面对照 `/tmp/nt-guide-1441-compare.jpg`：1439 帧 detector 实例建议的完整车框约 `143×170`，当前推理裁剪仍约 `90×92`，接下来 NanoTrack 框偏向车右侧路面。新试验只在 SUSPECTED 且新鲜唯一实例建议框比现裁剪任一边大 20% 以上时，临时把**推理裁剪**扩大到实例尺寸，单边不超过原可信尺寸 2 倍；原始运动预测、观察接受和控制授权仍走既有规则，并在 `INSTANCE_GUIDE` 日志记录 `expanded`。本改动基于现象提出，尚未宣称板端有效。
+- 主机实际执行 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；`git diff --check` PASS。工作树起点是上节 `6fcd4e6`，本节与源码同提交；结果提交可用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。板端已有 `run-experimental.sh` 经本轮登录复核：`bash -n`、`--help` PASS，脚本 SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，不保存视频；人工可执行 `cd /home/neardi/Project/SOT/nt-instance-seed-6fcd4e6 && ./run-experimental.sh`。
+
+### Handoff
+
+- 新源码提交后在 RK3588 新隔离目录原生编译/CTest，用官方权重重复默认异步完整 seq1；核查裁剪实际扩大与后续目标身份。零搜索和身份安全未验证前 HOLD，不合 main/Debug，不推进生产 handoff。
+
+## 2026-12-02T04:46:00+08:00 异步回放暴露引导器未初始化并准备修正
+
+- 现有 `a4fa00280d03aa7dcc944d9b0d9d1a7d8caa6638` 程序/官方权重/同一 seq1 视频，在板端 `/home/neardi/Project/SOT/nt-reanchor-extent-a4fa002` 执行与上一节相同的完整命令，仅去掉 `--synchronous-detector`，输出 `runs/seq1-async30.csv` SHA-256 `d8743becf2961133395c73f5fc72725f164593919190080b5bfb7c8a7fcb06db`。0–2876 共 2877 帧，SEARCHING **1458** 帧：896–904、1070–1076、1435–2876。第 1435 帧开始长搜索，不能用同步版 12 帧代表默认交互时序。
+- 异步第 1428、1433 帧收到了 1426、1429 帧的 detector 结果，conf 约 0.868/0.866，但 Recent 仅框白车车顶右部，尺寸约 `42×38`、`46×36`，与完整车检测框 IoU 约 0.136/0.119；Guard 拒绝。原视频与同步/异步叠框 `/tmp/nt-async1435-compare.jpg` 表明 1435 尚落车顶，1436 红框已偏到车前路面，后续运动搜索离车。异步日志显示 `INSTANCE_GUIDE reason=SEARCHING source=0`：CLI 首帧没有相机位移，旧代码只在初始化时绑定引导器，且搜索后清除不重建；因此检测实例无法引导后续裁剪。
+- 新试验代码：在 CLI 或交互目标类别已知、初始框被首个可靠 NanoTrack 帧接受、相机位移随后有效时延迟绑定引导器；另在 NanoTrack 已确认重捕后绑定。引导器仍只建议下一帧裁剪，不替代 tracker 观测、不直接授权控制。未知类别单击和未接受帧不绑定；初始化仅限最初 3 帧。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；新增首帧无相机而下一帧相机有效的单测。`git diff --check` PASS。尚无此新源码板端效果证据。
+
+### Handoff
+
+- 提交后在独立 RK3588 目录原生编译/CTest，用官方权重跑默认异步完整 seq1；确认引导器实际初始化、关联，且不会因错误候选把裁剪带离目标。随后同步/异步重复回放；零搜索及身份安全未验证前状态 HOLD，不合 main/Debug。
+
+## 2026-12-02T04:38:00+08:00 完整尺度重锚试验回放与最新交互脚本
+
+- 源码 `codex/visible-target-guard@a4fa00280d03aa7dcc944d9b0d9d1a7d8caa6638`，源码包 `/tmp/nt-reanchor-extent-a4fa002.tar.gz` SHA-256 `f35f0e544dc17108b904dccf7e4a878f1a7b0442a05d7b5e8a2eb73b409dcafb`，板端构建脚本 `/tmp/nt-reanchor-extent-a4fa002-board.sh` SHA-256 `fe5d48b0237e0d02cf477c668bff5f8406f0f55579c4060c7981e7cab6da5dc6`。RK3588 新目录 `/home/neardi/Project/SOT/nt-reanchor-extent-a4fa002`，原生 CTest 26/26 PASS；程序 SHA-256 `5ef37fe0568cba9c7b3c71ee917e863c4b488a76d4a9840165c17d3edfa00d18`。回放/交互/试验配置 SHA-256 分别为 `5f679148d6350fcdba3f547155cb05160fe45ba3b1d606f12b098254fbee8d6a`、`c6133a42507263127fd749392045f983a5f994d56dcd935a8760b5a6b3cc67f1`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`；官方模型、detector、输入与 RKNN runtime 身份同上一试验，未换权重也未保存视频。
+- 实际完整命令同上一节 `--synchronous-detector --replay-fps 30` 回放，仅目录不同；CSV `/home/neardi/Project/SOT/nt-reanchor-extent-a4fa002/runs/seq1-paced30.csv` SHA-256 `3cee3f39e21b3fb4c9655e1880592cd3861d39f0aa62f7916159d86a7ee79c6b`，0–2876 共 2877 帧。SEARCHING **12** 帧：918–920、1061–1069，仍 FAIL 全程零搜索。第 1425 帧可靠双解码框支持的内部重锚约 `(668.83,492.83,100.25,97.19)`，1426 帧仍 SUSPECTED 且 Recent PSR 6.775/APCE 15.897，未触发上轮 1426 的搜索；后续采样 1450、1524、2000、2876 的框目视都仍落在同一白车上。输入帧及叠框对照 `/tmp/nt-reanchor-extent-a4fa002-review-1.jpg`、`review-2.jpg` SHA-256 分别 `ffe14fe4ea134731a6845584c96398cbce60c5b42237e1182f432e88d5222b97`、`71ba3606542a7ace027c7e01c98585b49f0f95139083f8a6e623f042a170f567`。采样核对不是全帧身份验收。
+- 剩余 918 帧白车可见，但 Recent 原始分数 0.607/PSR 2.927，Safe 与 Recent 原始框分叉，暂定框约 `238×135` 覆盖车及护栏；因连续退化进入搜索，921 帧重捕。1061 帧白车可见、Recent 原始框约 `67×69`、Safe 原始框约 `66×74`，detector 框仅约 `34×31`，旧视觉存在性门将这种尺寸差判为 `VISUAL_OCCLUSION_SEARCH`，1070 帧重捕。不能简单把这两段全放行，需区分真实目标与护栏/局部框。
+- 最新目录的 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`；板端 `bash -n`、`--help` PASS。实际以 `--video /home/neardi/Project/SOT/seq1.mov` 加 `xvfb-run` 做 15 秒无人点击烟测，记录官方模型路径、视频路径、`video=disabled`，达到 `interactive_ready playing=0 initialized=0`；timeout 返回 124。日志 `/tmp/nt-reanchor-extent-a4fa002-launcher-smoke.log` SHA-256 `effa44385eebad77c67a8bf66246e9c9bfd315fbe1ddf96c02eec4324a1b2bbd`。真实 GUI 点击仍待人工。
+
+### Handoff
+
+- 板端人工启动：`cd /home/neardi/Project/SOT/nt-reanchor-extent-a4fa002 && ./run-experimental.sh`；换视频加 `--video /absolute/path`。每次保留 `runs/trial-*` 中的 CSV/日志/元数据和输入哈希，不保存视频。算法状态 HOLD；下一步先重复同步回放并核查这两段可见车，再测默认异步交互路径，不合 main/Debug。
+
+## 2026-12-02T04:27:00+08:00 双解码框佐证后的内部裁剪尺寸试验源码
+
+- 起点 `codex/visible-target-guard@a18dc05`，上轮板端 1425 帧通过视觉佐证并接受，但内部跟踪框受旧尺寸状态限制为约 `43×35`，1426 帧 Recent PSR 降至 2.630/APCE 6.102 后 `OBSERVATION_LOST`。新源码仅在两路可靠解码框与唯一 detector 框一致、而处理框和检测框因尺寸不同无法达到重合门时，把两路解码框均值作为**被接受的 Recent** 后续内部裁剪及控制尺寸，并重置尺寸滤波状态；没有此多重佐证时沿用现有尺寸约束。检测候选本身仍不能直接授权跟踪或重捕。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；合成测试检查此多重佐证下下一帧 NanoTrack 的已提交裁剪尺寸确实扩大，Safe 原始框分叉时不接受。`git diff --check` PASS。此处只有主机证据，尚未上板；试验启动脚本随分支复用，仍用官方权重且不保存视频。
+
+### Handoff
+
+- 精确提交后在新 RK3588 隔离目录原生构建、CTest、完整同步 seq1 回放，检查 1425–1426 及全段身份。成功后再做重复同步和默认异步验证；未达零搜索之前状态 HOLD，不合 main/Debug。
+
+## 2026-12-02T04:24:00+08:00 双解码框佐证试验与交互启动脚本板端记录
+
+- 源码 `codex/visible-target-guard@f3f82992d3213cb5335db1058cdebe98228f4d9e`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`；源码包 `/tmp/nt-visual-pair-f3f8299.tar.gz` SHA-256 `58936acf46945ba0c5162acc8856d8958086dd1877d10307a7117e882256ee37`，构建脚本 `/tmp/nt-visual-pair-f3f8299-board.sh` SHA-256 `67d5f2e484dcc2359e4305652e7f3034affbf50954a64e21b558b96d9b163690`。新 RK3588 独立目录 `/home/neardi/Project/SOT/nt-visual-pair-f3f8299`，原生 CTest 26/26 PASS。程序 `bin/nanotrack_v3` SHA-256 `decf06823f788f332b842e7da8a34b875528ee25da8e85a44ccba76cb993e671`；回放/交互/试验配置 SHA-256 依次 `0ce85a19b40f123d8215260b07810fb4001236ef3d46942fcf551c1140f771ac`、`045e19efc6956811c794aa638c485eabdc1a3b663960eb2ef6e190877427ea2d`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。官方模型及 VisDrone9 detector 和 RKNN runtime 哈希见下方 `dfbe684` 条目，输入 `seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，未切换模型。
+- 实际完整回放命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。CSV `/home/neardi/Project/SOT/nt-visual-pair-f3f8299/runs/seq1-paced30.csv` SHA-256 `c0e21a86b9754535d78538b06b1515e3cc05194b464df9a8f5c40edcb7e8cd06`；0–2876 共 2877 帧，SEARCHING 1463 帧：918–920、1061–1069、1426–2876。第 1425 帧双原始框佐证确实通过并 `VISUAL_TARGET_REANCHOR` 回到 TRACKING，但输出框约 `43×35`，第 1426 帧与完整车 detector 框 IoU 仅约 0.128、`OBSERVATION_LOST` 再度搜索，故零搜索目标仍 FAIL；不能只因提前一帧清除疑似就推广本规则。
+- 板端 `run-experimental.sh` SHA-256 `ed38c3e577061332b77b52b8078ead421b66f1539b9f23a9a9113a55089bb50b`，绑定本目录程序、官方模型和 `rk3588-seq1-tracklet-hold.conf`，支持 `--video /absolute/path`；默认 `config/interactive.conf` 指向 `seq1.mov`。板端 `bash -n` 和 `--help` PASS。实际执行 `timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh --video /home/neardi/Project/SOT/seq1.mov'`，达到 `interactive_ready playing=0 initialized=0`，确认 RKNN API 2.1.0/driver 0.9.8 加载且无视频输出；无人点击后 timeout 返回 124。烟测日志 `/tmp/nt-visual-pair-f3f8299-launcher-smoke.log` SHA-256 `f1a058500d9e81076354a2fd67869b1eea1ccc369899d769744cbea000af4394`，本次记录目录 `runs/trial-20261201-202333-m7Av`，无残留跟踪进程。真实鼠标点击仍由人工完成。
+
+### Handoff
+
+- 交互启动：`cd /home/neardi/Project/SOT/nt-visual-pair-f3f8299 && ./run-experimental.sh`，换视频时追加 `--video /absolute/path`。每次保留 frames.csv、session.json、run.log、输入哈希和源码提交，不保存视频。算法试验保持 HOLD；下一步分析重锚后的框尺寸和下帧支持不足，完整及重复回放和身份核查通过前不合 main/Debug。
+
+## 2026-12-02T04:15:00+08:00 同步对照定位视觉误搜索并准备新试验启动脚本
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码基线 `da319b93c48fd67585fd813ec7644c8876d530a5`，本轮开始仅有该轮视觉佐证补丁在工作区；旧试验板端目录不覆盖。基线独立 RK3588 根 `/home/neardi/Project/SOT/nt-sync-det-da319b9` 原生 CTest 26/26，程序 SHA-256 `14bc0249e2d93bf10f2a7dbc8186acc3bdde9fb4ebc98cb10e21d030fb5e6e1a`，输入仍是官方 NanoTrack、VisDrone9 detector 和 `/home/neardi/Project/SOT/seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`）。
+- 实际两次运行同参数同步回放 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复仅改输出名为 `seq1-repeat30`。CSV SHA-256 分别为 `2d4828bd5c6f2a569c0d8a8165b94ddd4c2a604bbe42776ff1e38d7caa1918bf`、`ac17b38ae7efdd6d25c200bd3c553f77f42cf2b18449fae6e15dbbb713e677dd`。两次覆盖 0–2876 共 2877 帧，逐帧状态、跟踪框、接受/重捕、模板、候选和状态原因完全一致；两次均 SEARCHING 1464 帧：918–920、1061–1069、1425–2876。同步回放仅是确定性因果对照，不代表异步 GUI 性能。
+- 第 1425 帧 detector 框 `(664.73,482.54,105.37,90.60)`，Recent 解码框约 `(667.98,492.96,100.64,97.13)`，Safe 解码框约 `(669.68,492.70,99.86,97.25)`，都覆盖可见白车；两个原始响应 PSR 6.929/7.471、APCE 16.057/16.739。旧视觉佐证使用缩小后的 Recent 框算与 detector IoU，仅 0.272592，`visual_target_corrob=0` 并触发 `VISUAL_OCCLUSION_SEARCH`。新试验仅在两路可靠解码框彼此重合、都与唯一 detector 框重合、两个处理框中心均在检测内、响应相对基线未共同退化时允许解除该误判；跟踪/控制框仍走原流程。新增日志 `VISUAL_PROBE decoded_pair` 便于审计。
+- 主机实际执行 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；新增正例验证尺寸缩小但两路原始框与检测一致仍保持 TRACKING，反例验证 Safe 原始框分叉仍 SEARCHING。试验交互脚本 `scripts/run_rk3588_seq1_experimental.sh` 增加可选 `--video /absolute/path`，每次生成独立运行配置与日志，绑定官方模型并显式不保存视频。此处未声称板端新源码或人工 GUI 验收，状态 HOLD。
+
+### Handoff
+
+- 将源码、脚本一起提交后在新 RK3588 隔离目录原生构建/CTest，完整及重复同步 seq1 回放；再用默认异步路径复核身份和搜索。测试通过前不合 main/Debug，也不推进生产 handoff。
+
+## 2026-12-02T03:57:28+08:00 固定 detector 时序的 headless 对照入口
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `0cb22da9b32f937df7a2e2fad07e827dace9ba43`，开始干净。新 `--synchronous-detector` 仅允许带 detector 模型的 headless 文件回放；封装现有 YOLO adapter 的阻塞检测，使每次提交的 detector 批次在该帧内完成并经原 `poll` 交给运行时。默认异步交互和回放路径未改；此选项是因果对照协议，不能替代真实交互时序验收。`REPLAY` 日志记录该开关。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；`git diff --check` PASS。测试覆盖 CLI 限制、同步提交后结果身份、未读结果保护、单次消费与 detector 异常传播。主机 RKNN-off 构建不编译板端 `main.cpp`，板端源码/二进制/模型 SHA-256 和回放结果尚待下轮补齐。
+
+### Handoff
+
+- 精确源码提交后在独立 RK3588 目录原生编译和运行相同参数的两次完整同步 seq1 回放；若两次轨迹一致，方可用其分析第 1524 帧候选错误重捕及状态门。改动不合 main/Debug，当前正式零搜索目标未达。
+
+## 2026-12-02T03:53:25+08:00 连续双头重锚板端两次回放否决
+
+- 精确源码 `codex/visible-target-guard@dfbe6845a7f33dcd8c1254e023029004475c27fc`，开始工作区干净。源码包 `/tmp/nt-pair-reanchor-dfbe684.tar.gz` SHA-256 `03e5512ab73c97ec0de1ce631c2bdd91b40bcf075ca5d77e66b5bf4749738dbd`，板端构建回放脚本 `/tmp/nt-pair-reanchor-dfbe684-board.sh` SHA-256 `31d4b293df92c3106115821ce040c6814a53cad18888f4e457f7d0fd675eba84`；板端新隔离根 `/home/neardi/Project/SOT/nt-pair-reanchor-dfbe684`，原生 CTest 26/26 PASS。二进制 `bin/nanotrack_v3` SHA-256 `4861b93317cf9cd1a338714c561506a1a663ec0eabe8d21835a097a664956ab5`；`config/replay.conf` / `config/interactive.conf` / `config/rk3588-seq1-tracklet-hold.conf` SHA-256 分别为 `8e1af52fb12b25d85482b0c66446db8a9af8e9431b4b06418d8e8b206523450f` / `12645d31f027144548f2cb8208fac093d941bd352570648607bc55cdf367869b` / `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`；交互脚本 `run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`，不保存视频。
+- 输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。官方 NanoTrack 模型根 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models`：manifest `3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261`、template/search/head RKNN 依次 `eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55` / `d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee` / `4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5`。VisDrone9 detector 的 RKNN/manifest/labels 位于同资产根的 `releases/yolov8n-visdrone9-rk3588-fp16-v1/models/`，哈希依次 `8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c` / `ac2b536c3a46761138ecc67a2be865890b8bc0bbe2fb7195c2bb8b12d34049c9` / `41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`；RK3588 Linux 6.1.84、RKNN API 2.1.0/driver 0.9.8，`/usr/lib/librknnrt.so` SHA-256 `0f1c5db6c649c8705759308aa56ecffc3295c7eb465f9ec9170882f44004aa8d`。
+- 实际首轮命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；重复仅改输出名 `seq1-repeat30`，日志为同名前缀 `.log`，均在上述板端根的 `runs/`。两次 CSV 均覆盖 0–2876 共 2877 帧；SHA-256 首轮 `4b13d87d939303f83f6cc3d62807b64afec32d0c1152c4bdf5ffb61194c38f38`、重复 `0449a6af24ad440e47f109c32365441b865b6de8628e0b98eb07357223f9f6e1`。首轮 SEARCHING 955 帧，区间 893–896、1073–1082、1399–1523、1565–2380；`SUSPECTED_PAIRED_REANCHOR` 第 1379 帧一次。重复 SEARCHING 1983 帧，区间 894–2876，重锚 0 次。故本规则只在一条异步轨迹上触发，未达到稳定零搜索。
+- 首轮第 1524 帧 `search_reacquisition` 接受框约 `(572,602,60,59)`，原图白车约在 `(620,443)～(700,540)`，接受框在车下方路面；所用 detector 候选 id 64、class 2、confidence 0.307617，源框约 `(577,604,48,56)`，两次 tracker 确认后错误重捕。第 1565 帧跟踪框仍在车下方路面并重新搜索。原图逐帧复核 `/tmp/nt-seq1-f1524.png`、`/tmp/nt-seq1-review-03.png`；这些是主机临时截图，不是板端输出视频。
+
+### Handoff
+
+- **FAIL/HOLD**：既有 reanchor 试验不合 main/Debug，也不作为正式手测基线。下一步先建立可重复的 detector 时序对照，并针对第 1524 帧这种低置信 detector 路面候选检查身份确认条件；不得通过直接禁用 SEARCHING 掩盖错误重捕。旧板端各次记录保留，不覆盖。
+
+## 2026-12-02T03:43:39+08:00 连续双头强响应重锚试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `9cc150777e08514ce71a809c82c24dea9245f0a8`，开始干净。既有板端回放第 1388–1392 帧 Recent/Safe 连续五帧响应强、框高度重合且仍在白车上，状态始终 SUSPECTED、可信运动框尺度滞后；第 1394 帧双头分叉后搜索。该段相对冻结响应基线的迟滞使强视觉轨迹未重新成为可信状态。
+- 仅在试验开关 `suspected_tracklet_hold_enabled`、已识别目标、SUSPECTED、非 probation、无视觉遮挡/运动冲突，且 Recent/Safe 连续三帧均为可靠、框 IoU≥0.70、与上一暂定框连续、raw≥0.90、PSR≥可靠门、APCE≥2×可靠门、margin≥2×可靠门时，允许从 SUSPECTED 重锚至 TRACKING。重置冻结响应基线与运动预测，保留尺寸变化上限；本次不中断、不记作丢失后重捕。若任一帧不达标，强双头计数清零并继续原暂定/搜索路径。日志路径 `paired_tracklet_reanchor`、运动原因 `SUSPECTED_PAIRED_REANCHOR`。
+- 实际主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS，`git diff --check` PASS。新增单测验证连续三帧、开关关闭与 Safe 空间分叉；这些是控制器合成输入，不代表 seq1 实际零搜索。
+
+### Handoff
+
+- 源码尚未上板，状态 HOLD。下一步精确提交后在新 RK3588 隔离目录原生编译/CTest，用官方权重完整及重复回放 seq1，检查重锚标记实际触发、SEARCHING 区间与可见白车身份；验证前不合 main/Debug。
+
+## 2026-12-02T03:32:29+08:00 单 raw 跌落试验板端未触发且长段搜索
+
+- 源码 `cc00de61616de55a7b3812c79d59199720b3273a`，源码包 `/tmp/nt-raw-dip-cc00de6.tar.gz` SHA-256 `83c01cabed375cfa91493767d3f59a89b99c7f32948309b9b92bd7dae9da4062`，板端脚本 `/tmp/nt-raw-dip-cc00de6-board.sh` SHA-256 `e93b759211fe6f7fa26610b61e6d61c0fbdc9da47757c88c7ea3420cd3a6cbdf`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-raw-dip-cc00de6`，原生 CTest 26/26 PASS；程序 SHA-256 `3a243b6258923816ea57584ecab5d5052b516e7e15988cdebfe965ff8fff6fad`，回放/交互/试验 profile SHA-256 分别为 `1c81ca408be84e4722f834cb38ccc89e1f8d95acfe9bb610078991ec7317a897`、`dc569a4355da9e3807022eabd9a989ed67a71f2f3f5f15628c79aa7d5d73ac5c`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。
+- 实际全段 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，CSV SHA-256 `f1b3fbbfde1820a24c50399e12645a1a7bb25222ffa331ba83881347e7112ec2`，覆盖 0–2876 共 2877 帧；SEARCHING 1516 帧：395–440、958–963、1185–1190、1419–2876。`SINGLE_METRIC_ENTRY_HOLD`、`SUSPECTED_SAFE_SPATIAL_RESCUE` 均 0 次，新规则没有实际介入，不能归因其效果；仍 FAIL。
+
+### Handoff
+
+- 逐次异步 detector 调度使搜索首帧大幅变化；继续逐帧调微小阈值难以验证因果。先建立可重复的检测时序对照，并验证双头分落同一目标不同部位时的有界并集裁剪；本试验不合 main/Debug。
+
+## 2026-12-02T03:26:30+08:00 单帧 raw 轻微越弱门时等待 Safe 复核试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `3a3021e`，开始干净。上一轮第 744 帧白车无遮挡且 Recent 框与可信框高度重合，raw 0.503 略低于弱门 0.55，而 PSR 5.811/APCE 15.383/margin 0.287 均超过可靠门。现有一帧入疑似复核规则只允许 raw≥弱门的单项弱指标，直接搜索。试验开关下新增“仅 raw 失败”的并列条件：raw≥0.8×弱门，PSR/APCE/margin 各≥可靠门；仍须恰好一个弱指标失败、已识别目标、TRACKING、非 probation、可信框与本帧中心/面积/宽高比连续且 IoU≥0.50。只暂定本帧并安排下一帧 Safe，若没有独立支持仍搜索，不更新可信运动/模板；复用 `SINGLE_METRIC_ENTRY_HOLD` 日志。
+- 主机实际定向构建/CTest 与完整构建/CTest 25/25 PASS，`git diff --check` PASS。单测以第 744 帧量级 raw 0.5025/PSR 5.81/APCE 15.38/margin 0.286 验证进入 SUSPECTED 且下一帧确实运行 Safe；raw 0.40 和原有位置跳变、两个弱指标失败、开关关闭均继续搜索。源码尚未上板，状态 HOLD。
+
+### Handoff
+
+- 精确提交后 RK3588 独立目录原生构建/CTest、官方权重完整及重复 seq1，核对单 raw 跌落是否实际触发、下一帧 Safe 所在目标，以及全部搜索区间。不合 main/Debug。
+
+## 2026-12-02T03:24:46+08:00 Safe 空间接管试验首轮板端未触发且仍搜索
+
+- 源码 `d68e2ac744da94b82d5e508557a37700057573e7`，源码包 `/tmp/nt-safe-spatial-d68e2ac.tar.gz` SHA-256 `c6080aaee9860f82ea803eccd29ad9a98604a8167ede38e06c4428a1695093fc`，板端脚本 `/tmp/nt-safe-spatial-d68e2ac-board.sh` SHA-256 `5ec85d4e89f8e1932c289962805071660f1ebe6f9edb80e5681fae0c5617866e`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-safe-spatial-d68e2ac`，原生 CTest 26/26 PASS；二进制 SHA-256 `ddd5779c8e4e8aa2e38099c6acfd902406d8712af4f8827e37cd8f738220fca7`，回放/交互/试验 profile SHA-256 分别为 `75a04e08b313ec591a575cca9159753aa02402ef61751bf1a9067010982a9d21`、`e27f7e351c7f958db853afa8f0cf815697ab1b5bcea0e081365211cc803f6ba2`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。
+- 实际全段 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，CSV SHA-256 `7654ca4d7461c65b363f8e398c51318cf0de854f7821659d967089ddce602c1a`，覆盖 0–2876 共 2877 帧，SEARCHING 703 帧：744–1446。`SUSPECTED_SAFE_SPATIAL_RESCUE` 0 帧，故此次结果不能归因新增规则；仍 FAIL。
+- 第 744 帧原视频白车无遮挡；Recent 原始框约 `(602,470,240,133)` 覆盖整车，与第 743 帧高度重合；raw 从 0.654 降到 0.503（低于弱门 0.55），但 PSR 5.811、APCE 15.383、margin 0.287 均强，TRACKING 只运行 Recent，直接 `OBSERVATION_LOST`。第 745 帧切到 SEARCHING 后才运行 Safe。已有单弱指标一帧复核逻辑因 raw<弱门没有承接本帧。
+
+### Handoff
+
+- 保留失败证据，不合 main/Debug。下一试验将单帧 raw 轻微越过弱门且几何连续、其他响应强的 Recent 先暂定一帧，使下一帧 Safe 复核；不能允许连续低分无独立佐证。
+
+## 2026-12-02T03:19:22+08:00 Recent 空间跳离时 Safe 暂定接管试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `966aa35`，开始干净。上一轮重复板端第 892 帧 Recent 框跳到车左下方路面，Safe 仍连续覆盖白车且 raw 0.934/PSR 4.516/APCE 11.868；Recent raw 0.793 使现有“低响应分叉”路径没有触发。仅在试验开关、SUSPECTED、已识别目标、相邻暂定帧、无模板 probation/视觉否决时，若 Recent 相对上一暂定框 IoU<0.15 且中心归一化距离>0.50，Safe 相对上一框 IoU≥0.30、符合原有连续/尺寸/强响应门，并比 Recent raw 高至少半个可靠-弱分数跨度，允许 Safe 只作暂定观测与下一裁剪；不更新可信运动或模板。记录 `SUSPECTED_SAFE_SPATIAL_RESCUE`。两头一起跳、Safe 不足或分差不足仍沿旧搜索出口。
+- 主机实际定向构建/CTest 与完整构建/CTest 25/25 PASS；`git diff --check` PASS。单测覆盖强 Safe 接管跳离 Recent、后续暂定裁剪，以及 Safe 优势不足仍搜索。板端尚未验证，状态 HOLD。
+
+### Handoff
+
+- 精确提交后 RK3588 独立原生构建/CTest、官方权重完整及重复 seq1；核查第 892 帧类情形是否实际触发以及是否继续贴同一白车。不合 main/Debug。
+
+## 2026-12-02T03:16:56+08:00 弱双头暂定裁剪试验板端两次仍失败
+
+- 源码 `2a48b1eecebeca35d563013f6e5f80d77b57514f`，源码包 `/tmp/nt-paired-crop-continuity-2a48b1e.tar.gz` SHA-256 `5c9fc4492b9363ac5c1b551730c1f2cf2e721722f8c771dc72c08fdfb685ed91`，板端脚本 `/tmp/nt-paired-crop-continuity-2a48b1e-board.sh` SHA-256 `b619e750559b1ee4fbcecc9b8e6b8f9678357a034707783df5c15671a0844360`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-crop-continuity-2a48b1e`，原生 CTest 26/26 PASS；程序 SHA-256 `28d8424ea7e34ad77450d95f1a790fa0ac1fbddd63148ef0d29c2f89ae846a41`，回放/交互/试验 profile SHA-256 分别为 `efb90e255907f1fc97780928e010832253fb688b525d4e5b486d35befc427c61`、`ff68b327163e625f1a728bab55344c1c036c9b22c4567926da4bd7829bd8563e`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频，无视频输出。
+- 首轮实际 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复只改输出名为 `seq1-repeat30`；两次均覆盖 0–2876 共 2877 帧。首轮 CSV SHA-256 `5076f696887d0df7738481ca2dd333a650cf636e9b51cf3351a1560aa65f3deb`，SEARCHING 1493 帧：936–940、1108–1113、1395–2876；`SUSPECTED_PAIRED_TRACKLET_CROP` 105 帧。重复 CSV SHA-256 `dc22e4647c5345f60bb7d7ebe75f9e2d1e76f15d24bf4f6943ac58002bb4c844`，SEARCHING 1985 帧：892–2876；新标记 96 帧。两次均 FAIL，波动扩大，新增裁剪虽实际触发却没有达成目标。
+- 首轮第 1394 帧 Recent/Safe 各覆盖同一白车的不同部位，原框 IoU 0.329，并集约 68×65 更接近完整白车；但单头裁剪在下一帧回落到旧运动中心，1395 帧搜索。重复第 892 帧 Recent 突然跳到车左下路面，Safe 仍覆盖/邻近白车且与上一暂定框连续，Safe raw 0.934/PSR 4.516/APCE 11.868；旧安全接管要求 Recent 本身低分或两头重合，故未使用 Safe。逐帧原图可见这些不是实际遮挡。对白车右侧明亮路面做 `bright_fraction` 离线筛查发现它可能比车框更亮，单纯亮度门无法证明身份，不应以此放宽。
+
+### Handoff
+
+- 不合 main/Debug。下一试验分别处理 Recent 跳离而 Safe 连续的短时接管、两个头覆盖同一车不同部分的裁剪并集；需验证路面误跟反例和完整/重复回放。当前算法不能声称 seq1 零搜索或身份稳定。
+
+## 2026-12-02T03:07:13+08:00 双头中等响应时延续暂定裁剪中心的试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `966aa3e`，开始干净。上一轮重复回放第 1403–1405 帧两个头仍落在白车局部且相互一致，但因单头 PSR 低于可靠门，原 `publish_tentative` 清除下一帧视觉裁剪资格，导致第 1406 帧裁剪回到滞后运动中心。试验开关下将中等响应双头的一致性独立用于**下一帧暂定裁剪中心**：要求相邻暂定帧、双头 IoU≥0.50、各与上一暂定框 IoU≥0.25、中心归一化距离≤0.50、面积对数变化≤1.10、宽高比对数变化≤0.40、各头尺寸有效、至少一头 raw 达可靠门且两头各过弱 raw、0.75×弱 PSR、0.90×可靠 APCE 和弱 margin。此资格不改变本帧是否接受、不更新可信运动/尺寸/模板；沿用视觉遮挡、probation 和时间间隔否决，记录 `SUSPECTED_PAIRED_TRACKLET_CROP`。
+- 主机实际定向构建/CTest 与完整构建/CTest，25/25 PASS；`git diff --check` PASS。单测覆盖双头 Weak 后仍保留下一裁剪、上一暂定框到两头面积缩小至约 55% 仍保留中心，以及 Safe 低分时不保留。尚未 RK3588 测试，状态 HOLD。白车右侧路面也可能产生双头假一致，板端验证必须检查身份，不能以零搜索单项晋级。
+
+### Handoff
+
+- 精确提交后板端独立构建/CTest，官方权重完整和重复 seq1 回放；重点核对第 1406 帧附近、所有搜索区间、白车中心和右侧路面假一致。不合 main/Debug。
+
+## 2026-12-02T03:01:58+08:00 双模板共同暂定试验两次板端全段仍失败
+
+- 源码 `253928306a8d9e4f516bcdf512e8e8025a876eba`，源码包 `/tmp/nt-paired-tracklet-2539283.tar.gz` SHA-256 `9a30f87c469882a3be614a6e8978db556aeec59d2f97b87810b9fede212cbd85`，板端脚本 `/tmp/nt-paired-tracklet-2539283-board.sh` SHA-256 `12d1821cd35fb2858e5288be9d6c215640214140b0b8be08265dee684efddb10`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-tracklet-2539283`，原生 CTest 26/26 PASS；二进制 SHA-256 `e4934374aea315222a500725655d8ff50ed1378e3d1bbc1e5d454a6289721e06`，回放/交互/试验 profile SHA-256 分别为 `888bbc64fdc7feb354671b2edc31fd2f94c48fcccbf37425a6ea6659adbfc38f`、`6331d72826d36a508cf81f423002cee007f1e8b8673d996b13ea9e278d7da36d`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，脚本 `run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频、无视频输出。
+- 首轮实际执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复仅改输出名为 `seq1-repeat30`。两次均 0–2876 共 2877 帧。首轮 CSV SHA-256 `b81e96e597d37e8da79c6b52e4c79a830000eb9781a154890e65ced9ef270840`，SEARCHING 302 帧：906–916、1125–1392、1497–1519；共同暂定标记仅 1457 帧一次。重复 CSV SHA-256 `c3c5ee6d25de6fae46ebbc5aa209311fa1fbd6ab327708daaf0e1b10b5da533f`，SEARCHING 1482 帧：903–906、1075–1081、1406–2876；共同暂定标记 6 帧。两次波动很大，零搜索仍 FAIL，不能据首轮总数宣称改善。
+- 重复回放第 1403–1405 帧 Recent/Safe 同落可见白车局部，raw 均 >0.9、PSR 3.3–3.6、APCE 8–9，却因属于弱/拒绝质量且 `corroborated_visual_crop` 未设置，下一帧暂定裁剪资格消失，回到滞后约 30px 的运动中心；第 1406 帧 Safe 落在该旧中心，Recent 仍落白车顶部、margin 0.001，随即搜索。首轮第 1125 帧 Recent 仍邻近画面中的小白车，而 Safe raw 0.254；第 1497 帧双头移到白车右侧路面，直接保持暂定有身份风险。仅放宽分数不能同时解决两种情况。
+
+### Handoff
+
+- 保留两次失败证据，不合 main/Debug。下一步验证双头一致但质量低时的**下一帧暂定裁剪连续性**，并对双头一起漂到路面保留否决；再审视 detector 漏检及 tracker-only 重捕路径。
+
+## 2026-12-02T02:53:09+08:00 双模板连续一致的暂定跟踪试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `aaf66a4`，开始干净。上一轮第 1425 帧白车仍可见、Recent/Safe 同落车顶且各与上一暂定框连续：Recent raw 0.864/PSR 3.667/APCE 9.204，Safe raw 0.789/PSR 3.227/APCE 7.879。旧短时佐证因每头各差一个绝对可靠门而直接搜索，并在下一帧改用滞后的运动中心裁剪。试验开关下新增双模板共同暂定路径：两框 IoU≥0.50、两头分别与上一暂定框连续、尺寸有效、至少一头 raw≥可靠且另一头 raw≥弱、两头 PSR≥0.75×弱门、APCE≥0.90×可靠门、峰值 margin≥弱门；沿用现有视觉遮挡否决、模板 probation 排除和相邻帧限制。只输出 SUSPECTED 观察，不学习可信运动、尺寸或模板；任一头明显失配仍可搜索。
+- 主机实际定向构建/CTest 和完整构建/CTest，25/25 PASS；`git diff --check` PASS。单测以第 1425 帧量级构造双头正例，并以 Recent APCE 降为 7.0 的反例证实不足响应仍搜索；其余既有远处 Safe、低分、低 PSR、视觉遮挡及开关关闭反例保持通过。尚无板端效果证据，状态 HOLD。
+
+### Handoff
+
+- 精确提交后 RK3588 独立目录原生构建/CTest、官方权重完整与重复 seq1 回放；核查长时间暂定时是否仍在目标上、是否可恢复 TRACKING，以及所有 SEARCHING 区间。不合 main/Debug。
+
+## 2026-12-02T02:50:47+08:00 边界 PSR 试验板端全段仍失败
+
+- 源码 `7f3f1e35d4f8a7a44a36800ee7b7a27a313aec7d`，源码包 `/tmp/nt-paired-psr-7f3f1e3.tar.gz` SHA-256 `6a741bd23b2691cfe5482b8e23eaa530abb0dc2851326f3b52339db45026246d`，板端脚本 `/tmp/nt-paired-psr-7f3f1e3-board.sh` SHA-256 `360bedaf39332fc0d59b12a9c009e5ee50c2e7259f36892cc1e6296006dfd0a1`。RK3588 独立根 `/home/neardi/Project/SOT/nt-paired-psr-7f3f1e3`，原生 CTest 26/26 PASS；程序 SHA-256 `d0365b53b2beed9704f0a2ab8212b3cb29cdfd190d9845dd00af5662badc7944`；回放/交互/试验 profile SHA-256 分别为 `37fb439da7081d4dc56fc5392ef7f8a646790e6e52f85f1f9f7a0354e66a14a0`、`911826c6de1ba9f5ff25ab68f26a237814a2ef0fa867b102835bf5091a14fb10`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector、同一 seq1 视频；未保存视频。
+- 实际执行与上一轮同参数的完整命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。CSV SHA-256 `67c5d8d28308f07993d78aeed50d45b6c309bd567725b4ff3d9e3f2c1c93c00d`，0–2876 共 2877 帧；SEARCHING 1500 帧：399–433、943–947、1183–1190、1425–2876。双模板暂定标记 13 帧，成对裁剪 78 帧；新边界第 1403 帧未复现，不能把变化归因本补丁，仍 FAIL。
+- 第 1425 帧原视频白车清楚可见；Recent/Safe 两框仍落在白车顶部、尺寸约 46×41、IoU 高，但可信运动框停在白车后下部。Recent raw 0.864/PSR 3.667/APCE 9.204，Safe raw 0.789/PSR 3.227/APCE 7.879；现有佐证要求 Safe raw≥可靠 0.8 且 APCE≥可靠 8.0，而 Recent PSR≥弱 4.0，因多项门槛仅略低而转 SEARCHING。第 1426 帧回到滞后运动中心的裁剪，后续候选冲突使搜索持续。两个 NanoTrack 头一致仍只框住车的局部，尚不能宣称完整车体中心准确。
+
+### Handoff
+
+- 保留失败证据，不合 main/Debug。后续以双模板逐帧一致性和相邻暂定轨迹为条件研究通用的暂定维持门，同时保留远离目标、冲突、视觉遮挡的搜索出口；需要完整且重复回放与身份核查。
+
+## 2026-12-02T02:45:40+08:00 双模板一致时的边界 PSR 暂定佐证试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `a261d90`，开始干净。上一轮板端第 1403 帧白车可见，Recent/Safe 框落在同一车局部、彼此高度重合；Safe raw 0.882/PSR 3.273/APCE 8.247，Recent raw 0.833/PSR 3.110/APCE 7.823。此前成对暂定判定要求 Recent PSR≥0.8×弱门=3.2，单项边界失败；将试验开关下该项改为 0.75×弱门=3.0。Safe 强响应、双头框一致、上一暂定框连续、尺寸有效和无视觉遮挡否决等既有门槛均保留；该路径只维持 SUSPECTED 暂定框，不更新可信运动或模板。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4 --target test_long_term_controller`、`ctest --test-dir /tmp/nt-visible-guard-build -R long_term_controller --output-on-failure` 与完整构建/CTest，25/25 PASS；`git diff --check` PASS。单测新增第 1403 帧量级的双头响应正例，以及 Recent PSR 降至 2.9 的拒绝负例。源码尚未上板验证，状态 HOLD。
+
+### Handoff
+
+- 精确提交后在 RK3588 独立目录原生构建/CTest，用官方权重跑完整及重复 seq1，核对第 1403 帧后是否仍在同一白车、SEARCHING 是否为零。未通过前不合 main/Debug。
+
+## 2026-12-02T02:42:15+08:00 最新试验版启动脚本核验与首轮全段回放
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `a38de75cebf0074c6fe8935854b38d1c0bb9f76f`；本次开始工作区干净。源码包 `/tmp/nt-entry-grace-a38de75.tar.gz` SHA-256 `07328663109c49830bda057709e243c0461068631a170f4922c41213568f74eb`；板端原生编译及回放脚本 `/tmp/nt-entry-grace-a38de75-board.sh` SHA-256 `b585a12a9b88e4d7a7dccf25fc11f7ccd5ac7b0762958445fbc2d5407ca67092`。板端独立根 `/home/neardi/Project/SOT/nt-entry-grace-a38de75`，`source-commit.txt` 指向同一源码；原生 CTest 26/26 PASS。程序 SHA-256 `6dbf4542fccdcdcdb098ad7b7121f58e352f0d82a1a4f93daca587a25ace9a16`，回放/交互/试验 profile SHA-256 依次为 `16407400a49a547ab44ef8976c8363d777dd292d1f25c535179a827d535fd14a`、`06c85dc6d64aeb506e17942df6cb9f96c50218441fdc03bc8ac6e4b53272ca36`、`81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。
+- 官方 NanoTrack 与既有 detector；输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。实际全段命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；CSV SHA-256 `bc88954c411959f7febd208bf52b199d9d825789b7bafd1d4117445a2e1ca931`，覆盖 0–2876 共 2877 帧；`tracking_phase=SEARCHING` 1490 帧，区间 900–907、1070–1077、1403–2876，仍 FAIL。`SINGLE_METRIC_ENTRY_HOLD` 未触发；`SUSPECTED_PAIRED_CROP` 31 帧、`SUSPECTED_TRACKLET_HOLD` 5 帧。第 1403 帧 Recent/Safe 原始框高度一致但仅约 44×36，PSR 3.11/3.27，进入搜索；第 1404–1406 帧两头重新一致仍未完成重捕。异步 detector 使单次轨迹有波动，不把此次变化直接归因于单帧新规则。
+- 同源码试验交互脚本 `run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。板端实际 `bash -n run-experimental.sh`、`./run-experimental.sh --help` PASS；`timeout 18s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh'` 到达 `DEBUG_EVENT event=interactive_ready playing=0 initialized=0`，无人点击后超时 124；烟测日志 `runs/launcher-smoke.log` SHA-256 `4159de6abd3abfc1e7fcb89779aa047b0510d8b08c941e23e38c837a76d97aa6`。启动命令 `cd /home/neardi/Project/SOT/nt-entry-grace-a38de75 && ./run-experimental.sh`；每次创建 `runs/trial-*`，保存 CSV、session、日志与输入哈希，不保存视频。烟测仅证明可启动，未证明跟踪效果。
+
+### Handoff
+
+- 此试验版可供人工操作和复现；零搜索目标未达，不合 main/Debug，不作生产 handoff。下一步分析第 1403 帧前后的可信框尺度与两头裁剪，重复全段回放并核对目标身份。
+
+## 2026-12-02T02:36:10+08:00 单个弱响应指标的入疑似一帧复核试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `43dbc6c`，开始干净。针对上一轮第二次板端回放第 754 帧：Recent 框与第 753 帧可信框高度重合，raw 0.664/PSR 5.717/APCE 17.141，峰值 margin 0.0198 刚低于弱门 0.02；TRACKING 只运行 Recent，旧代码立即 `OBSERVATION_LOST`。本试验仅在已识别目标、TRACKING、非模板 probation、一个弱指标失败、raw≥弱门、PSR≥0.75×弱门、APCE≥可靠门、margin>0，且中心/面积/宽高比与上一可信框连续时，将该帧作为 SUSPECTED 暂定并记录 `SINGLE_METRIC_ENTRY_HOLD`。下一帧执行 Safe 复核，若仍无支持则按原有规则搜索；不更新可信运动或模板。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4 --target test_long_term_controller`、针对性 CTest 和完整 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；`git diff --check` PASS。单测覆盖一帧过渡、下一帧 Safe 未提供时可搜索，以及开关关闭、位置跳变和两个弱指标失败的负例。尚未上板，仍 HOLD。
+
+### Handoff
+
+- 下一步精确提交后在 RK3588 独立目录原生编译/CTest、官方权重全段及重复回放 seq1；核查 754 类帧是否实际被一帧复核承接，并核对所有搜索区间和目标身份。不合 main/Debug。
+
+## 2026-12-02T02:34:00+08:00 双头裁剪试验板端实际触发但零搜索仍未达
+
+- 源码 `37e1c1b98a28ce237df0584df6cd10125036ffe4`，源码包 `/tmp/nt-paired-crop-37e1c1b.tar.gz` SHA-256 `bb2775bae16ab49ebbcfbd136d9a4718d519cfbe3eff70c071ef599598152ee9`，板端脚本 `/tmp/nt-paired-crop-37e1c1b-board.sh` SHA-256 `4bbc32dcffbc58650a9ce644eaad37b93b7f9de14aeba819b283f17bd11efc83`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-crop-37e1c1b`，原生 CTest 26/26 PASS，二进制 SHA-256 `85c4f7c29a6b749ade9dca98f567095bddfb9520fc9b6315fd4cf069a2b9a01b`，回放配置 `bd64b2eee5d208343c9dd4a9163c156292c8f3ca0b20edd69f5df89c37ce66c2`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`，官方 NanoTrack/既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无视频输出。
+- 实际首轮 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复仅改输出为 `seq1-repeat30`。两次均覆盖 0–2876，共 2877 帧。首轮 CSV SHA-256 `a9cc862fdabcc3a6d381b983f01f3dc9b930d2ecca385897b2d30cac808cddff`，SEARCHING 704 帧：645–919、966–1331、1431–1493，`SUSPECTED_PAIRED_CROP` 仅帧 368 一次、tracklet hold 0。重复 CSV SHA-256 `dec021256287f45bc3353ed668623947b8ad4d2b0a7223e6e648e67fbe365bb0`，SEARCHING 208 帧：754–900、1442–1502，成对裁剪标记 157 帧、tracklet hold 7 帧。仍 FAIL/HOLD；异步运行的轨迹不同，不能直接以搜索总数归因新规则。
+- 重复回放第 1403–1405 帧保持 TRACKING，Recent 约 77×73 框覆盖白车，未再出现上一版同帧的两个约 40×33 局部框分裂；但该次此前曾在 754 帧直接 `OBSERVATION_LOST`。第 753 帧可信框约 240×135，754 帧 Recent 框仍邻接同一白车、raw 0.664/PSR 5.717/APCE 17.141，仅 margin 0.0198 略低于弱门 0.02，且 TRACKING 只运行 Recent，遂直接搜索 147 帧。另一段第 1442 帧两个头仍覆盖可见白车的局部，但彼此 IoU 0.149，当前固定重叠门无法给予短暂暂定期。先处理单帧响应门边界并保留身份约束。
+
+### Handoff
+
+- 保留两次失败记录；本版不合 main/Debug。下一试验考虑对 TRACKING 中位置/尺寸连续且仅一个弱响应指标失败的 Recent 先转 SUSPECTED 一帧以便 Safe 复核，不能把连续低质观测永久当可信或直接隐藏搜索状态。
+
+## 2026-12-02T02:25:16+08:00 双头确认的暂定裁剪尺寸试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `6f06ebc`，工作区干净。重复板端回放第 1404 帧 Recent/Safe 强响应且 IoU 0.824，原始观测约 71×52，而冻结运动预测仅约 40×33；现有 `begin_frame` 即使有连续暂定目标也用 `current_bbox_` 的较小尺寸裁剪下一帧，第 1405 帧两个 NanoTrack 头遂分落车顶和车尾，框 IoU 0.000，进入搜索。新增仅在试验开关下、两个可靠头当帧 IoU≥0.5、均与上一暂定目标重合、最近观测相对可信框面积/比例不过大且无视觉否决或模板 probation 时确认下一帧暂定裁剪尺寸；裁剪宽高分别最多为可信尺寸 2 倍，中心来自暂定观测。对可信运动/尺寸、模板、输出观测是否接受均无授权；日志 `SUSPECTED_PAIRED_CROP` 标示这项裁剪证据。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，`git diff --check` PASS。新增测试复现可信框 30×30 落后于双头视觉框 45×40：仅两个可靠头能让下一裁剪使用 45×40，开关关闭或 Safe 响应弱时不建立放大裁剪，并核查可信尺度/运动不变。尚无板端效果证据，仍 HOLD。
+
+### Handoff
+
+- 下一步以精确提交在独立 RK3588 根原生编译/CTest，用官方权重完整与重复回放 seq1，观察 `SUSPECTED_PAIRED_CROP`、1405 类裁剪分叉、SEARCHING 区间及身份连续性。未达零搜索且未确认不跟错前不合 main/Debug。
+
+## 2026-12-02T02:19:41+08:00 双模板连续性试验板端两次仍失败且重复回放长时间搜索
+
+- 源码 `0f27a5848371f21f38c0aea377e5e280d9a96946`，源码包 `/tmp/nt-corroborated-0f27a58.tar.gz` SHA-256 `818177e19606b8a680b32557315a24a0f0a3e84db5523547aed2efbf88461a3e`，板端脚本 `/tmp/nt-corroborated-0f27a58-board.sh` SHA-256 `7677cc4c97efb41cd56e433c24b23757d5133dab053de026d1fd37141c1d41b3`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-corroborated-0f27a58`，原生 CTest 26/26 PASS，二进制 SHA-256 `beaa09f1eee71efb413dac4d4ff06a5aac37e8d2fdfb74edd4e6433dca7e8032`，回放配置 `795f61cd17713db80fa7fbd20c34e519c648632ef41d67081f97ab78c1c19112`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack、既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无录像。
+- 实际首轮 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`，重复仅改输出为 `seq1-repeat30`。两次均 0–2876，共 2877 帧。首轮 CSV SHA-256 `f32dae86139c535fff744cba0cd6ddd0c5a5b2794c37be9609506efceafdb36d`，SEARCHING 60 帧：401–434、944–948、1211–1219、1426–1437，`SUSPECTED_TRACKLET_HOLD` 10 帧。重复 CSV SHA-256 `ed16fa173a7b4469b3799b0ecb0b3ff2527a2ba7193a01bceff680e22e33228d`，SEARCHING 1490 帧：906–916、1081–1087、1405–2876，`SUSPECTED_TRACKLET_HOLD` 0 帧。单次改善不足以声称稳定，状态 FAIL/HOLD。
+- 画面核对：首轮 401、944、1211、1426 帧白车均可见；401 帧双框 IoU 0.976，Safe raw 0.943/PSR 6.53/APCE 19.52，但峰值 margin 0.015 刚低于弱门 0.02；944 帧 Recent raw 0.996/PSR 5.15，Safe raw 0.420，两框仍覆盖白车；1211 帧两头 raw 0.991/0.972，IoU 0.360 刚低于固定 0.40；1426 帧两个高分框仍在车的局部但 PSR/APCE 下降。重复回放 1405 帧 Recent/Safe 分别落在可见白车的不同局部，原始框 IoU 0.000，而下一帧两头再次 IoU 0.832；现有按框重叠判身份分叉无法区分同车不同局部。进入 SEARCHING 后严格恢复门持续拒绝目标直到视频结束，不应将此解释为车辆消失。
+
+### Handoff
+
+- 保留原始两次失败记录。本版不合 main/Debug。下一试验需要针对短暂局部框分离加有限时长、以上一可信目标轨迹约束的暂定过渡，并检查分叉后下一帧是否回到同车；不能仅放宽最终重捕身份门或将 SEARCHING 字段隐藏。
+
+## 2026-12-02T02:10:36+08:00 连续双模板暂定佐证与视觉漏检复核试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `b63e285`，工作区干净。本次移除在两次板端回放中未触发的第 645 帧特化弱响应桥接；在已有 `suspected_tracklet_hold_enabled` 试验开关下加入两条通用连续轨迹佐证：Recent 响应形状同时低于 PSR/APCE/margin 弱门而 Safe 强且仍与上一暂定框连续时，允许 Safe 暂定接管；Recent 绝对响应强、Safe 分数及形状有下限、两框 IoU≥0.40 且各自与上一暂定框连续时，允许 Recent 继续暂定。两者均不更新可信运动或模板，分叉/远处头仍拒绝。局部 detector 连续漏检只有在不存在两头强响应且轨迹连续时才可单独撤销此前 detector guard；这针对上一轮第 1446 帧白车可见、两头强且一致却被 detector 漏检硬搜索的反例。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，`git diff --check` PASS。控制器测试覆盖弱 Recent 形状崩塌、强 Recent 与较弱 Safe 一致、Safe PSR 不足、分叉/远处/视觉否决；运行时测试覆盖已经受 detector 保护时的两次漏检：单头仍撤销、两强连续头暂不撤销、无保护时漏检不强搜。本阶段尚无 RK3588 执行效果，状态 HOLD。
+
+### Handoff
+
+- 下一步以精确提交在独立 RK3588 根原生构建/CTest，官方 NanoTrack 权重完整且重复回放 seq1，核查 SEARCHING 区间、实际 `SUSPECTED_TRACKLET_HOLD` 与可见目标身份。未满足零搜索且不跟错前不合 main/Debug，不作生产 handoff。
+
+## 2026-12-02T02:02:49+08:00 成对弱响应试验两次板端回放未触发该路径
+
+- 源码 `8464df4a7e097e932e4d2ff961ed333f7dbf9d78`，源码包 `/tmp/nt-paired-weak-8464df4.tar.gz` SHA-256 `852e6a81f67eebaccdaa9b2a4e8efaa0f7ef24331e2e5ff40e7fcb572967163a`，板端脚本 `/tmp/nt-paired-weak-8464df4-board.sh` SHA-256 `d04f4e368e3b0934cde7cb0f7d93af558a07b49dec88b25ed2f08ff43adbe0e6`。独立 RK3588 根 `/home/neardi/Project/SOT/nt-paired-weak-8464df4`，原生 CTest 26/26 PASS，二进制 SHA-256 `11c4712e23609d3b32470291af6e0ac5745543f5682d06450c6f1186e2efd4c6`，回放配置 `6d3fa0c29535cc16729c72f4b8a61fa193815876d861af4eef8a5792a37ef0e3`，试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`；官方 NanoTrack 与既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，无视频输出。
+- 实际首轮命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；重复只将输出名改为 `seq1-repeat30`。两次均覆盖 0–2876 共 2877 帧。首轮 CSV SHA-256 `f0f828fedc54ee6413d8c936580bddd4b91421a576e036e18693fded11c46d3b`，SEARCHING 78 帧：914–919、1082–1090、1369–1373、1446–1503。重复 CSV SHA-256 `2a45f362b6c5dc9a5e5dfa336db0f5639d55e090101cf8f90395bc1962a1c8ee`，SEARCHING 71 帧：904–908、1077–1086、1373–1380、1448–1495。`SUSPECTED_TRACKLET_HOLD` 两次均 0，不能把搜索减少归因于新增桥接；仍 FAIL/HOLD。
+- 对照原视频：第 914 帧 Recent 已跳到车下方道路、Safe 尚覆盖白车但框明显过大；第 1082、1369 帧 Recent 框仍邻近或覆盖白车，却因弱响应/持续疑似搜索；第 1446 帧 Recent/Safe 框都覆盖可见白车且分数约 0.9995/0.9997、IoU 0.831，局部 detector 连续没有同类候选，`guard_protection_active_` 的两次 visual miss 触发 `VISUAL_OCCLUSION_SEARCH`。此处 detector 漏检不能单独证明遮挡；需用双头位置/响应和连续性复核，而不是一味延长固定弱响应门。
+
+### Handoff
+
+- 保留两次完整失败输出；本候选不合 main/Debug。下一步移除未在板端触发的第 645 帧特化桥接，针对 Recent 离群、双头同车但形状指标下降、以及 detector 漏检时的硬搜索否决设计通用的连续轨迹佐证，再做完整回放和身份核查。
+
+## 2026-12-02T01:54:09+08:00 双头弱响应短桥接试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `9eb40a23f1577efca86673ede1f9cf0bd2b0c898`，已有上一轮未提交控制器补丁，本次核对后补齐测试并同提交。仅在试验开关、连续暂定 Safe、Recent/Safe IoU≥0.70、Recent 原始分数处于弱门下方 0.25 个可靠-弱分数跨度内、Safe 高于弱门 0.25 个跨度且比 Recent 高至少 0.5 个跨度时，允许两头 PSR/APCE/margin 均过下限的 Safe 暂定桥接；不记为可信状态或模板更新。对应板端第 645 帧 Recent/Safe 分数 0.498/0.652，IoU 0.989，两头仍覆盖同一可见车；第 646 帧有新鲜检测。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，`git diff --check` PASS。新增测试覆盖符合第 645 帧数值区间的桥接、Safe 分差不足和 Recent PSR 过低的负例；源码与测试尚未在 RK3588 运行。
+
+### Handoff
+
+- 下一步按本提交源码在独立 RK3588 目录原生构建、CTest，并用官方权重完整与重复回放 seq1；核查弱响应桥接是否实际触发、SEARCHING 是否为零及身份是否连续。测试未过前不合 main/Debug，不作为生产 handoff，历史失败证据保留。
+
+## 2026-12-02T01:49:59+08:00 深度 Recent 崩塌时弱 Safe 暂定试验板端仍失败
+
+- 源码 `c0fbf19ce61ba8b36af9915313afdb65a50d60ae`，源码包 `/tmp/nt-safe-emergency-c0fbf19.tar.gz` SHA-256 `d7b0e9006c51ebd48f54d13f83a0fe053c30bee86176519367a50b46dc55405a`，板端构建脚本 `/tmp/nt-safe-emergency-c0fbf19-board.sh` SHA-256 `da85faba32006f72cf5b9f5cab42e2ef14a9557da865f0577c6b23f3b9e71f15`，独立 RK3588 目录 `/home/neardi/Project/SOT/nt-safe-emergency-c0fbf19`。原生 CTest 26/26 PASS；程序 SHA-256 `b7c068db4b4e4e837e84a3ac229d0ead903904802bea0f1dc0f04ac19cb110db`、回放配置 `4ae9870c188843fc21e94000e3ad2a12cb60b85553f8dbd4a697874d49ddb803`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、手动脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，视频 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。
+- 实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；CSV `/home/neardi/Project/SOT/nt-safe-emergency-c0fbf19/runs/seq1-paced30.csv` SHA-256 `b18816c70eef4315d6309826d45474418fa7d73204c794e9fcf40445007d03f2`，2877 帧中 SEARCHING **705** 帧：645–920、966–1333、1435–1495。`SUSPECTED_TRACKLET_HOLD` 在 410、413、417 帧实触发，结合原视频第 410 帧画面，Safe 框仍覆盖同一白车；但目标全段零搜索未达，状态 FAIL/HOLD。此单次与异步时序不同的旧回放不能用搜索帧总数证明新逻辑优劣。
+- 第 645 帧当前头最近分数 `0.498`、Safe `0.652`，两框 IoU `0.989`，PSR `5.25`/`5.75`，APCE `15.38`/`17.25`，框都在同一可见车上；既不满足旧 Safe `0.80` 强门，也不满足此次新增的 Recent `<0.5×weak_score` 深度崩塌门，故仍直接搜索。第 646 帧即收到新鲜、唯一同类检测命中，但已处于 SEARCHING。下一步应试验双头高度重合、形状指标可靠且 Safe 显著优于 Recent 的短暂桥接，等待独立检测，而不直接把弱观测记为可信。
+
+### Handoff
+
+- 保留所有失败输出；本版不合 main/Debug，不作为生产 handoff。下一试验先针对第 645 帧增加严格的成对弱响应桥接单测，再板端验证。
+
+## 2026-12-02T01:44:17+08:00 Recent 深度崩塌时连续 Safe 暂定接管试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `a4d1d3a61e66c22f4130d9dd36bc1a4e4abeba42`，开始时干净；本节与源码/测试同提交。只在默认关闭的 `suspected_tracklet_hold_enabled` 下、已有连续暂定轨迹、没有视觉遮挡否决、Recent/Safe 具备时间与空间连续性且 Recent 明显弱于 Safe 时使用。Safe 原强门保留；当 Recent 原始分数低于弱门的一半且 Safe 比 Recent 高至少可靠门与弱门之差时，允许 Safe 分数只过弱门，同时 PSR≥弱门、APCE≥可靠门、margin≥弱门。仍只发布暂定 Safe 框及下一帧裁剪，不写可信运动或模板。双头同位置但 Recent 响应崩塌时不再被“必须空间分离”门漏掉；Safe 不连续、低于弱门/PSR、视觉遮挡或强分叉 Recent 仍搜索。
+- 针对板端 `ed75b41` 第 892 帧 Recent `0.010`、Safe `0.748` 和第 914 帧 Recent `0.095`、Safe `0.619` 的可见车案例设计；主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，日志 `/tmp/nt-safe-emergency-build.log` / `/tmp/nt-safe-emergency-ctest.log` SHA-256 `34a481cde968d3fb4b925dbd286242083e0d638d19f0a6273e6b22e714a630d4` / `0bb749ae238564f914f156a7c9a4cd24bfb33e4a0dee9523e2b28e686140644e`，`git diff --check` PASS。单测覆盖空间分离和高度重合两种弱 Recent、Safe 下限、PSR 负例、远处 Safe、强分叉、开关关闭及不学习可信状态。此处尚无板端效果，仍 HOLD。
+
+### Handoff
+
+- 下一步独立 RK3588 原生构建/CTest、官方权重全段与重复 seq1 回放，检查第 892/914 类事件是否由 Safe 暂定承接且最终无搜索、不跟错。main/Debug 不变。
+
+## 2026-12-02T01:42:14+08:00 视觉 tracklet 佐证板端两次均未介入，仍失败
+
+- 试验源码 `ed75b41a21219d71726cca36a61f19aed910af06`；源码包 `/tmp/nt-visual-pair-ed75b41.tar.gz` SHA-256 `a26b652545516c7a84a6832f8a5ff496131dc3948a8f4c3081d5480c8b2ccbe0`，板端构建脚本 `/tmp/nt-visual-pair-ed75b41-board.sh` SHA-256 `4b21eb5848a62d92fda3ae615572542261eea97e71d997ab34ba9e5cd163d3a0`。独立 RK3588 目录 `/home/neardi/Project/SOT/nt-visual-pair-ed75b41`，原生 CTest 26/26 PASS；程序 SHA-256 `42bf14fabdf2373ee2ed8bfae078db910de8fa9c348c3bcb99e52f7b98883d40`、回放配置 `7e9bc12d871d128d8ef1b4440046003c5c6edc6a68dd53631aafaab2dcc8be4f`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、交互脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。
+- 实际命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；重复时仅改输出为 `runs/seq1-repeat30.csv` / `.json`。两次各 2877 帧，首轮 CSV `/home/neardi/Project/SOT/nt-visual-pair-ed75b41/runs/seq1-paced30.csv` SHA-256 `c82b1253998bfe910f2dc3e6d7de417ae63a630037e0763ec88e303b622ff5b5`，SEARCHING **316** 帧：914–918、1140–1398、1454–1505；重复 CSV `runs/seq1-repeat30.csv` SHA-256 `2d7f74d19a988cdc1307529bed5d4ff581dd0cc52c2757c2b67cb6e714cb9906`，SEARCHING **1985** 帧：892–2876。两次 `VISUAL_PROBE(tracklet=1)` 均为 **0**，局部探针也均为 0；这两次板端回放没有实际检验新分支，不能宣称改善。状态 FAIL/HOLD。
+- 重复回放 892 帧 Recent 原始分数 `0.010` 且跳离车，Safe `0.748`、PSR `4.089`、APCE `10.38`、margin `0.105`，Safe 框仍覆盖车且与上一暂定观测连续；现有 Safe 轨迹守卫要求 Safe 分数至少 `0.80`，所以直接搜索。首轮 914 帧相似：Recent `0.095`、Safe `0.619`、PSR `4.137`、APCE `10.90`、margin `0.051`，两个框高度重叠且在车上，却触发搜索。需要试验对 Recent 深度崩塌时仍连续的 Safe 使用弱响应下限，并以轨迹连续、双头响应差和模板身份限制，避免放宽成任意检测重捕。
+
+### Handoff
+
+- 本候选不供 main/Debug 或生产；下一步仅在试验开关下收窄 Safe 的异常接管条件并跑同一板端全段回归。保留两个失败目录和全部原始输出。
+
+## 2026-12-02T01:32:46+08:00 视觉探针接受连续双模板佐证的试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `3556a1f375f1182c5bc1ce85338c50f53c9dc9a0`，开始时干净；本节与源码/测试同提交。`24cb5b0` 重复回放第 1409、1410 帧的唯一同类 detector 仍覆盖 Recent/Safe 的白车框，却因到旧运动预测中心分别为 30.46、30.20 像素而超出固定 30 像素门；连续视觉 miss 令第 1410 帧 `VISUAL_OCCLUSION_SEARCH`。新增仅在试验开关 `suspected_tracklet_hold_enabled` 下启用的视觉命中佐证：双头绝对响应过可靠门、彼此 IoU≥0.5、与紧邻上一暂定框连续、唯一同类检测同时与两头 IoU≥0.3，且没有落入旧运动门的候选时，可把此检测计为目标可见。保留现有局部双头验证；此路径只避免假视觉 miss，不单独授权可信运动或重捕获。日志 `VISUAL_PROBE` 增加 `tracklet` 字段。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；日志 `/tmp/nt-tracklet-visual-build.log`、`/tmp/nt-tracklet-visual-ctest.log` SHA-256 `a5cbb564d958b580dbdecfe3049803449851d9c1e7678e157e830775d4f90a1d`、`9514dcb1f9913c5c37eadc8062ab760c94ddfa33bc8612ddcf57f8ad44987817`，`git diff --check` PASS。合成单测覆盖检测中心到旧运动中心 30.94 像素但与双头重合、仅暂定不学习；关开关、重复候选、弱 Safe 和错误类别均不触发。尚无此版 RK3588 全段效果证据，仍 HOLD。
+
+### Handoff
+
+- 下一步独立 RK3588 原生构建/CTest、官方权重 seq1 全段与重复回放，核查 `tracklet=1` 是否实际出现在 1409–1410 类边界、其他搜索区间和目标身份。main/Debug 不变。
+
+## 2026-12-02T01:27:41+08:00 延长局部裁剪一帧的板端两次回放仍失败
+
+- 试验源码 `24cb5b0cad34f9be236877d325d883177ee5b54e`，源码包 `/tmp/nt-local-crop-24cb5b0.tar.gz` SHA-256 `e2c1ea0ad78e1b206549d7f2368a395ef98d3ff0495d8c3e62797d1657508cd3`，板端构建脚本 `/tmp/nt-local-crop-24cb5b0-board.sh` SHA-256 `dbfdd6e48104bdfc02a01310d17911f4d73f53df6ef99532a86943b65c78ac40`；独立 RK3588 目录 `/home/neardi/Project/SOT/nt-local-crop-24cb5b0`，原生 CTest 26/26 PASS。程序 SHA-256 `dcbdde6fd8e1fb4500c657b2d3ed4211d503dc51730b64a3ea3f2b8aa6cc3242`、回放配置 `e6a3f7fbd56738752ef7abb34b55cae5df577871ddaf62ad035b9aa357771f8b`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`、手动脚本 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector，输入仍为 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，不录像。
+- 实际回放命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`；重复时仅将两个输出名改为 `runs/seq1-repeat30.csv` / `runs/seq1-repeat30.json`，各 2877 帧。首轮 CSV `/home/neardi/Project/SOT/nt-local-crop-24cb5b0/runs/seq1-paced30.csv` SHA-256 `c76db7290841d52807e4661f1dd4b6ac13126db832df32321da5d8bd02df0fde`，SEARCHING **361** 帧：891–916、1114–1390、1445–1502；局部探针 0 次，改动未实际介入。重复 CSV `runs/seq1-repeat30.csv` SHA-256 `95f8a6bb26704c364c9f61954a3461fb9dbaddf70ba5cc7ef788cdb9ebdfa2ca`，SEARCHING **1481** 帧：893–901、1073–1077、1410–2876；局部探针 14 次，复用 30 次。两次差异再次说明异步 detector 时序影响很大，不能把首轮低搜索数归因于一帧复用；方案未达到目标。
+- 重复回放第 1400–1408 帧，detector 的白车框和 Recent/Safe 局部探针连续重合、双头分数约 0.999；1409、1410 帧 detector 候选仍覆盖跟踪车，置信度约 0.578/0.581、与 Recent IoU 约 0.380/0.375，但候选中心到旧运动预测分别为 30.46/30.20 像素，刚越过固定 30 像素门，连续两次计为视觉 miss。第 1410 帧触发 `VISUAL_OCCLUSION_SEARCH`，尽管双头仍在可见车上。这里是固定运动中心门导致的假阴性，不是局部裁剪帧数单独能修复的事。
+
+### Handoff
+
+- 状态 FAIL/HOLD，main/Debug 和生产 handoff 不变。下一步在试验开关下仅当 Recent/Safe 两头可靠、互相重合、与上一暂定框连续、且唯一同类检测框同时重合时，允许该框对视觉探针提供目标存在性佐证；保留歧义/错误类别/弱响应的负例门。之后再板端全段及重复验证。
+
+## 2026-12-02T01:18:01+08:00 局部探针有效裁剪再延长一帧的试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `af0796931fced32cd4402fe083c10c33967c3580`，开始时干净；本节随源码/测试提交。`4069306` 的 1383、1389 帧，detector 上的同一白车经 Recent/Safe 局部探针确认，后三帧双模板仍可靠，第四帧恰因帧数门放弃该裁剪并回到小框，1393 帧触发 SEARCHING。试验开关 `suspected_tracklet_hold_enabled` 下把已验证局部裁剪的帧数上限从 3 增至 4，原有 `detector_stale_ms=150` 毫秒上限、双模板再次验证和其他门禁不变；非试验配置仍是 3 帧。该改动不授权 detector 独立接管。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；日志 `/tmp/nt-local-crop-4-build.log`、`/tmp/nt-local-crop-4-ctest.log` SHA-256 分别为 `764529d0971fc9e454c65f541fc8ac00718e79d7ab15de577a10c4e2afdff638`、`6f145e54c8037536174ae8fe1f7c5135466839fe6c9b48520a1efdd1f22e411c`；`git diff --check` PASS。单测覆盖第 4 帧且仍新鲜时复用和 150 毫秒过期时退出。源码尚无板端结果，仍 HOLD。
+
+### Handoff
+
+- 下一步用同源码独立 RK3588 原生构建、CTest、官方权重完整 seq1 回放；比较第 1393 帧和其他搜索区间，并核对目标身份。main/Debug 不变。
+
+## 2026-12-02T01:12:49+08:00 单次检测短时留存板端回放与最新试验启动脚本
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `40693062d4d1216d4511554cf08d4b3a013bb486`；源码包 `/tmp/nt-entry-hit-4069306.tar.gz` SHA-256 `a15c10ff00c45355df78145b7b2e60e18520102dbb8929372c505a4cef7b1cf9`，板端脚本 `/tmp/nt-entry-hit-4069306-board.sh` SHA-256 `6ef52af638d2d05105b57d04452988ee34d631484dd69d5eb41eab1646a3b3b0`。独立板端目录 `/home/neardi/Project/SOT/nt-entry-hit-4069306`，RK3588 原生 CTest 26/26 PASS；程序 SHA-256 `a3640bd0f3ebe09ce45f4631a660976f376e115698e26f4547895a7352efe179`、回放配置 `d7e36e440ed425dbf2d98052d752243e2bb8bfd7922084ea11ff440e5380491a`、交互配置 `c5b9878847953385c27f917b230f43d4909d12a39cd9d67b4b26ff13e87ecb64`、试验 profile `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。
+- 官方 NanoTrack/原 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。实际全段命令 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。CSV `/home/neardi/Project/SOT/nt-entry-hit-4069306/runs/seq1-paced30.csv` SHA-256 `21ac115b3da67bec03ee58c36b7b210c0f01c0f08f9744b6d14ed93aea57429a`；2877 帧，SEARCHING **1494** 帧，区间 888–891、1068–1073、1393–2876。第 645 帧保持 SUSPECTED，647 帧已有两次检测命中，但没有可信接管；`SUSPECTED_TRACKLET_HOLD` 仍 0。相邻试验的异步检测时序不同，不能直接把搜索帧数差异都归因此补丁。目标仍 FAIL/HOLD。
+- 同源码手动入口 `/home/neardi/Project/SOT/nt-entry-hit-4069306/run-experimental.sh` SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。`bash -n`、`--help` PASS；`timeout 18s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh'` 到达 `interactive_ready playing=0 initialized=0`，日志 `runs/launcher-smoke.log` SHA-256 `a4ebc39973032829996f9f7ab115b4df9b6cd11731fdeb303c51d243aaff0450`，无人点击后超时 124。运行命令 `cd /home/neardi/Project/SOT/nt-entry-hit-4069306 && ./run-experimental.sh`；每次建立 `runs/trial-*`，保存 CSV、session、日志和输入哈希，显式不保存视频。交互烟测不证明人工跟踪通过。
+
+### Handoff
+
+- 继续分析 888、1068、1393 后的搜索与可见目标身份；本候选不合 main/Debug，不作为正式生产 handoff。
+
+## 2026-12-02T01:07:07+08:00 首次 SUSPECTED 前单次检测命中的短时留存试验源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `d04e82dea005e8dc84d198004202d81c0d7ee453`，开始时干净；本节与源码/测试同提交，结果提交以 Git 历史为准。`98a0eae` 板端第 643 帧显示检测得到新鲜、唯一、同类且与 Recent 重合的框，正常跟踪输出却清除了首次命中；第 644 帧进入 SUSPECTED，第 645 帧没有待确认检测而搜索。本次仅在试验开关 `suspected_tracklet_hold_enabled` 下、正常跟踪已接受 Recent 且检测源/当前框连续、新鲜、唯一并通过 IoU 门时，把该一次命中跨正常跟踪输出保留；新一帧无检测且仍正常跟踪时清除，现有过期检查和第二次独立检测确认门保留。检测不单独授权跟踪框、运动更新或控制。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；日志 `/tmp/nt-entry-hit-build.log`、`/tmp/nt-entry-hit-ctest.log` SHA-256 `9aefab3c6ae6eb3dca7e90c7af0738481c3e9d55fda67b1e1bb6e9e62ed3cdfb`、`60a3e588292a820cf783d64083177ccf5ff222e4c97ad4906afdf288fbf107a8`；`git diff --check` PASS。单测覆盖正常跟踪到 SUSPECTED 的留存、限时过期、关闭开关、重叠歧义、类别不符和检测过期。此处尚无新版板端效果，仍 HOLD。
+
+### Handoff
+
+- 下一步独立 RK3588 原生构建、CTest、官方权重全段 30 FPS seq1 回放并核对目标身份；main、Debug 和正式 handoff 不变。
+
+## 2026-12-02T01:04:00+08:00 Safe 调度修正的完整板端回放与交互脚本核验
+
+- 试验分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码 `98a0eae21c5298a86ef271133d9740fbb0bfb92a`，独立板端目录 `/home/neardi/Project/SOT/nt-safe-schedule-98a0eae`。源码包 `/tmp/nt-safe-schedule-98a0eae.tar.gz` SHA-256 `682747bbff1d4d2c556d9d8b45c3fbeecdd3e14e227a59040ec1f980b6ad48ff`，板端构建脚本 `/tmp/nt-safe-schedule-98a0eae-board.sh` SHA-256 `f24d878ef87cbb11b8b650e03fa3f72306603f287a070758ba3e0bf9ebd5c160`。RK3588 原生 CTest 26/26 PASS；程序 SHA-256 `2a30273cb28f5ec4221f7615f51622fe82a400d0652db90c0092d506cfafd5c5`，试验 profile SHA-256 `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`。
+- 官方 NanoTrack 权重与既有 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`；完整命令为 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。CSV `/home/neardi/Project/SOT/nt-safe-schedule-98a0eae/runs/seq1-paced30.csv` SHA-256 `057d6f049458d2037e0a78f9f96e4a57a5e3dffeeee1e76321001505f768e598`；2877 帧中 SEARCHING **1576** 帧，区间 645–705、861–890、1066–1074、1401–2876。第 645 帧 Safe 已执行，证明调度修正生效，但两头原始分数分别降为 Recent `0.528`、Safe `0.685`，未达到暂定接管门；`SUSPECTED_TRACKLET_HOLD` 共 0 次。该次回放未达全段零搜索目标，仍 HOLD。
+- 板端已有同源码的 `run-experimental.sh`，SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`，入口配置 SHA-256 `3d227eedb4d6a6efe7699fde89bc82d685a98c75f7392d7c8f5664ca3837727b`。实测 `bash -n run-experimental.sh` 与 `./run-experimental.sh --help` 成功；`timeout 18s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh'` 到达 `interactive_ready playing=0 initialized=0`，报告官方模型、试验 profile 及录像关闭，退出 124 是无人点击的预期超时。真实单击/全段跟踪仍需人工，烟测不作算法验收。手动启动 `cd /home/neardi/Project/SOT/nt-safe-schedule-98a0eae && ./run-experimental.sh`，每次留存独立 CSV、会话、日志和输入哈希。
+
+### Handoff
+
+- 本版仅为试验；下一步检查第 643 帧新鲜唯一 detector 命中在 644 帧首次 SUSPECTED 前被清除的时序缺口，保持 detector 不能独立授权跟踪或控制。main、Debug 和生产 handoff 不变。
+
+## 2026-12-02T00:53:28+08:00 SUSPECTED 下一帧 Safe 调度修正候选
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `2ee4cc537c026614958abfdba14113fe47016e8f`，起始干净；本节与源码/测试同提交。上一帧已发布 SUSPECTED 但内部计时 mode 仍是 TRACKING 时，在试验开关 `suspected_tracklet_hold_enabled` 下，下一帧立即运行 Recent+Safe，保持 `plan.mode` 原值及既有搜索/恢复门禁。非试验配置保持原调度。单测确认首次 SUSPECTED 后即有 Safe 计划、关闭开关仍只运行 Recent，且 Safe 连续暂定与远离/遮挡负例仍受门禁。
+- 主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；构建/CTest 日志 `/tmp/nt-suspected-safe-host-build.log` / `/tmp/nt-suspected-safe-host-ctest.log` SHA-256 `f23eb2d3b5736b0f2220f8048f1a3bc99e19bb2f78b7de5a65aa441b3d57e39b` / `7f3166f9d510baaf06ae83fdb60b5666e3d5409c07c704856b7999b991b426f5`，`git diff --check` PASS。
+
+### Handoff
+
+- 尚无此调度修正的板端效果；下一步精确 commit 独立原生构建、CTest 和 30 FPS 完整 seq1 回放并重复，核查第 645 帧类缺头问题、实际 Safe 暂定/搜索、身份和控制。仍 HOLD，不合 main/Debug。
+
+## 2026-12-02T00:52:20+08:00 Safe 轨迹连续性候选板端未触发，整段失败
+
+- 源码 `e823103973d450d0db450e4134b2c8b738deeb32`，源码包 `/tmp/nt-tracklet-e823103.tar.gz` SHA-256 `1651ae4945588ed133d9d12219eaa64172c762c05172b10263b9ceea534c89e5`，构建/回放脚本 `/tmp/nt-tracklet-e823103-board.sh` SHA-256 `e00031b7d397581b8f074b8bc4e8b69112163d1df3de0e5504eaa0fc06f983b0`，板端独立目录 `/home/neardi/Project/SOT/nt-tracklet-e823103`；原生 CTest 26/26 PASS。程序 SHA-256 `bd61be8b331f524a0d03f0a033363a11301b2533df1994d3fec50b24d91bf4c7`，入口回放配置 SHA-256 `05fb2c25e9e36a7119cc550988a601c41fee05ec2b038b33ed2fd247e702cf81`，试验 profile SHA-256 `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91`，手动脚本 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`。官方 NanoTrack/原 detector、同一 seq1，完整回放命令同上节过期相机提示修正，`--replay-fps 30 --output-video ''`。
+- CSV `/home/neardi/Project/SOT/nt-tracklet-e823103/runs/seq1-paced30.csv` SHA-256 `c5f53128a4855ee11d5dc1f4044c9dedafbedb4624d9a146dc960b99f5b8789b`，2877 帧中 SEARCHING **1518** 帧，645–2162。`motion_gate_reason=SUSPECTED_TRACKLET_HOLD` 命中 **0**，`VISUAL_LOCAL_PROBE` 命中 **0**；这次结果没有检验到新分支的有效性，不能声称改善。关键第 644 帧首次输出 `tracking_phase=SUSPECTED`，但 `state=TRACKING`；下一帧仍未执行 Safe，Recent score 0.513 后直接 SEARCHING，第 646 帧才第一次执行 Safe。`begin_frame` 用内部 mode 决定模板运行方式，忽略上一帧已发布的 SUSPECTED phase，是需要先修正的计划时序缺口。
+
+### Handoff
+
+- 候选继续 HOLD。下一步在隔离分支让前一帧 SUSPECTED 即调度 Safe，保留搜索/恢复的身份门，然后重新板端跑完整 seq1 和至少一次重复；main/Debug 不变。
+
+## 2026-12-02T00:45:47+08:00 seq1 可见目标 Safe 轨迹连续性候选源码
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `d4b0344d5a041238e803e87f683d973c159ee079`，起始干净；本节随源码提交，提交号以 Git 为准。只在 `SUSPECTED`、非模板试用、无视觉遮挡否决且上一帧已有暂定观测时启用默认关闭的 `suspected_tracklet_hold_enabled`。若 Safe 绝对响应强、框与上一帧目标重合且中心/尺寸连续，并且 Recent 与 Safe 重合且响应至少弱门，或 Recent 明显弱且空间跳离 Safe，则只发布 Safe 暂定观测和下一帧裁剪；可信运动、模板及已接受状态不学习。强 Recent/Safe 各指向不同位置、Safe 远离历史、尺寸塌缩、视觉遮挡或输入帧不连续仍搜索。控制输出沿用既有暂定控制限幅，新增 `motion_gate_reason=SUSPECTED_TRACKLET_HOLD` 便于识别实际触发。
+- 新 profile `rk3566/nanotrack_v3/config/rk3588-seq1-tracklet-hold.conf` SHA-256 `81bad5b585dd5c80c726027f54c978121ca9672352ba3652b415619a367c1f91` 仅在先前局部恢复试验配置上启用该开关；其余官方 NanoTrack/VisDrone9 detector 不变。独立试验脚本改指向该 profile，源码 SHA-256 `91186da9630197b28bd31d4ad78a4a2ebc2063bb4012b67c4ddd51e94627acf2`；已部署旧目录仍保留旧脚本和配置，不就地覆盖。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；日志 `/tmp/nt-tracklet-host-build.log` / `/tmp/nt-tracklet-host-ctest.log` SHA-256 `cc824be578eed0fa2f7a3d0fc9ee49a35d0ada26623739986ba2b1f5f52a9151` / `b210206cfa177806ab3fd173ca0de4d90b1af11896e3393a203a733f3e4c5c3c`，`git diff --check` PASS。单测覆盖弱 Recent 一帧跳离而 Safe 连续、双模板随目标但运动预测偏离、关闭开关、Safe 偏离、强分叉及视觉遮挡否决。
+
+### Handoff
+
+- 尚无此源码的板端效果；下一步独立 RK3588 原生构建/CTest，官方权重 30 FPS 全段与重复回放，逐帧检查触发处目标身份、搜索区间和控制限幅。未通过前 HOLD，不供 main/Debug 或生产。
+
+## 2026-12-02T00:41:22+08:00 过期相机提示修正板端回放仍未达目标
+
+- 源码 `4f94bfc61c38d6fb033b56c057e0240ef38c0c2f`，源码包 `/tmp/nt-camera-age-4f94bfc.tar.gz` SHA-256 `dcd68d8a09c49a3725c33010668f5f8f8c068dfee61a91818e09f756bcad2fe8`，板端脚本 `/tmp/nt-camera-age-4f94bfc-board.sh` SHA-256 `fa3027618d0f9740a9e5610f54a06831c551f0dc1ecdec26a480a0a3887e2304`，独立目录 `/home/neardi/Project/SOT/nt-camera-age-4f94bfc`；原生 CTest 26/26 PASS，程序 SHA-256 `dc4d595f4116cec404b6a383c33f340b9ab140a97c477591387b0bf7c4d5545e`，`config/replay.conf` SHA-256 `6073a92d69f6679ca08ab51b2cf093837110cf6869300ecb8de811cac750ff02`，试验 profile SHA-256 `e22f8c9f04b0f0c0ff96cf27d806a55c7fc4ebe5945aa91cfb1df242a467685c`。官方 NanoTrack/原 detector、同一 seq1 输入，实际运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes runs/seq1-paced30.csv --session-metadata runs/seq1-paced30.json`。
+- CSV `/home/neardi/Project/SOT/nt-camera-age-4f94bfc/runs/seq1-paced30.csv` SHA-256 `0086ffad807c14e02a612c386732ee18cf2dea352a875a5086d43cfe17e0cee0`，2877 帧、SEARCHING 301 帧：405–612、940–961、1401–1407、1441–1504。只触发一次 `VISUAL_LOCAL_PROBE`，没有 `RECOVERY_PROBATION_REJECTED`，故这次回放未实际覆盖长时间 recovery probation 回滚的板端路径。算法仍 FAIL/HOLD；与旧程序单次 67 帧差异不能据此归因过期提示修正，因为异步 detector 时间不同。试验脚本 `/home/neardi/Project/SOT/nt-camera-age-4f94bfc/run-experimental.sh` SHA-256 `82475999e265478584cf896474b4c99b95375a8fc607f579fe2e2a54f03d88fa`，保留独立手动入口，没有覆盖原目录。
+
+### Handoff
+
+- 过期提示在主机单测和板端 CTest 中受保护，但当前回放不证明其效果；继续处理可见车两路 NanoTrack 跟随而仅因预测门/响应计时进入搜索的问题。main/Debug 与生产 handoff 不变。
+
+## 2026-12-02T00:34:29+08:00 seq1 不同回放时序与过期相机提示诊断
+
+- 工作线 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，起点 `b2e154f2f5f5347aa3f5f22384a3465dc13bb920`，开始时干净；本节与源码/测试同提交，结果提交以 Git 为准。沿用板端 `494dbf1` 程序 SHA-256 `eb299dc9ee707a3ea6ce53538ba06a5857a119afa4b525a5e781dc3eb8e6ea99`、官方权重和相同输入/配置。重复原无节流命令，仅换输出为 `runs/seq1-repeat.{csv,json,log}`，2877 帧中 SEARCHING 628 帧（645–705、879–1445），CSV SHA-256 `63cce3ca2cd5482dc0f3d40e2228f4ef4f42e7e0d4f180f9c7be1c7deaf6e205`；同程序首次为 2022 帧，证明异步 detector 时序导致显著变动，两次均无 `VISUAL_LOCAL_PROBE`。
+- 同一试验程序增加 CLI `--replay-fps 30` 完整回放，其他输入及 `--output-video ''` 不变；板端 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/seq1-paced30.csv` SHA-256 `95a0c276da7241068d851309620ef07ae4b8ecb00ffd86ff762fee2b62fc82d3`，2877 帧、SEARCHING 252 帧（889–892、1185–1371、1445–1505），无局部探针。对应 `c217b02` 基线程序同样 30 FPS 回放 CSV `/home/neardi/Project/SOT/nt-dual-c217b02/runs/seq1-paced30.csv` SHA-256 `f9fb87eff42fc64b0079819ac36e71cbbb4bb8bc46a2adf2baf3db37e4748d45`，2877 帧、SEARCHING 67 帧（915–918、1071–1074、1377–1382、1449–1501）。同条件试验版未改善，且 run-to-run 时序不一致，不能据单次搜索帧数归因新逻辑。
+- 第一次试验回放第 698 帧 Recent/Safe IoU 0.975、Safe score 0.824，但 SUSPECTED 超时搜索；第 705 帧恢复试用后 Staged 一直较强，第 862 帧仅一次 peak margin 下降即回滚，旧相机模型的搜索原始框为 `(1412.29,274.21,234.07,135.18)`，与当前白车相离。输入 SHA-256 核对后的主机诊断叠图 `/tmp/nt-trial-rollback-contact-corrected.png` SHA-256 `454f3441665662b7104626e68c3c020392e800a277c314837393fa1fa9a2ff5c`；图中第 705/850 帧两版仍在同一车，第 862 帧试验回滚框跳到路右侧。相机提示虽在 `motion_search_confidence_ms=2500` 后标记不可信，但 `begin_frame` 仍无条件用其覆盖搜索裁剪。当前试验仅在提示年龄不超过该时限时应用，保留原内部预测；测试模拟旧提示不能重新定向搜索。主机实际 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS，`git diff --check` PASS。
+
+### Handoff
+
+- 此修正尚未板端构建/回放，不证明 seq1 零搜索。下一步用精确源码提交在独立目录原生构建并完成 30 FPS 全段、重复回放，核对相机回滚位置、身份和 SEARCHING；main/Debug 不动。
+
+## 2026-12-02T00:19:47+08:00 seq1 局部裁剪试验回放失败；独立手动启动脚本已部署
+
+- 分支/工作树 `codex/visible-target-guard` / `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，本轮起点和板端源码 `494dbf1845783c25e80fac38a1aaff2509db8f39`，源码包 `/tmp/nt-local-recovery-494dbf1.tar.gz` SHA-256 `37b10c95bfb43a2bd85be51947027f0f5ab2cf6d6420f438d8db17be10274539`，RK3588 独立目录 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1`。板端原生 CTest 26/26 PASS，程序 SHA-256 `eb299dc9ee707a3ea6ce53538ba06a5857a119afa4b525a5e781dc3eb8e6ea99`，回放配置 SHA-256 `44e45dcbfcc92eff47f1c3f74958d1881fafa1394608faee3583022a72475535`。官方 NanoTrack 权重、既有 VisDrone9 detector，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。实际运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --output-video '' --output-boxes runs/seq1-full.csv --session-metadata runs/seq1-full.json`。完整输出 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/seq1-full.csv` SHA-256 `31c9de6a33ddc1541d54f6ea24a55b719eda18531c70c887ac02334fc673339d`，2877 帧、SEARCHING 2022 帧，区间 698–704、862–2876；本次逐帧 note 中没有 `VISUAL_LOCAL_PROBE`，局部纠偏分支未介入。结果不满足 seq1 零搜索目标，算法 HOLD，不合并 main/Debug。
+- 新增脚本 `rk3566/nanotrack_v3/scripts/run_rk3588_seq1_experimental.sh`，板端安装为 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/run-experimental.sh`，两端 SHA-256 `82475999e265478584cf896474b4c99b95375a8fc607f579fe2e2a54f03d88fa`。它复制 `config/interactive.conf`，按次覆盖为试验 profile `config/rk3588-seq1-local-recovery.conf` 和官方模型目录，在 `runs/trial-*` 保留 CSV、session、日志、配置和输入哈希，显式关闭视频。主机 `bash -n`、`--help`、`git diff --check` PASS；板端 `bash -n`、`--help` PASS。
+- 板端执行 `timeout 20s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-experimental.sh'`，日志 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/trial-launcher-smoke.log` SHA-256 `dcd71418b9b0f352fabaeddb37de2a54f520ac27befe57c3df445f188e5da387`，报告官方模型路径、试验 profile、`video=disabled`、`interactive_ready playing=0 initialized=0`；超时退出 124 是无人点击的预期结果。该次输出 `/home/neardi/Project/SOT/nt-local-recovery-494dbf1/runs/trial-20261201-161846-6OfV`，生成配置 SHA-256 `d82791503b0028aa74ab01ef7444a327fc2cdced48b079d0fe3f3552d04c03af`，输入哈希清单 SHA-256 `391038eec419c70379b4c87dba7322c00bbc66ab45176fa62cae743232dc3011`，无 AVI。手动运行命令：`cd /home/neardi/Project/SOT/nt-local-recovery-494dbf1 && ./run-experimental.sh`。
+
+### Handoff
+
+- 仅供独立试验交互，不是新基线或生产 handoff。下一步诊断 698/862 帧之前的异步 detector、裁剪和身份链，避免错误目标的连续跟踪；完整 seq1 零 SEARCHING 且身份正确前不得晋级。
+
+## 2026-12-02T00:10:17+08:00 seq1 局部 NanoTrack 双模板验证暂定裁剪试验源码
+
+- 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `3bc984a96252e1a0d4b25ca315b64c085176c3b3`，开始时干净；本节与源码提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。
+- 仅在视觉探针命中唯一近邻同类 detector，置信度至少 0.5，二次 NanoTrack Recent/Safe 均可靠、互相重叠、与检测裁剪位置一致，且与原主观测至少局部重叠时，暂将二次 NanoTrack 观测用于本帧；原主观测留在 `VISUAL_LOCAL_PROBE` 日志。控制器只发布暂定跟踪与裁剪，不更新可信运动/模板。对下一帧至多 3 帧、且不超过 detector stale 时限沿用该裁剪，每帧要求双模板可靠且一致；检测/响应/几何验证失败仍保留原搜索。单独 profile `rk3588-seq1-local-recovery.conf` SHA-256 `e22f8c9f04b0f0c0ff96cf27d806a55c7fc4ebe5945aa91cfb1df242a467685c` 开启，默认关闭，官方权重不变。
+- 主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；`git diff --check` PASS。单测覆盖唯一检测和强双模板转暂定、下一帧裁剪沿用、低 detector 置信度及低局部响应继续搜索。尚无新源码的板端效果数据；下一步独立 RK3588 原生构建、CTest 和完整 seq1 多次回放，核对身份、零搜索与时延，状态 HOLD。
+
+### Handoff
+
+- 候选不供 main/Debug 或生产集成。
+
+## 2026-12-02T00:05:24+08:00 seq1 局部 NanoTrack 探针板端诊断
+
+- 诊断源码 `74c5817369a06f49f18f7a68ae743bb2e0214c4a`；源码包 `/tmp/nt-local-probe-74c5817.tar.gz` SHA-256 `ef7d579ee113403187960de3a78aaee19b3b0f08b2d32ed5542e1a4b59e5beda`，板端独立目录 `/home/neardi/Project/SOT/nt-local-probe-74c5817`，原生 CTest 26/26，程序 SHA-256 `19b236c443c65fa7a90d893675602368df87e942eddde788f29fe87f1de32981`、入口配置 SHA-256 `8886bbbdaeeea27bff39ce4fddc0ac8ef7c4197b25c1e72f675eaf1bdf83a2c9`、局部探针 profile 主机 SHA-256 `7851395c4dfad2818801f84cf656557d1a266b68a4cb6bedfb3fd458a863691e`。官方权重、既有 VisDrone9 detector、同一 seq1 输入；完整回放命令沿用基线，只改目录与配置，显式 `--output-video ''`。
+- 完整输出 `/home/neardi/Project/SOT/nt-local-probe-74c5817/runs/seq1-full.csv` SHA-256 `3caef2ec9b3753b2ee0d5309c62491a7993b7cf8e2492e3975b8e3c4d0ba4975`，2877 帧，SEARCHING **27** 帧：895–906、1084–1088、1374–1376、1434–1440。该代码仅诊断，搜索帧数与基线单次不同不能当作算法改善。局部探针实际只触发 3 帧：1374、1433、1434；其余搜索前没有符合单一近邻检测的探针。
+- 1374 帧原 Recent `(649.55,520.65,42.35,34.91)`，检测中心的较大裁剪 `(645.56,504.80,69.07,53.24)` 后局部 Recent `(653.54,508.81,53.76,43.74)`，score/PSR/APCE/peak-margin 为 `0.999876/7.20/16.54/0.221`；局部 Safe 几乎同框且响应更强。1433 帧原 Recent `(701.07,516.77,70.20,62.02)`，较大裁剪 `(657.01,460.73,128.12,147.34)` 后局部 Recent `(664.90,496.60,85.79,85.49)`，响应 `0.999686/7.22/17.15/0.234`，局部 Safe 与其同框。1434 帧结果类似。主机叠图 `/tmp/nt-local-probe-critical.jpg` SHA-256 `9267d912b64b067df51e51ce9db26d60043eb4a2a1e3b3695a6dda64516280cd` 已目视核对：二次推理仍为同一白车、比原框覆盖更多车体，但 1433–1434 的局部框仍未完整覆盖车体；不能把强响应直接当作全车准确框。
+- 下一步试验可只在视觉检测唯一、局部 Recent/Safe 高响应且位置互证时，将局部 NanoTrack 框作为暂定观测并短时使用经验证的完整检测裁剪；保持可信运动/模板冻结，需全段板端重复回放验证身份、零搜索和时延。诊断候选本身未达目标，状态 HOLD。
+
+### Handoff
+
+- 该诊断不供正式分支集成；main、Debug、生产 handoff 不变。
+
+## 2026-12-01T23:58:10+08:00 seq1 视觉探针后 NanoTrack 局部裁剪诊断源码
+
+- 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `ef8c87e11a8da35210d7c18b1f34f7ae2a1ad2fc`，开始时干净；本节随诊断代码提交，结果提交可用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。旧板端程序/CSV 不覆盖。
+- 新增默认关闭的 `visual_probe_tracker_diagnostic_enabled`，仅单一近邻视觉 detector 命中时，用检测中心、原预测框与 detector 两者较大的尺寸再运行一次 NanoTrack，并将局部 Recent/Safe 框、响应和耗时记录于逐帧 note 的 `VISUAL_LOCAL_PROBE`。主观测、控制器输入、可信运动、模板和搜索状态均继续使用原推理；这是诊断，不是校正。`rk3588-seq1-local-probe.conf` 单独开启；官方权重和现有 detector 不变。
+- 主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；`git diff --check` PASS。单测确认仅开启时产生独立局部观测，原 visual probe 的接受/搜索门仍运行。下一步在 RK3588 独立目录原生构建、CTest、完整 seq1 回放，重点核对 1078、1372、1433 附近局部推理能否给出完整白车框及其响应；未拿到板端诊断前状态 HOLD。
+
+### Handoff
+
+- 诊断候选不供 main/Debug 或生产集成。
+
+## 2026-12-01T23:54:16+08:00 seq1 同步 SUSPECTED 检测试验失败并撤回
+
+- 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，试验源码 `8056ca72fa155a2ba5d31368732ca4dd6b2bddd7`，本节随代码撤回提交；结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。源码包 `/tmp/nt-sync-8056ca7.tar.gz` SHA-256 `105d83a8b27066731707462db0c6be4bd51da0f7939796ad97fb66716639810f`，板端独立目录 `/home/neardi/Project/SOT/nt-sync-8056ca7` 原生 CTest 26/26，程序 SHA-256 `4cedaef50d74f5facc4e46a1f8525efde0f69a8e68d322e4473b7d9d9461c3b9`。试验 profile SHA-256 `20db58740810956bb63f7c86c15537d74f34557f28b44dc7b49d2eaae22f2629`、入口 `config/replay.conf` SHA-256 `a0a934296b0e073a44a48e3639ecacc6fab4a94ef366cd45555065f1e2ab6ed0`，官方权重/同一 seq1 输入；完整回放命令与基线相同，显式 `--output-video ''`。
+- 初次启动因部署脚本漏复制新增 profile 而在打开视频前退出；补复制并校验 SHA 后，**两次真正完整回放**各为 2877 帧。`runs/seq1-full.csv` SHA-256 `f90f804126bdee925bd23f2dfe5bcea688b85bc2df60b6564b6b01b90a943dcf`：SEARCHING 50 帧（926–935、1152–1178、1365–1372、1437–1441），runtime p95 103.84 ms；`runs/seq1-repeat.csv` SHA-256 `205e212cbf7a6228f16464501c39aa3eabe09936b923ed960b217001c6499437`：SEARCHING **2015** 帧（862–2876），p95 97.64 ms。两次均失败，也未消除不一致；完整 CSV 与日志保留板端，未保存视频。
+- 仅同步 SUSPECTED 检测无法消除早在 TRACKING 阶段形成的轨迹差异，且显著增加延迟。恢复这次修改的算法与单测至 `dc9467ae79ae4682f2d72775419c7f1d74643179`，移除本轮新增的试验 profile（历史提交保留）。主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，算法目录与 `c217b02` 逐文件一致，`git diff --check` PASS。下一步应沿两次基线 373 帧异步候选差异及其后不同接受链分析早期分叉，并为视觉探针设计先验证再校正的局部跟踪路径；状态 HOLD。
+
+### Handoff
+
+- 8056ca7 不供下游集成；main、Debug、生产 handoff 不变。
+
+## 2026-12-01T23:43:01+08:00 seq1 异步检测波动对照与同步校验试验源码
+
+- 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `dc9467ae79ae4682f2d72775419c7f1d74643179`，开始时干净；本节与试验源码同提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。
+- 相同 c217b02 板端程序 SHA-256 `d67452a8ec8698dbe7f8e2fddfce4733cf9df7776e656cded67b0ca8b2b691b3`、相同配置 SHA-256 `6e2c6b495cf801369d7b48b0a5ec07ed803db262383158431528b5faab107e1d` 与相同官方权重/seq1 输入重跑，命令与 2026-12-01T22:58:24 条目相同，仅输出名为 `runs/seq1-repeat.*`，无视频。CSV `/home/neardi/Project/SOT/nt-dual-c217b02/runs/seq1-repeat.csv` SHA-256 `7cf3540d5afcc6611d61d4c7b8f503edf50ebf607aae078901a5876b0a2439b4`，2877 帧中 SEARCHING **85** 帧：890–896、1072–1076、1371–1388、1450–1504；首次同程序是 31 帧。两次原始 Recent 观测到 372 帧仍相同；373 帧一次异步批次有两个匹配候选并清零守卫 hits，另一次只有一个、保持 hits=2，374 帧接受/暂定因此分叉，之后轨迹逐渐扩大。单次 PASS 形态不能代表重复稳定。
+- 新增默认关闭的 `suspected_detector_sync_enabled`，只在 SUSPECTED 守卫需新一轮检测且没有视觉阻塞探针时，以当前帧同步检测取代异步提交，并用同一原有候选/类别/几何/确认门处理；`rk3588-seq1-sync-trial.conf` 单独开启，原 profile 不变。保留搜索和 detector 错误路径。FakeDetector 单测覆盖同帧结果及异类/歧义否决；主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。同步可能增加帧耗时，需记录板端实测；没有新源码的板端效果证据，状态 HOLD。
+
+### Handoff
+
+- 仅供独立板端试验，main、Debug、生产 handoff 不变。
+
+## 2026-12-01T23:33:57+08:00 seq1 Safe 分离佐证试验失败并撤回
+
+- 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`；待测源码 `b6912c91bfe56b1f5c34c9e23eb7b46f63402632`，本条随代码撤回提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。只将该试验的 5 个算法/单测文件恢复到 `a17c74c7961ee7038684df4c1becb713be4c3a96`；试验提交及原始证据保留。
+- 源码包 `/tmp/nt-safe-split-b6912c9.tar.gz` SHA-256 `828903d22c2ce2f776beeb34951e8ac51f55bb2a7d462f3e644e5068f7b1f86f`；板端独立目录 `/home/neardi/Project/SOT/nt-safe-split-b6912c9` 原生 CTest 26/26，程序 SHA-256 `62ddadab8437f2f9e823575192e3e7dbd6ec4a2eba9cb890e4acc380a10a4612`、入口配置 SHA-256 `e7644511794a18699b78b18ec3600272a1cd1a185d7b25c05369b569b7a4a339`，官方 NanoTrack/原 VisDrone9 detector 和同一 seq1 输入。完整回放命令同 `c217b02`，`--output-video ''`；CSV `/home/neardi/Project/SOT/nt-safe-split-b6912c9/runs/seq1-full.csv` SHA-256 `946bfdddff8feafb2fdf54b1482a46d14b578d16c6ba6e7cb6d86ebc726a2a68`，主机分析副本 `/tmp/nt-safe-split-b6912c9.csv` 同 SHA；2877 帧中 SEARCHING **478** 帧，区间 878–920、966–1333、1430–1496。旧 c217b02 单次完整回放是 31 帧；异步 detector 时序使两次回放不能逐帧当作完全配对因果实验，但此试验明显未达目标。
+- 首次新增 Safe 佐证介入在 877 帧；该帧 Recent 跳到 `(488.70,570.86,...)`，Safe `(570.03,440.23,216.69,148.05)` 暂接管，878 帧仍转 SEARCHING。下一轮需核查守卫确认在两头切换后的连续性及 878 帧搜索门，不能只允许单帧 Safe 暂定后立即失去佐证，也不能沿用先前失败的宽松 Safe 长期接管规则。回退后主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS；算法目录与 `c217b02` 逐文件一致，`git diff --check` PASS。状态 HOLD。
+
+### Handoff
+
+- b6912c9 不供下游集成；独立板端目录仍保存其失败输出。main、Debug、生产 handoff 未变。
+
+## 2026-12-01T23:27:59+08:00 seq1 Recent 跳离目标时的 Safe 与 detector 局部佐证试验
+
+- 试验分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `a17c74c7961ee7038684df4c1becb713be4c3a96`，开始时干净；本节随代码提交，结果提交可用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。main、Debug、正式 handoff 不变。
+- c217b02 板端完整 seq1 记录 `runs/seq1-full.csv` 的 906 帧：Recent 跳至 `(491.84,583.23,233.76,134.73)`，Safe 仍在目标 `(599.64,439.67,220.07,144.17)`，两框 IoU `0.001226`；904 帧收到第 2 次同类唯一检测确认，906 帧 guard hits 仍为 2，但原有守卫只匹配 Recent，因其跳离而未使用 Safe。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方 NanoTrack 和现有 VisDrone9 detector 未改变。
+- 新试验只在两次独立检测仍新鲜、最近来源不超过 3 帧、Recent/Safe 明显分离、Safe 响应过弱门且与检测中心接近时设置 Safe 存在性标记。控制器再要求 Recent 已拒绝、Safe 本身质量与几何有效、与上一暂定框时序一致，才暂用 Safe 输出和下一帧裁剪；不将该帧写入可信运动或模板。守卫日志新增 `safe_presence` 字段。无 detector、过期、异类、歧义检测沿用原匹配淘汰流程；视觉遮挡搜索和运动冲突不被绕过。
+- 主机命令 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。单测覆盖无佐证/远处 Safe 的搜索负例及近邻 Safe 暂定接管、不学习可信状态。此处尚无新源码的板端效果结论；下一步独立 RK3588 原生构建、CTest 和官方权重完整 seq1 回放，核对搜索区间与目标身份，状态 HOLD。
+
+### Handoff
+
+- 本候选仅用于板端试验；未达到全程零 SEARCHING 前不得晋级。
+
+## 2026-12-01T23:16:06+08:00 seq1 局部探针暂定路径失败并撤回
+
+- 试验分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，源码基线 `cfd145668da6ca496c06769835e7d697f9ac2ef9`；本轮将该提交的运行时探针放宽代码与单测恢复到 `c217b02931465f4f21cdd1dc623be711c1d4c34f` 的版本，保留提交历史和所有板端证据。恢复提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询；main、Debug 和正式 handoff 不变。
+- cfd1456 全源码包 `/tmp/nt-visual-cfd1456.tar.gz` SHA-256 `6f0d1f01ce3b0c2f4bf916a810571d2490bfd2a49c19c1655bdafcdb816beb11`，板端 `/home/neardi/Project/SOT/nt-visual-cfd1456` 原生 CTest 26/26，程序 SHA-256 `bc887e9ae2bdbdc9ae825ac0555462b7bf589e9f7005b2d0d4c4db0877f452a4`；沿用同一官方模型、detector、seq1 视频与上一节完整回放命令，显式不保存视频。配置 SHA-256 `0b651748996eb6e07f82755c3263c9efe26892a39b05bcdfc3f044932f856686`，CSV `/home/neardi/Project/SOT/nt-visual-cfd1456/runs/seq1-full.csv` SHA-256 `ae7c2a98d6df5b558c89b6c19c677e0bdb84f8a07625f96e433f24f579b469f3`；2877 帧中 SEARCHING **1502** 帧（903–906、1080–1085、1385–2876）。局部检测框与双模板中心一致、轻微亮度变化只用于暂缓搜索，会让 1376–1384 帧仅框车身局部的观测继续驱动裁剪，之后长时间无法重捕，故该路径失败。逐帧对照图片在主机 `/tmp/nt-probe-late.jpg`，原始 CSV 保留板端。
+- 结论：位置存在性证据不能直接替代完整目标的尺寸和裁剪校正。下一步尝试使用新鲜两次独立 detector 与 Safe 模板做局部验证/纠偏，必须保留错误目标否决，并以整段板端结果及画面核对后才能晋级。状态 HOLD。
+
+### Handoff
+
+- cfd1456 不供下游集成；撤回不改变已保存的失败证据。
+
+## 2026-12-01T23:10:06+08:00 seq1 Safe 接管失败撤回与局部探针候选
+
+- 本轮分支 `codex/visible-target-guard`，工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `f76d17c204f8f651c3073062fbe38407f703286e`；本条随源码和单测提交，结果提交由 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。f76d17c 全源码包 `/tmp/nt-safe-f76d17c.tar.gz` SHA-256 `8cb69243528a0b2be82bd43fe8f892c1774ef47cab523c4363fcb77fc8b9eb43`，板端 `/home/neardi/Project/SOT/nt-safe-f76d17c` 原生 CTest 26/26，程序 SHA-256 `2fc761789cb92d9629a8543b5c4d51a1a7dae48fde27ea2c276eacac8ae4af7e`。沿用官方 NanoTrack、VisDrone9 detector 和同一 `seq1.mov`；命令同上一节，仅目录不同，显式 `--output-video ''`，CSV `/home/neardi/Project/SOT/nt-safe-f76d17c/runs/seq1-full.csv` SHA-256 `36b58fc758812d189a10d59765235d4444ac00bb67bad27a63c35222447f60f1`。2877 帧中 SEARCHING **561** 帧（886–1446），Safe 接管后连续改裁剪反而带离目标，明确失败；原始记录保留。
+- 同一基线 `c217b02` 的单参数亮度阈值对照（`visual_suspect_bright_ratio=0.85`）板端 profile `nt-dual-c217b02/config/rk3588-ten-car-bright85.conf` SHA-256 `e132e9498dc24cd835c7492c7c63f346fc34337a6a0dc89dcdd855b38ef1557f`、入口 `replay-bright85.conf` SHA-256 `967a04dadcd9a2ee9ca57ee3d9ae3c81a0b400ee355c9ea91cca4551f6f586de`；同命令仅改 config 和输出名，CSV `runs/seq1-bright85.csv` SHA-256 `da37575eb8cc92bdc7f956bd1676f80810e12ce13bd9c1d4827e4125e55e9fc1`，SEARCHING **75** 帧，亦未改善。视觉探针不能简单关闭或只调阈值。
+- 本次源码撤回 f76d17c 对 Safe 接管条件的放宽，恢复 c217b02 的算法与测试行为；保留历史证据。新增局部探针“存在性”路径：只有轻微亮度变化、单一近邻 detector、Recent/Safe 中心和框互相印证且响应底线满足时，允许继续 SUSPECTED，不把 detector 尺寸当成遮挡证据，也不授权可信运动或模板更新；严重变暗和多候选仍保留搜索保护。新增轻微变暗、局部小检测框的运行时单测；主机 `cmake --build /tmp/nt-visible-guard-build -j4`、`ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 25/25 PASS，`git diff --check` PASS。下一步独立板端全视频验证，状态 HOLD。
+
+### Handoff
+
+- 两项 A/B 均失败；新局部探针只是待板测候选，不晋级 main/Debug 或生产。
+
+## 2026-12-01T22:58:24+08:00 seq1 双模板板端回放与 Safe 接管修正
+
+- `codex/visible-target-guard` 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `c217b02931465f4f21cdd1dc623be711c1d4c34f`；本轮修改 Safe 暂定接管条件及对应负例单测，随本条提交，结果提交由 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。主机 `cmake --build /tmp/nt-visible-guard-build -j4` 和 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure` 为 25/25 PASS；`git diff --check` PASS。
+- 基线 `c217b02` 在 RK3588 新目录 `/home/neardi/Project/SOT/nt-dual-c217b02` 用 Git archive 全量源码包 `/tmp/nt-dual-c217b02.tar.gz`（SHA-256 `8bacfdbe4c2fa67cff984bbe440036cb7f92f61796c1bcc125ae1b3e83a971d6`）原生编译，CTest 26/26 PASS；二进制 SHA-256 `d67452a8ec8698dbe7f8e2fddfce4733cf9df7776e656cded67b0ca8b2b691b3`。同一官方模型/VisDrone9 detector、`seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`），回放命令为 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --output-video '' --output-boxes runs/seq1-full.csv --session-metadata runs/seq1-full.json`。配置 SHA-256 `6e2c6b495cf801369d7b48b0a5ec07ed803db262383158431528b5faab107e1d`，CSV SHA-256 `fd0fe0a34241c8f8953efd232a9f14445096f3d5d1d8fe29e4540c42ffb77071`；2877 跟踪帧中 SEARCHING 31 帧：906–916、1078–1082、1372–1375、1433–1443。逐帧画面确认 1450–1480 仍为同一白车但框偏大；仅搜索帧数下降不构成目标达成。
+- 同二进制单独复制配置，将 `visual_suspect_bright_ratio` 从 `0.90` 设为 `0.0`（其余配置不变），试验 profile `/home/neardi/Project/SOT/nt-dual-c217b02/config/rk3588-ten-car-no-visual.conf` SHA-256 `f218a13209e962fb94a7d79f9a10f88623a288242c1cb9da3710207912c92097`、入口配置 `replay-no-visual.conf` SHA-256 `bf5e0ec1543aff810185d205b1f53d960a273bb833fbeafaf3964574f0c1246c`。同一命令仅改 `--config config/replay-no-visual.conf` 和输出名 `seq1-no-visual.*`，CSV SHA-256 `2a83619e709727b212a8001acff30d8bb981eebe816e10b22f27655a55e7706a`，SEARCHING **1499** 帧（901–907、1075–1080、1391–2876），故直接关闭视觉探针失败，保留原 profile 和全部输出。
+- 新源码仅在两次独立检测已有新鲜同类存在性佐证、Safe 头响应可靠且与 Recent 位置重叠时，允许 Safe 承接更深的 Recent 响应下降，仍只发布暂定框和裁剪；没有检测佐证的深度崩塌继续进入搜索。下一步用此源码在独立 RK3588 目录重跑完整 seq1，并核查目标身份。原 `c217b02` 的 31 帧方案与无探针对照均 HOLD；main/Debug/生产 handoff 未改。
+
+### Handoff
+
+- 本轮证据用于继续试验，不晋级。
+
+## 2026-12-01T22:47:43+08:00 seq1 双模板暂定跟踪试验源码
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`、分支 `codex/visible-target-guard`，基线 `d2f6a94348ff01cb1c094bad162323a8d8deab04`，开始时干净；本条随试验源码和单测提交，结果提交用 `git log -1 --format=%H -- docs/progress/board-validation.md` 查询。逐帧图像与 `nt-pending-8035595/runs/seq1-full.csv` 显示：889 帧 Recent 已偏到字幕而 Safe 仍覆盖车；1370 和 1432 帧两头均落在车上，却在持续响应下降计时结束后进入 SEARCHING。输入视频及官方模型身份沿用上一节，未切换 g5000。
+- 源码增加两种有界暂定路径：Recent 响应部分下降且 Safe 更强并与其重叠时，Safe 可暂时代替其框与下一帧裁剪；持续低响应但两个模板在位置、尺寸、分数和响应底线内互相印证时，暂缓超时搜索。两者都不把检测或暂定观测写入可信运动、响应基线和模板；真实视觉遮挡、深度响应崩塌、几何失效及暂定运动冲突仍可进入搜索。新增单测覆盖双头一致/分离、Safe 接管与深度崩塌负例。
+- 主机执行 `cmake --build /tmp/nt-visible-guard-build -j4` 与 `ctest --test-dir /tmp/nt-visible-guard-build --output-on-failure`，25/25 PASS；`git diff --check` PASS。此处只有主机编译和合成单测，**没有**本源码的 RK3588 完整回放效果证据；下一步在独立板端目录原生构建、CTest、官方权重 seq1 全解码回放，并目视核对介入帧，未通过前状态 HOLD。main、Debug 与生产 handoff 未改。
+
+### Handoff
+
+- 候选仅供 seq1 板端试验，不晋级正式交付。
+
+## 2026-12-01T22:37:04+08:00 seq1 当前试验版交互启动脚本
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，分支 `codex/visible-target-guard`，源码 `8035595e5eca86eb62b71f8c377fcacf4a5b322b`；本轮开始工作树干净。RK3588 目录 `/home/neardi/Project/SOT/nt-pending-8035595` 的程序 SHA-256 `11b86b362b5a8a037a28a926f74d1a9af2e0e3ddde95949fd17d55a35be84fa6`。从已验证的 f00cd76 试验部署复制 `run-interactive.sh`，脚本 SHA-256 `782ef51fc59e201dbe630c814967208093be878b2b82e2776fcf8c6ef7ef6b56`；将交互配置中的 controller_config 改指本试验目录，配置 SHA-256 `d0fd0c9efbb888dbb03f1b7c09d62fe53621f4bf4de802444f00ff78a0b56916`。未修改程序二进制或旧部署。
+- 交互配置使用视频 `/home/neardi/Project/SOT/seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`）、官方 NanoTrack 模型和既有 VisDrone9 detector，`interactive=true`、`max_frames=100000`、`camera_motion=true`。板端执行 `bash -n run-interactive.sh`、`./run-interactive.sh --help` 均成功。`timeout 15s xvfb-run -a sh -c 'NT_DISPLAY="$DISPLAY" ./run-interactive.sh'` 在本目录达到 `interactive_ready playing=0 initialized=0`，RKNN API `2.1.0`、driver `0.9.8`，显示程序/配置/模型均可启动；无人点击后由 timeout 退出 124，非算法故障。烟测日志 `/tmp/nt-pending-8035595-interactive-smoke.log` SHA-256 `228f1a9a12e54dbf8ed048b7e75f77d9e9e5e74d5de5040f4f31d491143f26a2`，运行目录 `runs/manual-20261201-143642-Jn3Y`。
+- 桌面启动：`cd /home/neardi/Project/SOT/nt-pending-8035595 && ./run-interactive.sh`。按 R 后单击选目标、D 切换 Display/Debug、Esc 取消选择、Q 退出；每次创建独立 `runs/manual-*`，保存 `frames.csv`、`session.json`、`run.log`、`exit_code`，显式不保存视频。真实 GUI 点击仍待用户人工测试。
+- 同一源码此前的完整可解码 seq1 回放结果保留在 `runs/seq1-full.csv`，SHA-256 `92d61535bf9bfe68b653e3be7e90f91d3a7c332205dcdfce67f9bfab77a595e3`：2877 跟踪帧中 SEARCHING 78 帧（889–905、1070–1073、1370–1374、1432–1483），因此“seq1 全程不进入搜索”仍未达到。本次只补启动脚本，不将该候选晋级 main、Debug 或生产 handoff。
+
+### Handoff
+
+- 当前试验版供人工复现和后续诊断；效果状态 HOLD。
 
 
 
@@ -18,6 +1222,38 @@
 
 
 
+
+## 2026-12-01T22:21:30+08:00 seq1 检测存在性临时裁剪试验失败并撤回
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`、分支 `codex/visible-target-guard`，基线 `466565ad014a8a5a0e2eb5ac898d1d29f2a916de`。试验源码 `bb64a6263047632db2243041d9e749f403af7f2d`，板端目录 `/home/neardi/Project/SOT/nt-presence-bb64a62`，二进制 SHA-256 `0527012807606109d9fb94b7df436f15df04b4a7ed6c219c11356421cb47553b`、回放配置 SHA-256 `2caadfa4533fa1e6c85374b7f878d29bfd3d32b844ab35ee939ddf2c2fdb`。官方 NanoTrack/既有 VisDrone9 detector，视频 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。源码包 `/tmp/nt-presence-bb64a62.tar.gz` SHA-256 `18216c3b719cbfc13fda5bb8b9503a53f282d55310a8742bde8c44774a9ba4f9`。主机 CTest 25/25、RK3588 原生 CTest 26/26。
+- 板端 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 100000 --output-video '' --output-boxes runs/seq1-full.csv --session-metadata runs/seq1-full.json` exit0。CSV SHA-256 `968484c556f21156b1d4b17503c03b7061b5b2ada4ea56aa57ca4a68530dc127`，含初始化和0–2876跟踪帧；SEARCHING 636帧，区间645–705及870–1444，后者连续575帧。说明检测框直接改变下一帧临时裁剪会严重带离目标，本候选明确失败。`ffprobe` 元数据 nb_frames=2986，实际 `-count_frames` 为2877；程序处理到实际可解码末帧。
+- 已通过提交 `97179a39e6c464324a50dc8ba614e141526eb2e1` 撤回 `bb64a62`，保留试验提交和原始板端工件。下一步只用两次独立检测证明目标存在，暂缓状态升级；检测尺寸不一致时不直接改 NanoTrack 裁剪，继续检验中心/身份与完整视频。旧 Debug/main 和生产 handoff 未改变。
+
+### Handoff
+
+- 本次试验 HOLD，不交给生产。
+
+## 2026-12-01T22:06:25+08:00 试验版 RK3588 交互启动脚本
+
+- 分支 `codex/visible-target-guard`、工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，基线 `c0096732dcbdb40388a8abfcc43b5a55acd21c71`，开始时工作树干净。本次仅向板端 `/home/neardi/Project/SOT/nt-visible-guard-f00cd76` 增加 `run-interactive.sh` 和 `config/interactive.conf`：从已核验 Debug 部署复制脚本及用户当前交互配置，再将 `controller_config` 指向本试验目录。程序 `bin/nanotrack_v3` SHA-256 `4a7f4143e3451b3b78ea6a4f4eb064aa842cfc19bdcbbc216334ce931936d34d` 不变，源码仍为 `f00cd76`；脚本 SHA-256 `782ef51fc59e201dbe630c814967208093be878b2b82e2776fcf8c6ef7ef6b56`，交互配置 SHA-256 `a9ed55b16428bff9cc5529047d9c8ea928d7618f12606174df8eebf2b3cc94c2`。
+- 配置读取 `video=/home/neardi/Project/SOT/seq1.mov`，该视频 SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`；官方权重目录 `/home/neardi/Project/SOT/nt-ten-target-33f34ba/assets/models`，`interactive=true`、`max_frames=100000`、`camera_motion=true`。命令：`cd /home/neardi/Project/SOT/nt-visible-guard-f00cd76 && ./run-interactive.sh`。脚本每次建立 `runs/manual-*`，保存 frames.csv、session.json、run.log、exit_code，显式 `--output-video ''` 不录视频。`R` 单击选目标，`D` 切视图，`Esc` 取消，`Q` 退出。
+- 板端实际检查 `bash -n run-interactive.sh`、`./run-interactive.sh --help`、配置路径读取及三个工件 SHA-256 均成功。首次读取配置时尝试 `rg`，因板端未安装而退出127；随后改用 `awk` 重做并 exit0。此处是脚本与配置验证，GUI人工点击尚未执行。试验算法完整视频回归仍为 HOLD，main/Debug 未改变。
+
+### Handoff
+
+- 本次脚本只用于试验版人工测试，不改变既有生产 handoff。
+
+## 2026-12-01T21:42:18+08:00 可见目标检测佐证试验 HOLD
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/visible-target-guard`，分支 `codex/visible-target-guard`，基线 Debug@`659f65b812c80e6ae953ff7710181cd0e38d7a86`；候选代码提交 `05f9342a491f0fd0be3e9bbe8f6fa0f60d3a66ff`、`f00cd76`。改动让两个已确认检测支持下的低响应 Recent 留在 SUSPECTED 并继续围绕观察框裁剪；不更新可信运动和模板。主机 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-visible-guard-build -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON`、`cmake --build ... -j4`、`ctest --test-dir ... --output-on-failure` 均成功，25/25。
+- RK3588 板端目录 `/home/neardi/Project/SOT/nt-visible-guard-f00cd76`，原生构建及 CTest 26/26；程序 SHA-256 `4a7f4143e3451b3b78ea6a4f4eb064aa842cfc19bdcbbc216334ce931936d34d`。回放配置 `config/replay.conf` SHA-256 `06c4f40c2d323127f20a5e4826dc41a5dddf5f9d9cbbcbae0f3bcf4de5e0ff58`，输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`，官方 NanoTrack 模型和既有 VisDrone9 detector；源代码与板端 binary 绑定到上述提交。板端运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 585.636719,433.198303,92.070496,90.182373 --detector-class-id 2 --max-frames 2876 --output-video '' --output-boxes runs/full.csv --session-metadata runs/full.json`，输出 CSV 0–2876 帧，SHA-256 `a20fa196c8ffd0215d1774794c95fbf8e8e201e125ffabdf07b45153d8c9b2da`。RKNN API/driver 见 session metadata；无视频输出。
+- 500帧小样：旧二进制同输入回放 SEARCHING 42帧（395–436），首版候选36帧（401–436），第二版0帧；第二版在391–445附近保持目标附近暂定框，500帧 CSV SHA-256 `751657081936f546ccf853844981e25b3670d3ca79b03053c47a31f4f12fade1`。异步 detector 完成时序使小样搜索起点与人工运行的391帧不完全相同，比较结论只限于观察到的运行。
+- 全长候选 **HOLD**：SEARCHING 147帧，分别为849–891、1073–1077、1374–1378、1440–1533；SUSPECTED 284帧，accepted 2446帧。原人工运行的同视频记录 `runs/manual-20261201-121745-4KUo/frames.csv` 为 SEARCHING 77帧、SUSPECTED 62帧、accepted 2738帧，五次搜索起点391/933/1070/1366/1435。两次初始化路径及异步时序不同，数值不可作严格同序列 A/B 优劣评分，但全长候选已经出现 94 帧长搜索，不能晋级。此次无逐帧正式真值，未判定所有 accepted 框的身份正确性。
+- 下一步：把“检测证明目标存在”和“Recent 框可用”分开；对尺寸不一致的候选用临时局部核验，失败时不污染主裁剪。对真实遮挡和同类竞争做正式真值回归后再考虑新候选。main、Debug、协调契约及生产 handoff 未改变。
+
+### Handoff
+
+- 请协调者保持现有 main/Debug 基线；本试验为 HOLD，不交给生产交叉编译。
 
 ## 2026-12-01T20:07:09+08:00 单窗口 Debug 已在 RK3588 独立部署
 

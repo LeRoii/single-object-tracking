@@ -5,6 +5,8 @@
 #include "detector_adapter.hpp"
 #include "interactive_control.hpp"
 #include "interactive_debug_overlay.hpp"
+#include "synchronous_detector_adapter.hpp"
+#include "detector_crop.hpp"
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
 #include "target_class_session.hpp"
@@ -546,8 +548,14 @@ int main(int argc, char** argv) {
       auto engine =
           std::make_unique<nanotrack::YoloRknnEngine>(detector_config);
       yolo_engine = engine.get();
-      detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
+      auto async_detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
           std::move(engine));
+      if (options.synchronous_detector) {
+        detector = std::make_unique<nanotrack::SynchronousDetectorAdapter>(
+            std::move(async_detector));
+      } else {
+        detector = std::move(async_detector);
+      }
     }
     const std::vector<std::string> no_detector_labels;
     const auto& detector_labels =
@@ -732,7 +740,8 @@ int main(int argc, char** argv) {
     std::string shutdown_reason = "completed";
     auto previous_frame_start = std::chrono::steady_clock::now();
     std::cout << "REPLAY fps_cap=" << options.replay_fps
-              << " timestamp_source=video catch_up=false\n";
+              << " timestamp_source=video catch_up=false"
+              << " detector_synchronous=" << options.synchronous_detector << '\n';
     while (true) {
       const bool frame_limit_reached =
           options.max_frames && tracked_count >= options.max_frames;
@@ -778,7 +787,8 @@ int main(int argc, char** argv) {
             nanotrack::InitializationClassSelection selection;
             const nanotrack::DetectorRequest request{
                 source_frame, timestamp_ms,
-                nanotrack::BBox{0, 0, float(frame.cols), float(frame.rows)},
+                nanotrack::detector_crop_roi(click.point->x, click.point->y,
+                                              frame.cols, frame.rows),
                 std::numeric_limits<std::size_t>::max(), 0,
                 nanotrack::DetectorRequestPurpose::kInitialization};
             if (detector->available() && !detector_labels.empty()) {
@@ -906,6 +916,80 @@ int main(int argc, char** argv) {
           std::cout << " proposal=" << b.x << ',' << b.y << ',' << b.width << ',' << b.height;
         }
         std::cout << '\n';
+      }
+      if (runtime.controller().config().detector_full_object_crop_enabled &&
+          (result.full_object_crop_applied || result.full_object_crop_confirmed ||
+           result.full_object_crop_hits > 0 ||
+           result.full_object_tracker_reanchored)) {
+        std::cout << "FULL_OBJECT_CROP frame=" << source_frame
+                  << " applied=" << result.full_object_crop_applied
+                  << " confirmed=" << result.full_object_crop_confirmed
+                  << " reanchored=" << result.full_object_tracker_reanchored
+                  << " hits=" << result.full_object_crop_hits;
+        if (result.full_object_crop_proposal) {
+          const auto& box = *result.full_object_crop_proposal;
+          std::cout << " proposal=" << box.x << ',' << box.y << ','
+                    << box.width << ',' << box.height;
+        }
+        std::cout << " accepted=" << result.output.accepted
+                  << " phase=" << nanotrack::to_string(result.output.tracking_phase)
+                  << '\n';
+      }
+      if (result.suspected_detector_crop_confirmed ||
+          result.suspected_detector_crop_applied) {
+        std::cout << "SUSPECTED_DETECTOR_CROP frame=" << source_frame
+                  << " confirmed=" << result.suspected_detector_crop_confirmed
+                  << " applied=" << result.suspected_detector_crop_applied;
+        if (result.suspected_detector_crop_bbox) {
+          const auto& box = *result.suspected_detector_crop_bbox;
+          std::cout << " crop=" << box.x << ',' << box.y << ','
+                    << box.width << ',' << box.height;
+        }
+        std::cout << " accepted=" << result.output.accepted
+                  << " phase=" << nanotrack::to_string(result.output.tracking_phase)
+                  << '\n';
+      }
+      if (result.guard_batch_received || result.visual_probe_ran ||
+          result.guard_short_gap_bridge) {
+        std::cout << "SUSPECT_EVIDENCE frame=" << source_frame
+                  << " guard_active=" << result.guard_stream_active
+                  << " guard_batch=" << result.guard_batch_received
+                  << " guard_fresh=" << result.guard_batch_fresh
+                  << " guard_short_gap_bridge=" << result.guard_short_gap_bridge
+                  << " raw_pair_detector_presence=" << result.raw_pair_detector_presence
+                  << " visual_raw_pair_crop_refreshed="
+                  << result.visual_raw_pair_crop_refreshed
+                  << " source_found=" << result.guard_source_observation_found
+                  << " trace=" << result.guard_trace_continuous
+                  << " matches=" << result.guard_matching_candidates
+                  << " source_iou=" << result.guard_best_source_iou.value_or(-1.0F)
+                  << " current_iou=" << result.guard_best_current_iou.value_or(-1.0F)
+                  << " aligned_iou=" << result.guard_best_aligned_iou.value_or(-1.0F)
+                  << " confidence=" << result.guard_best_confidence.value_or(-1.0F)
+                  << " hits=" << result.suspected_detector_guard_hits
+                  << " applied=" << result.suspected_detector_guard_applied
+                  << " visual_probe=" << result.visual_probe_ran
+                  << " visual_hit=" << result.visual_probe_hit
+                  << " visual_candidates=" << result.visual_probe_nearby_candidates
+                  << " visual_iou=" << result.visual_probe_nearest_iou_recent.value_or(-1.0F)
+                  << " visual_confidence=" << result.visual_probe_nearest_confidence.value_or(-1.0F)
+                  << " visual_corrob=" << result.visual_probe_target_corrob
+                  << " visual_pair_presence=" << result.visual_probe_pair_presence
+                  << " visual_weak_pair_presence=" << result.visual_probe_weak_pair_presence
+                  << " decoded_pair=" << result.visual_probe_decoded_pair_corrob
+                  << " accepted=" << result.output.accepted
+                  << " reason=" << result.output.state_change_reason << '\n';
+      }
+      if (result.display_guard_candidate_bbox) {
+        const auto& box = *result.display_guard_candidate_bbox;
+        std::cout << "DISPLAY_GUARD_CORRECTION frame=" << source_frame
+                  << " detector_bbox=" << box.x << ',' << box.y << ','
+                  << box.width << ',' << box.height
+                  << " tracking_bbox=" << result.output.tracking_bbox.x << ','
+                  << result.output.tracking_bbox.y << ','
+                  << result.output.tracking_bbox.width << ','
+                  << result.output.tracking_bbox.height
+                  << " snap=" << result.display_guard_reanchored << '\n';
       }
       if (result.detector.request_submitted) ++detector_request_count;
       if (result.detector.batch_received) {

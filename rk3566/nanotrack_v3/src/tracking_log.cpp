@@ -80,6 +80,8 @@ const char* acceptance_path_name(AcceptedObservationPath path) {
       return "occlusion_probe_recovery";
     case AcceptedObservationPath::kSearchReacquisition:
       return "search_reacquisition";
+    case AcceptedObservationPath::kPairedTrackletReanchor:
+      return "paired_tracklet_reanchor";
   }
   return "unknown";
 }
@@ -1082,6 +1084,42 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   row.tracker_ms = result.tracker_ms;
   row.runtime_ms = result.runtime_ms;
   row.note = note;
+  if (result.visual_local_probe_crop) {
+    if (!row.note.empty()) row.note += ";";
+    const auto& crop = *result.visual_local_probe_crop;
+    row.note += "VISUAL_LOCAL_PROBE(crop=" + number(crop.x) + "," +
+        number(crop.y) + "," + number(crop.width) + "," +
+        number(crop.height) + ";ms=" + number(result.visual_local_probe_ms);
+    for (const auto& observation : result.visual_local_probe_observations) {
+      if (observation.template_kind != TemplateKind::kRecent &&
+          observation.template_kind != TemplateKind::kSafe) continue;
+      const auto& box = observation.bbox;
+      const auto& metrics = observation.metrics;
+      row.note += observation.template_kind == TemplateKind::kRecent
+          ? ";recent=" : ";safe=";
+      row.note += number(box.x) + "," + number(box.y) + "," +
+          number(box.width) + "," + number(box.height) + "," +
+          number(metrics.raw_score) + "," + number(metrics.psr) + "," +
+          number(metrics.apce) + "," + number(metrics.peak_margin);
+    }
+    for (const auto& observation : result.visual_primary_observations) {
+      if (observation.template_kind != TemplateKind::kRecent &&
+          observation.template_kind != TemplateKind::kSafe) continue;
+      const auto& box = observation.bbox;
+      row.note += observation.template_kind == TemplateKind::kRecent
+          ? ";primary_recent=" : ";primary_safe=";
+      row.note += number(box.x) + "," + number(box.y) + "," +
+          number(box.width) + "," + number(box.height);
+    }
+    row.note += ";verified=" + std::to_string(result.visual_local_verified);
+    row.note += ";error=" +
+        std::to_string(!result.visual_local_probe_error.empty()) + ")";
+  }
+  if (result.visual_local_crop_reused) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "VISUAL_LOCAL_CROP_REUSED(verified=" +
+        std::to_string(result.visual_local_verified) + ")";
+  }
   if (result.guard_stream_active || result.guard_batch_received) {
     if (!row.note.empty()) row.note += ";";
     row.note += "SUSPECTED_GUARD(stream=" + std::to_string(result.guard_stream_active) +
@@ -1329,6 +1367,16 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "DETECTOR_TRACKING_SIZE_CONFIRMED";
   }
+  if (result.detector_verified_scale_applied) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "DETECTOR_VERIFIED_SCALE";
+  }
+  if (output.recovery_probation_detector_support) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PROBATION_DETECTOR_SUPPORT(source=" +
+        std::to_string(result.plan.recovery_probation_detector_source_frame_id.value_or(0)) +
+        ";hits=" + std::to_string(output.recovery_probation_detector_hits) + ")";
+  }
   if (output.recovery_supported_center_fused) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_SUPPORTED_CENTER_FUSED";
@@ -1355,10 +1403,28 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += "TENTATIVE_VISUAL_CROP(bbox=" + number(crop.x) + "," +
         number(crop.y) + "," + number(crop.width) + "," + number(crop.height) + ")";
   }
+  if (result.raw_pair_detector_presence) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RAW_PAIR_DETECTOR_PRESENCE";
+  }
+  if (result.tracking_safe_retry) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "TRACKING_SAFE_RETRY";
+  }
+  if (result.visual_raw_pair_crop_refreshed) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "VISUAL_RAW_PAIR_CROP_REFRESHED";
+  }
   if (result.visual_probe_ran) {
     if (!row.note.empty()) row.note += ";";
     row.note += "VISUAL_PROBE(hit=";
     row.note += result.visual_probe_hit ? "1" : "0";
+    row.note += ";decoded_pair=";
+    row.note += result.visual_probe_decoded_pair_corrob ? "1" : "0";
+    row.note += ";decoded_pair_presence=";
+    row.note += result.visual_probe_decoded_pair_presence ? "1" : "0";
+    row.note += ";tracklet=";
+    row.note += result.visual_probe_tracklet_supported_hit ? "1" : "0";
     row.note += ";target_corrob=";
     row.note += result.visual_probe_target_corrob ? "1" : "0";
     row.note += ";near=" + std::to_string(result.visual_probe_nearby_candidates);

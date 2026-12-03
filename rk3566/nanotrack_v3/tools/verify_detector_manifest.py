@@ -136,14 +136,18 @@ def _validate_training(value: Any) -> None:
         raise ManifestError("training.repository.commit must be hexadecimal") from error
 
 
-def _validate_input(input_tensor: Dict[str, Any]) -> None:
+def _validate_input(input_tensor: Dict[str, Any]) -> int:
     _require_keys(
         input_tensor,
         ("name", "shape", "dtype", "layout", "color_order", "pad_value"),
         "input",
     )
-    if input_tensor["shape"] != [1, 640, 640, 3]:
-        raise ManifestError("input shape must be [1, 640, 640, 3]")
+    shape = input_tensor["shape"]
+    if (not isinstance(shape, list) or len(shape) != 4 or
+            shape[0] != 1 or shape[3] != 3 or
+            not isinstance(shape[1], int) or isinstance(shape[1], bool) or
+            shape[1] < 32 or shape[1] % 32 or shape[2] != shape[1]):
+        raise ManifestError("input shape must be square NHWC with side divisible by 32")
     if input_tensor["dtype"] != "uint8":
         raise ManifestError("input dtype must be uint8")
     if input_tensor["layout"] != "NHWC":
@@ -152,6 +156,7 @@ def _validate_input(input_tensor: Dict[str, Any]) -> None:
         raise ManifestError("input color_order must be RGB")
     if input_tensor["pad_value"] != 114:
         raise ManifestError("input pad_value must be 114")
+    return shape[1]
 
 
 def _expected_roles(include_score_sum: bool) -> list[str]:
@@ -163,7 +168,8 @@ def _expected_roles(include_score_sum: bool) -> list[str]:
     return roles
 
 
-def _validate_outputs(outputs: Any, class_count: int, dfl_bins: int) -> None:
+def _validate_outputs(outputs: Any, class_count: int, dfl_bins: int,
+                      input_size: int) -> None:
     if not isinstance(outputs, list) or len(outputs) not in (6, 9):
         raise ManifestError("outputs must declare exactly six or nine tensors")
     roles = []
@@ -186,7 +192,7 @@ def _validate_outputs(outputs: Any, class_count: int, dfl_bins: int) -> None:
     for tensor in outputs:
         role = tensor["role"]
         stride = int(role.rsplit("s", 1)[1])
-        grid = 640 // stride
+        grid = input_size // stride
         if role.startswith("box_"):
             channels = 4 * dfl_bins
         elif role.startswith("class_"):
@@ -270,7 +276,7 @@ def load_and_verify_manifest(
         raise ManifestError("conversion.mean_values must be [[0, 0, 0]]")
     if conversion["std_values"] != [[255.0, 255.0, 255.0]]:
         raise ManifestError("conversion.std_values must be [[255, 255, 255]]")
-    _validate_input(input_tensor)
+    input_size = _validate_input(input_tensor)
 
     class_count = manifest["class_count"]
     dfl_bins = manifest["dfl_bins"]
@@ -280,7 +286,7 @@ def load_and_verify_manifest(
         raise ManifestError("dfl_bins must be an integer greater than one")
     if labels["count"] != class_count:
         raise ManifestError("labels count must equal class_count")
-    _validate_outputs(manifest["outputs"], class_count, dfl_bins)
+    _validate_outputs(manifest["outputs"], class_count, dfl_bins, input_size)
 
     resolved_model = _artifact_path(manifest_path, artifact["file"], model_path, "model")
     resolved_labels = _artifact_path(manifest_path, labels["file"], labels_path, "labels")

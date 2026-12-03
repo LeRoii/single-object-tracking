@@ -51,6 +51,27 @@ int main() {
       "1920x1080"};
   const Options options = parse_options(valid);
   expect_true(options.replay_fps == 0.0, "replay pacing is opt-in");
+  expect_true(!options.synchronous_detector,
+              "detector scheduling remains asynchronous by default");
+  {
+    auto command = valid;
+    command.insert(command.end(), {"--detector-model", "/tmp/detector.rknn",
+                                   "--detector-manifest", "/tmp/detector.json",
+                                   "--detector-labels", "/tmp/labels.txt",
+                                   "--synchronous-detector"});
+    expect_true(parse_options(command).synchronous_detector,
+                "replay can opt into synchronous detector timing");
+    auto duplicate = command;
+    duplicate.push_back("--synchronous-detector");
+    expect_throws([&] { parse_options(duplicate); }, "duplicate sync flag rejected");
+    command.push_back("--interactive");
+    expect_true(parse_options(command).synchronous_detector,
+                "interactive display can opt into current-frame detection");
+    auto missing_model = valid;
+    missing_model.push_back("--synchronous-detector");
+    expect_throws([&] { parse_options(missing_model); },
+                  "sync mode requires a real detector model");
+  }
   expect_true(!options.camera_motion, "camera motion is opt-in");
   for (const std::string setting : {"true", "false", "yes", "1", "", "TRUE"}) {
     auto command=valid; command.insert(command.end(), {"--camera-motion", setting});

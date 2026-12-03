@@ -152,6 +152,10 @@ void set_value(ControllerConfig& config,
   else if (key == "visual_suspect_max_center_px") config.visual_suspect_max_center_px = parse_float(key, value);
   else if (key == "visual_suspect_consecutive_frames") config.visual_suspect_consecutive_frames = parse_int(key, value);
   else if (key == "suspected_detector_guard_enabled") config.suspected_detector_guard_enabled = parse_bool(key, value);
+  else if (key == "suspected_tracklet_hold_enabled") config.suspected_tracklet_hold_enabled = parse_bool(key, value);
+  else if (key == "tracking_safe_retry_enabled") config.tracking_safe_retry_enabled = parse_bool(key, value);
+  else if (key == "visual_probe_tracker_diagnostic_enabled") config.visual_probe_tracker_diagnostic_enabled = parse_bool(key, value);
+  else if (key == "visual_probe_tracker_recovery_enabled") config.visual_probe_tracker_recovery_enabled = parse_bool(key, value);
   else if (key == "search_preserve_held_trend_enabled") config.search_preserve_held_trend_enabled = parse_bool(key, value);
   else if (key == "corroborated_motion_history_enabled") config.corroborated_motion_history_enabled = parse_bool(key, value);
   else if (key == "recovery_confident_motion_gate_enabled") config.recovery_confident_motion_gate_enabled = parse_bool(key, value);
@@ -163,6 +167,7 @@ void set_value(ControllerConfig& config,
   else if (key == "detector_aligned_initialization_enabled") config.detector_aligned_initialization_enabled = parse_bool(key, value);
   else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
   else if (key == "tracking_instance_guide_prefetch_enabled") config.tracking_instance_guide_prefetch_enabled = parse_bool(key, value);
+  else if (key == "detector_full_object_crop_enabled") config.detector_full_object_crop_enabled = parse_bool(key, value);
   else if (key == "tracking_instance_guide_max_age_ms") config.tracking_instance_guide_max_age_ms = parse_integer(key, value);
   else if (key == "suspected_detector_guard_min_confidence") config.suspected_detector_guard_min_confidence = parse_float(key, value);
   else if (key == "suspected_detector_guard_min_iou") config.suspected_detector_guard_min_iou = parse_float(key, value);
@@ -739,10 +744,15 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.visual_suspect_bright_ratio << '|'
          << config.visual_suspect_min_confidence << '|'
          << config.suspected_detector_guard_enabled << '|'
+         << config.suspected_tracklet_hold_enabled << '|'
+         << config.tracking_safe_retry_enabled << '|'
+         << config.visual_probe_tracker_diagnostic_enabled << '|'
+         << config.visual_probe_tracker_recovery_enabled << '|'
          << config.detector_identity_enabled << '|'
          << config.detector_aligned_initialization_enabled << '|'
          << config.tracking_instance_guide_enabled << '|'
          << config.tracking_instance_guide_prefetch_enabled << '|'
+         << config.detector_full_object_crop_enabled << '|'
          << config.tracking_instance_guide_max_age_ms << '|'
          << config.recovery_motion_audit_enabled << '|'
          << config.frozen_motion_position_reanchor_enabled << '|'

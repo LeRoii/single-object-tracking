@@ -97,6 +97,39 @@ void AdaptiveDisplayBox::initialize(const BBox& tracking_bbox,
   }
 }
 
+void AdaptiveDisplayBox::reanchor_to_detector(const BBox& detector_bbox,
+                                               const BBox& tracking_bbox) {
+  display_bbox_ = clip_bbox(detector_bbox, frame_size_.width, frame_size_.height);
+  last_trusted_bbox_ = display_bbox_;
+  set_transform(tracking_bbox, display_bbox_, 1.0F);
+  pending_candidate_.reset();
+  pending_confirmations_ = 0;
+  reacquisition_blend_remaining_ = 0;
+  recognized_return_blend_frames_ = 0;
+  stability_targets_.clear();
+  stability_raw_targets_.clear();
+  stability_pending_jump_.reset();
+}
+
+bool AdaptiveDisplayBox::ingest_confirmed_guard(const BBox& detector_bbox,
+                                                 const ControllerOutput& output,
+                                                 bool snap) {
+  if (!initialized_ || !config_.adaptive_display_enabled ||
+      !output.accepted || output.tracking_phase != TrackingPhase::kTracking ||
+      !valid_box(detector_bbox) || !valid_box(output.tracking_bbox)) return false;
+  if (snap) {
+    reanchor_to_detector(detector_bbox, output.tracking_bbox);
+  } else {
+    set_transform(output.tracking_bbox,
+                  clip_bbox(detector_bbox, frame_size_.width, frame_size_.height),
+                  config_.display_detector_blend_alpha);
+    pending_candidate_.reset();
+    pending_confirmations_ = 0;
+  }
+  correction_applied_ = true;
+  return true;
+}
+
 void AdaptiveDisplayBox::capture_static_anchor(const ImageView& image,
                                                 const BBox& tracking_bbox) {
   if (!image.data || image.channels != 3 ||
@@ -275,11 +308,17 @@ std::optional<BBox> AdaptiveDisplayBox::select_candidate(
   for (const DetectorCandidate& candidate : batch.candidates) {
     if (candidate.class_id != *class_id || !valid_box(candidate.bbox)) continue;
     const BBox clipped = clip_bbox(candidate.bbox, frame_size_.width, frame_size_.height);
-    if (clipped.width <= 0.0F || clipped.height <= 0.0F ||
-        tx < clipped.x || tx > clipped.x + clipped.width ||
-        ty < clipped.y || ty > clipped.y + clipped.height) continue;
-    const float score = 0.7F * intersection_over_union(expected, padded(clipped, class_id)) +
-                        0.3F * candidate.confidence;
+    if (clipped.width <= 0.0F || clipped.height <= 0.0F) continue;
+    const float distance = std::hypot(tx - center_x(clipped),
+                                      ty - center_y(clipped));
+    // The detector can be a frame behind the tracker. A slightly displaced
+    // tracker center must not make the correct, shrinking object invisible.
+    const float scale = std::max(24.0F,
+        std::hypot(clipped.width, clipped.height));
+    if (distance > 0.65F * scale) continue;
+    const float score = 0.50F * (1.0F - distance / scale) +
+                        0.30F * intersection_over_union(expected, padded(clipped, class_id)) +
+                        0.20F * candidate.confidence;
     if (score > best_score) {
       runner_score = best_score;
       best_score = score;

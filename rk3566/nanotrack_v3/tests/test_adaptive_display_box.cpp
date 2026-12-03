@@ -86,6 +86,32 @@ void test_detector_envelope_and_initialization() {
               "unknown classes do not schedule display detector refreshes");
 }
 
+void test_confirmed_guard_restores_display_after_suspicion() {
+  using namespace nanotrack;
+  auto value = config();
+  value.display_max_size_step_ratio = 0.05F;
+  AdaptiveDisplayBox display(value);
+  const BBox tracking{80, 80, 30, 30};
+  const auto target = established(2, tracking);
+  display.initialize(tracking, target, FrameSize{300, 300});
+  auto output = tracking_output(tracking);
+  expect_true(display.ingest_confirmed_guard(BBox{75, 75, 90, 90}, output, false),
+              "confirmed guard result updates display transform");
+  AdaptiveDisplayDiagnostics diagnostics;
+  display.update(output, target, diagnostics);
+  expect_true(display.current().width > tracking.width,
+              "confirmed guard result changes display size");
+  expect_true(display.ingest_confirmed_guard(BBox{82, 81, 29, 31}, output, true),
+              "confirmed return from suspicion reanchors display");
+  display.update(output, target, diagnostics);
+  expect_true(close(display.current().width, 29.0F) &&
+                  close(display.current().height, 31.0F),
+              "reanchor clears the old large display transform");
+  output.accepted = false;
+  expect_true(!display.ingest_confirmed_guard(BBox{75, 75, 90, 90}, output, false),
+              "unaccepted observation cannot update display");
+}
+
 void test_confirmation_and_search_freeze() {
   using namespace nanotrack;
   auto value = config();
@@ -771,8 +797,48 @@ void test_static_image_anchor_releases_on_local_edge_motion() {
 
 }  // namespace
 
+void test_detector_recovers_slightly_outside_tracker_center() {
+  using namespace nanotrack;
+  auto value = config();
+  value.display_detector_blend_alpha = 1.0F;
+  value.display_max_size_step_ratio = 1.0F;
+  value.display_center_smoothing_alpha = 1.0F;
+  AdaptiveDisplayBox display(value);
+  const BBox tracked{100, 80, 40, 40};
+  TargetClassState target = established(2, tracked);
+  target.selected_candidate.reset();
+  display.initialize(tracked, target, FrameSize{300, 200});
+  ControllerOutput output = tracking_output(tracked);
+  DetectorBatch batch;
+  batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+  batch.candidates = {{BBox{80, 85, 35, 30}, 0.9F, 2}};
+  AdaptiveDisplayDiagnostics diagnostics;
+  batch.source_frame_id = 1;
+  display.ingest(batch, output, target);
+  display.update(output, target, diagnostics);
+  batch.source_frame_id = 2;
+  display.ingest(batch, output, target);
+  display.update(output, target, diagnostics);
+  expect_true(diagnostics.correction_applied,
+              "consistent car detection can correct a displaced tracker center");
+  // A second nearby car must still prevent an ambiguous correction.
+  AdaptiveDisplayBox ambiguous(value);
+  ambiguous.initialize(tracked, target, FrameSize{300, 200});
+  batch.candidates.push_back({BBox{82, 85, 35, 30}, 0.9F, 2});
+  batch.source_frame_id = 1;
+  ambiguous.ingest(batch, output, target);
+  ambiguous.update(output, target, diagnostics);
+  batch.source_frame_id = 2;
+  ambiguous.ingest(batch, output, target);
+  ambiguous.update(output, target, diagnostics);
+  expect_true(!diagnostics.correction_applied,
+              "nearby ambiguous car detections do not correct the display");
+}
+
 int main() {
+  test_detector_recovers_slightly_outside_tracker_center();
   test_detector_envelope_and_initialization();
+  test_confirmed_guard_restores_display_after_suspicion();
   test_confirmation_and_search_freeze();
   test_confirmed_detector_box_has_no_extra_margin();
   test_car_detector_center_and_size_are_display_targets();

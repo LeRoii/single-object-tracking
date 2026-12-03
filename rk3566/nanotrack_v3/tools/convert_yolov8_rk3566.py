@@ -66,6 +66,7 @@ def build_detector_manifest(
     host_os: str,
     output_count: int,
     target_platform: str,
+    input_size: int = 640,
     training_checkpoint: Path | None = None,
     training_repository: str | None = None,
     training_commit: str | None = None,
@@ -80,7 +81,10 @@ def build_detector_manifest(
     if output_count not in (6, 9):
         raise ValueError("output_count must be 6 or 9")
     outputs = []
-    for stride, grid in ((8, 80), (16, 40), (32, 20)):
+    if input_size < 32 or input_size % 32:
+        raise ValueError("input_size must be a positive multiple of 32")
+    for stride in (8, 16, 32):
+        grid = input_size // stride
         outputs.extend(
             (
                 _output_tensor(f"box_s{stride}", 64, grid),
@@ -134,7 +138,7 @@ def build_detector_manifest(
         },
         "input": {
             "name": "images",
-            "shape": [1, 640, 640, 3],
+            "shape": [1, input_size, input_size, 3],
             "dtype": "uint8",
             "layout": "NHWC",
             "color_order": "RGB",
@@ -231,6 +235,7 @@ def _convert(arguments: argparse.Namespace) -> None:
         host_os=platform.platform(),
         output_count=arguments.output_count,
         target_platform=arguments.target,
+        input_size=arguments.input_size,
         training_checkpoint=arguments.training_checkpoint,
         training_repository=arguments.training_repository,
         training_commit=arguments.training_commit,
@@ -259,6 +264,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-commit")
     parser.add_argument("--target", choices=SUPPORTED_RKNN_TARGETS, default="rk3566")
     parser.add_argument("--output-count", type=int, choices=(6, 9), default=9)
+    parser.add_argument("--input-size", type=int, default=640)
     parser.add_argument("--training-checkpoint", type=Path)
     parser.add_argument("--training-repository")
     parser.add_argument("--training-commit")
