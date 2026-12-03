@@ -949,6 +949,12 @@ int main(int argc, char** argv) {
                   << " phase=" << nanotrack::to_string(result.output.tracking_phase)
                   << '\n';
       }
+      if (result.detector_scale_probe_attempted) {
+        std::cout << "DETECTOR_SCALE_PROBE frame=" << source_frame
+                  << " verified=" << result.detector_scale_probe_verified
+                  << " accepted=" << result.output.accepted
+                  << " reason=" << result.output.motion_gate_reason << '\n';
+      }
       if (result.guard_batch_received || result.visual_probe_ran ||
           result.guard_short_gap_bridge) {
         std::cout << "SUSPECT_EVIDENCE frame=" << source_frame

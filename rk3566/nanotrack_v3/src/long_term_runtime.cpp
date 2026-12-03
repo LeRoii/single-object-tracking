@@ -659,6 +659,86 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         result.tracking_safe_retry = true;
       }
     }
+    // A pair of independent display detections can identify an oversized
+    // tracker crop even when detector/tracker IoU is small. Test the detector
+    // scale with both existing NanoTrack templates before changing state.
+    if (confirmed_tracking_size_candidate_ &&
+        confirmed_tracking_size_source_ms_ &&
+        result.plan.tracking_phase == TrackingPhase::kTracking &&
+        !controller_.recent_probation_ && !controller_.recovery_probation_ &&
+        !result.full_object_crop_applied && !result.instance_guide_applied &&
+        !result.tracking_safe_retry &&
+        timestamp_ms >= *confirmed_tracking_size_source_ms_ &&
+        timestamp_ms - *confirmed_tracking_size_source_ms_ <=
+            guard_config.detector_stale_ms) {
+      const auto& detection = *confirmed_tracking_size_candidate_;
+      const auto& trusted = controller_.current_bbox();
+      const auto distance = [](const BBox& a, const BBox& b) {
+        return std::hypot(a.x + 0.5F * a.width - b.x - 0.5F * b.width,
+                          a.y + 0.5F * a.height - b.y - 0.5F * b.height);
+      };
+      if (detection.width <= 0.70F * trusted.width &&
+          detection.height <= 0.70F * trusted.height &&
+          distance(detection, trusted) <=
+              0.25F * std::hypot(trusted.width, trusted.height)) {
+        result.detector_scale_probe_attempted = true;
+        auto probe_plan = result.plan;
+        probe_plan.tentative_visual_crop = clip_bbox(
+            {detection.x - 0.10F * detection.width,
+             detection.y - 0.10F * detection.height,
+             1.20F * detection.width, 1.20F * detection.height},
+            image.width, image.height);
+        probe_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+        TemplateHeadExecution probe_heads;
+        const auto probe = tracker_.infer(image, probe_plan, probe_heads);
+        const auto head = [&](TemplateKind kind) {
+          return std::find_if(probe.begin(), probe.end(),
+              [kind](const TrackerObservation& observation) {
+                return observation.template_kind == kind;
+              });
+        };
+        const auto a = head(TemplateKind::kRecent);
+        const auto b = head(TemplateKind::kSafe);
+        const auto reliable = [&](const TrackerObservation& observation) {
+          const auto& m = observation.metrics;
+          return m.raw_score >= guard_config.reliable_score &&
+              m.psr >= guard_config.reliable_psr &&
+              m.apce >= guard_config.reliable_apce &&
+              m.peak_margin >= guard_config.reliable_peak_margin;
+        };
+        if (a != probe.end() && b != probe.end() &&
+            reliable(*a) && reliable(*b) &&
+            bbox_iou(a->bbox, b->bbox) >= 0.75F &&
+            distance(a->bbox, detection) <=
+                0.20F * std::hypot(trusted.width, trusted.height) &&
+            distance(b->bbox, detection) <=
+                0.20F * std::hypot(trusted.width, trusted.height) &&
+            a->bbox.width >= 0.80F * detection.width &&
+            a->bbox.height >= 0.80F * detection.height &&
+            a->bbox.width <= 1.25F * detection.width &&
+            a->bbox.height <= 1.25F * detection.height &&
+            b->bbox.width >= 0.80F * detection.width &&
+            b->bbox.height >= 0.80F * detection.height &&
+            b->bbox.width <= 1.25F * detection.width &&
+            b->bbox.height <= 1.25F * detection.height) {
+          const BBox paired = clip_bbox(
+              {0.5F * (a->bbox.x + b->bbox.x),
+               0.5F * (a->bbox.y + b->bbox.y),
+               0.5F * (a->bbox.width + b->bbox.width),
+               0.5F * (a->bbox.height + b->bbox.height)},
+              image.width, image.height);
+          result.plan.detector_pair_shrink_reanchor_bbox = paired;
+          result.plan.detector_pair_display_bbox = detection;
+          result.observations = probe;
+          for (auto& observation : result.observations) {
+            if (observation.template_kind == TemplateKind::kRecent)
+              observation.bbox = paired;
+          }
+          result.template_heads = probe_heads;
+          result.detector_scale_probe_verified = true;
+        }
+      }
+    }
     result.tracker_ms = std::chrono::duration<float, std::milli>(
                             std::chrono::steady_clock::now() - tracker_start)
                             .count();
