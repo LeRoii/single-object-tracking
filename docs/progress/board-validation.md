@@ -2,6 +2,16 @@
 
 **当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
 
+## 2026-12-03T10:39:19+08:00 位置优先的内部尺度修正候选
+
+- 工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，新分支 `codex/position-first-scale-correction`，基线为已撤回不安全探针的恢复提交 `acd35c89249d1fbdc3113c6dd0850d9cf5ea5e44`，起始工作树干净。算法提交为本条所在提交；`main@f882283`、`Debug@659f65b` 和协调契约 `6d052b` 均未自动接纳此候选。
+- 两次独立新鲜且唯一的同类 detector 结果确认尺寸；仅对检测宽高均不超过可信框 75%、面积不少于 20%、宽高至少 45 像素且中心连续的中等缩框启动局部 Recent/Safe 探针。双路的强响应、彼此重合及相对 detector 和原跟踪中心的位置验证目标身份；**不以双路预测宽高接近 detector 作为通过条件**。通过后使用双路中心加 detector 尺寸更新内部框与尺寸滤波，运动位置重设时沿用已有速度，不把尺寸突变估为运动。事件记录 `DETECTOR_VERIFIED_SCALE`。
+- 主机实际 `cmake --build /tmp/nt-det416-vis-build -j4`、`ctest --test-dir /tmp/nt-det416-vis-build --output-on-failure -j4`：25/25 PASS；`git diff --check` PASS。单测覆盖成功、弱响应、检测歧义、强响应但位置错误。输入/输出模型身份沿用上节板端证据，本条尚无新板端程序哈希或回放结论；不供 main/Debug 或生产消费。
+
+### Handoff
+
+- 下一步 RK3588 原生构建、CTest 和官方权重同初框完整 `seq1.mov` 回放，对比 900–1024 缩框及 1056、1376–1429、1435 后身份连续性。若后段错误重捕或局部车体框加剧，则撤回候选。
+
 ## 2026-12-03T10:09:14+08:00 detector 尺度双头探针板端失败并撤回
 
 - 候选 `b4e156c` 在 RK3588 隔离目录 `/home/neardi/Project/SOT/nt-scale-probe-b4e156c` 原生 CTest 26/26；官方 NanoTrack、416 detector、同一 `seq1.mov` 和最新手动记录初框 `584.952332,428.787628,96.360596,93.378143` 完整回放 2877 帧，未保存视频。源码包 `/tmp/nt-scale-probe-b4e156c.tar.gz` SHA-256 `c734eaf798cd0de81a70601ef6e3c80f699836da4044b3b94d126908865a15b9`，板端程序 SHA-256 `c3524a47c1d15921adcbb991971adbf977dc75a0e623882288c05dbfae861354`，CSV/log SHA-256 `5d14ee15278eb06058e8e4c93cbdc9e666c872ad990566afdc19f551b390f253`/`afaa82ff0a4c88e99fbe062820b9e9a26f243a26c8d8f13431e4b49ccf40e91e`；模型/manifest/labels SHA-256 `267d90ebc0865519c6c8c5b94206193ae6394465c237daa6d2aec050a9ec45b2`/`b385532098c4181128cfa0a13886cc5afd8a1f82f961ec813b3b489448d8cff4`/`41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992`。

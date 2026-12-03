@@ -2879,6 +2879,18 @@ void LongTermController::accept_observation(
     next_width.filtered = next_width.emitted = scaled_bbox.width;
     next_height.filtered = next_height.emitted = scaled_bbox.height;
   }
+  const bool detector_verified_scale =
+      plan.detector_verified_scale_bbox &&
+      selected.observation.template_kind == TemplateKind::kRecent &&
+      selected.quality == QualityLevel::kReliable &&
+      acceptance_path == AcceptedObservationPath::kDirect;
+  if (detector_verified_scale) {
+    scaled_bbox = *plan.detector_verified_scale_bbox;
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
+  }
   output.tracking_bbox = scaled_bbox;
   output.display_bbox = stabilize_accepted_center(
       plan, selected.observation.bbox, scaled_bbox, reacquired, output);
@@ -2914,7 +2926,16 @@ void LongTermController::accept_observation(
         output.tracking_bbox, output.tracking_bbox,
         selected.observation.metrics, true, false, false});
   } else {
-    if (visual_shrink_reanchor) {
+    if (detector_verified_scale) {
+      const MotionSnapshot trend = motion_last_clean_trend_.value_or(
+          motion_.snapshot(plan.timestamp_ms));
+      motion_.reanchor_preserving_velocity(output.tracking_bbox, trend,
+                                           plan.timestamp_ms);
+      reset_motion_input_gate();
+      motion_last_clean_trend_ = motion_.snapshot(plan.timestamp_ms);
+      output.motion_update_valid = true;
+      output.motion_gate_reason = "DETECTOR_VERIFIED_SCALE";
+    } else if (visual_shrink_reanchor) {
       // A long tentative episode may have no matching motion prediction.
       // Its large-box velocity is also a poor seed for the verified small
       // tracker box, so restart motion at the two-head position.

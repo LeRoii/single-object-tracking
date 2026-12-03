@@ -659,6 +659,83 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         result.tracking_safe_retry = true;
       }
     }
+    // Confirm identity at the detector's scale without asking NanoTrack to
+    // predict that scale. Its size output retains smoothing from the previous
+    // large crop, whereas both response maps and centers can still identify
+    // the same target. The detector must already have two independent hits.
+    if (confirmed_tracking_size_candidate_ &&
+        confirmed_tracking_size_source_ms_ &&
+        result.plan.tracking_phase == TrackingPhase::kTracking &&
+        !controller_.recent_probation_ && !controller_.recovery_probation_ &&
+        !result.full_object_crop_applied && !result.instance_guide_applied &&
+        !result.tracking_safe_retry &&
+        timestamp_ms >= *confirmed_tracking_size_source_ms_ &&
+        timestamp_ms - *confirmed_tracking_size_source_ms_ <=
+            guard_config.detector_stale_ms) {
+      const BBox& detection = *confirmed_tracking_size_candidate_;
+      const BBox& trusted = controller_.current_bbox();
+      const float diagonal = std::hypot(trusted.width, trusted.height);
+      const auto center_distance = [](const BBox& a, const BBox& b) {
+        return std::hypot(a.x + 0.5F * a.width - b.x - 0.5F * b.width,
+                          a.y + 0.5F * a.height - b.y - 0.5F * b.height);
+      };
+      const auto original_recent = std::find_if(result.observations.begin(),
+          result.observations.end(), [](const TrackerObservation& observation) {
+            return observation.template_kind == TemplateKind::kRecent;
+          });
+      // A tiny detector hit may represent only a visible part or a different
+      // car. This correction is limited to a resolvable, moderate shrink.
+      if (detection.width >= 45.0F && detection.height >= 45.0F &&
+          detection.width <= 0.75F * trusted.width &&
+          detection.height <= 0.75F * trusted.height &&
+          detection.width * detection.height >=
+              0.20F * trusted.width * trusted.height &&
+          center_distance(detection, trusted) <= 0.25F * diagonal &&
+          original_recent != result.observations.end() &&
+          center_distance(original_recent->bbox, detection) <=
+              0.25F * diagonal) {
+        auto probe_plan = result.plan;
+        probe_plan.tentative_visual_crop = clip_bbox(
+            {detection.x - 0.10F * detection.width,
+             detection.y - 0.10F * detection.height,
+             1.20F * detection.width, 1.20F * detection.height},
+            image.width, image.height);
+        probe_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+        TemplateHeadExecution probe_heads;
+        auto probe = tracker_.infer(image, probe_plan, probe_heads);
+        const auto head = [&](TemplateKind kind) {
+          return std::find_if(probe.begin(), probe.end(),
+              [kind](const TrackerObservation& observation) {
+                return observation.template_kind == kind;
+              });
+        };
+        const auto a = head(TemplateKind::kRecent);
+        const auto b = head(TemplateKind::kSafe);
+        const auto reliable = [&](const TrackerObservation& observation) {
+          const auto& m = observation.metrics;
+          return m.raw_score >= guard_config.reliable_score &&
+              m.psr >= guard_config.reliable_psr &&
+              m.apce >= guard_config.reliable_apce &&
+              m.peak_margin >= guard_config.reliable_peak_margin;
+        };
+        if (a != probe.end() && b != probe.end() &&
+            reliable(*a) && reliable(*b) &&
+            bbox_iou(a->bbox, b->bbox) >= 0.80F &&
+            center_distance(a->bbox, b->bbox) <= 0.12F * diagonal &&
+            center_distance(a->bbox, detection) <= 0.18F * diagonal &&
+            center_distance(b->bbox, detection) <= 0.18F * diagonal) {
+          const float cx = 0.5F * (a->bbox.x + 0.5F * a->bbox.width +
+                                   b->bbox.x + 0.5F * b->bbox.width);
+          const float cy = 0.5F * (a->bbox.y + 0.5F * a->bbox.height +
+                                   b->bbox.y + 0.5F * b->bbox.height);
+          result.plan.detector_verified_scale_bbox = clip_bbox(
+              {cx - 0.5F * detection.width, cy - 0.5F * detection.height,
+               detection.width, detection.height}, image.width, image.height);
+          result.observations = std::move(probe);
+          result.template_heads = probe_heads;
+        }
+      }
+    }
     result.tracker_ms = std::chrono::duration<float, std::milli>(
                             std::chrono::steady_clock::now() - tracker_start)
                             .count();
@@ -1701,6 +1778,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   result.output =
       controller_.finish_frame(result.plan, recovery_observations, recovery_batch);
+  result.detector_verified_scale_applied =
+      std::string_view(result.output.motion_gate_reason) ==
+      "DETECTOR_VERIFIED_SCALE";
   result.full_object_tracker_reanchored =
       result.output.accepted && result.plan.full_object_tracker_reanchor_bbox &&
       (std::string_view(result.output.motion_gate_reason) ==

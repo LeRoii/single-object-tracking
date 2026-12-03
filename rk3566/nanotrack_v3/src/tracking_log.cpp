@@ -1367,6 +1367,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "DETECTOR_TRACKING_SIZE_CONFIRMED";
   }
+  if (result.detector_verified_scale_applied) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "DETECTOR_VERIFIED_SCALE";
+  }
   if (output.recovery_probation_detector_support) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PROBATION_DETECTOR_SUPPORT(source=" +

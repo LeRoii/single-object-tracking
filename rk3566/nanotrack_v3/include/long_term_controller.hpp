@@ -72,6 +72,9 @@ struct SearchPlan {
   // a smaller full object. Geometry comes from the tracker pair.
   std::optional<BBox> detector_pair_shrink_reanchor_bbox;
   std::optional<BBox> detector_pair_display_bbox;
+  // Two independent detections establish size; two reliable tracker heads
+  // establish identity and center. The detector never supplies the center.
+  std::optional<BBox> detector_verified_scale_bbox;
   // Detector-corroborated full-object inference produced agreeing Recent and
   // Safe decoded extents. The reanchor box comes only from those tracker heads.
   std::optional<BBox> full_object_tracker_reanchor_bbox;
