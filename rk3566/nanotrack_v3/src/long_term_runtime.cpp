@@ -2603,11 +2603,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.visual_probe_nearest_confidence &&
       *result.visual_probe_nearest_confidence >=
           std::max(visual_suspect_min_confidence_, 0.5F) &&
-      result.visual_local_probe_crop) {
+      result.visual_local_probe_crop &&
+      verified_local_pair(result.observations, *result.visual_local_probe_crop)) {
     pending_visual_hint_ = VisualSearchHint{
         *result.visual_local_probe_crop, frame_id, timestamp_ms};
   } else {
     pending_visual_hint_.reset();
+    result.visual_local_probe_crop.reset();
   }
   result.template_slot_revocation = pending_template_slot_revocation_;
   revocation_waiting_for_ack_ = result.template_slot_revocation.has_value();

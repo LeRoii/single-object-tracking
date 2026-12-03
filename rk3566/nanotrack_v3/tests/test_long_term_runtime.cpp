@@ -2650,54 +2650,36 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                   "weak pair corroboration does not decide visual search");
       return;
     }
-    expect_true(diagnostic
-                    ? probed.visual_local_probe_crop.has_value() &&
-                          probed.visual_local_probe_observations.empty() &&
-                          probed.visual_local_probe_ms == 0.0F &&
-                          !probed.visual_local_verified
-                    : !probed.visual_local_probe_crop &&
-                          probed.visual_local_probe_observations.empty(),
-                "visual detection records only a next-frame search hint");
+    expect_true(probed.visual_local_probe_observations.empty() &&
+                    probed.visual_local_probe_ms == 0.0F &&
+                    !probed.visual_local_verified,
+                "visual detection does not run an extra tracker inference");
     if (local_recovery) {
       if (!expect_local) {
-        expect_true(!probed.visual_local_verified &&
+        expect_true(!probed.visual_local_probe_crop &&
+                        !probed.visual_local_verified &&
                         !probed.plan.visual_occlusion_search,
-                    "weak local response or detector confidence is inconclusive");
-        if (apce == 7.0F && detector_confidence == 0.8F)
-          expect_true(probed.visual_local_probe_crop.has_value(),
-                      "strong unique detection still supplies a tentative hint");
-        if (probed.visual_local_probe_crop) {
-          const auto continued = runtime.process_frame(image, 7, 280);
-          if (apce == 7.0F && detector_confidence == 0.8F) {
-            expect_true(continued.visual_local_crop_reused &&
-                            !continued.visual_local_verified,
-                        "weak next-frame heads must reject a fresh detector search hint");
-          }
-          if (continued.visual_local_crop_reused &&
-              !continued.visual_local_verified) {
-            expect_true(continued.observations.empty() &&
-                            continued.visual_primary_observations.size() == 2 &&
-                            !continued.output.accepted &&
-                            !continued.output.control_valid,
-                        "unverified next-frame crop cannot authorize control");
-          }
-        }
+                    "weak current pair or detector confidence cannot queue a crop");
+        const auto continued = runtime.process_frame(image, 7, 280);
+        expect_true(!continued.visual_local_crop_reused,
+                    "an unsupported detector crop cannot change the next tracker search");
         return;
       }
-      expect_true(!probed.visual_local_verified &&
+      expect_true(probed.visual_local_probe_crop &&
+                      !probed.visual_local_verified &&
                       probed.visual_primary_observations.empty() &&
                       !probed.plan.visual_occlusion_search &&
                       probed.output.tracking_phase == TrackingPhase::kSuspected &&
                       !probed.output.accepted &&
                       !probed.output.trusted_for_state_update,
-                  "detector hint stays provisional until the next normal tracker frame");
+                  "a detector hint with a reliable current pair remains provisional");
       detector.blocking_batch.reset();
       const auto continued = runtime.process_frame(image, 7, 280);
       expect_true(continued.visual_local_crop_reused &&
                       continued.visual_local_verified &&
                       continued.output.tracking_phase == TrackingPhase::kSuspected &&
                       !continued.output.accepted,
-                  "fresh verified crop supports the next tracker frame only while heads agree");
+                  "next normal tracker inference verifies a guarded detector hint");
       if (extended_reuse) {
         const auto second = runtime.process_frame(image, 8, 310);
         const auto third = runtime.process_frame(image, 9, 340);
@@ -2829,10 +2811,10 @@ void test_visual_probe_tracklet_supports_off_motion_target() {
                   supported.second.visual_probe_hit &&
                   supported.second.visual_probe_nearby_candidates == 1 &&
                   !supported.second.visual_local_verified &&
-                  supported.second.visual_local_probe_crop &&
+                  !supported.second.visual_local_probe_crop &&
                   supported.second.output.accepted &&
                   supported.second.output.trusted_for_state_update,
-              "two continuous reliable heads and one overlapping car can maintain the visible target: " +
+              "two continuous reliable heads and one overlapping car maintain the visible target without a stale hint: " +
                   std::to_string(supported.second.visual_probe_hit) + "/" +
                   std::to_string(supported.second.visual_probe_tracklet_supported_hit) + "/" +
                   std::to_string(supported.second.visual_probe_nearby_candidates) + "/" +
