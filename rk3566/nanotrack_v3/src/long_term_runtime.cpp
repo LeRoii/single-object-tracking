@@ -157,7 +157,6 @@ std::optional<BBox> select_tracking_size_candidate(
 }
 
 struct VisualCrop {
-  std::vector<std::uint8_t> pixels;
   int left = 0;
   int top = 0;
   int side = 0;
@@ -174,32 +173,6 @@ VisualCrop make_visual_crop(const ImageView& image, const BBox& predicted) {
   crop.top = std::clamp(static_cast<int>(std::lround(
       predicted.y + predicted.height * 0.5F - crop.side * 0.5F)),
       0, image.height - crop.side);
-  crop.pixels.assign(640U * 640U * 3U, 114U);
-  // Match the existing ROI replay: a 3x target crop is resized into the
-  // center 320x320 region, leaving 160px of gray padding on each side.
-  for (int y = 0; y < 320; ++y) {
-    const float source_y = (static_cast<float>(y) + 0.5F) * crop.side / 320.0F - 0.5F;
-    const int y0 = std::clamp(static_cast<int>(std::floor(source_y)), 0, crop.side - 1);
-    const int y1 = std::min(y0 + 1, crop.side - 1);
-    const float fy = std::clamp(source_y - std::floor(source_y), 0.0F, 1.0F);
-    for (int x = 0; x < 320; ++x) {
-      const float source_x = (static_cast<float>(x) + 0.5F) * crop.side / 320.0F - 0.5F;
-      const int x0 = std::clamp(static_cast<int>(std::floor(source_x)), 0, crop.side - 1);
-      const int x1 = std::min(x0 + 1, crop.side - 1);
-      const float fx = std::clamp(source_x - std::floor(source_x), 0.0F, 1.0F);
-      auto* target = crop.pixels.data() + ((y + 160) * 640 + x + 160) * 3;
-      for (int channel = 0; channel < 3; ++channel) {
-        const auto sample = [&](int sx, int sy) {
-          return image.data[static_cast<std::size_t>(crop.top + sy) * image.stride_bytes +
-                            static_cast<std::size_t>(crop.left + sx) * 3 + channel];
-        };
-        const float upper = sample(x0, y0) * (1.0F - fx) + sample(x1, y0) * fx;
-        const float lower = sample(x0, y1) * (1.0F - fx) + sample(x1, y1) * fx;
-        target[channel] = static_cast<std::uint8_t>(std::lround(
-            upper * (1.0F - fy) + lower * fy));
-      }
-    }
-  }
   return crop;
 }
 
@@ -294,8 +267,8 @@ TargetClassInitializationResult LongTermRuntime::initialize(
     result.target_class = make_fixed_target_class(
         target_class_config_.requested_class_id, detector_.available());
   } else if (target_class_config_.class_count > 0) {
-    // The adapter owns request IDs and quiesces old async work. Initialization
-    // never borrows a controller recovery request or its eligibility generation.
+    // The adapter owns request IDs. Initialization waits for its own worker
+    // result and never borrows a recovery request or eligibility generation.
     const DetectorRequest request{frame_id, timestamp_ms,
         detector_crop_roi(initial_bbox, image.width, image.height),
         std::numeric_limits<std::size_t>::max(), 0,
@@ -303,8 +276,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
     std::optional<DetectorBlockingResult> detected;
     const auto detector_start = std::chrono::steady_clock::now();
     try {
-      // Even a disabled adapter may still hold an engine error to propagate.
-      detected = detector_.detect_blocking(image, request);
+      detected = await_initialization_detection(detector_, image, request);
     } catch (const std::exception& error) {
       result.detector_error = error.what();
       result.target_class = make_unknown_target_class(TargetClassReason::kDetectorError);
@@ -363,7 +335,8 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_visual_hit_frame_.reset();
   visual_hit_streak_ = 0;
   visual_streak_ambiguous_ = false;
-  verified_visual_crop_.reset();
+  pending_visual_hint_.reset();
+  visual_request_pending_ = false;
   guard_observations_.clear();
   last_guard_request_ms_.reset();
   last_guard_batch_frame_id_.reset();
@@ -609,15 +582,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.full_object_crop_applied = true;
     }
     if (controller_.config().visual_probe_tracker_recovery_enabled &&
-        verified_visual_crop_ &&
+        pending_visual_hint_ &&
         previous_output_phase_ == TrackingPhase::kSuspected &&
-        frame_id > verified_visual_crop_->source_frame_id &&
-        frame_id - verified_visual_crop_->source_frame_id <=
-            (controller_.config().suspected_tracklet_hold_enabled ? 4U : 3U) &&
-        timestamp_ms >= verified_visual_crop_->source_timestamp_ms &&
-        timestamp_ms - verified_visual_crop_->source_timestamp_ms <=
+        frame_id > pending_visual_hint_->source_frame_id &&
+        frame_id - pending_visual_hint_->source_frame_id == 1 &&
+        timestamp_ms >= pending_visual_hint_->source_timestamp_ms &&
+        timestamp_ms - pending_visual_hint_->source_timestamp_ms <=
             controller_.config().detector_stale_ms) {
-      inference_plan.tentative_visual_crop = verified_visual_crop_->bbox;
+      inference_plan.tentative_visual_crop = pending_visual_hint_->bbox;
       result.visual_local_crop_reused = true;
     }
     if (controller_.config().detector_full_object_crop_enabled &&
@@ -769,6 +741,38 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // A scene-line crossing or dark patch is only a reason to seek more visual
   // evidence. Neither establishes that the tracker has lost its target.
   (void)lower_band_crossing;
+  std::optional<DetectorBatch> visual_batch;
+  if (visual_request_pending_ && !detector_.available())
+    visual_request_pending_ = false;
+  if (!visual_batch && visual_request_pending_) {
+    try {
+      if (prefetched_batch) {
+        visual_batch = std::move(prefetched_batch);
+        prefetched_batch.reset();
+      } else if (detector_.available()) {
+        visual_batch = detector_.poll();
+      }
+      if (visual_batch) {
+        visual_request_pending_ = false;
+        if (visual_batch->purpose != DetectorRequestPurpose::kVisualOcclusion) {
+          prefetched_batch = std::move(visual_batch);
+          visual_batch.reset();
+        } else {
+          result.detector.batch_received = true;
+          result.detector.batch_frame_id = visual_batch->source_frame_id;
+          result.detector.batch_purpose = visual_batch->purpose;
+          result.detector.batch_age_ms =
+              timestamp_ms - visual_batch->source_timestamp_ms;
+          result.detector.raw_candidate_count = visual_batch->raw_candidate_count;
+          result.detector.filtered_candidate_count = visual_batch->filtered_candidate_count;
+          result.detector.timing = visual_batch->timing;
+        }
+      }
+    } catch (const std::exception& error) {
+      visual_request_pending_ = false;
+      result.detector.error = error.what();
+    }
+  }
   const auto reliable_head = [&](const TrackerObservation& observation) {
     const auto& metrics = observation.metrics;
     return metrics.raw_score >= guard_config.reliable_score &&
@@ -778,7 +782,6 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   };
   bool visual_hit = false;
   bool visual_ambiguous = false;
-  bool visual_blocking_used = false;
   bool visual_batch_valid = false;
   bool continuous_pair = false;
   if (visual_suspect_bright_ratio_ > 0.0F &&
@@ -815,164 +818,161 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       if (brightness_reference > 0.0F) {
         result.visual_probe_brightness_ratio = observed_brightness / brightness_reference;
       }
-      // Blocking inference quiesces the worker and discards pending/completed
-      // async results. Preserve those results for the poll below; a local
-      // occlusion probe may run once the shared detector is idle again.
-      if (!detector_.can_submit()) {
-        result.visual_probe_deferred_pending_detector = true;
-      } else {
-        result.visual_probe_ran = true;
-        const auto crop = make_visual_crop(image, result.plan.motion_predicted_bbox);
-        const ImageView canvas{crop.pixels.data(), 640, 640, 640U * 3U, 3};
-        const DetectorRequest request{frame_id, timestamp_ms,
-            BBox{0.0F, 0.0F, 640.0F, 640.0F}, 100, 0,
-            DetectorRequestPurpose::kVisualOcclusion};
-        visual_blocking_used = true;
-        result.detector.request_frame_id = frame_id;
-        result.detector.request_purpose = request.purpose;
-        try {
-          const auto detected = detector_.detect_blocking(canvas, request);
-          if (detected) {
-            visual_batch_valid = detected->batch.source_frame_id == frame_id &&
-                detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion;
-            result.detector.request_submitted = true;
-            result.detector.batch_received = true;
-            result.detector.batch_frame_id = detected->batch.source_frame_id;
-            result.detector.batch_purpose = detected->batch.purpose;
-            result.detector.batch_age_ms = timestamp_ms - detected->batch.source_timestamp_ms;
-            result.detector.raw_candidate_count = detected->batch.raw_candidate_count;
-            result.detector.filtered_candidate_count = detected->batch.filtered_candidate_count;
-            result.detector.timing = detected->batch.timing;
-            float nearest_distance = std::numeric_limits<float>::infinity();
-            float nearest_confidence = 0.0F;
-            int nearby_candidates = 0;
-            int tracklet_candidates = 0;
-            int raw_pair_candidates = 0;
-            std::optional<BBox> raw_pair_candidate;
-            const bool confirmed_crop_fresh =
-                guard_config.detector_full_object_crop_enabled &&
-                guard_config.suspected_tracklet_hold_enabled &&
-                result.plan.tracking_phase == TrackingPhase::kSuspected &&
-                result.suspected_detector_crop_applied &&
-                confirmed_suspected_detector_crop_ &&
-                confirmed_suspected_detector_ms_ &&
-                timestamp_ms >= *confirmed_suspected_detector_ms_ &&
-                timestamp_ms - *confirmed_suspected_detector_ms_ <=
-                    guard_config.detector_stale_ms;
-            const bool shaped_raw_pair = confirmed_crop_fresh &&
-                recent != result.observations.end() &&
-                safe != result.observations.end() &&
-                recent->decoded_bbox && safe->decoded_bbox &&
-                bbox_iou(*recent->decoded_bbox, *safe->decoded_bbox) >= 0.70F &&
-                recent->metrics.raw_score >= guard_config.weak_score &&
-                safe->metrics.raw_score >= guard_config.weak_score &&
-                recent->metrics.psr >= guard_config.weak_psr &&
-                safe->metrics.psr >= guard_config.weak_psr &&
-                recent->metrics.apce >= guard_config.reliable_apce &&
-                safe->metrics.apce >= guard_config.reliable_apce &&
-                recent->metrics.peak_margin >= guard_config.weak_peak_margin &&
-                safe->metrics.peak_margin >= guard_config.weak_peak_margin;
-            for (const auto& candidate : detected->batch.candidates) {
-              if (candidate.class_id != 2) continue;
-              const float factor = static_cast<float>(crop.side) / 320.0F;
-              const float center_x = crop.left +
-                  (candidate.bbox.x + 0.5F * candidate.bbox.width - 160.0F) * factor;
-              const float center_y = crop.top +
-                  (candidate.bbox.y + 0.5F * candidate.bbox.height - 160.0F) * factor;
-              const auto& predicted = result.plan.motion_predicted_bbox;
-              const float distance = std::hypot(
-                  center_x - predicted.x - 0.5F * predicted.width,
-                  center_y - predicted.y - 0.5F * predicted.height);
-              const BBox mapped{
-                  crop.left + (candidate.bbox.x - 160.0F) * factor,
-                  crop.top + (candidate.bbox.y - 160.0F) * factor,
-                  candidate.bbox.width * factor,
-                  candidate.bbox.height * factor};
-              std::optional<BBox> clipped;
-              if (std::isfinite(mapped.x) && std::isfinite(mapped.y) &&
-                  std::isfinite(mapped.width) && std::isfinite(mapped.height) &&
-                  mapped.width > 0.0F && mapped.height > 0.0F) {
-                const BBox candidate_box = clip_bbox(mapped, image.width, image.height);
-                if (candidate_box.width > 0.0F && candidate_box.height > 0.0F)
-                  clipped = candidate_box;
-              }
-              if (continuous_pair && clipped &&
-                  candidate.confidence >= visual_suspect_min_confidence_ &&
-                  bbox_iou(*clipped, recent->bbox) >= 0.30F &&
-                  bbox_iou(*clipped, safe->bbox) >= 0.30F) {
-                ++tracklet_candidates;
-              }
-              if (shaped_raw_pair && clipped &&
-                  std::isfinite(candidate.confidence) &&
-                  candidate.confidence >= 0.75F &&
-                  bbox_iou(*clipped, *confirmed_suspected_detector_crop_) >= 0.35F &&
-                  bbox_iou(*clipped, *recent->decoded_bbox) >= 0.50F &&
-                  bbox_iou(*clipped, *safe->decoded_bbox) >= 0.50F) {
-                ++raw_pair_candidates;
-                raw_pair_candidate = *clipped;
-              }
-              if (distance < nearest_distance) {
-                nearest_distance = distance;
-                nearest_confidence = candidate.confidence;
-                result.visual_probe_nearest_bbox = clipped;
-                result.visual_probe_nearest_confidence.reset();
-                result.visual_probe_nearest_iou_recent.reset();
-                if (clipped) {
-                  result.visual_probe_nearest_confidence = candidate.confidence;
-                  result.visual_probe_nearest_iou_recent =
-                      bbox_iou(*clipped, recent->bbox);
-                }
-              }
-              if (distance <= visual_suspect_max_center_px_ &&
-                  candidate.confidence >= visual_suspect_min_confidence_) {
-                ++nearby_candidates;
-              }
-            }
-            if (visual_batch_valid && raw_pair_candidates == 1 &&
-                raw_pair_candidate &&
-                (nearby_candidates == 0 ||
-                 (result.visual_probe_nearest_bbox &&
-                  bbox_iou(*result.visual_probe_nearest_bbox,
-                           *raw_pair_candidate) >= 0.70F))) {
-              // The synchronous visual probe already sees the same object as
-              // the independently confirmed crop and both decoded heads.
-              // Refresh only the next NanoTrack inference crop; this does not
-              // accept an observation or extend recovery candidate lifetime.
-              confirmed_suspected_detector_crop_ = *raw_pair_candidate;
-              confirmed_suspected_detector_ms_ = timestamp_ms;
-              result.visual_raw_pair_crop_refreshed = true;
-            }
-            const bool motion_hit =
-                detected->batch.purpose == DetectorRequestPurpose::kVisualOcclusion &&
-                nearest_distance <= visual_suspect_max_center_px_ &&
-                nearest_confidence >= visual_suspect_min_confidence_;
-            // A stale motion center may lag a still-visible car. A unique
-            // detection overlapping two reliable, continuous tracker heads
-            // remains a visual hit; neither head nor detector alone suffices.
-            const bool tracklet_hit = !motion_hit && nearby_candidates == 0 &&
-                tracklet_candidates == 1 && result.visual_probe_nearest_bbox &&
-                result.visual_probe_nearest_confidence &&
-                *result.visual_probe_nearest_confidence >=
-                    visual_suspect_min_confidence_ &&
-                bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.30F &&
-                bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.30F;
-            visual_hit = visual_batch_valid &&
-                (motion_hit || tracklet_hit || result.visual_raw_pair_crop_refreshed);
-            result.visual_probe_tracklet_supported_hit =
-                visual_batch_valid && tracklet_hit;
-            if (result.visual_probe_tracklet_supported_hit ||
-                result.visual_raw_pair_crop_refreshed)
-              nearby_candidates = 1;
-            visual_ambiguous = nearby_candidates > 1;
-            result.visual_probe_hit = visual_hit;
-            result.visual_probe_nearby_candidates = nearby_candidates;
-            if (std::isfinite(nearest_distance)) {
-              result.visual_probe_nearest_distance_px = nearest_distance;
+      // A completed visual request may inform this frame's visibility logic;
+      // any new request runs in the worker for a later frame.
+      if (visual_batch &&
+          visual_batch->purpose == DetectorRequestPurpose::kVisualOcclusion &&
+          visual_batch->source_frame_id <= frame_id &&
+          timestamp_ms >= visual_batch->source_timestamp_ms &&
+          timestamp_ms - visual_batch->source_timestamp_ms <=
+              guard_config.detector_stale_ms) {
+        const auto& detected = *visual_batch;
+        visual_batch_valid = true;
+        float nearest_distance = std::numeric_limits<float>::infinity();
+        float nearest_confidence = 0.0F;
+        int nearby_candidates = 0;
+        int tracklet_candidates = 0;
+        int raw_pair_candidates = 0;
+        std::optional<BBox> raw_pair_candidate;
+        const bool confirmed_crop_fresh =
+            guard_config.detector_full_object_crop_enabled &&
+            guard_config.suspected_tracklet_hold_enabled &&
+            result.plan.tracking_phase == TrackingPhase::kSuspected &&
+            result.suspected_detector_crop_applied &&
+            confirmed_suspected_detector_crop_ &&
+            confirmed_suspected_detector_ms_ &&
+            timestamp_ms >= *confirmed_suspected_detector_ms_ &&
+            timestamp_ms - *confirmed_suspected_detector_ms_ <=
+                guard_config.detector_stale_ms;
+        const bool shaped_raw_pair = confirmed_crop_fresh &&
+            recent != result.observations.end() &&
+            safe != result.observations.end() &&
+            recent->decoded_bbox && safe->decoded_bbox &&
+            bbox_iou(*recent->decoded_bbox, *safe->decoded_bbox) >= 0.70F &&
+            recent->metrics.raw_score >= guard_config.weak_score &&
+            safe->metrics.raw_score >= guard_config.weak_score &&
+            recent->metrics.psr >= guard_config.weak_psr &&
+            safe->metrics.psr >= guard_config.weak_psr &&
+            recent->metrics.apce >= guard_config.reliable_apce &&
+            safe->metrics.apce >= guard_config.reliable_apce &&
+            recent->metrics.peak_margin >= guard_config.weak_peak_margin &&
+            safe->metrics.peak_margin >= guard_config.weak_peak_margin;
+        for (const auto& candidate : detected.candidates) {
+          if (candidate.class_id != 2) continue;
+          const float center_x = candidate.bbox.x +
+              0.5F * candidate.bbox.width;
+          const float center_y = candidate.bbox.y +
+              0.5F * candidate.bbox.height;
+          const auto& predicted = result.plan.motion_predicted_bbox;
+          const float distance = std::hypot(
+              center_x - predicted.x - 0.5F * predicted.width,
+              center_y - predicted.y - 0.5F * predicted.height);
+          const BBox mapped = candidate.bbox;
+          std::optional<BBox> clipped;
+          if (std::isfinite(mapped.x) && std::isfinite(mapped.y) &&
+              std::isfinite(mapped.width) && std::isfinite(mapped.height) &&
+              mapped.width > 0.0F && mapped.height > 0.0F) {
+            const BBox candidate_box = clip_bbox(mapped, image.width, image.height);
+            if (candidate_box.width > 0.0F && candidate_box.height > 0.0F)
+              clipped = candidate_box;
+          }
+          if (continuous_pair && clipped &&
+              candidate.confidence >= visual_suspect_min_confidence_ &&
+              bbox_iou(*clipped, recent->bbox) >= 0.30F &&
+              bbox_iou(*clipped, safe->bbox) >= 0.30F) {
+            ++tracklet_candidates;
+          }
+          if (shaped_raw_pair && clipped &&
+              std::isfinite(candidate.confidence) &&
+              candidate.confidence >= 0.75F &&
+              bbox_iou(*clipped, *confirmed_suspected_detector_crop_) >= 0.35F &&
+              bbox_iou(*clipped, *recent->decoded_bbox) >= 0.50F &&
+              bbox_iou(*clipped, *safe->decoded_bbox) >= 0.50F) {
+            ++raw_pair_candidates;
+            raw_pair_candidate = *clipped;
+          }
+          if (distance < nearest_distance) {
+            nearest_distance = distance;
+            nearest_confidence = candidate.confidence;
+            result.visual_probe_nearest_bbox = clipped;
+            result.visual_probe_nearest_confidence.reset();
+            result.visual_probe_nearest_iou_recent.reset();
+            if (clipped) {
+              result.visual_probe_nearest_confidence = candidate.confidence;
+              result.visual_probe_nearest_iou_recent =
+                  bbox_iou(*clipped, recent->bbox);
             }
           }
+          if (distance <= visual_suspect_max_center_px_ &&
+              candidate.confidence >= visual_suspect_min_confidence_) {
+            ++nearby_candidates;
+          }
+        }
+        if (visual_batch_valid && raw_pair_candidates == 1 &&
+            raw_pair_candidate &&
+            (nearby_candidates == 0 ||
+             (result.visual_probe_nearest_bbox &&
+              bbox_iou(*result.visual_probe_nearest_bbox,
+                       *raw_pair_candidate) >= 0.70F))) {
+          // The asynchronous visual result sees the same object as
+          // the independently confirmed crop and both decoded heads.
+          // Refresh only the next NanoTrack inference crop; this does not
+          // accept an observation or extend recovery candidate lifetime.
+          confirmed_suspected_detector_crop_ = *raw_pair_candidate;
+          confirmed_suspected_detector_ms_ = timestamp_ms;
+          result.visual_raw_pair_crop_refreshed = true;
+        }
+        const bool motion_hit =
+            visual_batch_valid &&
+            nearest_distance <= visual_suspect_max_center_px_ &&
+            nearest_confidence >= visual_suspect_min_confidence_;
+        // A stale motion center may lag a still-visible car. A unique
+        // detection overlapping two reliable, continuous tracker heads
+        // remains a visual hit; neither head nor detector alone suffices.
+        const bool tracklet_hit = !motion_hit && nearby_candidates == 0 &&
+            tracklet_candidates == 1 && result.visual_probe_nearest_bbox &&
+            result.visual_probe_nearest_confidence &&
+            *result.visual_probe_nearest_confidence >=
+                visual_suspect_min_confidence_ &&
+            bbox_iou(*result.visual_probe_nearest_bbox, recent->bbox) >= 0.30F &&
+            bbox_iou(*result.visual_probe_nearest_bbox, safe->bbox) >= 0.30F;
+        visual_hit = visual_batch_valid &&
+            (motion_hit || tracklet_hit || result.visual_raw_pair_crop_refreshed);
+        result.visual_probe_tracklet_supported_hit =
+            visual_batch_valid && tracklet_hit;
+        if (result.visual_probe_tracklet_supported_hit ||
+            result.visual_raw_pair_crop_refreshed)
+          nearby_candidates = 1;
+        visual_ambiguous = nearby_candidates > 1;
+        result.visual_probe_hit = visual_hit;
+        result.visual_probe_nearby_candidates = nearby_candidates;
+        if (std::isfinite(nearest_distance)) {
+          result.visual_probe_nearest_distance_px = nearest_distance;
+        }
+      }
+      // The SUSPECTED guard already runs local detector requests and needs
+      // consecutive fresh results. Do not let a second visual request occupy
+      // its single worker or delay the guard confirmation.
+      if (!guard_config.suspected_detector_guard_enabled &&
+          !result.detector.request_submitted && detector_.can_submit()) {
+        const auto crop = make_visual_crop(image, result.plan.motion_predicted_bbox);
+        const DetectorRequest request{frame_id, timestamp_ms,
+            BBox{static_cast<float>(crop.left), static_cast<float>(crop.top),
+                 static_cast<float>(crop.side), static_cast<float>(crop.side)},
+            100, 0, DetectorRequestPurpose::kVisualOcclusion};
+        try {
+          detector_.submit(image, request);
+          result.detector.request_submitted = true;
+          result.detector.request_frame_id = frame_id;
+          result.detector.request_purpose = request.purpose;
+          result.visual_probe_ran = true;
+          visual_request_pending_ = true;
         } catch (const std::exception& error) {
           result.detector.error = error.what();
         }
+      } else if (!guard_config.suspected_detector_guard_enabled &&
+                 !result.detector.request_submitted) {
+        result.visual_probe_deferred_pending_detector = true;
       }
     }
   }
@@ -990,19 +990,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.visual_local_probe_crop = clip_bbox(
         BBox{center_x - 0.5F * width, center_y - 0.5F * height,
              width, height}, image.width, image.height);
-    auto probe_plan = result.plan;
-    probe_plan.tentative_visual_crop = result.visual_local_probe_crop;
-    TemplateHeadExecution probe_heads;
-    const auto probe_start = std::chrono::steady_clock::now();
-    try {
-      // Diagnostic only: keep the primary observations and plan authoritative.
-      result.visual_local_probe_observations =
-          tracker_.infer(image, probe_plan, probe_heads);
-    } catch (const std::exception& error) {
-      result.visual_local_probe_error = error.what();
-    }
-    result.visual_local_probe_ms = std::chrono::duration<float, std::milli>(
-        std::chrono::steady_clock::now() - probe_start).count();
+    // This is only a hint for the next normal NanoTrack inference. No extra
+    // tracker pass runs on this frame and the detector cannot authorize control.
   }
   // Clearing a suspicion needs stronger independent evidence than merely
   // detecting a nearby object during the occlusion probe.
@@ -1107,13 +1096,13 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         bbox_iou(*confirmed_suspected_detector_crop_,
                  *result.visual_probe_nearest_bbox) >= 0.35F;
     const bool verified_crop_match = result.visual_probe_nearest_bbox &&
-        verified_visual_crop_ &&
-        frame_id > verified_visual_crop_->source_frame_id &&
-        frame_id - verified_visual_crop_->source_frame_id <= 4 &&
-        timestamp_ms >= verified_visual_crop_->source_timestamp_ms &&
-        timestamp_ms - verified_visual_crop_->source_timestamp_ms <=
+        pending_visual_hint_ &&
+        frame_id > pending_visual_hint_->source_frame_id &&
+        frame_id - pending_visual_hint_->source_frame_id <= 4 &&
+        timestamp_ms >= pending_visual_hint_->source_timestamp_ms &&
+        timestamp_ms - pending_visual_hint_->source_timestamp_ms <=
             guard_config.detector_stale_ms &&
-        bbox_iou(verified_visual_crop_->bbox,
+        bbox_iou(pending_visual_hint_->bbox,
                  *result.visual_probe_nearest_bbox) >= 0.35F;
     const bool prior_visual_crop_match = confirmed_crop_match ||
         verified_crop_match;
@@ -1199,7 +1188,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     // agreeing pair of weak but shaped tracker responses is enough to keep
     // looking at that visible object for one provisional frame. This does not
     // turn either weak head or the detector into accepted control evidence.
-    // Guard batches are consumed after this synchronous visual probe. Inspect
+    // Guard batches are consumed after the asynchronous visual result. Inspect
     // their previously confirmed state here; result.plan's current-frame
     // guard flag is populated later in process_frame().
     const bool prior_confirmed_guard = guard_config.suspected_detector_guard_enabled &&
@@ -1298,43 +1287,23 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       !controller_.recovery_probation_ && !controller_.recent_probation_ &&
       (!(guard_protection_active_ && guarded_visual_misses_ >= 2) ||
        continuous_pair)) {
-    const bool fresh_local = visual_hit && !visual_ambiguous &&
-        result.visual_probe_nearby_candidates == 1 &&
-        result.visual_probe_nearest_confidence &&
-        *result.visual_probe_nearest_confidence >=
-            std::max(visual_suspect_min_confidence_, 0.5F) &&
-        result.visual_local_probe_crop &&
-        verified_local_pair(result.visual_local_probe_observations,
-                            *result.visual_local_probe_crop);
-    if (fresh_local) {
-      const auto local_recent = std::find_if(
-          result.visual_local_probe_observations.begin(),
-          result.visual_local_probe_observations.end(),
-          [](const TrackerObservation& observation) {
-            return observation.template_kind == TemplateKind::kRecent;
-          });
-      const bool shares_primary_target = std::any_of(
-          result.observations.begin(), result.observations.end(),
-          [&](const TrackerObservation& observation) {
-            return bbox_iou(observation.bbox, local_recent->bbox) >= 0.10F;
-          });
-      if (shares_primary_target) {
-        result.visual_primary_observations = result.observations;
-        result.observations = result.visual_local_probe_observations;
-        result.visual_local_verified = true;
-      }
-    } else if (!visual_hit && result.visual_local_crop_reused &&
-               verified_visual_crop_ &&
-               verified_local_pair(result.observations,
-                                   verified_visual_crop_->bbox)) {
+    if (result.visual_local_crop_reused && pending_visual_hint_ &&
+        verified_local_pair(result.observations,
+                            pending_visual_hint_->bbox)) {
       result.visual_local_verified = true;
     }
     if (result.visual_local_verified) {
       result.plan.visual_local_verified = true;
       result.plan.visual_occlusion_search = false;
+    } else if (result.visual_local_crop_reused) {
+      // The detector hint changed the ordinary tracker search location. If
+      // Recent and Safe do not verify it, keep their outputs for diagnostics
+      // but do not let this speculative crop update tracking or control.
+      result.visual_primary_observations = result.observations;
+      result.observations.clear();
     }
   }
-  if (guard_stream && !visual_blocking_used &&
+  if (guard_stream && !result.detector.request_submitted &&
       !result.plan.request_detector && result.detector.ready &&
       (!last_guard_request_ms_ ||
        timestamp_ms - *last_guard_request_ms_ >= guard_config.detector_interval_ms)) {
@@ -1369,32 +1338,26 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.detector.error = error.what();
     }
   }
-  // Reuse the early batch exactly once. If none was ready, poll after inference
-  // so work completed during NanoTrack can still participate in this frame.
-  // A blocking visual request supersedes any earlier batch as before.
+  // Poll ordinary detector work after the guard had a chance to submit.
   std::optional<DetectorBatch> detector_batch;
-  if (!visual_blocking_used) {
-    if(prefetched_batch) {
-      detector_batch=std::move(prefetched_batch);
-    } else if(detector_.available() && result.detector.error.empty()) {
-      try {
-        detector_batch = detector_.poll();
-      } catch (const std::exception& error) {
-        result.detector.error = error.what();
-      }
+  if (prefetched_batch) {
+    detector_batch = std::move(prefetched_batch);
+  } else if (!visual_request_pending_ && detector_.available() &&
+             result.detector.error.empty()) {
+    try {
+      detector_batch = detector_.poll();
+    } catch (const std::exception& error) {
+      result.detector.error = error.what();
     }
-    if (detector_batch) {
-      result.detector.batch_received = true;
-      result.detector.batch_frame_id = detector_batch->source_frame_id;
-      result.detector.batch_purpose = detector_batch->purpose;
-      result.detector.batch_age_ms =
-          timestamp_ms - detector_batch->source_timestamp_ms;
-      result.detector.raw_candidate_count =
-          detector_batch->raw_candidate_count;
-      result.detector.filtered_candidate_count =
-          detector_batch->filtered_candidate_count;
-      result.detector.timing = detector_batch->timing;
-    }
+  }
+  if (detector_batch) {
+    result.detector.batch_received = true;
+    result.detector.batch_frame_id = detector_batch->source_frame_id;
+    result.detector.batch_purpose = detector_batch->purpose;
+    result.detector.batch_age_ms = timestamp_ms - detector_batch->source_timestamp_ms;
+    result.detector.raw_candidate_count = detector_batch->raw_candidate_count;
+    result.detector.filtered_candidate_count = detector_batch->filtered_candidate_count;
+    result.detector.timing = detector_batch->timing;
   }
 
   std::optional<DetectorBatch> recovery_batch;
@@ -2597,15 +2560,52 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     next_instance_guide_seed_pending = false;
   instance_guide_ = std::move(next_instance_guide);
   instance_guide_seed_pending_ = next_instance_guide_seed_pending;
+  if (visual_suspect_bright_ratio_ > 0.0F &&
+      !guard_config.suspected_detector_guard_enabled &&
+      previous_output_phase_ != TrackingPhase::kSuspected &&
+      result.output.tracking_phase == TrackingPhase::kSuspected &&
+      result.target_class.target_class_id == 2 &&
+      trusted_brightness_.size() >= 3 &&
+      !result.detector.request_submitted && detector_.can_submit()) {
+    const auto recent = std::find_if(result.observations.begin(),
+        result.observations.end(), [](const TrackerObservation& observation) {
+          return observation.template_kind == TemplateKind::kRecent;
+        });
+    const float reference = median_brightness(trusted_brightness_);
+    if (recent != result.observations.end() &&
+        bright_fraction(image, recent->bbox) <
+            visual_suspect_bright_ratio_ * reference) {
+      const auto crop = make_visual_crop(image, result.plan.motion_predicted_bbox);
+      const DetectorRequest request{frame_id, timestamp_ms,
+          BBox{static_cast<float>(crop.left), static_cast<float>(crop.top),
+               static_cast<float>(crop.side), static_cast<float>(crop.side)},
+          100, 0, DetectorRequestPurpose::kVisualOcclusion};
+      try {
+        detector_.submit(image, request);
+        result.detector.request_submitted = true;
+        result.detector.request_frame_id = frame_id;
+        result.detector.request_purpose = request.purpose;
+        result.visual_probe_ran = true;
+        visual_request_pending_ = true;
+      } catch (const std::exception& error) {
+        result.detector.error = error.what();
+      }
+    }
+  }
   previous_output_phase_ = result.output.tracking_phase;
   if (result.output.tracking_phase == TrackingPhase::kSuspected &&
-      result.visual_local_verified) {
-    if (result.visual_local_probe_crop) {
-      verified_visual_crop_ = VerifiedVisualCrop{
-          *result.visual_local_probe_crop, frame_id, timestamp_ms};
-    }
+      visual_hit && !visual_ambiguous &&
+      result.visual_probe_nearby_candidates == 1 &&
+      result.visual_probe_nearest_confidence &&
+      *result.visual_probe_nearest_confidence >=
+          std::max(visual_suspect_min_confidence_, 0.5F) &&
+      result.visual_local_probe_crop &&
+      verified_local_pair(result.observations, *result.visual_local_probe_crop)) {
+    pending_visual_hint_ = VisualSearchHint{
+        *result.visual_local_probe_crop, frame_id, timestamp_ms};
   } else {
-    verified_visual_crop_.reset();
+    pending_visual_hint_.reset();
+    result.visual_local_probe_crop.reset();
   }
   result.template_slot_revocation = pending_template_slot_revocation_;
   revocation_waiting_for_ack_ = result.template_slot_revocation.has_value();

@@ -37,7 +37,6 @@ struct Options {
   int output_width = 0;
   int output_height = 0;
   bool interactive = false;
-  bool synchronous_detector = false;
   bool has_bbox = false;
   bool help = false;
 };

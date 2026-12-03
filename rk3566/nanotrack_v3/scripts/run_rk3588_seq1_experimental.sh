@@ -2,11 +2,11 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: %s [--video /absolute/path/to/video] [--async-detector]\n' "$(basename "$0")"
+  printf 'Usage: %s [--video /absolute/path/to/video]\n' "$(basename "$0")"
   printf 'Run the experimental interactive build with official NanoTrack weights.\n'
   printf 'Set NT_DISPLAY to override display :0. Default video comes from config/interactive.conf.\n'
   printf 'Saves frame records and logs in runs/trial-*; video recording is disabled.\n'
-  printf 'Current-frame synchronous detector is the default; --async-detector compares worker timing.\n'
+  printf 'All detector inference runs on the asynchronous worker.\n'
 }
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
@@ -14,7 +14,6 @@ if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
   exit 0
 fi
 video_override=
-detector_mode=sync
 while (( $# )); do
   case "$1" in
     --video)
@@ -24,9 +23,6 @@ while (( $# )); do
       fi
       video_override=$2
       shift 2 ;;
-    --async-detector)
-      detector_mode=async
-      shift ;;
     *)
       usage >&2
       exit 2 ;;
@@ -100,17 +96,13 @@ printf 'Experimental profile: %s\n' "$trial_profile"
 printf 'Official weights: %s\n' "$official_models"
 printf 'Detector model: %s\n' "$detector_model"
 printf 'Input video: %s\n' "$video_path"
-printf 'Detector timing: %s\n' "$detector_mode"
+printf 'Detector timing: async\n'
 printf 'Display: %s\nOutput: %s\nVideo recording: disabled\n' \
   "${NT_DISPLAY:-:0}" "$run_dir"
 printf 'Press R, click the target, D to switch views, Esc to cancel, Q to quit.\n'
 set +e
-detector_args=()
-if [[ "$detector_mode" == sync ]]; then
-  detector_args+=(--synchronous-detector)
-fi
 DISPLAY="${NT_DISPLAY:-:0}" stdbuf -oL -eL "$program" \
-  --config "$run_config" "${detector_args[@]}" --output-video '' \
+  --config "$run_config" --output-video '' \
   --output-boxes "$run_dir/frames.csv" \
   --session-metadata "$run_dir/session.json" 2>&1 | tee "$run_dir/run.log"
 pipeline_status=("${PIPESTATUS[@]}")

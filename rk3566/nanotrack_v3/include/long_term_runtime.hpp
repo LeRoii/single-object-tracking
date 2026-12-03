@@ -52,7 +52,7 @@ struct TargetClassInitializationResult {
   std::optional<DetectorBatch> batch;
   TargetClassState target_class{};
   DetectorTiming detector_timing{};
-  // Wall-clock duration of detect_blocking(), including old-request quiescing.
+  // Wall-clock wait for an asynchronous initialization class result.
   float detector_ms = 0.0F;
   std::string detector_error;
   BBox display_bbox{};
@@ -229,12 +229,13 @@ class LongTermRuntime {
   std::optional<std::uint64_t> last_visual_hit_frame_;
   int visual_hit_streak_ = 0;
   bool visual_streak_ambiguous_ = false;
-  struct VerifiedVisualCrop {
+  struct VisualSearchHint {
     BBox bbox{};
     std::uint64_t source_frame_id = 0;
     std::int64_t source_timestamp_ms = 0;
   };
-  std::optional<VerifiedVisualCrop> verified_visual_crop_;
+  std::optional<VisualSearchHint> pending_visual_hint_;
+  bool visual_request_pending_ = false;
   struct GuardObservation {
     std::uint64_t frame_id = 0;
     BBox recent_bbox{};

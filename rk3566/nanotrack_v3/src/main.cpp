@@ -5,7 +5,6 @@
 #include "detector_adapter.hpp"
 #include "interactive_control.hpp"
 #include "interactive_debug_overlay.hpp"
-#include "synchronous_detector_adapter.hpp"
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
 #include "target_class_session.hpp"
@@ -538,14 +537,8 @@ int main(int argc, char** argv) {
       auto engine =
           std::make_unique<nanotrack::YoloRknnEngine>(detector_config);
       yolo_engine = engine.get();
-      auto async_detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
+      detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
           std::move(engine));
-      if (options.synchronous_detector) {
-        detector = std::make_unique<nanotrack::SynchronousDetectorAdapter>(
-            std::move(async_detector));
-      } else {
-        detector = std::move(async_detector);
-      }
     }
     const std::vector<std::string> no_detector_labels;
     const auto& detector_labels =
@@ -718,7 +711,7 @@ int main(int argc, char** argv) {
     auto previous_frame_start = std::chrono::steady_clock::now();
     std::cout << "REPLAY fps_cap=" << options.replay_fps
               << " timestamp_source=video catch_up=false"
-              << " detector_synchronous=" << options.synchronous_detector << '\n';
+              << " detector_synchronous=0" << '\n';
     while (true) {
       const bool frame_limit_reached =
           options.max_frames && tracked_count >= options.max_frames;
