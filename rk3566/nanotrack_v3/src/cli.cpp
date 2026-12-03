@@ -94,7 +94,6 @@ std::string usage() {
       "[--output-video OUTPUT.avi] [--output-boxes OUTPUT.csv] [--max-frames N] "
       "[--start-frame N --end-frame N] [--output-size WIDTHxHEIGHT] "
       "[--replay-fps FPS (0=unpaced; headless only)] "
-      "[--synchronous-detector] "
       "[--click-fallback-bbox-size WIDTHxHEIGHT] "
       "[--click-detector-min-bbox-size WIDTHxHEIGHT] "
       "[--camera-motion true|false] [--interactive] "
@@ -116,7 +115,6 @@ Options parse_options(const std::vector<std::string>& arguments) {
   }
   std::unordered_map<std::string, std::string> cli_values;
   bool interactive_seen = false;
-  bool synchronous_detector_seen = false;
   std::string runtime_config_path;
   for (std::size_t index = 1; index < arguments.size();) {
     const std::string& option = arguments[index];
@@ -129,15 +127,6 @@ Options parse_options(const std::vector<std::string>& arguments) {
       }
       interactive_seen = true;
       options.interactive = true;
-      ++index;
-      continue;
-    }
-    if (option == "--synchronous-detector") {
-      if (synchronous_detector_seen) {
-        throw std::invalid_argument("duplicate option: --synchronous-detector");
-      }
-      synchronous_detector_seen = true;
-      options.synchronous_detector = true;
       ++index;
       continue;
     }
@@ -324,9 +313,6 @@ Options parse_options(const std::vector<std::string>& arguments) {
   if (ambiguity != values.end()) {
     options.target_class_ambiguity_margin = parse_target_class_threshold(
         ambiguity->second, "--target-class-ambiguity-margin", 1.0F, true);
-  }
-  if (options.synchronous_detector && options.detector_model.empty()) {
-    throw std::invalid_argument("--synchronous-detector requires --detector-model");
   }
   return options;
 }

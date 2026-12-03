@@ -1,5 +1,16 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-12-03T23:08:00+08:00 异步视觉提示与直接 416 裁剪候选（主机阶段）
+
+- 分支 `codex/async-visual-nextframe`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，基线 `Debug@d259ee08136fd7732374bba959b4dc675aea7fb8`；源码提交见本条所在 Git 提交。调试交互沿用 Debug，算法变更尚未合入 main/Debug。
+- 怀疑遮挡时 detector 使用原始图像中的正方形 ROI，交由 416 模型直接缩放填满输入；删除 640 灰色画布及 320 中央缩放。结果保持原图坐标。检测通过 worker 异步提交和轮询；初始化分类、交互点击也通过 worker 执行，其中初始化必须等待类别结果。移除命令行同步 detector 入口。
+- 检测候选仅提示下一帧正常 NanoTrack 搜索位置；删除同帧额外 NanoTrack 局部推理。提示仅使用一帧，仍由 Recent/Safe 和控制器校验，未验证则清除。提交视觉请求前检查共享 detector 的空闲状态，保留已有恢复及守卫结果。
+- 主机命令 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-async-visual-host -DBUILD_TESTING=ON -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-async-visual-host -j4`、`ctest --test-dir /tmp/nt-async-visual-host --output-on-failure`；实际 `25/25 PASS`。本条不构成 RK3588 效果、真值或吊舱验收。
+
+### Handoff
+
+- 待在 RK3588 原生编译，用官方 NanoTrack 权重、416 detector 和同一输入/初框做完整回放及已有真值对照；核对时间、身份与重捕获后再决定是否集成。
+
 **当前用户范围：后续只测试官方 NanoTrack 权重，不再测试 g5000；2026-12-03 的录像回放保存并压缩视频，随后异步 detector 对照明确要求不保存视频。历史 g5000 证据原样保留。**
 
 

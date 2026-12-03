@@ -1087,9 +1087,9 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   if (result.visual_local_probe_crop) {
     if (!row.note.empty()) row.note += ";";
     const auto& crop = *result.visual_local_probe_crop;
-    row.note += "VISUAL_LOCAL_PROBE(crop=" + number(crop.x) + "," +
+    row.note += "VISUAL_NEXTFRAME_HINT(crop=" + number(crop.x) + "," +
         number(crop.y) + "," + number(crop.width) + "," +
-        number(crop.height) + ";ms=" + number(result.visual_local_probe_ms);
+        number(crop.height);
     for (const auto& observation : result.visual_local_probe_observations) {
       if (observation.template_kind != TemplateKind::kRecent &&
           observation.template_kind != TemplateKind::kSafe) continue;
@@ -1111,13 +1111,11 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
       row.note += number(box.x) + "," + number(box.y) + "," +
           number(box.width) + "," + number(box.height);
     }
-    row.note += ";verified=" + std::to_string(result.visual_local_verified);
-    row.note += ";error=" +
-        std::to_string(!result.visual_local_probe_error.empty()) + ")";
+    row.note += ";verified=" + std::to_string(result.visual_local_verified) + ")";
   }
   if (result.visual_local_crop_reused) {
     if (!row.note.empty()) row.note += ";";
-    row.note += "VISUAL_LOCAL_CROP_REUSED(verified=" +
+    row.note += "VISUAL_NEXTFRAME_CROP_USED(verified=" +
         std::to_string(result.visual_local_verified) + ")";
   }
   if (result.guard_stream_active || result.guard_batch_received) {
