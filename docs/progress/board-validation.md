@@ -1,5 +1,10 @@
 # 开发板验证任务进度（当前 RK3588）
 
+## 2026-12-04T00:24:57+08:00 用户授权集成异步 416 detector 候选
+
+- 用户明确要求将当前候选合入并推送 `main` 与 `Debug`；源码来自 `codex/async-visual-nextframe@b69eb6c7c5e89568ad5195099ea0386e5ad73e6f`，候选记录提交 `07d54d2c514a2056bc6fb23ddb801c6c49b5a0e0`。`main` 仅适配非 Debug 交互入口；公共运行时、检测器适配、跟踪日志、测试及实验脚本与 `Debug` 同源。主机 `cmake -S rk3566/nanotrack_v3 -B /tmp/nt-main-async-merge-build -DBUILD_TESTING=ON -DENABLE_RKNN_RUNTIME=OFF`、`cmake --build /tmp/nt-main-async-merge-build -j4`、`ctest --test-dir /tmp/nt-main-async-merge-build --output-on-failure`：25/25 PASS。
+- 此次集成是用户要求的代码同步，不构成质量验收：下条所载两目标正式评分 FAIL，car002 五轮中两轮无搜索、三轮在 234 帧重捕；RK3588 已验证的是候选源码提交及其程序哈希，合并提交没有重新部署成新板端二进制。协调者的 `integration-contract.yaml` 与生产 handoff 保持原状态，后续需单独定位 car002 分叉并重测。
+
 ## 2026-12-04T00:06:27+08:00 416 原图裁剪、异步检测及下一帧搜索提示候选
 
 - 分支 `codex/async-visual-nextframe`，工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，基线 `Debug@d259ee08136fd7732374bba959b4dc675aea7fb8`；算法源码提交 `b69eb6c7c5e89568ad5195099ea0386e5ad73e6f`。尚未合入 `main` / `Debug`。视觉 detector 改为从原始帧的正方形 ROI 直接缩放并铺满 416×416，删除旧 640×640 灰底画布及额外同帧 NanoTrack 视觉探针。运行中的 detector 请求全部经异步 worker 提交和轮询；初始化分类及交互点击也由 worker 推理，但调用者需等待初始化结果。检测候选只能在当前 Recent/Safe 可靠且几何一致时提示下一帧正常 NanoTrack 裁剪，下一帧仍需双模板验证。启用 SUSPECTED 守卫时不另发竞争的视觉请求，也不把守卫批次再次作为视觉结果触发 `VISUAL_RAW_PAIR_CROP_REFRESHED`；沿用守卫已确认的裁剪路径。守卫关闭时保留新增异步视觉提示路径。
