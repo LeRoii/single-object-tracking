@@ -1,6 +1,17 @@
 # 开发板验证任务进度（当前 RK3588）
 
-**当前用户范围（2026-11-22）：后续只测试官方 NanoTrack 权重，不再测试 g5000；不保存视频。历史 g5000 证据原样保留。**
+**当前用户范围：后续只测试官方 NanoTrack 权重，不再测试 g5000；2026-12-03 用户明确要求本次重新回放并保存视频，随后要求压缩。历史 g5000 证据原样保留。**
+
+## 2026-12-03T20:40:23+08:00 同初框整段录像与 720p 压缩
+
+- 分支 `codex/position-first-scale-correction`、工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，本次开始 HEAD `5ff07e6a17794b4ea9de96d9da6fabb22d39f964`、工作区干净；板端使用源码标记 `f357a46af2c2702706696dc3eeca357e1ddd5836`、程序 SHA-256 `dfb61f42f0156cee84fa7a28fe6e528c56d56d449223bc5d5c45ca3a64715ffd`、配置 SHA-256 `6a909bba365b7f789d4b2c60ad00d0bef8c5249d28da5547f6b5dec73191a35f`，均在执行前核对。RK3588 Linux/RKNN/runtime 身份同下节。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。本次重新核对的官方 NanoTrack manifest/template/search/head 与 416 detector RKNN/manifest/labels 哈希均与下节相同。
+- 在 `/home/neardi/Project/SOT/nt-position-f357a46` 执行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --synchronous-detector --output-video runs/seq1-video-20261203-122905/output.avi --output-boxes runs/seq1-video-20261203-122905/frames.csv --session-metadata runs/seq1-video-20261203-122905/session.json > runs/seq1-video-20261203-122905/run.log 2>&1`。板端 exit0，2877 帧；AVI 为 MJPEG 1920×1080、2877 帧，`ffprobe -count_frames` 得 2877，`ffmpeg -v error -i output.avi -f null -` exit0。原视频位于该运行目录，约 1.1 GB，SHA-256 `6a62c55d5a7cbb35c30f267cc31d6b837dede1f062b04e54bbef3246da664ac4`。
+- 按用户要求在板端执行 `ffmpeg -hide_banner -loglevel error -y -i output.avi -vf scale=1280:720 -c:v libx264 -preset veryfast -crf 24 -pix_fmt yuv420p -an -movflags +faststart output-720p-h264.partial.mp4`，成功后改名为 `output-720p-h264.mp4`。压缩视频绝对路径 `/home/neardi/Project/SOT/nt-position-f357a46/runs/seq1-video-20261203-122905/output-720p-h264.mp4`；H.264 1280×720、48 MB，`ffprobe -count_frames` 得 2877，`ffmpeg -v error -i ... -f null -` exit0，SHA-256 `b999f3904339df884258fae1cc0929c1d7c48c27553cf0b9837c895a54ea5360`。原始 AVI 保留供逐帧证据回查。
+- 同目录 `frames.csv` / `run.log` / `session.json` SHA-256 分别为 `77d57739619f72605470843b1c69919982f78c126a4669323e5dd70481d57c35` / `207c2f4b1c6ca1410f99a8602c3a34d1ab6868b2265c9ea236c22e3055ee804f` / `391507c95cc3ff6739367daaace5c187ed7170fa816883e1b513ffe86f3e6d1a`；主机只读副本 `/tmp/nt-position-video-{frames.csv,run.log,session.json}`。CSV 覆盖 frame 0–2876，`TRACKING` 2740、`SUSPECTED` 137、`SEARCHING` 0、重捕 0；与下节同初框无录像回放的 `tracking_phase/accepted/reacquired/tracking_bbox/display_bbox` 逐帧 0 差异。保存和转码的视频只是板端回放证据，尚未作逐帧人工身份审核或吊舱验收。
+
+### Handoff
+
+- 压缩 MP4 可供人工查看；本次只补录像证据，不改变候选算法晋级与生产 handoff 裁决。
 
 ## 2026-12-03T11:26:29+08:00 一次位置验证缩框候选板端回归
 
