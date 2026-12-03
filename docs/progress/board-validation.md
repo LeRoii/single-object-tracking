@@ -2,6 +2,16 @@
 
 **当前用户范围：后续只测试官方 NanoTrack 权重，不再测试 g5000；2026-12-03 用户明确要求本次重新回放并保存视频，随后要求压缩。历史 g5000 证据原样保留。**
 
+## 2026-12-03T20:54:08+08:00 使用既有 CSV 重画 display_bbox 视频
+
+- 用户指出前一压缩视频里的跟踪框抖动，要求只把显示框画在视频上。沿用本分支 `codex/position-first-scale-correction`、开始 HEAD `1d086043fca184c37cf7e14645a07c5be5d78251`，工作区干净；**没有重新运行 NanoTrack 或 detector**。使用同一板端运行目录 `/home/neardi/Project/SOT/nt-position-f357a46/runs/seq1-video-20261203-122905` 的原始输入 `seq1.mov`（SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`）和逐帧 `frames.csv`（SHA-256 `77d57739619f72605470843b1c69919982f78c126a4669323e5dd70481d57c35`）。源视频实际为 1280×720、约 29.96 FPS；前次程序输出 AVI 是放大至 1920×1080，故这次从源视频原分辨率重画。
+- 板端保存绘制源码 `render-display-bbox.cpp`，SHA-256 `9834489284baa006ce7a4de00db31b26f3b11058745e931bba659264b4c9a381`；在 RK3588 执行 `g++ -std=c++17 -O2 render-display-bbox.cpp -o render-display-bbox $(pkg-config --cflags --libs opencv4) && ./render-display-bbox`（首次实际源码和可执行文件位于 `/tmp/nt_display_bbox_overlay.cpp`、`/tmp/nt_display_bbox_overlay`，随后将源码原样留存在运行目录）。程序验证 CSV frame 0–2876 连续且框坐标有效，依序解码原视频，仅绘制 CSV `display_x/y/width/height`；非搜索帧画白框，搜索帧画红框，编码为 720p H.264 CRF 24。新视频 `/home/neardi/Project/SOT/nt-position-f357a46/runs/seq1-video-20261203-122905/output-display-720p.mp4`，51,112,561 字节，SHA-256 `f43b054d0f72625dd4817848bd9d711216ee3afc1b098928a3cd2e26d36a40b6`。
+- `ffprobe` 确认 H.264 1280×720、容器 2877 帧，`-count_frames` 实读 2877 帧；`ffmpeg -v error -i output-display-720p.mp4 -f null -` exit0，编码日志 0 字节。抽取第 1000 帧 `/tmp/nt-display-f1000.jpg` 并人工查看，白色显示框落在目标白车上。原先 `output.avi` 与 `output-720p-h264.mp4` 均保留；这只是既有结果的可视化，不构成新算法回归或逐帧人工身份验收。
+
+### Handoff
+
+- 新 MP4 供人工观察显示框；不改变候选算法、`main`/`Debug` 或生产 handoff 裁决。
+
 ## 2026-12-03T20:40:23+08:00 同初框整段录像与 720p 压缩
 
 - 分支 `codex/position-first-scale-correction`、工作树 `/home/u20/.codex/worktrees/detector-crop-416/single-object-tracking`，本次开始 HEAD `5ff07e6a17794b4ea9de96d9da6fabb22d39f964`、工作区干净；板端使用源码标记 `f357a46af2c2702706696dc3eeca357e1ddd5836`、程序 SHA-256 `dfb61f42f0156cee84fa7a28fe6e528c56d56d449223bc5d5c45ca3a64715ffd`、配置 SHA-256 `6a909bba365b7f789d4b2c60ad00d0bef8c5249d28da5547f6b5dec73191a35f`，均在执行前核对。RK3588 Linux/RKNN/runtime 身份同下节。输入 `/home/neardi/Project/SOT/seq1.mov` SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。本次重新核对的官方 NanoTrack manifest/template/search/head 与 416 detector RKNN/manifest/labels 哈希均与下节相同。
