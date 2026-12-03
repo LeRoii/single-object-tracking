@@ -1,6 +1,17 @@
 # 开发板验证任务进度（当前 RK3588）
 
-**当前用户范围：后续只测试官方 NanoTrack 权重，不再测试 g5000；2026-12-03 用户明确要求本次重新回放并保存视频，随后要求压缩。历史 g5000 证据原样保留。**
+**当前用户范围：后续只测试官方 NanoTrack 权重，不再测试 g5000；2026-12-03 的录像回放保存并压缩视频，随后异步 detector 对照明确要求不保存视频。历史 g5000 证据原样保留。**
+
+## 2026-12-03T21:09:48+08:00 同初框异步 detector 双次整段回放
+
+- 分支 `codex/position-first-scale-correction`、本工作树，开始 HEAD `c25f0f0a49e23274f603c95b1fbd0d2b9436d7fd`、工作区干净；RK3588 仍用源码 `f357a46af2c2702706696dc3eeca357e1ddd5836`、程序 SHA-256 `dfb61f42f0156cee84fa7a28fe6e528c56d56d449223bc5d5c45ca3a64715ffd`、配置 SHA-256 `6a909bba365b7f789d4b2c60ad00d0bef8c5249d28da5547f6b5dec73191a35f`、视频 SHA-256 `1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51`。板端重新校验官方 NanoTrack manifest/template/search/head、416 detector RKNN/manifest/labels，哈希与下方 11:26 节一致；Linux/RKNN/runtime 同该节。板端回放脚本 `/tmp/nt-async-detector-replay.sh` SHA-256 `166ac4ef7e7464e81dc833a360341d003affa90c9c6159c67a6c484016d00c3a`。
+- 在 `/home/neardi/Project/SOT/nt-position-f357a46` 连续两次运行 `./bin/nanotrack_v3 --config config/replay.conf --bbox 584.952332,428.787628,96.360596,93.378143 --detector-class-id 2 --max-frames 100000 --replay-fps 30 --output-video '' --output-boxes <run>/frames.csv --session-metadata <run>/session.json > <run>/run.log 2>&1`；唯一的运行开关变化是**去掉 `--synchronous-detector`**，日志确认 `detector_synchronous=0`。运行根 `/home/neardi/Project/SOT/nt-position-f357a46/runs/seq1-async-20261203-130155`，`<run>` 分别为该目录下 `repeat1` 和 `repeat2`；两次 exit0、各覆盖 frame 0–2876，未保存视频。repeat1 CSV/log/session SHA-256 `3887858dde38f34906299816c3bc496c638201baa6a0ea7625d71127c8dff50e` / `9dc87e16495703e05c0751e20e5b25972c518ce92b684cf941b5ccb9563d1f2c` / `9338ed22acd2228e2a4df52a4709a3c766adc5a48b813c183a048274af95cb35`；repeat2 对应 `4f03502954c7c2de467bd8e26bd38d61b9b85dc062612ee2af52c6bd16cf6ea1` / `7f475bebe3106dc502d054b3cf861d8e684a73afc5b0bdbec2ab243afdba8146` / `323c5250c3584415ed3677109d0201418101edb650f1e942db78ad275aba04df`。主机只读副本 `/tmp/nt-async-repeat{1,2}-{frames.csv,run.log,session.json}`。
+- 同初框、无视频同步基线 `/tmp/nt-position-f357a46.{csv,log,json}` 为 18.841 end-to-end FPS、`TRACKING` 2740 / `SUSPECTED` 137、`SEARCHING` 0、重捕 0、935 帧一次 `DETECTOR_VERIFIED_SCALE`。异步 repeat1 为 **25.776 FPS**、`TRACKING` 2853 / `SUSPECTED` 24、`SEARCHING` 0、重捕 0、校正帧 832；repeat2 为 **26.390 FPS**、`TRACKING` 2718 / `SUSPECTED` 159、`SEARCHING` 0、重捕 0、校正帧 988。异步检测结果平均帧龄分别 37.7/42.7 ms，95 分位约 67/66 ms；两轮 phase 有 157 帧不同。相对同步基线，repeat1 的显示框中心在 1155–1315 连续 161 帧相差大于 20 像素、1223–1265 连续 43 帧大于 50 像素；repeat2 对应长期偏离较少，但 1441–1465 的双车邻近处也有明显差异。
+- 从原始 `seq1.mov` 抽取 1225、1442、1460 帧，按各 CSV 的 `display_bbox` 叠加比较，主机诊断图 `/tmp/nt-async-compare-f{1225,1442,1460}.jpg`。**1225 帧 repeat1 显示框和 tracking 框均落在目标白车右侧背景，CSV 仍记 `TRACKING/accepted=1/control_valid=1`**；同步和 repeat2 同帧仍覆盖白车。1442 帧有两辆邻近车辆，三路显示框分叉，不能仅凭状态计数宣称身份稳定。异步调度使检测结果在后续帧被消费、一次尺度校正帧改变，且两次异步运行轨迹不同；这些是可观察的时序差异，尚未逐帧证明每一次偏离的具体因果。`seq1.mov` 无本次精确目标的正式逐帧真值，本项是板端回放与抽帧人工核查，不作正式 GT PASS 判定。
+
+### Handoff
+
+- 异步相对同条件同步回放约快 37%–40%，但 repeat1 已观察到目标可见时跟到背景且 `control_valid=1`。本次不将异步开关作为可晋级默认或生产 handoff；后续须先处理异步时序下的身份/控制有效性，再做多次回归。
 
 ## 2026-12-03T20:54:08+08:00 使用既有 CSV 重画 display_bbox 视频
 
