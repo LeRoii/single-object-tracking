@@ -51,8 +51,36 @@ struct SearchPlan {
   bool visual_occlusion_search = false;
   // A fresh detector result corroborates this frame's NanoTrack observation.
   bool suspected_detector_guard = false;
+  // A unique matching detector sequence supports target presence only. It
+  // cannot directly accept the tracker box or alter the tracker crop.
+  bool suspected_detector_presence = false;
+  // One fresh unique match allows a short wait for the independent second hit.
+  bool suspected_detector_pending = false;
+  // A unique fresh detector batch agrees with the already accepted staged
+  // recovery head and the still spatially aligned old Recent head.
+  std::optional<std::uint64_t> recovery_probation_detector_source_frame_id;
   // The visual probe itself corroborated a reliable, shrinking Recent box.
   bool visual_probe_target_corrob = false;
+  // Two reliable decoded tracker extents and the detector agree on the full
+  // object while the size-limited observation covers only its center.
+  std::optional<BBox> visual_probe_reanchor_bbox;
+  // A fresh unique detection and two independently reliable decoded heads
+  // agree on a smaller object after the committed box has lagged in scale.
+  // The box comes from the tracker heads, never from the detector candidate.
+  std::optional<BBox> visual_pair_shrink_reanchor_bbox;
+  // Two fresh unique detector hits and both decoded NanoTrack heads confirm
+  // a smaller full object. Geometry comes from the tracker pair.
+  std::optional<BBox> detector_pair_shrink_reanchor_bbox;
+  std::optional<BBox> detector_pair_display_bbox;
+  // Two independent detections establish size; two reliable tracker heads
+  // establish identity and center. The detector never supplies the center.
+  std::optional<BBox> detector_verified_scale_bbox;
+  // Detector-corroborated full-object inference produced agreeing Recent and
+  // Safe decoded extents. The reanchor box comes only from those tracker heads.
+  std::optional<BBox> full_object_tracker_reanchor_bbox;
+  // A unique visual detection and two independent NanoTrack heads verified
+  // the same target from a local crop. This frame remains provisional.
+  bool visual_local_verified = false;
   std::optional<SearchHint> search_hint;
   std::int64_t motion_search_age_ms = -1;
   std::int64_t motion_velocity_age_ms = -1;
@@ -81,6 +109,7 @@ enum class AcceptedObservationPath {
   kDetectorRecovery,
   kOcclusionProbeRecovery,
   kSearchReacquisition,
+  kPairedTrackletReanchor,
 };
 
 enum class TemplateTransitionResult { kNone, kPending, kApplied, kPrepareFailed, kTrackerRejected };
@@ -141,6 +170,9 @@ struct ControllerOutput {
   bool template_transition_applied = false;
   bool template_probation_active = false;
   bool recovery_probation_geometry_conflict = false;
+  bool recovery_probation_detector_support = false;
+  bool recovery_probation_detector_commit = false;
+  int recovery_probation_detector_hits = 0;
   bool template_learning_paused_clipped = false;
   bool response_baseline_paused_clipped = false;
   std::uint8_t recovery_triad_rejoined_sources = 0;
@@ -376,7 +408,12 @@ class LongTermController {
   void clear_unknown_grace() noexcept;
   void publish_tentative(const SearchPlan& plan,
                          const EvaluatedObservation& recent,
-                         ControllerOutput& output);
+                         ControllerOutput& output,
+                         bool corroborated_visual_crop = false,
+                         bool paired_extent_verified = false,
+                         bool paired_tracklet_crop = false,
+                         bool paired_strong_verified = false,
+                         std::optional<BBox> paired_decoded_crop = std::nullopt);
   void clear_suspicion() noexcept;
   void promote_shadow_prediction() noexcept;
   void restore_prediction_checkpoint() noexcept;
@@ -448,6 +485,10 @@ class LongTermController {
     std::uint64_t frame_id = 0;
     std::vector<TentativeMotionSample> motion_trace{};
     bool crop_eligible = false;
+    bool paired_extent_verified = false;
+    std::size_t paired_strong_streak = 0;
+    std::optional<BBox> paired_decoded_crop = std::nullopt;
+    std::size_t paired_decoded_streak = 0;
   };
 
   struct UnknownGraceTrace {
@@ -598,6 +639,9 @@ class LongTermController {
   bool recovery_conflict_seen_ = false;
   bool conflict_detector_refresh_sent_ = false;
   int probation_reliable_frames_ = 0;
+  int recovery_probation_detector_hits_ = 0;
+  std::optional<std::uint64_t> last_recovery_probation_detector_source_;
+  std::optional<std::int64_t> last_recovery_probation_detector_ms_;
   int consecutive_unreliable_frames_ = 0;
   std::size_t hold_remaining_frames_ = 0;
   std::size_t occlusion_coast_age_frames_ = 0;

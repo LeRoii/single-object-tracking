@@ -2920,6 +2920,243 @@ void test_recent_safe_tentative_tracking() {
               "collapsed recent escalates even if safe is strong");
 }
 
+void test_visible_dual_head_stays_provisional() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.suspicion_enter_ms = 1;
+  config.uncertain_ms = 80;
+  config.stable_frames_for_update = 50;
+  config.reliable_psr = 4.2F;
+  config.weak_psr = 4.0F;
+  config.reliable_peak_margin = .04F;
+  config.weak_peak_margin = .02F;
+  const BBox target{100, 80, 80, 60};
+  const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
+  const ResponseMetrics lower{.98F, .96F, 4.8F, 12.0F, .12F};
+  for (bool disagree : {false, true}) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(target, 0, 0, {400, 300},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 7; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
+      recent.metrics = id <= 3 ? healthy : lower;
+      std::vector<TrackerObservation> observations{recent};
+      if (plan.template_run_mode == TemplateRunMode::kRecentAndSafe) {
+        auto safe = reliable_observation(plan, TemplateKind::kSafe,
+            disagree && id == 7 ? BBox{190, 80, 80, 60} : target, id);
+        safe.metrics = lower;
+        observations.push_back(safe);
+      }
+      const auto output = controller.finish_frame(plan, observations, std::nullopt);
+      if (id != 7) continue;
+      expect_true(disagree ? output.tracking_phase == TrackingPhase::kSearching :
+                             output.tracking_phase == TrackingPhase::kSuspected &&
+                                 output.observation_present && !output.accepted &&
+                                 !output.trusted_for_state_update,
+                  "agreed strong heads retain provisional tracking at timeout; separated heads search");
+      if (!disagree) {
+        expect_true(controller.current_bbox().x == target.x &&
+                        controller.begin_frame(8, 320, false).tentative_visual_crop.has_value(),
+                    "dual-head hold preserves trusted box and follows the visual crop");
+      }
+    }
+  }
+}
+
+void test_safe_head_rescues_partial_recent_dip() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.suspicion_enter_ms = 1;
+  config.uncertain_ms = 120;
+  config.stable_frames_for_update = 50;
+  config.reliable_psr = 4.2F;
+  config.weak_psr = 4.0F;
+  config.reliable_peak_margin = .04F;
+  config.weak_peak_margin = .02F;
+  const BBox target{100, 80, 80, 60};
+  const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
+  for (bool deep_collapse : {false, true}) {
+    ResolvedControllerFixture controller(config);
+    controller.initialize(target, 0, 0, {400, 300},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
+      recent.metrics = healthy;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "safe rescue fixture establishes a trusted target");
+    }
+    for (std::uint64_t id = 4; id <= 5; ++id) {
+      const auto dip_plan = controller.begin_frame(id, id * 40, false);
+      auto dip = reliable_observation(dip_plan, TemplateKind::kRecent, target, id);
+      dip.metrics = {.98F, .96F, 4.1F, 10.0F, .03F};
+      expect_true(controller.finish_frame(dip_plan, {dip}, std::nullopt).tracking_phase ==
+                      TrackingPhase::kSuspected,
+                  "response dip enters the provisional state");
+    }
+    const auto plan = controller.begin_frame(6, 240, false);
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, target, 6);
+    recent.metrics = deep_collapse
+        ? ResponseMetrics{.20F, .20F, 1.0F, 1.0F, .01F}
+        : ResponseMetrics{.70F, .68F, 4.0F, 10.0F, .03F};
+    auto safe = reliable_observation(plan, TemplateKind::kSafe,
+                                     BBox{110, 80, 80, 60}, 6);
+    safe.metrics = {.96F, .94F, 5.0F, 13.0F, .10F};
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    if (deep_collapse) {
+      expect_true(output.tracking_phase == TrackingPhase::kSearching &&
+                      !output.observation_present,
+                  "deep Recent collapse cannot be masked by a Safe head");
+    } else {
+      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                      output.selected_template == TemplateKind::kSafe &&
+                      output.observation_present && !output.accepted &&
+                      !output.trusted_for_state_update &&
+                      controller.current_bbox().x == target.x,
+                  "strong nearby Safe head carries a moderate Recent dip without learning");
+      expect_true(controller.begin_frame(7, 280, false).tentative_visual_crop.has_value(),
+                  "Safe rescue follows its provisional visual box on the next frame");
+    }
+  }
+}
+
+void test_suspected_tracklet_hold_requires_safe_continuity() {
+  using namespace nanotrack;
+  const BBox target{100, 80, 80, 60};
+  const ResponseMetrics healthy{.98F, .96F, 18.0F, 25.0F, .25F};
+  for (int scenario = 0; scenario < 21; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 0;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 40;
+    config.stable_frames_for_update = 50;
+    config.reliable_psr = 4.2F;
+    config.weak_psr = 4.0F;
+    config.weak_peak_margin = 0.02F;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(target, 0, 0, {400, 300},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
+      recent.metrics = healthy;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "tracklet fixture establishes a trusted target");
+    }
+    for (std::uint64_t id = 4; id <= 5; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      if (id == 5) {
+        expect_true(plan.template_run_mode ==
+                        (scenario == 0 ? TemplateRunMode::kRecentOnly
+                                       : TemplateRunMode::kRecentAndSafe),
+                    "published suspicion schedules Safe before internal mode changes");
+      }
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
+      recent.metrics = {.98F, .96F, 4.1F, 10.0F, .03F};
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt)
+                      .tracking_phase == TrackingPhase::kSuspected,
+                  "tracklet fixture enters SUSPECTED without learning");
+    }
+    auto plan = controller.begin_frame(6, 240, false);
+    if (scenario == 4) plan.visual_occlusion_search = true;
+    if (scenario == 5) plan.predicted_bbox = {270, 80, 80, 60};
+    auto recent = reliable_observation(plan, TemplateKind::kRecent,
+        scenario == 5 || (scenario >= 9 && scenario != 13 && scenario < 18)
+            ? BBox{102, 82, 80, 60} : BBox{10, 190, 80, 60}, 6);
+    recent.metrics = scenario == 18 || scenario == 19 || scenario == 20
+        ? ResponseMetrics{scenario == 19 ? .90F : .79F, .77F,
+                          scenario == 20 ? 3.2F : 4.3F, 11.7F, .15F}
+        : scenario == 16 || scenario == 17
+        ? ResponseMetrics{.864F, .84F, 3.667F,
+                          scenario == 17 ? 7.0F : 9.204F, .073F}
+        : scenario >= 14
+        ? ResponseMetrics{.83F, .81F, scenario == 15 ? 2.9F : 3.11F,
+                          7.82F, .084F}
+        : scenario == 11 || scenario == 12
+        ? ResponseMetrics{.95F, .93F, 4.3F, 11.0F, .08F}
+        : scenario == 13
+            ? ResponseMetrics{.59F, .57F, 3.0F, 7.5F, .001F}
+        : scenario == 3 || scenario == 5
+        ? ResponseMetrics{.90F, .88F, 5.0F, 13.0F, .10F}
+        : scenario >= 6 && scenario != 10
+            ? ResponseMetrics{.10F, .08F, 3.0F, 7.0F, .01F}
+            : ResponseMetrics{.45F, .43F, 3.0F, 7.0F, .01F};
+    auto safe = reliable_observation(plan, TemplateKind::kSafe,
+        scenario == 2 ? BBox{260, 80, 80, 60}
+        : scenario == 11 || scenario == 12 ? BBox{104, 102, 80, 60}
+                      : BBox{104, 82, 80, 60}, 6);
+    safe.metrics = scenario == 18 || scenario == 19 || scenario == 20
+        ? ResponseMetrics{scenario == 20 ? .85F : .94F, .92F,
+                          scenario == 20 ? 5.3F : 4.5F, 11.8F, .11F}
+        : scenario == 16 || scenario == 17
+        ? ResponseMetrics{.789F, .77F, 3.227F, 7.879F, .028F}
+        : scenario >= 14
+        ? ResponseMetrics{.88F, .86F, 3.27F, 8.25F, .108F}
+        : scenario == 11 || scenario == 12
+        ? ResponseMetrics{.70F, .68F, scenario == 12 ? 3.0F : 4.1F,
+                          10.0F, .01F}
+        : scenario == 6 || scenario == 9 || scenario == 10
+            ? ResponseMetrics{.65F, .63F, 4.1F, 10.0F, .05F}
+        : scenario == 7
+            ? ResponseMetrics{.50F, .48F, 4.1F, 10.0F, .05F}
+            : scenario == 8
+                ? ResponseMetrics{.65F, .63F, 3.9F, 10.0F, .05F}
+                : ResponseMetrics{.90F, .88F, 5.0F, 13.0F, .10F};
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    if (scenario == 1 || scenario == 5 || scenario == 6 ||
+        scenario == 9 || scenario == 13 || scenario == 14 || scenario == 16) {
+      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                      output.selected_template ==
+                          (scenario == 16 ? TemplateKind::kRecent : TemplateKind::kSafe) &&
+                      output.observation_present && !output.accepted &&
+                      !output.trusted_for_state_update &&
+                      std::string(output.motion_gate_reason) ==
+                          "SUSPECTED_TRACKLET_HOLD" &&
+                      controller.current_bbox().x == target.x,
+                  "continuous pair holds a split or lagging prediction provisionally: scenario=" +
+                      std::to_string(scenario) + " phase=" +
+                      std::to_string(static_cast<int>(output.tracking_phase)) +
+                      " selected=" +
+                      std::to_string(static_cast<int>(output.selected_template)) +
+                      " present=" + std::to_string(output.observation_present) +
+                      " accepted=" + std::to_string(output.accepted) +
+                      " reason=" + output.motion_gate_reason);
+      expect_true(controller.begin_frame(7, 280, false).tentative_visual_crop.has_value(),
+                  "held Safe head supplies the next provisional crop");
+    } else if (scenario == 18 || scenario == 20) {
+      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                      output.selected_template == TemplateKind::kSafe &&
+                      output.observation_present && !output.accepted &&
+                      !output.trusted_for_state_update &&
+                      std::string(output.motion_gate_reason) ==
+                          "SUSPECTED_SAFE_SPATIAL_RESCUE",
+                  "strong continuous Safe rescues a spatially broken Recent peak");
+      expect_true(controller.begin_frame(7, 280, false).tentative_visual_crop.has_value(),
+                  "spatial Safe rescue carries its crop for one frame");
+    } else if (scenario == 11) {
+      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                      output.selected_template == TemplateKind::kRecent &&
+                      output.observation_present && !output.accepted &&
+                      !output.trusted_for_state_update &&
+                      std::string(output.motion_gate_reason) ==
+                          "SUSPECTED_TRACKLET_HOLD",
+                  "strong continuous Recent stays provisional with a weaker agreeing Safe: " +
+                      std::to_string(static_cast<int>(output.tracking_phase)) + "/" +
+                      std::to_string(static_cast<int>(output.selected_template)) + "/" +
+                      output.motion_gate_reason);
+    } else {
+      expect_true(output.tracking_phase == TrackingPhase::kSearching &&
+                      !output.observation_present,
+                  "disabled hold, distant Safe, strong divergent Recent or visual occlusion still searches: " +
+                      std::to_string(scenario));
+    }
+  }
+}
+
 void test_recent_safe_single_metric_dip_is_tentative() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -2969,6 +3206,61 @@ void test_recent_safe_single_metric_dip_is_tentative() {
   expect_true(output.tracking_phase == TrackingPhase::kTracking && output.accepted &&
                   output.trusted_for_state_update && output.control_valid,
               "one healthy frame clears an isolated pre-entry response dip");
+}
+
+void test_single_weak_metric_entry_waits_for_safe() {
+  using namespace nanotrack;
+  const BBox target{70, 50, 40, 35};
+  const ResponseMetrics healthy{.98F, .96F, 8.0F, 18.0F, .25F};
+  for (int scenario = 0; scenario < 6; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 0;
+    config.stable_frames_for_update = 99;
+    config.reliable_psr = 4.2F;
+    config.weak_psr = 4.0F;
+    config.reliable_peak_margin = 0.04F;
+    config.weak_peak_margin = 0.02F;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(target, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, id);
+      recent.metrics = healthy;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "single metric fixture establishes a trusted target");
+    }
+    const auto plan = controller.begin_frame(4, 160, false);
+    auto recent = reliable_observation(plan, TemplateKind::kRecent,
+        scenario == 2 ? BBox{145, 50, 40, 35} : target, 4);
+    recent.metrics = scenario >= 4
+        ? ResponseMetrics{scenario == 4 ? .5025F : .40F, .48F,
+                          5.81F, 15.38F, .286F}
+        : ResponseMetrics{.66F, .64F, scenario == 3 ? 3.5F : 5.7F,
+                          17.0F, .019F};
+    const auto output = controller.finish_frame(plan, {recent}, std::nullopt);
+    if (scenario == 1 || scenario == 4) {
+      expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                      output.observation_present && !output.accepted &&
+                      !output.trusted_for_state_update &&
+                      std::string(output.motion_gate_reason) ==
+                          "SINGLE_METRIC_ENTRY_HOLD",
+                  "one weak metric with continuous geometry waits for Safe");
+      const auto next = controller.begin_frame(5, 200, false);
+      expect_true(next.template_run_mode == TemplateRunMode::kRecentAndSafe,
+                  "provisional entry schedules the independent Safe head");
+      auto still_weak = reliable_observation(next, TemplateKind::kRecent, target, 5);
+      still_weak.metrics = recent.metrics;
+      expect_true(controller.finish_frame(next, {still_weak}, std::nullopt)
+                      .tracking_phase == TrackingPhase::kSearching,
+                  "the single-frame hold cannot persist without Safe evidence");
+    } else {
+      expect_true(output.tracking_phase == TrackingPhase::kSearching &&
+                      !output.observation_present,
+                  "disabled hold, spatial jump or two weak metrics still search");
+    }
+  }
 }
 
 void test_tentative_visual_crop_preserves_trusted_geometry() {
@@ -3072,6 +3364,274 @@ void test_tentative_visual_crop_preserves_trusted_geometry() {
   stale.initialize(bbox, 5, 1000, {320, 240}, make_fixed_target_class(2, false));
   expect_true(!stale.begin_frame(6, 1040, false).tentative_visual_crop,
               "reinitialization removes the previous temporary crop");
+}
+
+void test_paired_tentative_crop_recovers_lagging_scale() {
+  using namespace nanotrack;
+  const BBox trusted{70, 50, 30, 30};
+  const BBox visual{70, 45, 45, 40};
+  const ResponseMetrics healthy{.98F, .96F, 20.0F, 30.0F, .28F};
+  const ResponseMetrics degraded{.98F, .96F, 11.0F, 16.0F, .15F};
+  for (int scenario = 0; scenario < 6; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 0;
+    config.reliable_psr = scenario >= 3 ? 12.0F : 8.0F;
+    config.weak_psr = 4.0F;
+    config.stable_frames_for_update = 99;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(trusted, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      const auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, trusted, id);
+      recent.metrics = healthy;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "paired crop fixture establishes a trusted target");
+    }
+    auto plan = controller.begin_frame(4, 160, false);
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, visual, 4);
+    recent.metrics = degraded;
+    expect_true(controller.finish_frame(plan, {recent}, std::nullopt)
+                    .tracking_phase == TrackingPhase::kSuspected,
+                "larger visual observation starts a provisional episode");
+    plan = controller.begin_frame(5, 200, false);
+    const BBox next_visual = scenario == 5 ? BBox{77, 50, 33, 30} : visual;
+    recent = reliable_observation(plan, TemplateKind::kRecent, next_visual, 5);
+    recent.metrics = degraded;
+    auto safe = reliable_observation(plan, TemplateKind::kSafe, next_visual, 5);
+    safe.metrics = scenario == 2 || scenario == 4
+        ? ResponseMetrics{.20F, .18F, 3.0F, 5.0F, .01F} : degraded;
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    expect_true(output.tracking_phase == TrackingPhase::kSuspected &&
+                    !output.accepted && !output.trusted_for_state_update,
+                "paired crop keeps the growing observation provisional");
+    expect_true((std::string(output.motion_gate_reason) ==
+                     "SUSPECTED_PAIRED_CROP") == (scenario == 1),
+                "paired crop records its source without authorizing motion");
+    expect_true((std::string(output.motion_gate_reason) ==
+                     "SUSPECTED_PAIRED_TRACKLET_CROP") ==
+                    (scenario == 3 || scenario == 5),
+                "two continuous weak heads preserve a crop without trusted learning");
+    const auto next = controller.begin_frame(6, 240, false);
+    expect_true(next.tentative_visual_crop.has_value() ==
+                    (scenario == 1 || scenario == 3 || scenario == 5),
+                "a reliable extent or continuous weak pair can seed a crop: scenario=" +
+                    std::to_string(scenario) + " eligible=" +
+                    std::to_string(controller.tentative_control_ &&
+                                   controller.tentative_control_->crop_eligible) +
+                    " motion=" + std::to_string(controller.motion_search_active_) +
+                    " mode=" + std::to_string(static_cast<int>(controller.mode_)));
+    if (next.tentative_visual_crop && scenario == 1) {
+      expect_near(next.tentative_visual_crop->width, visual.width, 1e-4F,
+                  "only two reliable heads can widen the next provisional crop");
+      expect_near(next.tentative_visual_crop->height, visual.height, 1e-4F,
+                  "paired crop applies the same bounded height rule");
+    }
+    expect_true(controller.current_bbox().width == trusted.width &&
+                    next.motion_predicted_bbox.width == trusted.width,
+                "a provisional crop never learns trusted scale or motion");
+    controller.abort_frame();
+  }
+}
+
+void test_stable_paired_decoded_crop_shrinks_only_inference() {
+  using namespace nanotrack;
+  const BBox trusted{100, 80, 240, 135};
+  const BBox provisional{170, 100, 180, 101};
+  const BBox decoded{210, 120, 101, 80};
+  for (int scenario = 0; scenario < 4; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 3;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(trusted, 0, 0, {640, 480},
+                          make_fixed_target_class(2, true));
+    controller.tentative_control_.emplace();
+    auto& tentative = *controller.tentative_control_;
+    tentative.bbox = trusted;
+    tentative.timestamp_ms = 160;
+    tentative.observation_bbox = provisional;
+    tentative.frame_id = 4;
+    tentative.crop_eligible = true;
+    tentative.paired_decoded_crop = scenario == 2
+        ? BBox{210, 120, 220, 120} : decoded;
+    tentative.paired_decoded_streak = scenario == 1 ? 1 : 2;
+    const auto plan = controller.begin_frame(5, 200, false);
+    expect_true(plan.tentative_visual_crop.has_value(),
+                "a fresh known-target provisional tracklet supplies a crop");
+    if (plan.tentative_visual_crop) {
+      const bool should_shrink = scenario == 0;
+      expect_near(plan.tentative_visual_crop->width,
+                  should_shrink ? decoded.width : trusted.width, 1e-4F,
+                  "only two enabled and smaller decoded pair observations shrink crop width");
+      expect_near(plan.tentative_visual_crop->height,
+                  should_shrink ? decoded.height : trusted.height, 1e-4F,
+                  "decoded pair crop does not resize the trusted prediction");
+    }
+    expect_near(plan.predicted_bbox.width, trusted.width, 1e-4F,
+                "decoded pair crop leaves predicted width independent");
+    expect_near(controller.current_bbox().width, trusted.width, 1e-4F,
+                "decoded pair crop cannot accept a new trusted size");
+    controller.abort_frame();
+  }
+}
+
+void test_detector_verified_tracker_pair_shrinks_stale_box() {
+  using namespace nanotrack;
+  const BBox stale{40, 40, 120, 80};
+  const BBox target{85, 60, 30, 35};
+  const auto run = [&](bool supported, bool split_safe) {
+    ControllerConfig config;
+    config.stable_frames_for_update = 999;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(stale, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    controller.shadow_motion_.emplace(controller.motion_);
+    controller.shadow_motion_->initialize(BBox{180, 100, 120, 80}, 0,
+                                          320, 240);
+    auto plan = controller.begin_frame(1, 40, true);
+    plan.tracking_phase = TrackingPhase::kSuspected;
+    if (supported) plan.visual_pair_shrink_reanchor_bbox = target;
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, stale);
+    auto safe = reliable_observation(plan, TemplateKind::kSafe, stale);
+    recent.decoded_bbox = target;
+    safe.decoded_bbox = split_safe ? BBox{180, 60, 30, 35} : target;
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    const BBox state = controller.current_bbox();
+    bool next_crop_on_target = false;
+    if (supported && !split_safe) {
+      const auto next = controller.begin_frame(2, 80, false);
+      next_crop_on_target =
+          std::fabs(next.predicted_bbox.x - target.x) < 5.0F &&
+          std::fabs(next.predicted_bbox.y - target.y) < 5.0F;
+      controller.abort_frame();
+    }
+    return std::tuple{output, state, next_crop_on_target};
+  };
+  const auto [supported, supported_box, next_crop_on_target] = run(true, false);
+  expect_true(supported.accepted && supported.control_valid &&
+                  supported.tracking_phase == TrackingPhase::kTracking &&
+                  supported_box.x == target.x &&
+                  supported_box.y == target.y &&
+                  supported_box.width == target.width &&
+                  supported_box.height == target.height &&
+                  next_crop_on_target &&
+                  std::string(supported.motion_gate_reason) ==
+                      "VISUAL_PAIR_SHRINK_REANCHOR",
+              "detector-corroborated tracker pair releases a stale oversized box");
+  const auto [unsupported, unsupported_box, ignored1] = run(false, false);
+  expect_true(!unsupported.accepted || unsupported_box.width > target.width,
+              "tracker pair alone does not release the stale scale");
+  const auto [split, split_box, ignored2] = run(true, true);
+  expect_true(!split.accepted || split_box.width > target.width,
+              "divergent Safe head cannot authorize a shrink reanchor");
+}
+
+void test_fresh_detector_pair_releases_gradual_scale_lag() {
+  using namespace nanotrack;
+  const BBox stale{40, 40, 120, 80};
+  const BBox target{52, 48, 95, 60};
+  const auto run = [&](bool detector_confirmed, bool split_safe) {
+    ControllerConfig config;
+    config.stable_frames_for_update = 999;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(stale, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    auto plan = controller.begin_frame(1, 40, true);
+    plan.tracking_phase = TrackingPhase::kSuspected;
+    if (detector_confirmed) plan.detector_pair_shrink_reanchor_bbox = target;
+    auto recent = reliable_observation(plan, TemplateKind::kRecent, stale);
+    auto safe = reliable_observation(plan, TemplateKind::kSafe, stale);
+    recent.decoded_bbox = target;
+    safe.decoded_bbox = split_safe ? BBox{180, 60, 95, 60} : target;
+    const auto output = controller.finish_frame(plan, {recent, safe}, std::nullopt);
+    return std::pair{output, controller.current_bbox()};
+  };
+  const auto [confirmed, accepted_box] = run(true, false);
+  expect_true(confirmed.accepted && accepted_box.width == target.width &&
+                  accepted_box.height == target.height &&
+                  std::string(confirmed.motion_gate_reason) ==
+                      "DETECTOR_PAIR_SHRINK_REANCHOR",
+              "fresh detector and two agreeing heads release a moderate size lag");
+  const auto [unconfirmed, old_box] = run(false, false);
+  expect_true(!unconfirmed.accepted || old_box.width > target.width,
+              "tracker heads alone cannot override the old size reference");
+  const auto [split, split_box] = run(true, true);
+  expect_true(std::string(split.motion_gate_reason) !=
+                  "DETECTOR_PAIR_SHRINK_REANCHOR",
+              "split tracker heads cannot release the old size reference");
+}
+
+void test_three_strong_pairs_reanchor_suspected_tracklet() {
+  using namespace nanotrack;
+  const BBox trusted{70, 50, 30, 30};
+  const BBox visual{70, 45, 45, 40};
+  const ResponseMetrics baseline{.98F, .96F, 20, 30, .50F};
+  const ResponseMetrics paired{.98F, .96F, 11, 16, .15F};
+  for (int scenario = 0; scenario != 6; ++scenario) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.suspected_tracklet_hold_enabled = scenario != 0;
+    config.reliable_psr = 8.0F;
+    config.reliable_apce = 8.0F;
+    config.reliable_peak_margin = .04F;
+    config.uncertain_ms = 500;
+    config.stable_frames_for_update = 99;
+    ResolvedControllerFixture controller(config);
+    controller.initialize(trusted, 0, 0, {320, 240},
+                          make_fixed_target_class(2, true));
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+      auto plan = controller.begin_frame(id, id * 40, false);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, trusted, id);
+      recent.metrics = baseline;
+      expect_true(controller.finish_frame(plan, {recent}, std::nullopt).accepted,
+                  "trusted baseline is established before paired reanchor");
+    }
+    for (std::uint64_t id = 4; id <= 7; ++id) {
+      auto plan = controller.begin_frame(id, id * 40, false);
+      if (scenario == 5 && id == 7)
+        plan.full_object_tracker_reanchor_bbox = BBox{64, 33, 58, 64};
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, visual, id);
+      recent.metrics = paired;
+      std::vector<TrackerObservation> observations{recent};
+      if (id > 4) {
+        auto safe = reliable_observation(plan, TemplateKind::kSafe,
+            scenario == 2 && id == 7 ? BBox{180, 45, 45, 40} : visual, id);
+        safe.metrics = scenario == 3
+            ? ResponseMetrics{.75F, .74F, 4.0F, 10.0F, .08F}
+            : scenario == 4
+            ? ResponseMetrics{.50F, .48F, 2.5F, 5.0F, .01F}
+            : paired;
+        observations.push_back(safe);
+      }
+      const auto output = controller.finish_frame(plan, observations, std::nullopt);
+      if (id < 7) {
+        expect_true(!output.accepted &&
+                        output.tracking_phase == TrackingPhase::kSuspected,
+                    "fewer than three strong pairs stay provisional");
+      } else if (scenario == 1 || scenario == 3 || scenario == 5) {
+        expect_true(output.accepted && !output.reacquired &&
+                        output.tracking_phase == TrackingPhase::kTracking &&
+                        output.accepted_observation_path ==
+                            AcceptedObservationPath::kPairedTrackletReanchor &&
+                        output.motion_update_valid &&
+                        std::string(output.motion_gate_reason) ==
+                            (scenario == 5
+                                ? "SUSPECTED_PAIRED_FULL_OBJECT_REANCHOR"
+                                : "SUSPECTED_PAIRED_REANCHOR") &&
+                        (scenario != 5 ||
+                         (std::abs(controller.current_bbox().width - 58.0F) < 0.01F &&
+                          std::abs(controller.current_bbox().height - 64.0F) < 0.01F)),
+                    "three continuous corroborated pairs update trusted motion");
+      } else {
+        expect_true(!output.accepted ||
+                        output.accepted_observation_path !=
+                            AcceptedObservationPath::kPairedTrackletReanchor,
+                    "disabled rule and spatially split Safe cannot reanchor");
+      }
+    }
+  }
 }
 
 void test_joint_response_recovery_needs_both_metrics() {
@@ -4080,6 +4640,41 @@ void test_recovery_probation_cannot_learn_persistent_head_disagreement() {
       }
     }
   }
+  ResolvedControllerFixture corroborated(config);
+  corroborated.initialize(original,0,0,{400,300});
+  reject_frame(corroborated,1,40);
+  ControllerOutput supported;
+  for (std::uint64_t f : {2U,3U}) {
+    auto plan=corroborated.begin_frame(f,f*40,false);
+    supported=corroborated.finish_frame(plan,
+        {reliable_observation(plan,TemplateKind::kRecent,original,f)},std::nullopt);
+  }
+  expect_true(supported.reacquired &&
+                  supported.template_action==TemplateAction::kStageRecent,
+              "detector-corroborated probation fixture stages confirmed recovery");
+  for (std::uint64_t f : {4U,5U,6U}) {
+    auto plan=corroborated.begin_frame(f,f*40,false);
+    plan.recovery_probation_detector_source_frame_id = f==6 ? 5U : 2U;
+    auto old=weak_observation(plan,TemplateKind::kRecent,original,f);
+    old.metrics.apce=12.0F;
+    supported=corroborated.finish_frame(plan,
+        {old,reliable_observation(plan,TemplateKind::kStaged,original,f)},std::nullopt);
+    expect_true(supported.accepted &&
+                    supported.selected_template==TemplateKind::kStaged &&
+                    supported.recovery_probation_detector_support,
+                "recovered staged head remains authoritative while old Recent is weak");
+    if (f==5) {
+      expect_true(supported.recovery_probation_detector_hits==1 &&
+                      supported.template_action==TemplateAction::kNone,
+                  "repeated use of one detector source cannot commit probation");
+    }
+  }
+  expect_true(supported.recovery_probation_detector_hits==2 &&
+                  supported.recovery_probation_detector_commit &&
+                  supported.template_action==TemplateAction::kCommitRecent &&
+                  std::string(supported.template_transition_reason)==
+                      "DETECTOR_CORROBORATED_PROBATION",
+              "two independent detector confirmations commit the accepted staged head");
 }
 
 void test_clipped_tracking_does_not_lower_response_reference() {
@@ -5724,8 +6319,9 @@ void test_camera_search_hint_is_provisional_and_consistent() {
   hint.timestamp_ms=160;
   hint.source_timestamp_ms=-cfg.motion_search_confidence_ms;
   plan=controller.begin_frame(4,160,false,hint);
-  expect_true(plan.camera_motion_applied && !plan.motion_prediction_confident,
-              "old target velocity cannot gain new confidence from a current camera frame");
+  expect_true(!plan.camera_motion_applied &&
+                  plan.motion_predicted_bbox.x < 100,
+              "an old target velocity cannot redirect search from a current camera frame");
   controller.abort_frame();
 }
 
@@ -5898,9 +6494,18 @@ int main() {
   test_unknown_provisional_search_seed();
   test_unknown_grace_observed_response_patterns();
   test_recent_safe_tentative_tracking();
+  test_visible_dual_head_stays_provisional();
+  test_safe_head_rescues_partial_recent_dip();
+  test_suspected_tracklet_hold_requires_safe_continuity();
   test_recent_safe_single_metric_dip_is_tentative();
+  test_single_weak_metric_entry_waits_for_safe();
   test_joint_response_recovery_needs_both_metrics();
   test_tentative_visual_crop_preserves_trusted_geometry();
+  test_paired_tentative_crop_recovers_lagging_scale();
+  test_stable_paired_decoded_crop_shrinks_only_inference();
+  test_detector_verified_tracker_pair_shrinks_stale_box();
+  test_fresh_detector_pair_releases_gradual_scale_lag();
+  test_three_strong_pairs_reanchor_suspected_tracklet();
   test_sustained_dual_response_loss_stops_trusted_observations();
   test_car_partial_visibility_needs_shrink_and_motion();
   test_search_uses_last_clean_response_motion_trend();

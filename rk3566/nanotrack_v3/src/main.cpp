@@ -5,6 +5,8 @@
 #include "detector_adapter.hpp"
 #include "interactive_control.hpp"
 #include "interactive_debug_overlay.hpp"
+#include "synchronous_detector_adapter.hpp"
+#include "detector_crop.hpp"
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
 #include "target_class_session.hpp"
@@ -25,6 +27,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -33,6 +36,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <utility>
 
 namespace {
 
@@ -131,29 +135,34 @@ cv::Mat render_annotated(const cv::Mat& source,
   return rendered;
 }
 
-cv::Mat render_interactive(const cv::Mat& source,
-                           const std::optional<nanotrack::RuntimeFrameResult>& result,
-                           std::size_t frame_id,
-                           bool playing,
-                           const std::vector<std::string>& labels) {
+cv::Mat render_display(
+    const cv::Mat& source,
+    const std::optional<nanotrack::RuntimeFrameResult>& result) {
   cv::Mat rendered = source.clone();
-  std::optional<nanotrack::InteractiveDebugOverlay> overlay;
   if (result) {
-    overlay = nanotrack::make_interactive_debug_overlay(*result, labels);
     const auto& display = result->output.display_bbox;
     const cv::Rect display_rectangle(
         static_cast<int>(std::lround(display.x)),
         static_cast<int>(std::lround(display.y)),
         std::max(1, static_cast<int>(std::lround(display.width))),
         std::max(1, static_cast<int>(std::lround(display.height))));
-    cv::rectangle(rendered, display_rectangle, cv::Scalar(255, 255, 255), 3);
-    cv::putText(rendered,
-                std::string("DISPLAY ") +
-                    nanotrack::to_string(result->adaptive_display.source),
-                cv::Point(std::max(0, display_rectangle.x),
-                          std::max(18, display_rectangle.y - 6)),
-                cv::FONT_HERSHEY_SIMPLEX, 0.55,
-                cv::Scalar(255, 255, 255), 2, cv::LINE_AA);
+    const cv::Scalar color = result->output.tracking_phase ==
+        nanotrack::TrackingPhase::kSearching
+        ? cv::Scalar(0, 0, 255) : cv::Scalar(255, 255, 255);
+    cv::rectangle(rendered, display_rectangle, color, 3);
+  }
+  return rendered;
+}
+
+cv::Mat render_debug(const cv::Mat& source,
+                     const nanotrack::RuntimeFrameResult* result,
+                     std::size_t frame_id,
+                     bool playing,
+                     const std::vector<std::string>& labels) {
+  cv::Mat rendered = source.clone();
+  std::optional<nanotrack::InteractiveDebugOverlay> overlay;
+  if (result) {
+    overlay = nanotrack::make_interactive_debug_overlay(*result, labels);
     const auto box_color = [](nanotrack::DebugBoxKind kind) {
       switch (kind) {
         case nanotrack::DebugBoxKind::kMotionPrediction:
@@ -173,11 +182,9 @@ cv::Mat render_interactive(const cv::Mat& source,
         case nanotrack::DebugBoxKind::kNanoTrackRecent:
           return cv::Scalar(0, 255, 255);
         case nanotrack::DebugBoxKind::kTentativeControl:
-          return cv::Scalar(0, 180, 255);
         case nanotrack::DebugBoxKind::kAcceptedControl:
-          return cv::Scalar(0, 255, 0);
         case nanotrack::DebugBoxKind::kSearchControlPrediction:
-          return cv::Scalar(0, 200, 100);
+          return cv::Scalar(0, 255, 0);
         case nanotrack::DebugBoxKind::kSearchHint:
           return cv::Scalar(203, 192, 255);
         case nanotrack::DebugBoxKind::kCoastSearchProbe:
@@ -264,7 +271,7 @@ cv::Mat render_interactive(const cv::Mat& source,
               cv::FONT_HERSHEY_SIMPLEX, 0.60, status_color, 2,
               cv::LINE_AA);
   cv::putText(rendered,
-              "N/Right: step  Space: play/pause  R: select/reset  Q/Esc: quit",
+              "N/Right: step  Space: play/pause  R: select/reset  D: view  Q/Esc: quit",
               cv::Point(12, 49), cv::FONT_HERSHEY_SIMPLEX, 0.52,
               cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
   const int legend_top = std::max(58, rendered.rows - 42);
@@ -272,14 +279,31 @@ cv::Mat render_interactive(const cv::Mat& source,
                                    rendered.rows - legend_top),
                 cv::Scalar(0, 0, 0), cv::FILLED);
   cv::putText(rendered,
-              "CYAN Motion  MAGENTA DetPass  GRAY DetReject  ORANGE Active",
+              "CYAN Motion  MAGENTA KeyDet  ORANGE ActiveDet  GREEN Control",
               cv::Point(8, legend_top + 16), cv::FONT_HERSHEY_SIMPLEX, 0.38,
               cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
   cv::putText(rendered,
-              "DARKRED InvalidText  BLUE Anchor  YELLOW Recent  GREEN Ctrl  WHITE Init",
+              "BLUE Anchor  YELLOW Recent  PINK SearchHint  WHITE SelectedInit",
               cv::Point(8, legend_top + 34), cv::FONT_HERSHEY_SIMPLEX, 0.38,
               cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
   return rendered;
+}
+
+cv::Mat render_debug_video(const cv::Mat& source,
+                           const nanotrack::RuntimeFrameResult& result,
+                           std::size_t frame_id,
+                           bool playing,
+                           const std::vector<std::string>& labels,
+                           int output_width,
+                           int output_height) {
+  cv::Mat rendered = render_debug(source, &result, frame_id, playing, labels);
+  if (rendered.cols == output_width && rendered.rows == output_height) {
+    return rendered;
+  }
+  cv::Mat resized;
+  cv::resize(rendered, resized, cv::Size(output_width, output_height), 0.0,
+             0.0, cv::INTER_AREA);
+  return resized;
 }
 
 bool window_visible(const std::string& window_name) noexcept {
@@ -298,65 +322,52 @@ void destroy_window(const std::string& window_name) noexcept {
   }
 }
 
-void roi_mouse_callback(int event, int x, int y, int, void* userdata) {
-  auto* selection = static_cast<nanotrack::InteractiveRoiSelection*>(userdata);
-  if (selection == nullptr) return;
-  switch (event) {
-    case cv::EVENT_LBUTTONDOWN:
-      selection->handle_mouse(nanotrack::RoiMouseEvent::kDown, x, y);
-      break;
-    case cv::EVENT_MOUSEMOVE:
-      selection->handle_mouse(nanotrack::RoiMouseEvent::kMove, x, y);
-      break;
-    case cv::EVENT_LBUTTONUP:
-      selection->handle_mouse(nanotrack::RoiMouseEvent::kUp, x, y);
-      break;
-    default: break;
-  }
+void click_mouse_callback(int event, int x, int y, int, void* userdata) {
+  if (event != cv::EVENT_LBUTTONDOWN || userdata == nullptr) return;
+  *static_cast<std::optional<nanotrack::InteractiveClickPoint>*>(userdata) =
+      nanotrack::InteractiveClickPoint{x, y};
 }
 
-struct RoiSelectionResult {
-  std::optional<nanotrack::BBox> bbox;
+struct ClickSelectionResult {
+  std::optional<nanotrack::InteractiveClickPoint> point;
   bool window_closed = false;
 };
 
-RoiSelectionResult select_target_roi(const std::string& window_name,
-                                     const cv::Mat& frame) {
-  nanotrack::InteractiveRoiSelection selection(frame.cols, frame.rows);
-  cv::setMouseCallback(window_name, roi_mouse_callback, &selection);
-  while (!selection.finished()) {
-    cv::Mat rendered = frame.clone();
-    if (const auto rectangle = selection.current_rect()) {
-      cv::rectangle(rendered,
-                    cv::Rect(rectangle->x, rectangle->y, rectangle->width,
-                             rectangle->height),
-                    cv::Scalar(0, 255, 255), 2);
-    }
-    cv::rectangle(rendered, cv::Rect(0, 0, rendered.cols, 30),
-                  cv::Scalar(0, 0, 0), cv::FILLED);
-    cv::putText(rendered, "Drag ROI, Enter/Space: confirm, Esc/C: cancel",
-                cv::Point(12, 22), cv::FONT_HERSHEY_SIMPLEX, 0.55,
-                cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
-    cv::imshow(window_name, rendered);
+ClickSelectionResult select_target_click(const std::string& window_name,
+                                         const cv::Mat& frame) {
+  constexpr int width = nanotrack::kInteractiveWindowWidth;
+  constexpr int height = nanotrack::kInteractiveWindowHeight;
+  const nanotrack::InteractiveRect image = nanotrack::interactive_image_rect(
+      frame.cols, frame.rows, width, height);
+  cv::Mat canvas(height, width, CV_8UC3, cv::Scalar(0, 0, 0));
+  cv::Mat image_area = canvas(cv::Rect(image.x, image.y, image.width, image.height));
+  cv::resize(frame, image_area, cv::Size(image.width, image.height),
+             0, 0, cv::INTER_AREA);
+  cv::rectangle(canvas, cv::Rect(0, 0, width, 30), cv::Scalar(0, 0, 0), cv::FILLED);
+  cv::putText(canvas, "Click target once, Esc/C: cancel", cv::Point(12, 22),
+              cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(255, 255, 255), 1,
+              cv::LINE_AA);
+  std::optional<nanotrack::InteractiveClickPoint> clicked;
+  cv::setMouseCallback(window_name, click_mouse_callback, &clicked);
+  ClickSelectionResult result;
+  while (true) {
+    cv::imshow(window_name, canvas);
     const int key = cv::waitKeyEx(20);
     if (!window_visible(window_name)) {
-      return RoiSelectionResult{std::nullopt, true};
+      result.window_closed = true;
+      break;
     }
-    selection.handle_key(key);
+    if (key == 27 || key == 'c' || key == 'C') break;
+    if (clicked) {
+      result.point = nanotrack::map_interactive_click(
+          clicked->x, clicked->y, frame.cols, frame.rows, width, height);
+      clicked.reset();
+      if (result.point) break;
+    }
   }
-  try {
-    cv::setMouseCallback(window_name, nullptr, nullptr);
-  } catch (const cv::Exception&) {
-  }
-  if (const auto rectangle = selection.confirmed_rect()) {
-    return RoiSelectionResult{
-        nanotrack::BBox{static_cast<float>(rectangle->x),
-                        static_cast<float>(rectangle->y),
-                        static_cast<float>(rectangle->width),
-                        static_cast<float>(rectangle->height)},
-        false};
-  }
-  return RoiSelectionResult{};
+  try { cv::setMouseCallback(window_name, nullptr, nullptr); }
+  catch (const cv::Exception&) {}
+  return result;
 }
 
 std::string fnv1a64_file(const std::filesystem::path& path) {
@@ -537,8 +548,14 @@ int main(int argc, char** argv) {
       auto engine =
           std::make_unique<nanotrack::YoloRknnEngine>(detector_config);
       yolo_engine = engine.get();
-      detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
+      auto async_detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
           std::move(engine));
+      if (options.synchronous_detector) {
+        detector = std::make_unique<nanotrack::SynchronousDetectorAdapter>(
+            std::move(async_detector));
+      } else {
+        detector = std::move(async_detector);
+      }
     }
     const std::vector<std::string> no_detector_labels;
     const auto& detector_labels =
@@ -592,23 +609,29 @@ int main(int argc, char** argv) {
     bool initialized = false;
     std::optional<nanotrack::RuntimeFrameResult> displayed_result;
     nanotrack::DebugTelemetry debug_telemetry(30);
-    constexpr const char* kInteractiveWindow = "NanoTrack V3 RK3566 Debug";
+    constexpr const char* kDisplayWindow = "NanoTrack Display";
+    bool show_debug_view = false;
     nanotrack::InteractivePlayback playback;
     if (options.interactive) {
-      cv::namedWindow(kInteractiveWindow, cv::WINDOW_NORMAL);
-      cv::resizeWindow(kInteractiveWindow, nanotrack::kInteractiveWindowWidth,
+      cv::namedWindow(kDisplayWindow, cv::WINDOW_NORMAL);
+      cv::resizeWindow(kDisplayWindow, nanotrack::kInteractiveWindowWidth,
                        nanotrack::kInteractiveWindowHeight);
+      cv::moveWindow(kDisplayWindow, 0, 0);
     }
     nanotrack::PhaseCameraMotion camera_motion;
-    const auto initialize_target = [&](const nanotrack::BBox& bbox) {
+    const auto initialize_target = [&](
+        const nanotrack::BBox& bbox,
+        nanotrack::InitializationClassSelection selection = {}) {
       const bool reinitializing = initialized;
       if (options.interactive) {
-        cv::Mat establishing = render_interactive(
-            frame, std::nullopt, source_frame, playback.playing(), detector_labels);
+        cv::Mat establishing = show_debug_view
+            ? render_debug(frame, nullptr, source_frame, playback.playing(),
+                           detector_labels)
+            : render_display(frame, displayed_result);
         cv::putText(establishing, "ESTABLISHING TARGET CLASS...", cv::Point(12, 80),
                     cv::FONT_HERSHEY_SIMPLEX, 0.60, cv::Scalar(255, 255, 255),
                     2, cv::LINE_AA);
-        cv::imshow(kInteractiveWindow, establishing);
+        cv::imshow(kDisplayWindow, establishing);
         // Do not pump keys here: initialization must not advance playback.
         // Actual HighGUI paint timing is a board/backend observation boundary.
       }
@@ -618,7 +641,8 @@ int main(int argc, char** argv) {
         initial_camera = camera_motion.reference();
       }
       const nanotrack::TargetClassInitializationResult initialization =
-          runtime.initialize(image_view(frame), bbox, source_frame, timestamp_ms, {}, initial_camera);
+          runtime.initialize(image_view(frame), bbox, source_frame, timestamp_ms,
+                             std::move(selection), initial_camera);
       if (options.camera_motion && !initial_camera) camera_motion.reset(frame);
       nanotrack::record_target_class_initialization(session_metadata, initialization);
       debug_telemetry.reset();
@@ -663,8 +687,14 @@ int main(int argc, char** argv) {
           if (!writer.isOpened()) {
             throw std::runtime_error("cannot open output video writer");
           }
-          writer.write(render_annotated(frame, bbox, initial_output, output_width,
-                                        output_height));
+          if (options.interactive) {
+            writer.write(render_debug_video(
+                frame, initial_result, source_frame, playback.playing(),
+                detector_labels, output_width, output_height));
+          } else {
+            writer.write(render_annotated(frame, bbox, initial_output,
+                                          output_width, output_height));
+          }
         }
         if (!artifacts.boxes.empty()) {
           boxes.open(artifacts.boxes);
@@ -702,7 +732,7 @@ int main(int argc, char** argv) {
 
     if (options.interactive) {
       std::cout << "INTERACTIVE keys=N/Right(step), Space(play/pause), "
-                   "R(select/reset), Q/Esc(quit)\n";
+                   "R(select/reset), D(toggle display/debug), Q/Esc(quit)\n";
       std::cout << "DEBUG_EVENT event=interactive_ready playing=0 initialized="
                 << (initialized ? 1 : 0) << '\n';
     }
@@ -710,7 +740,8 @@ int main(int argc, char** argv) {
     std::string shutdown_reason = "completed";
     auto previous_frame_start = std::chrono::steady_clock::now();
     std::cout << "REPLAY fps_cap=" << options.replay_fps
-              << " timestamp_source=video catch_up=false\n";
+              << " timestamp_source=video catch_up=false"
+              << " detector_synchronous=" << options.synchronous_detector << '\n';
     while (true) {
       const bool frame_limit_reached =
           options.max_frames && tracked_count >= options.max_frames;
@@ -718,13 +749,20 @@ int main(int argc, char** argv) {
       bool advance = !options.interactive;
       bool force_heartbeat = false;
       if (options.interactive) {
-        cv::imshow(kInteractiveWindow,
-                   render_interactive(frame, displayed_result, source_frame,
-                                      playback.playing(), detector_labels));
+        cv::imshow(kDisplayWindow, show_debug_view
+            ? render_debug(frame,
+                           displayed_result ? &*displayed_result : nullptr,
+                           source_frame, playback.playing(), detector_labels)
+            : render_display(frame, displayed_result));
         const int key = cv::waitKeyEx(playback.playing() ? 1 : 0);
         const nanotrack::InteractiveCommand command =
             nanotrack::decode_interactive_key(key);
         advance = playback.handle_key(key);
+        if (command == nanotrack::InteractiveCommand::kToggleView) {
+          show_debug_view = !show_debug_view;
+          std::cout << "DEBUG_EVENT event=view_changed frame=" << source_frame
+                    << " view=" << (show_debug_view ? "debug" : "display") << '\n';
+        }
         force_heartbeat = command == nanotrack::InteractiveCommand::kStep;
         if (command != nanotrack::InteractiveCommand::kNone) {
           std::cout << "DEBUG_EVENT event=command action="
@@ -732,26 +770,78 @@ int main(int argc, char** argv) {
                     << " frame=" << source_frame
                     << " playing=" << (playback.playing() ? 1 : 0) << '\n';
         }
-        if (!window_visible(kInteractiveWindow)) {
+        if (!window_visible(kDisplayWindow)) {
           shutdown_reason = "window_closed";
           break;
         }
         if (playback.take_selection_request()) {
-          std::cout << "DEBUG_EVENT event=roi_selection_started frame="
+          std::cout << "DEBUG_EVENT event=click_selection_started frame="
                     << source_frame << '\n';
-          const RoiSelectionResult selection =
-              select_target_roi(kInteractiveWindow, frame);
-          if (selection.window_closed) {
+          const ClickSelectionResult click =
+              select_target_click(kDisplayWindow, frame);
+          if (click.window_closed) {
             shutdown_reason = "selection_window_closed";
             break;
           }
-          if (selection.bbox) {
-            nanotrack::validate_bbox(*selection.bbox, frame.cols, frame.rows);
-            initialize_target(*selection.bbox);
+          if (click.point) {
+            nanotrack::InitializationClassSelection selection;
+            const nanotrack::DetectorRequest request{
+                source_frame, timestamp_ms,
+                nanotrack::detector_crop_roi(click.point->x, click.point->y,
+                                              frame.cols, frame.rows),
+                std::numeric_limits<std::size_t>::max(), 0,
+                nanotrack::DetectorRequestPurpose::kInitialization};
+            if (detector->available() && !detector_labels.empty()) {
+              try {
+                selection.detection = detector->detect_blocking(image_view(frame), request);
+              } catch (const std::exception& error) {
+                selection.detector_error = error.what();
+              } catch (...) {
+                selection.detector_error = "unknown detector click error";
+              }
+            }
+            if (!selection.detector_error.empty()) {
+              std::cout << "DEBUG_EVENT event=click_detector_error frame="
+                        << source_frame << " error="
+                        << std::quoted(selection.detector_error) << '\n';
+            }
+            const std::vector<nanotrack::DetectorCandidate> empty_candidates;
+            const auto& candidates = selection.detection
+                ? selection.detection->batch.candidates : empty_candidates;
+            const auto chosen = nanotrack::choose_interactive_click_target(
+                *click.point, {frame.cols, frame.rows}, candidates,
+                detector_labels.size(), options.click_fallback_bbox_width,
+                options.click_fallback_bbox_height);
+            selection.mode = chosen.candidate_index
+                ? nanotrack::InitializationClassMode::kClickedDetector
+                : nanotrack::InitializationClassMode::kUnknown;
+            if (chosen.candidate_index)
+              selection.selected_candidate_index = *chosen.candidate_index;
+            const int selected_class = chosen.candidate_index
+                ? candidates[*chosen.candidate_index].class_id : -1;
+            const auto tracking_bbox = chosen.candidate_index
+                ? nanotrack::minimum_detector_tracking_bbox(
+                      chosen.bbox, {frame.cols, frame.rows},
+                      options.click_detector_min_bbox_width,
+                      options.click_detector_min_bbox_height)
+                : chosen.bbox;
+            std::cout << "DEBUG_EVENT event=click_selection_resolved frame="
+                      << source_frame << " click=" << click.point->x << ','
+                      << click.point->y << " source="
+                      << (chosen.candidate_index ? "detector" : "fallback")
+                      << " bbox=" << chosen.bbox.x << ',' << chosen.bbox.y
+                      << ',' << chosen.bbox.width << ',' << chosen.bbox.height
+                      << " tracking_bbox=" << tracking_bbox.x << ',' << tracking_bbox.y
+                      << ',' << tracking_bbox.width << ',' << tracking_bbox.height
+                      << " bbox_adjusted="
+                      << (tracking_bbox.x != chosen.bbox.x ||
+                          tracking_bbox.y != chosen.bbox.y ||
+                          tracking_bbox.width != chosen.bbox.width ||
+                          tracking_bbox.height != chosen.bbox.height)
+                      << " class_id=" << selected_class << '\n';
+            initialize_target(tracking_bbox, std::move(selection));
           } else {
-            std::cout << "ROI_SELECTION_CANCELLED frame=" << source_frame
-                      << '\n';
-            std::cout << "DEBUG_EVENT event=roi_selection_cancelled frame="
+            std::cout << "DEBUG_EVENT event=click_selection_cancelled frame="
                       << source_frame << '\n';
           }
           continue;
@@ -827,6 +917,80 @@ int main(int argc, char** argv) {
         }
         std::cout << '\n';
       }
+      if (runtime.controller().config().detector_full_object_crop_enabled &&
+          (result.full_object_crop_applied || result.full_object_crop_confirmed ||
+           result.full_object_crop_hits > 0 ||
+           result.full_object_tracker_reanchored)) {
+        std::cout << "FULL_OBJECT_CROP frame=" << source_frame
+                  << " applied=" << result.full_object_crop_applied
+                  << " confirmed=" << result.full_object_crop_confirmed
+                  << " reanchored=" << result.full_object_tracker_reanchored
+                  << " hits=" << result.full_object_crop_hits;
+        if (result.full_object_crop_proposal) {
+          const auto& box = *result.full_object_crop_proposal;
+          std::cout << " proposal=" << box.x << ',' << box.y << ','
+                    << box.width << ',' << box.height;
+        }
+        std::cout << " accepted=" << result.output.accepted
+                  << " phase=" << nanotrack::to_string(result.output.tracking_phase)
+                  << '\n';
+      }
+      if (result.suspected_detector_crop_confirmed ||
+          result.suspected_detector_crop_applied) {
+        std::cout << "SUSPECTED_DETECTOR_CROP frame=" << source_frame
+                  << " confirmed=" << result.suspected_detector_crop_confirmed
+                  << " applied=" << result.suspected_detector_crop_applied;
+        if (result.suspected_detector_crop_bbox) {
+          const auto& box = *result.suspected_detector_crop_bbox;
+          std::cout << " crop=" << box.x << ',' << box.y << ','
+                    << box.width << ',' << box.height;
+        }
+        std::cout << " accepted=" << result.output.accepted
+                  << " phase=" << nanotrack::to_string(result.output.tracking_phase)
+                  << '\n';
+      }
+      if (result.guard_batch_received || result.visual_probe_ran ||
+          result.guard_short_gap_bridge) {
+        std::cout << "SUSPECT_EVIDENCE frame=" << source_frame
+                  << " guard_active=" << result.guard_stream_active
+                  << " guard_batch=" << result.guard_batch_received
+                  << " guard_fresh=" << result.guard_batch_fresh
+                  << " guard_short_gap_bridge=" << result.guard_short_gap_bridge
+                  << " raw_pair_detector_presence=" << result.raw_pair_detector_presence
+                  << " visual_raw_pair_crop_refreshed="
+                  << result.visual_raw_pair_crop_refreshed
+                  << " source_found=" << result.guard_source_observation_found
+                  << " trace=" << result.guard_trace_continuous
+                  << " matches=" << result.guard_matching_candidates
+                  << " source_iou=" << result.guard_best_source_iou.value_or(-1.0F)
+                  << " current_iou=" << result.guard_best_current_iou.value_or(-1.0F)
+                  << " aligned_iou=" << result.guard_best_aligned_iou.value_or(-1.0F)
+                  << " confidence=" << result.guard_best_confidence.value_or(-1.0F)
+                  << " hits=" << result.suspected_detector_guard_hits
+                  << " applied=" << result.suspected_detector_guard_applied
+                  << " visual_probe=" << result.visual_probe_ran
+                  << " visual_hit=" << result.visual_probe_hit
+                  << " visual_candidates=" << result.visual_probe_nearby_candidates
+                  << " visual_iou=" << result.visual_probe_nearest_iou_recent.value_or(-1.0F)
+                  << " visual_confidence=" << result.visual_probe_nearest_confidence.value_or(-1.0F)
+                  << " visual_corrob=" << result.visual_probe_target_corrob
+                  << " visual_pair_presence=" << result.visual_probe_pair_presence
+                  << " visual_weak_pair_presence=" << result.visual_probe_weak_pair_presence
+                  << " decoded_pair=" << result.visual_probe_decoded_pair_corrob
+                  << " accepted=" << result.output.accepted
+                  << " reason=" << result.output.state_change_reason << '\n';
+      }
+      if (result.display_guard_candidate_bbox) {
+        const auto& box = *result.display_guard_candidate_bbox;
+        std::cout << "DISPLAY_GUARD_CORRECTION frame=" << source_frame
+                  << " detector_bbox=" << box.x << ',' << box.y << ','
+                  << box.width << ',' << box.height
+                  << " tracking_bbox=" << result.output.tracking_bbox.x << ','
+                  << result.output.tracking_bbox.y << ','
+                  << result.output.tracking_bbox.width << ','
+                  << result.output.tracking_bbox.height
+                  << " snap=" << result.display_guard_reanchored << '\n';
+      }
       if (result.detector.request_submitted) ++detector_request_count;
       if (result.detector.batch_received) {
         ++detector_complete_count;
@@ -847,8 +1011,15 @@ int main(int argc, char** argv) {
         throw std::runtime_error("measured tracking latency is invalid");
       }
       if (writer.isOpened()) {
-        writer.write(render_annotated(frame, result.output.control_bbox, result.output,
-                                      output_width, output_height));
+        if (options.interactive) {
+          writer.write(render_debug_video(
+              frame, result, source_frame, playback.playing(), detector_labels,
+              output_width, output_height));
+        } else {
+          writer.write(render_annotated(frame, result.output.control_bbox,
+                                        result.output, output_width,
+                                        output_height));
+        }
       }
       displayed_result = result;
       const float pipeline_ms = std::chrono::duration<float, std::milli>(
@@ -896,7 +1067,7 @@ int main(int argc, char** argv) {
                 << " frame=" << source_frame
                 << " tracked_frames=" << tracked_count
                 << " initialized=" << (initialized ? 1 : 0) << '\n';
-      destroy_window(kInteractiveWindow);
+      destroy_window(kDisplayWindow);
     }
     if (writer.isOpened()) {
       writer.release();

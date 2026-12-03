@@ -1,4 +1,5 @@
 #include "long_term_runtime.hpp"
+#include "detector_crop.hpp"
 #include "target_class_session.hpp"
 #include "tracking_log.hpp"
 
@@ -499,6 +500,48 @@ void test_ordinary_probation_preserves_reliable_recent(const nanotrack::ImageVie
                   "following frame uses surviving recent without entering reacquisition");
     }
   }
+}
+
+void test_ordinary_probation_near_psr_dip(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](const BBox& staged_box, float recent_psr) {
+    ControllerConfig config;
+    config.reliable_psr = 4.2F;
+    config.weak_psr = 4.0F;
+    config.recognized_suspect_min_failed_metrics = 3;
+    config.stable_frames_for_update = 1;
+    config.recent_update_interval_ms = 1;
+    config.recent_probation_frames = 2;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    const BBox box{40, 30, 20, 20};
+    runtime.initialize(image, box, 0, 0);
+    const auto prepared = runtime.process_frame(image, 1, 40);
+    expect_true(prepared.output.accepted && tracker.pending_template_id,
+                "probation PSR fixture stages an ordinary recent template");
+    tracker.observation_override = std::vector<TrackerObservation>{
+        {2, 80, box, {0.964489F, 0.90F, recent_psr, 10.940928F, 0.123009F},
+         TemplateKind::kRecent, 2},
+        {2, 80, staged_box, {0.999992F, 0.90F, 7.688055F, 16.0F, 0.15F},
+         TemplateKind::kStaged, 2}};
+    const auto frame = runtime.process_frame(image, 2, 80);
+    return std::pair{frame, tracker.rollback_calls};
+  };
+  const BBox box{40, 30, 20, 20};
+  const auto [aligned, aligned_rollback] = run(box, 4.193734F);
+  expect_true(aligned.output.accepted &&
+                  aligned.output.tracking_phase == TrackingPhase::kTracking &&
+                  aligned.output.selected_template == TemplateKind::kRecent &&
+                  aligned.output.template_action == TemplateAction::kRollbackRecent &&
+                  aligned_rollback == 1,
+              "aligned staged head keeps committed Recent through a single near-threshold PSR dip");
+  const auto [split, split_rollback] = run(BBox{100, 30, 20, 20}, 4.193734F);
+  const auto [collapsed, collapsed_rollback] = run(box, 3.9F);
+  expect_true(!split.output.accepted && !collapsed.output.accepted &&
+                  split_rollback == 1 && collapsed_rollback == 1,
+              "spatially split staged head or below-weak PSR cannot rescue ordinary probation");
 }
 
 void test_controller_rejects_stale_transition_acknowledgements() {
@@ -1309,6 +1352,407 @@ void test_continuous_instance_guide(const nanotrack::ImageView& image) {
   tracker.emit_reliable=true;
   const auto reset=runtime.process_frame(image,11,550,false,CameraTranslation{3,5,0,true});
   expect_true(!reset.instance_guide_applied,"new unknown click clears prior instance guide");
+
+  ControllerConfig delayed_config;
+  delayed_config.tracking_instance_guide_enabled = true;
+  delayed_config.stable_frames_for_update = 999;
+  FakeTracker delayed_tracker;
+  FakeDetector delayed_detector;
+  delayed_detector.enabled = true;
+  delayed_detector.blocking_batch = initial;
+  LongTermRuntime delayed(delayed_config, delayed_tracker, delayed_detector,
+                          {2, 9, {}});
+  delayed.initialize(image, target, 0, 0);
+  const auto seeded = delayed.process_frame(
+      image, 1, 50, false, CameraTranslation{1, 0, 0, true});
+  const auto guided = delayed.process_frame(
+      image, 2, 100, false, CameraTranslation{1, 20, 0, true});
+  expect_true(seeded.output.accepted &&
+                  guided.instance_guide_source == 1 &&
+                  guided.instance_guide_proposal.has_value(),
+              "accepted first frame seeds detector crop guide when camera motion begins after initialization");
+
+  ControllerConfig rebound_config;
+  rebound_config.tracking_instance_guide_enabled = true;
+  rebound_config.adaptive_display_enabled = true;
+  rebound_config.display_detector_refresh_enabled = true;
+  rebound_config.display_detector_min_interval_ms = 40;
+  rebound_config.display_detector_initial_interval_ms = 40;
+  rebound_config.confirmation_required = 2;
+  rebound_config.stable_frames_for_update = 999;
+  FakeTracker rebound_tracker;
+  rebound_tracker.reliable_bbox = target;
+  rebound_tracker.on_infer = [&] {
+    const auto& plan = rebound_tracker.inferred_plans.back();
+    rebound_tracker.observation_override = std::vector<TrackerObservation>{
+        TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
+                           ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F},
+                           TemplateKind::kRecent,
+                           rebound_tracker.search_token + 1}};
+  };
+  FakeDetector rebound_detector;
+  rebound_detector.enabled = true;
+  rebound_detector.complete_immediately = true;
+  rebound_detector.automatic_candidates = {{BBox{38, 28, 24, 24}, 0.9F, 2}};
+  LongTermRuntime rebound(rebound_config, rebound_tracker, rebound_detector,
+                          {2, 9, {}});
+  rebound.initialize(image, target, 0, 0);
+  for (int frame = 1; frame <= 4; ++frame)
+    rebound.process_frame(image, frame, frame * 40);
+  const auto rebound_frame = rebound.process_frame(
+      image, 5, 200, false, CameraTranslation{1, 0, 0, true});
+  const auto after_rebound = rebound.process_frame(
+      image, 6, 240, false, CameraTranslation{1, 0, 0, true});
+  expect_true(rebound_frame.detector_tracking_size_confirmed &&
+                  rebound_frame.output.accepted &&
+                  std::string(rebound_frame.instance_guide_update) ==
+                      "TRACKER_CORROBORATED_REBIND" &&
+                  after_rebound.instance_guide_source == 5 &&
+                  after_rebound.instance_guide_proposal.has_value() &&
+                  std::abs(after_rebound.instance_guide_proposal->width -
+                           rebound.controller().current_bbox().width) < 5.0F,
+              "two independent detector confirmations restore only the tracker-bound crop guide");
+}
+
+void test_detector_full_object_crop(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](bool wrong_class, bool ambiguous, bool missing_tracker = false,
+                       bool same_frame = false, bool weak_response = false) {
+    ControllerConfig config;
+    config.detector_full_object_crop_enabled = true;
+    config.reliable_psr = 5.0F;
+    config.weak_psr = 4.0F;
+    config.stable_frames_for_update = 999;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    tracker.reliable_bbox = BBox{60, 30, 20, 20};
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.ready = false;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, BBox{60, 30, 20, 20}, 0, 0);
+    const auto first = runtime.process_frame(image, 1, 40);
+    expect_true(first.output.accepted, "full-object crop fixture has an accepted source frame");
+    tracker.on_infer = [&] {
+      tracker.observation_override.reset();
+      const auto& plan = tracker.inferred_plans.back();
+      if (!weak_response || plan.frame_id == 4) return;
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, BBox{60, 30, 20, 20},
+           ResponseMetrics{0.92F, 0.90F, 4.5F, 12.0F, 0.20F},
+           TemplateKind::kRecent, tracker.search_token + 1}};
+    };
+    for (std::uint64_t frame = 2; frame <= 3; ++frame) {
+      DetectorBatch batch;
+      batch.source_frame_id = same_frame ? frame : frame - 1;
+      batch.source_timestamp_ms = static_cast<std::int64_t>(batch.source_frame_id * 40);
+      batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      batch.candidates = {{BBox{30, 20, 50, 50}, 0.9F,
+                           wrong_class ? 0 : 2}};
+      if (ambiguous) batch.candidates.push_back(batch.candidates.front());
+      detector.ready = false;
+      detector.next_batch = batch;
+      const auto current = runtime.process_frame(image, frame, frame * 40);
+      if (weak_response)
+        expect_true(current.output.accepted &&
+                        current.output.quality == QualityLevel::kWeak,
+                    "full-object crop fixture retains accepted weak NanoTrack evidence");
+    }
+    if (missing_tracker) tracker.emit_reliable = false;
+    const auto guided = runtime.process_frame(image, 4, 160);
+    return std::pair{guided, tracker.inferred_plans.back()};
+  };
+  const auto [guided, inference] = run(false, false);
+  expect_true(guided.full_object_crop_applied &&
+                  guided.plan.predicted_bbox.width == 20.0F &&
+                  inference.predicted_bbox.width == 50.0F &&
+                  inference.predicted_bbox.x == 30.0F &&
+                  inference.template_run_mode == TemplateRunMode::kRecentAndSafe &&
+                  guided.output.accepted,
+              "two unique full-object detections enlarge only NanoTrack inference crop");
+  const auto [wrong, wrong_inference] = run(true, false);
+  const auto [split, split_inference] = run(false, true);
+  const auto [missing, missing_inference] = run(false, false, true);
+  expect_true(!wrong.full_object_crop_applied &&
+                  !split.full_object_crop_applied &&
+                  wrong_inference.predicted_bbox.width == 20.0F &&
+                  split_inference.predicted_bbox.width == 20.0F,
+              "wrong class and ambiguous detections cannot redirect NanoTrack crop");
+  expect_true(missing.full_object_crop_applied &&
+                  missing_inference.predicted_bbox.width == 50.0F &&
+                  !missing.output.accepted && !missing.output.observation_valid,
+              "confirmed detector crop alone cannot authorize a missing tracker observation");
+  const auto [same_frame, same_frame_inference] = run(false, false, false, true);
+  expect_true(same_frame.full_object_crop_applied &&
+                  same_frame_inference.predicted_bbox.width == 50.0F,
+              "current-frame detector batches use the current NanoTrack source box");
+  const auto [weak, weak_inference] = run(false, false, false, false, true);
+  expect_true(weak.full_object_crop_applied &&
+                  weak_inference.predicted_bbox.width == 50.0F,
+              "accepted weak NanoTrack evidence can confirm an inference-only crop");
+}
+
+void test_suspected_detector_crop(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](bool enabled, bool wrong_class, bool ambiguous,
+                       bool raw_pair = false, bool split_raw = false,
+                       bool wrong_next = false, bool duplicate_next = false,
+                       bool visual_refresh = false,
+                       bool duplicate_visual = false) {
+    ControllerConfig config;
+    config.detector_full_object_crop_enabled = enabled;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_tracklet_hold_enabled = true;
+    config.recognized_suspect_min_failed_metrics = 1;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 1000;
+    config.local_recovery_ms = 2000;
+    config.assisted_recovery_ms = 3000;
+    config.detector_stale_ms = 200;
+    config.reliable_psr = 5.0F;
+    config.weak_psr = 4.0F;
+    config.stable_frames_for_update = 999;
+    if (visual_refresh) config.visual_suspect_bright_ratio = 0.90F;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.ready = false;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    std::vector<std::uint8_t> local_pixels(
+        static_cast<std::size_t>(image.width * image.height * 3), 200);
+    const ImageView local_image{local_pixels.data(), image.width, image.height,
+                                static_cast<std::size_t>(image.width * 3), 3};
+    const ImageView& frame_image = visual_refresh ? local_image : image;
+    const BBox large{40, 20, 100, 80};
+    const BBox detected = raw_pair ? BBox{65, 40, 40, 35}
+                                   : BBox{45, 30, 55, 50};
+    const BBox next_detected{66, 41, 36, 31};
+    runtime.initialize(frame_image, large, 0, 0);
+    tracker.reliable_bbox = large;
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      tracker.observation_override.reset();
+      if (plan.frame_id < 5) return;
+      const ResponseMetrics weak{0.45F, 0.43F, 3.0F, 7.0F, 0.01F};
+      const ResponseMetrics safe{0.90F, 0.88F, 5.0F, 13.0F, 0.10F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, large,
+           plan.frame_id == 5 || (raw_pair && plan.frame_id == 8)
+               ? ResponseMetrics{0.98F, 0.96F, 4.1F, 10.0F,
+                                 raw_pair && plan.frame_id == 8 ? 0.05F : 0.03F}
+                              : weak,
+           TemplateKind::kRecent, tracker.search_token + 1},
+          {plan.frame_id, plan.timestamp_ms, large, safe,
+           TemplateKind::kSafe, tracker.search_token + 1}};
+      if (raw_pair && plan.frame_id == 8) {
+        (*tracker.observation_override)[0].decoded_bbox = next_detected;
+        (*tracker.observation_override)[1].decoded_bbox = split_raw
+            ? BBox{130, 30, 36, 31} : next_detected;
+      }
+    };
+    for (std::uint64_t frame = 1; frame <= 5; ++frame)
+      runtime.process_frame(frame_image, frame, frame * 40);
+    bool confirmed = false;
+    for (std::uint64_t frame = 6; frame <= 7; ++frame) {
+      DetectorBatch batch;
+      batch.source_frame_id = frame;
+      batch.source_timestamp_ms = frame * 40;
+      batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      batch.candidates = {{detected, 0.90F, wrong_class ? 0 : 2}};
+      if (ambiguous) batch.candidates.push_back(batch.candidates.front());
+      detector.next_batch = batch;
+      const auto current = runtime.process_frame(frame_image, frame, frame * 40);
+      confirmed |= current.suspected_detector_crop_confirmed;
+    }
+    if (raw_pair && !visual_refresh) {
+      DetectorBatch batch;
+      batch.source_frame_id = 8;
+      batch.source_timestamp_ms = 320;
+      batch.purpose = DetectorRequestPurpose::kSuspectedValidation;
+      batch.candidates = {{next_detected, 0.90F, wrong_next ? 0 : 2}};
+      if (duplicate_next) batch.candidates.push_back(batch.candidates.front());
+      detector.next_batch = batch;
+    }
+    if (visual_refresh) {
+      std::fill(local_pixels.begin(), local_pixels.end(), 0);
+      DetectorBatch visual;
+      visual.candidates = {{BBox{256.0F, 269.333F, 96.0F, 82.667F}, 0.90F, 2}};
+      if (duplicate_visual) visual.candidates.push_back(visual.candidates.front());
+      detector.blocking_batch = visual;
+      detector.ready = true;
+    }
+    const auto guided = runtime.process_frame(frame_image, 8, 320);
+    return std::tuple{confirmed, guided, tracker.inferred_plans.back()};
+  };
+  const auto [confirmed, guided, inference] = run(true, false, false);
+  expect_true(confirmed && guided.suspected_detector_crop_applied &&
+                  guided.suspected_detector_crop_bbox &&
+                  inference.predicted_bbox.width == 55.0F &&
+                  guided.plan.predicted_bbox.width == 100.0F &&
+                  !guided.output.accepted,
+              "two unique detections only redirect the SUSPECTED NanoTrack crop: " +
+                  std::to_string(confirmed) + "/" +
+                  std::to_string(guided.suspected_detector_crop_applied) + "/" +
+                  std::to_string(inference.predicted_bbox.width) + "/" +
+                  std::to_string(guided.plan.predicted_bbox.width) + "/" +
+                  std::to_string(guided.output.accepted));
+  const auto [disabled, disabled_frame, disabled_plan] = run(false, false, false);
+  const auto [wrong, wrong_frame, wrong_plan] = run(true, true, false);
+  const auto [split, split_frame, split_plan] = run(true, false, true);
+  expect_true(!disabled && !wrong && !split &&
+                  !disabled_frame.suspected_detector_crop_applied &&
+                  !wrong_frame.suspected_detector_crop_applied &&
+                  !split_frame.suspected_detector_crop_applied &&
+                  disabled_plan.predicted_bbox.width == 100.0F &&
+                  wrong_plan.predicted_bbox.width == 100.0F &&
+                  split_plan.predicted_bbox.width == 100.0F,
+              "disabled, wrong-class, and ambiguous detection cannot guide crop");
+  const auto [raw_confirmed, raw_guided, raw_plan] = run(true, false, false, true);
+  const auto [split_confirmed, split_guided, split_raw_plan] =
+      run(true, false, false, true, true);
+  const auto [wrong_next_confirmed, wrong_next_guided, wrong_next_plan] =
+      run(true, false, false, true, false, true);
+  const auto [duplicate_next_confirmed, duplicate_next_guided, duplicate_next_plan] =
+      run(true, false, false, true, false, false, true);
+  const auto [visual_confirmed, visual_guided, visual_plan] =
+      run(true, false, false, true, false, false, false, true);
+  const auto [duplicate_visual_confirmed, duplicate_visual_guided,
+              duplicate_visual_plan] =
+      run(true, false, false, true, false, false, false, true, true);
+  expect_true(raw_confirmed && raw_guided.suspected_detector_crop_applied &&
+                  raw_guided.raw_pair_detector_presence &&
+                  raw_guided.plan.suspected_detector_presence &&
+                  !raw_guided.output.accepted &&
+                  raw_guided.output.tracking_phase == TrackingPhase::kSuspected &&
+                  raw_plan.predicted_bbox.width == 40.0F,
+              "confirmed detector crop and agreeing raw heads only preserve provisional presence: " +
+                  std::to_string(raw_confirmed) + "/" +
+                  std::to_string(raw_guided.suspected_detector_crop_applied) + "/" +
+                  std::to_string(raw_guided.raw_pair_detector_presence) + "/" +
+                  std::to_string(raw_guided.plan.suspected_detector_presence) + "/" +
+                  std::to_string(raw_guided.output.accepted) + "/" +
+                  std::to_string(static_cast<int>(raw_guided.output.tracking_phase)) + "/" +
+                  std::to_string(raw_plan.predicted_bbox.width));
+  expect_true(split_confirmed && split_guided.suspected_detector_crop_applied &&
+                  !split_guided.raw_pair_detector_presence &&
+                  !split_guided.plan.suspected_detector_presence &&
+                  split_raw_plan.predicted_bbox.width == 40.0F,
+              "split raw tracker heads cannot borrow detector presence: " +
+                  std::to_string(split_confirmed) + "/" +
+                  std::to_string(split_guided.suspected_detector_crop_applied) + "/" +
+                  std::to_string(split_guided.raw_pair_detector_presence) + "/" +
+                  std::to_string(split_guided.plan.suspected_detector_presence) + "/" +
+                  std::to_string(split_raw_plan.predicted_bbox.width));
+  expect_true(wrong_next_confirmed && duplicate_next_confirmed &&
+                  !wrong_next_guided.raw_pair_detector_presence &&
+                  !duplicate_next_guided.raw_pair_detector_presence &&
+                  !wrong_next_guided.plan.suspected_detector_presence &&
+                  !duplicate_next_guided.plan.suspected_detector_presence &&
+                  wrong_next_plan.predicted_bbox.width == 40.0F &&
+                  duplicate_next_plan.predicted_bbox.width == 40.0F,
+              "wrong-class or duplicate new detection cannot preserve raw-pair presence");
+  expect_true(visual_confirmed && visual_guided.visual_probe_ran &&
+                  visual_guided.visual_raw_pair_crop_refreshed &&
+                  visual_guided.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !visual_guided.output.accepted &&
+                  visual_plan.predicted_bbox.width == 40.0F,
+              "one matching visual detection refreshes an already confirmed raw-pair inference crop: " +
+                  std::to_string(visual_confirmed) + "/" +
+                  std::to_string(visual_guided.visual_probe_ran) + "/" +
+                  std::to_string(visual_guided.visual_raw_pair_crop_refreshed) + "/" +
+                  std::to_string(static_cast<int>(visual_guided.output.tracking_phase)) + "/" +
+                  std::to_string(visual_guided.output.accepted) + "/" +
+                  std::to_string(visual_plan.predicted_bbox.width) + "/" +
+                  std::to_string(visual_guided.visual_probe_nearest_bbox.has_value()));
+  expect_true(duplicate_visual_confirmed && duplicate_visual_guided.visual_probe_ran &&
+                  !duplicate_visual_guided.visual_raw_pair_crop_refreshed &&
+                  duplicate_visual_plan.predicted_bbox.width == 40.0F,
+              "duplicate visual candidates cannot refresh the confirmed crop");
+}
+
+void test_tracking_safe_retry_opt_in(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  for (bool enabled : {false, true}) for (bool weak : {false, true}) {
+    ControllerConfig config;
+    config.tracking_safe_retry_enabled = enabled;
+    config.stable_frames_for_update = 999;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    tracker.emit_weak = weak;
+    tracker.weak_bbox = BBox{40, 30, 20, 20};
+    FakeDetector detector;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, BBox{40, 30, 20, 20}, 0, 0);
+    const auto frame = runtime.process_frame(image, 1, 40);
+    const bool retried = enabled && weak;
+    expect_true(tracker.infer_calls == (retried ? 2 : 1) &&
+                    tracker.inferred_plans.back().template_run_mode ==
+                        (retried ? TemplateRunMode::kRecentAndSafe
+                                 : TemplateRunMode::kRecentOnly) &&
+                    frame.template_heads.safe == retried &&
+                    frame.tracking_safe_retry == retried,
+                "only an opt-in weak Recent retries the independent Safe head");
+  }
+}
+
+void test_full_object_tracker_reanchor(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const auto run = [&](bool aligned_safe) {
+    ControllerConfig config;
+    config.detector_full_object_crop_enabled = true;
+    config.reliable_psr = 4.2F;
+    config.weak_psr = 4.0F;
+    config.stable_frames_for_update = 999;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    tracker.reliable_bbox = BBox{60, 30, 20, 20};
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.ready = false;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    const BBox small{60, 30, 20, 20};
+    const BBox whole{30, 20, 50, 50};
+    runtime.initialize(image, small, 0, 0);
+    runtime.process_frame(image, 1, 40);
+    for (std::uint64_t frame = 2; frame <= 3; ++frame) {
+      DetectorBatch batch;
+      batch.source_frame_id = frame - 1;
+      batch.source_timestamp_ms = static_cast<std::int64_t>((frame - 1) * 40);
+      batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      batch.candidates = {{whole, 0.9F, 2}};
+      detector.ready = false;
+      detector.next_batch = batch;
+      runtime.process_frame(image, frame, frame * 40);
+    }
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      if (plan.frame_id != 4) return;
+      const ResponseMetrics metrics{0.98F, 0.95F, 6.0F, 13.0F, 0.15F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {4, 160, small, metrics, TemplateKind::kRecent,
+           tracker.search_token + 1, whole},
+          {4, 160, small, metrics, TemplateKind::kSafe,
+           tracker.search_token + 1,
+           aligned_safe ? whole : BBox{105, 20, 50, 50}}};
+    };
+    const auto frame = runtime.process_frame(image, 4, 160);
+    return std::pair{frame, runtime.controller().current_bbox()};
+  };
+  const auto [aligned, aligned_state] = run(true);
+  expect_true(aligned.full_object_crop_applied &&
+                  aligned.full_object_tracker_reanchored &&
+                  aligned.output.accepted &&
+                  aligned.plan.full_object_tracker_reanchor_bbox &&
+                  same_bbox(aligned_state, BBox{30, 20, 50, 50}) &&
+                  std::string(aligned.output.motion_gate_reason) ==
+                      "FULL_OBJECT_TRACKER_REANCHOR",
+              "two aligned reliable decoded heads may restore the full NanoTrack crop");
+  const auto [split, split_state] = run(false);
+  expect_true(split.full_object_crop_applied &&
+                  !split.full_object_tracker_reanchored &&
+                  split.output.accepted && split_state.width < 30.0F,
+              "spatially split decoded heads cannot reanchor the tracker state");
 }
 
 void test_instance_guide_prefetch(const nanotrack::ImageView& image) {
@@ -1925,12 +2369,9 @@ void test_visual_suspect_gate() {
               "two ambiguous visual hits cannot force an early search");
   detector.blocking_batch->candidates.pop_back();
   const auto third_hit = runtime.process_frame(image, 9, 360);
-  expect_true(third_hit.plan.visual_occlusion_search &&
-                  third_hit.output.tracking_phase == TrackingPhase::kSearching &&
-                  !third_hit.output.observation_present &&
-                  !third_hit.output.accepted &&
-                  third_hit.output.control_source != ControlSource::kObservation,
-              "three fresh hits stop ambiguous tentative observation without control authorization");
+  expect_true(!third_hit.plan.visual_occlusion_search &&
+                  third_hit.output.tracking_phase != TrackingPhase::kSearching,
+              "visual hits alone do not force a search");
 
   FakeTracker unique_tracker;
   unique_tracker.emit_recent_safe_roles = true;
@@ -1961,9 +2402,9 @@ void test_visual_suspect_gate() {
   const auto unique_second = unique_runtime.process_frame(image, 7, 280);
   expect_true(unique_suspect.output.tracking_phase == TrackingPhase::kSuspected &&
                   unique_first.output.tracking_phase == TrackingPhase::kSuspected &&
-                  unique_second.plan.visual_occlusion_search &&
-                  unique_second.output.tracking_phase == TrackingPhase::kSearching,
-              "a distant second detection does not delay two fresh visual hits");
+                  !unique_second.plan.visual_occlusion_search &&
+                  unique_second.output.tracking_phase != TrackingPhase::kSearching,
+              "a distant second detection does not prove the target is lost");
 
   FakeTracker crosschecked_tracker;
   crosschecked_tracker.emit_recent_safe_roles = true;
@@ -1997,16 +2438,26 @@ void test_visual_suspect_gate() {
   const auto crosschecked_suspect = crosschecked_runtime.process_frame(image, 5, 200);
   const auto crosschecked_first = crosschecked_runtime.process_frame(image, 6, 240);
   expect_true(crosschecked_suspect.output.tracking_phase == TrackingPhase::kSuspected &&
-                  crosschecked_first.plan.visual_occlusion_search &&
-                  crosschecked_first.output.tracking_phase == TrackingPhase::kSearching &&
-                  !crosschecked_first.output.observation_present,
-              "matching Recent and Safe confirm the first fresh visual hit");
+                  !crosschecked_first.plan.visual_occlusion_search &&
+                  crosschecked_first.output.tracking_phase != TrackingPhase::kSearching,
+              "matching Recent and Safe keep an inconclusive visual hit provisional");
 }
 
 void test_visual_probe_corrob_requires_reliable_tracker_response() {
   using namespace nanotrack;
   const auto run = [](float apce, float peak_margin,
-                      float detector_confidence, bool expect_corrob) {
+                      float detector_confidence, bool expect_corrob,
+                      bool diagnostic = false, bool local_recovery = false,
+                      bool expect_local = true, bool extended_reuse = false,
+                      bool expanded_decoded = false,
+                      bool divergent_safe_decoded = false,
+                      bool weak_recent_strong_safe = false,
+                      bool weak_recent_weak_safe = false,
+                      bool guard_batches = false,
+                      bool borderline_recent = false,
+                      bool short_guard_gap = false,
+                      bool expect_decoded_provisional = false,
+                      bool deep_pair = false) {
     ControllerConfig config;
     config.suspicion_enter_ms = 1;
     config.uncertain_ms = 1000;
@@ -2019,6 +2470,16 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     config.recent_visibility_height_ratio = 0.98F;
     config.recent_visibility_center_residual = 0.04F;
     config.visual_suspect_bright_ratio = 0.90F;
+    config.visual_probe_tracker_diagnostic_enabled = diagnostic;
+    config.visual_probe_tracker_recovery_enabled = local_recovery;
+    config.suspected_tracklet_hold_enabled = extended_reuse;
+    if (guard_batches) {
+      config.suspected_detector_guard_enabled = true;
+      config.suspected_detector_guard_required_hits = 2;
+      config.detector_stale_ms = 150;
+      config.suspected_tracklet_hold_enabled = true;
+      config.weak_score = 0.55F;
+    }
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
     FakeDetector detector;
@@ -2026,36 +2487,160 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
     DetectorBatch batch;
     // The 120-pixel visual crop maps this canvas box back to the 20x20
     // tracker observation around (40,30).
-    batch.candidates.push_back(
-        DetectorCandidate{BBox{267.0F, 240.0F, 53.0F, 53.0F},
-                          detector_confidence, 2});
+    batch.candidates.push_back(DetectorCandidate{
+        expanded_decoded ? BBox{240.0F, 213.0F, 107.0F, 107.0F}
+                         : BBox{267.0F, 240.0F, 53.0F, 53.0F},
+        detector_confidence, 2});
     detector.blocking_batch = batch;
     LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
     std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
     const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
     runtime.initialize(image, BBox{40, 30, 20, 20}, 0, 0);
-    for (std::uint64_t frame = 1; frame <= 4; ++frame)
+    for (std::uint64_t frame = 1; frame <= 3; ++frame)
       runtime.process_frame(image, frame, static_cast<std::int64_t>(frame * 40));
+    if (guard_batches) {
+      DetectorBatch guard;
+      guard.source_frame_id = 3;
+      guard.source_timestamp_ms = 120;
+      guard.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      guard.candidates = {{expect_decoded_provisional
+                              ? BBox{36, 26, 28, 28}
+                              : BBox{40, 30, 20, 20}, 0.90F, 2}};
+      detector.next_batch = guard;
+    }
+    runtime.process_frame(image, 4, 160);
     tracker.on_infer = [&] {
       const auto& plan = tracker.inferred_plans.back();
       const ResponseMetrics metrics{0.92F, 0.90F, 7.0F, apce, peak_margin};
+      const bool paired_presence =
+          (weak_recent_strong_safe || weak_recent_weak_safe) && plan.frame_id >= 6;
+      const ResponseMetrics recent_metrics = paired_presence
+          ? ResponseMetrics{deep_pair ? 0.38F : borderline_recent ? 0.48F :
+                            weak_recent_weak_safe ? 0.59F : 0.61F,
+                            0.60F, 6.4F, 17.0F, 0.36F} : metrics;
+      const ResponseMetrics safe_metrics = paired_presence
+          ? ResponseMetrics{deep_pair ? 0.52F :
+                            weak_recent_weak_safe ? 0.74F : 0.89F,
+                            0.88F, 7.6F, 20.0F, 0.47F} : metrics;
       const BBox shrinking{plan.predicted_bbox.x + 2.0F, plan.predicted_bbox.y,
                            plan.predicted_bbox.width, plan.predicted_bbox.height * 0.95F};
+      const bool use_expanded = expanded_decoded && plan.frame_id >= 6;
+      const BBox decoded = use_expanded ? BBox{30.0F, 20.0F, 40.0F, 40.0F}
+                                        : shrinking;
+      const BBox safe_decoded = use_expanded && divergent_safe_decoded
+                                    ? BBox{110.0F, 20.0F, 40.0F, 40.0F}
+                                    : decoded;
       tracker.observation_override = std::vector<TrackerObservation>{
           TrackerObservation{plan.frame_id, plan.timestamp_ms, shrinking,
-                             metrics, TemplateKind::kRecent, tracker.search_token + 1,
-                             shrinking},
+                             recent_metrics, TemplateKind::kRecent, tracker.search_token + 1,
+                             decoded},
           TrackerObservation{plan.frame_id, plan.timestamp_ms, shrinking,
-                             metrics, TemplateKind::kSafe, tracker.search_token + 1,
-                             shrinking}};
+                             safe_metrics, TemplateKind::kSafe, tracker.search_token + 1,
+                             safe_decoded}};
     };
+    if (expanded_decoded) {
+      detector.blocking_batch->candidates[0].bbox =
+          BBox{267.0F, 240.0F, 53.0F, 53.0F};
+    }
     std::fill(pixels.begin(), pixels.end(), 0);
+    if (guard_batches) {
+      DetectorBatch guard;
+      guard.source_frame_id = 4;
+      guard.source_timestamp_ms = 160;
+      guard.purpose = DetectorRequestPurpose::kDisplayRefresh;
+      guard.candidates = {{expect_decoded_provisional
+                              ? BBox{36, 26, 28, 28}
+                              : BBox{40, 30, 20, 20}, 0.91F, 2}};
+      detector.next_batch = guard;
+    }
     const auto suspect = runtime.process_frame(image, 5, 200);
     expect_true(suspect.output.tracking_phase == TrackingPhase::kSuspected,
                 "response dip enters SUSPECTED before the visual probe");
-    const auto probed = runtime.process_frame(image, 6, 240);
+    if (expanded_decoded) detector.blocking_batch = batch;
+    const auto probed = runtime.process_frame(image, 6,
+        short_guard_gap ? 320 : 240);
     expect_true(probed.visual_probe_hit,
                 "same-frame detector sees the tracker-sized target");
+    if (expanded_decoded) {
+      expect_true(probed.visual_probe_decoded_pair_corrob ==
+                      !divergent_safe_decoded,
+                  "decoded extent corroboration requires both tracker heads to agree");
+      if (divergent_safe_decoded) {
+        expect_true(!probed.visual_probe_decoded_pair_presence,
+                    "divergent decoded heads cannot establish visible presence");
+      }
+    }
+    if (expect_decoded_provisional) {
+      expect_true(probed.visual_probe_decoded_pair_presence &&
+                      probed.visual_probe_pair_presence &&
+                      !probed.visual_probe_target_corrob &&
+                      !probed.plan.visual_occlusion_search &&
+                      probed.output.tracking_phase != TrackingPhase::kSearching,
+                  "confirmed detector and full decoded pair suppress only visual search");
+      return;
+    }
+    if (weak_recent_strong_safe) {
+      expect_true(probed.visual_probe_hit &&
+                      probed.visual_probe_pair_presence &&
+                      !probed.visual_probe_target_corrob &&
+                      !probed.plan.visual_occlusion_search &&
+                      probed.output.tracking_phase != TrackingPhase::kSearching,
+                  "detector and strong Safe on the same weak Recent target prevent false occlusion search");
+      return;
+    }
+    if (weak_recent_weak_safe) {
+      const bool supported = guard_batches && detector_confidence >= 0.80F;
+      expect_true(probed.plan.suspected_detector_guard == guard_batches &&
+                      probed.visual_probe_weak_pair_presence == supported &&
+                      probed.visual_probe_pair_presence == supported &&
+                      !probed.plan.visual_occlusion_search &&
+                      !probed.output.accepted,
+                  "weak pair corroboration does not decide visual search");
+      return;
+    }
+    expect_true(diagnostic
+                    ? probed.visual_local_probe_crop.has_value() &&
+                          probed.visual_local_probe_observations.size() == 2 &&
+                          probed.visual_local_probe_error.empty() &&
+                          tracker.inferred_plans.back().tentative_visual_crop.has_value()
+                    : !probed.visual_local_probe_crop &&
+                          probed.visual_local_probe_observations.empty(),
+                "local visual tracker diagnostic uses a separate crop without replacing primary observations");
+    if (local_recovery) {
+      if (!expect_local) {
+        expect_true(!probed.visual_local_verified &&
+                        !probed.plan.visual_occlusion_search,
+                    "weak local response or detector confidence is inconclusive");
+        return;
+      }
+      expect_true(probed.visual_local_verified &&
+                      probed.visual_primary_observations.size() == 2 &&
+                      !probed.plan.visual_occlusion_search &&
+                      probed.output.tracking_phase == TrackingPhase::kSuspected &&
+                      !probed.output.accepted &&
+                      !probed.output.trusted_for_state_update,
+                  "unique detector and reliable local heads stay provisional without learning");
+      detector.blocking_batch.reset();
+      const auto continued = runtime.process_frame(image, 7, 280);
+      expect_true(continued.visual_local_crop_reused &&
+                      continued.visual_local_verified &&
+                      continued.output.tracking_phase == TrackingPhase::kSuspected &&
+                      !continued.output.accepted,
+                  "fresh verified crop supports the next tracker frame only while heads agree");
+      if (extended_reuse) {
+        const auto second = runtime.process_frame(image, 8, 310);
+        const auto third = runtime.process_frame(image, 9, 340);
+        const auto fourth = runtime.process_frame(image, 10, 370);
+        const auto expired = runtime.process_frame(image, 11, 400);
+        expect_true(second.visual_local_crop_reused &&
+                        third.visual_local_crop_reused &&
+                        fourth.visual_local_crop_reused &&
+                        fourth.visual_local_verified &&
+                        !expired.visual_local_crop_reused,
+                    "trial retains a paired local crop for the fourth fresh frame only");
+      }
+      return;
+    }
     if (expect_corrob) {
       expect_true(probed.visual_probe_target_corrob &&
                       probed.plan.suspected_detector_guard &&
@@ -2065,19 +2650,124 @@ void test_visual_probe_corrob_requires_reliable_tracker_response() {
                           "VISUAL_TARGET_REANCHOR" &&
                       probed.output.tracking_phase == TrackingPhase::kTracking,
                   "independent detector agreement restores a reliable Recent observation");
+      if (expanded_decoded) {
+        expect_true(probed.output.tracking_bbox.width >= 39.0F &&
+                        probed.output.tracking_bbox.height >= 39.0F &&
+                        tracker.committed_bbox.width >= 39.0F,
+                    "paired decoded extent seeds the next tracker crop after reanchor");
+      }
     } else {
       expect_true(!probed.visual_probe_target_corrob &&
                       !probed.plan.suspected_detector_guard &&
-                      probed.plan.visual_occlusion_search &&
-                      !probed.output.accepted &&
-                      probed.output.tracking_phase == TrackingPhase::kSearching,
-                  "degraded response distinctiveness still forces search despite detector overlap");
+                      !probed.plan.visual_occlusion_search,
+                  "degraded response distinctiveness cannot alone force visual search");
     }
   };
-  run(12.0F, 0.15F, 0.8F, true);
+  run(12.0F, 0.15F, 0.8F, true, true);
+  run(12.0F, 0.15F, 0.8F, true, false, false, true, false, true);
+  run(12.0F, 0.15F, 0.8F, false, false, false, true, false,
+      true, true);
   run(9.0F, 0.15F, 0.8F, false);
   run(12.0F, 0.04F, 0.8F, false);
   run(12.0F, 0.15F, 0.45F, false);
+  run(12.0F, 0.04F, 0.8F, false, true, true);
+  run(12.0F, 0.04F, 0.8F, false, true, true, true, true);
+  run(7.0F, 0.04F, 0.8F, false, true, true, false);
+  run(12.0F, 0.04F, 0.45F, false, true, true, false);
+  run(12.0F, 0.15F, 0.8F, false, false, false, true, false,
+      false, false, true);
+  run(12.0F, 0.15F, 0.85F, false, false, false, true, false,
+      false, false, false, true, true);
+  run(12.0F, 0.15F, 0.85F, false, false, false, true, false,
+      false, false, false, true, true, true, true);
+  run(12.0F, 0.15F, 0.45F, false, false, false, true, false,
+      false, false, false, true, true);
+  run(12.0F, 0.15F, 0.85F, false, false, false, true, false,
+      false, false, false, true, false);
+  run(12.0F, 0.021F, 0.85F, false, false, false, true, false,
+      true, false, false, false, true, false, false, true);
+  run(12.0F, 0.15F, 0.90F, false, false, false, true, false,
+      false, false, false, true, true, false, false, false, true);
+  run(12.0F, 0.15F, 0.90F, false, false, false, true, false,
+      false, false, false, true, false, false, false, false, true);
+}
+
+void test_visual_probe_tracklet_supports_off_motion_target() {
+  using namespace nanotrack;
+  const auto run = [](bool trial, bool duplicate = false,
+                      bool weak_safe = false, bool wrong_class = false) {
+    ControllerConfig config;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 1000;
+    config.local_recovery_ms = 2000;
+    config.assisted_recovery_ms = 3000;
+    config.reliable_psr = 6.5F;
+    config.reliable_apce = 8.0F;
+    config.reliable_peak_margin = 0.02F;
+    config.weak_peak_margin = 0.02F;
+    config.recent_visibility_height_ratio = 0.98F;
+    config.recent_visibility_center_residual = 0.01F;
+    config.visual_suspect_bright_ratio = 0.90F;
+    config.visual_probe_tracker_recovery_enabled = true;
+    config.suspected_tracklet_hold_enabled = trial;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    DetectorBatch initialization;
+    initialization.candidates.push_back({BBox{40, 30, 100, 50}, 0.9F, 2});
+    detector.blocking_batch = initialization;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+    const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+    runtime.initialize(image, BBox{40, 30, 100, 50}, 0, 0);
+    for (std::uint64_t frame = 1; frame <= 4; ++frame)
+      runtime.process_frame(image, frame, static_cast<std::int64_t>(frame * 40));
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      const BBox box{plan.predicted_bbox.x + 2.0F, plan.predicted_bbox.y,
+                     plan.predicted_bbox.width, plan.predicted_bbox.height * 0.95F};
+      const ResponseMetrics strong{0.92F, 0.90F, 7.0F, 12.0F, 0.15F};
+      const ResponseMetrics weak{0.92F, 0.90F, 3.0F, 12.0F, 0.15F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {plan.frame_id, plan.timestamp_ms, box, strong,
+           TemplateKind::kRecent, tracker.search_token + 1, box},
+          {plan.frame_id, plan.timestamp_ms, box, weak_safe ? weak : strong,
+           TemplateKind::kSafe, tracker.search_token + 1, box}};
+    };
+    std::fill(pixels.begin(), pixels.end(), 0);
+    const auto suspect = runtime.process_frame(image, 5, 200);
+    DetectorBatch visual;
+    // For a 120-pixel visual crop, this maps to about (71,30,100,50):
+    // 31 px from the motion center but overlapping both tracker heads.
+    visual.candidates.push_back({BBox{269, 240, 267, 133}, 0.8F,
+                                 wrong_class ? 0 : 2});
+    if (duplicate) visual.candidates.push_back(visual.candidates.front());
+    detector.blocking_batch = visual;
+    const auto probed = runtime.process_frame(image, 6, 240);
+    return std::pair{suspect, probed};
+  };
+  const auto supported = run(true);
+  const auto disabled = run(false);
+  const auto duplicate = run(true, true);
+  const auto weak_safe = run(true, false, true);
+  const auto wrong_class = run(true, false, false, true);
+  expect_true(supported.first.output.tracking_phase == TrackingPhase::kSuspected &&
+                  supported.second.visual_probe_nearest_distance_px &&
+                  *supported.second.visual_probe_nearest_distance_px > 30.0F &&
+                  supported.second.visual_probe_tracklet_supported_hit &&
+                  supported.second.visual_probe_hit &&
+                  supported.second.visual_probe_nearby_candidates == 1 &&
+                  supported.second.visual_local_verified &&
+                  !supported.second.output.accepted &&
+                  !supported.second.output.trusted_for_state_update,
+              "two continuous reliable heads and one overlapping car detect an off-motion visible target provisionally");
+  for (const auto* result : {&disabled.second, &duplicate.second,
+                             &weak_safe.second, &wrong_class.second}) {
+    expect_true(!result->visual_probe_tracklet_supported_hit &&
+                    !result->visual_probe_hit,
+                "disabled, duplicate, weak-Safe, or wrong-class detector cannot use tracklet fallback");
+  }
 }
 
 void test_recovery_probation_keeps_staged_head_during_suspicion() {
@@ -2220,6 +2910,84 @@ void test_display_refresh_counts_on_suspicion_entry() {
   }
 }
 
+void test_detector_confirmed_safe_reanchor() {
+  using namespace nanotrack;
+  const auto run = [](bool matching_detector, bool aligned_safe) {
+    ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_detector_guard_required_hits = 2;
+    config.suspected_tracklet_hold_enabled = true;
+    config.reliable_score = 0.80F;
+    config.weak_score = 0.55F;
+    config.reliable_psr = 4.2F;
+    config.reliable_peak_margin = 0.04F;
+    config.weak_psr = 3.0F;
+    config.suspicion_enter_ms = 1;
+    config.uncertain_ms = 1000;
+    config.local_recovery_ms = 2000;
+    config.assisted_recovery_ms = 3000;
+    config.detector_interval_ms = 40;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+    const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+    const BBox target{40, 30, 20, 20};
+    runtime.initialize(image, target, 0, 0);
+    for (std::uint64_t frame = 1; frame <= 4; ++frame)
+      runtime.process_frame(image, frame, frame * 40);
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      tracker.observation_override = std::vector<TrackerObservation>{
+          TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
+                             plan.frame_id == 5
+                                 ? ResponseMetrics{0.92F, 0.90F, 6.0F, 12.0F, 0.05F}
+                                 : ResponseMetrics{0.72F, 0.90F, 5.5F, 13.0F, 0.10F},
+                             TemplateKind::kRecent, tracker.search_token + 1}};
+      if (plan.frame_id >= 6) {
+        tracker.observation_override->push_back(TrackerObservation{
+            plan.frame_id, plan.timestamp_ms,
+            aligned_safe ? target : BBox{100, 30, 20, 20},
+            ResponseMetrics{0.91F, 0.90F, 6.0F, 14.0F, 0.15F},
+            TemplateKind::kSafe, tracker.search_token + 1});
+      }
+    };
+    DetectorBatch first;
+    first.source_frame_id = 4;
+    first.source_timestamp_ms = 160;
+    first.purpose = DetectorRequestPurpose::kDisplayRefresh;
+    first.candidates = {{target, 0.90F, matching_detector ? 2 : 0}};
+    detector.ready = false;
+    detector.next_batch = first;
+    const auto entry = runtime.process_frame(image, 5, 200);
+    DetectorBatch second = first;
+    second.source_frame_id = 5;
+    second.source_timestamp_ms = 200;
+    second.purpose = DetectorRequestPurpose::kSuspectedValidation;
+    detector.ready = false;
+    detector.next_batch = second;
+    const auto confirmed = runtime.process_frame(image, 6, 240);
+    return std::pair{entry, confirmed};
+  };
+  const auto [entry, confirmed] = run(true, true);
+  expect_true(entry.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !entry.output.accepted && confirmed.output.accepted &&
+                  confirmed.output.tracking_phase == TrackingPhase::kTracking &&
+                  confirmed.output.selected_template == TemplateKind::kSafe &&
+                  std::string(confirmed.output.motion_gate_reason) ==
+                      "DETECTOR_PAIRED_SAFE_REANCHOR" &&
+                  confirmed.suspected_detector_guard_applied,
+              "two detector hits and aligned NanoTrack heads may accept the reliable Safe observation");
+  const auto wrong_class = run(false, true).second;
+  const auto split_heads = run(true, false).second;
+  expect_true(!wrong_class.output.accepted &&
+                  !split_heads.output.accepted,
+              "wrong-class detection or spatially split Safe head cannot reanchor");
+}
+
 void test_visual_probe_preserves_pending_guard_detection() {
   using namespace nanotrack;
   for (int variant=0;variant<3;++variant) {
@@ -2295,10 +3063,11 @@ void test_visual_probe_preserves_pending_guard_detection() {
 
 void test_guarded_visual_miss_revocation() {
   using namespace nanotrack;
-  const auto run = [](bool guard_enabled) {
+  const auto run = [](bool guard_enabled, bool paired_heads = false) {
     ControllerConfig config;
     config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = guard_enabled;
+    config.suspected_tracklet_hold_enabled = paired_heads;
     config.suspected_detector_guard_required_hits = 2;
     config.detector_interval_ms = 40;
     config.detector_stale_ms = 150;
@@ -2335,6 +3104,12 @@ void test_guarded_visual_miss_revocation() {
           TrackerObservation{plan.frame_id, plan.timestamp_ms,
                              BBox{40, 30, 20, 20}, metrics,
                              TemplateKind::kRecent, tracker.search_token + 1}};
+      if (paired_heads && plan.template_run_mode == TemplateRunMode::kRecentAndSafe) {
+        tracker.observation_override->push_back(
+            TrackerObservation{plan.frame_id, plan.timestamp_ms,
+                               BBox{40, 30, 20, 20}, metrics,
+                               TemplateKind::kSafe, tracker.search_token + 1});
+      }
     };
     std::vector<RuntimeFrameResult> frames;
     for (int frame = 1; frame <= 7; ++frame) {
@@ -2359,8 +3134,7 @@ void test_guarded_visual_miss_revocation() {
   for (const auto& frame : guarded) {
     if (frame.visual_probe_ran && !frame.visual_probe_hit) {
       ++misses;
-      if (misses == 2 && frame.plan.visual_occlusion_search &&
-          frame.output.tracking_phase == TrackingPhase::kSearching) {
+      if (misses == 2 && !frame.plan.visual_occlusion_search) {
         two_misses_searched = true;
       }
     } else {
@@ -2368,7 +3142,27 @@ void test_guarded_visual_miss_revocation() {
     }
   }
   expect_true(two_misses_searched,
-              "two fresh visual misses revoke prior detector guard support");
+              "two fresh visual misses do not alone force search");
+  const auto paired = run(true, true);
+  int paired_misses = 0;
+  bool paired_miss_preserved = false;
+  for (const auto& frame : paired) {
+    if (frame.visual_probe_ran && !frame.visual_probe_hit) {
+      ++paired_misses;
+      if (paired_misses == 2 && !frame.plan.visual_occlusion_search &&
+          frame.output.tracking_phase != TrackingPhase::kSearching) {
+        paired_miss_preserved = true;
+      }
+    } else {
+      paired_misses = 0;
+    }
+  }
+  expect_true(paired_miss_preserved,
+              "detector misses cannot veto two strong continuous tracker heads: misses=" +
+                  std::to_string(paired_misses) + " last_phase=" +
+                  std::to_string(static_cast<int>(paired.back().output.tracking_phase)) +
+                  " last_visual=" +
+                  std::to_string(paired.back().plan.visual_occlusion_search));
   const auto unguarded = run(false);
   expect_true(std::none_of(unguarded.begin(), unguarded.end(),
                   [](const RuntimeFrameResult& frame) {
@@ -2405,11 +3199,9 @@ void test_lower_band_visibility_veto() {
     return runtime.process_frame(image, 5, 200, true);
   };
   const auto blocked = run(10.0F);
-  expect_true(blocked.plan.visual_occlusion_search &&
-                  blocked.output.tracking_phase == TrackingPhase::kSearching &&
-                  !blocked.output.observation_present &&
-                  blocked.output.control_source != ControlSource::kObservation,
-              "a lower bridge band plus brightness loss rejects the current-frame observation: " +
+  expect_true(!blocked.plan.visual_occlusion_search &&
+                  blocked.output.tracking_phase != TrackingPhase::kSearching,
+              "a lower bridge band plus brightness loss does not alone reject the current-frame observation: " +
                   std::to_string(blocked.plan.visual_occlusion_search) + "/" +
                   std::to_string(static_cast<int>(blocked.output.tracking_phase)) + "/" +
                   std::to_string(blocked.output.observation_present) + "/" +
@@ -2559,7 +3351,9 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                        std::int64_t detector_age_ms,
                        bool duplicate = false, bool lose_tracker = false,
                        float* internal_width = nullptr,
-                       float* committed_width = nullptr) {
+                       float* committed_width = nullptr,
+                       bool low_score_at_confirm = false,
+                       bool low_score_at_first_hit = false) {
     ControllerConfig config;
     config.recognized_suspect_min_failed_metrics = 1;
     config.suspected_detector_guard_enabled = enabled;
@@ -2592,9 +3386,11 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
         return;
       }
       const bool degraded = plan.frame_id >= 5;
-      const ResponseMetrics metrics = degraded
+      auto metrics = degraded
           ? ResponseMetrics{0.92F, 0.90F, 6.0F, 12.0F, 0.05F}
           : ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F};
+      if (low_score_at_confirm && plan.frame_id == 7) metrics.raw_score = 0.52F;
+      if (low_score_at_first_hit && plan.frame_id == 6) metrics.raw_score = 0.52F;
       tracker.observation_override = std::vector<TrackerObservation>{
           TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
                              metrics, TemplateKind::kRecent,
@@ -2616,6 +3412,11 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
   const auto stale = run(true, target, 2, 200);
   const auto ambiguous = run(true, target, 2, 0, true);
   const auto no_tracker = run(true, target, 2, 0, false, true);
+  const auto scale_mismatch = run(true, BBox{30, 20, 40, 40}, 2, 0);
+  const auto supported_low = run(true, target, 2, 0, false, false,
+                                 nullptr, nullptr, true);
+  const auto supported_pending = run(true, target, 2, 0, false, false,
+                                     nullptr, nullptr, false, true);
   expect_true(supported[5].guard_batch_received && supported[5].guard_batch_fresh &&
                   supported[5].guard_source_observation_found &&
                   supported[5].guard_matching_candidates == 1 &&
@@ -2640,6 +3441,23 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                   supported[6].output.tracking_phase == TrackingPhase::kTracking &&
                   supported[6].output.motion_update_valid,
               "second matching detector result permits a reliable NanoTrack observation");
+  expect_true(supported_low[6].plan.suspected_detector_guard &&
+                  supported_low[6].output.tracking_phase == TrackingPhase::kSuspected &&
+                  !supported_low[6].output.accepted &&
+                  !supported_low[6].output.trusted_for_state_update &&
+                  supported_low[7].output.tracking_phase != TrackingPhase::kSearching,
+              "two fresh detector hits keep a low-score Recent tentative without learning");
+  expect_true(supported_pending[5].plan.suspected_detector_pending &&
+                  supported_pending[5].output.tracking_phase == TrackingPhase::kSuspected &&
+                  !supported_pending[5].output.accepted &&
+                  supported_pending[6].plan.suspected_detector_guard,
+              "one fresh match waits briefly for the second independent detector hit");
+  expect_true(scale_mismatch[6].plan.suspected_detector_presence &&
+                  !scale_mismatch[6].plan.suspected_detector_guard &&
+                  scale_mismatch[6].output.tracking_phase == TrackingPhase::kSuspected &&
+                  !scale_mismatch[6].output.accepted &&
+                  !scale_mismatch[6].output.trusted_for_state_update,
+              "same-center size mismatch preserves presence without accepting the tracker box");
   expect_true(supported[7].suspected_detector_guard_applied &&
                   supported[7].output.accepted,
               "fresh matching detector evidence maintains tracking through low PSR");
@@ -2675,6 +3493,296 @@ void test_suspected_detector_guard(const nanotrack::ImageView& image) {
                     return frame.detector_size_output_applied;
                   }),
               "wrong-class detector cannot change published tracking dimensions");
+}
+
+void test_suspected_guard_short_gap_bridge(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox target{40, 30, 20, 20};
+  const auto run = [&](bool split_safe, bool contradictory_batch,
+                       bool next_batch_arrives, float gap_recent_score = 0.52F,
+                       float gap_safe_score = 0.75F) {
+    ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_tracklet_hold_enabled = true;
+    config.suspected_detector_guard_required_hits = 2;
+    config.detector_interval_ms = 40;
+    config.detector_stale_ms = 150;
+    config.reliable_psr = 5.0F;
+    config.reliable_peak_margin = 0.04F;
+    config.stable_frames_for_update = 99;
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.complete_immediately = true;
+    // The result is already 100 ms old when consumed on its source frame.
+    detector.source_age_ms = 100;
+    detector.automatic_candidates = {{target, 0.80F, 2}};
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, target, 0, 0);
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      const bool weak = plan.frame_id >= 5;
+      const ResponseMetrics recent_metrics = plan.frame_id == 7
+          ? ResponseMetrics{0.62F, 0.70F, 6.0F, 12.0F, 0.05F}
+          : weak ? ResponseMetrics{plan.frame_id == 9 ? gap_recent_score : 0.52F,
+                                  0.70F, 6.0F, 12.0F, 0.05F}
+                 : ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
+                             recent_metrics, TemplateKind::kRecent,
+                             tracker.search_token + 1}};
+      if (plan.template_run_mode == TemplateRunMode::kRecentAndSafe) {
+        const BBox safe_box = split_safe && plan.frame_id == 9
+            ? BBox{110, 30, 20, 20} : target;
+        const float safe_score = plan.frame_id == 7 ? 0.90F :
+            plan.frame_id == 9 ? gap_safe_score : 0.75F;
+        tracker.observation_override->push_back(TrackerObservation{
+            plan.frame_id, plan.timestamp_ms, safe_box,
+            ResponseMetrics{safe_score, 0.70F, 6.0F, 12.0F, 0.05F},
+            TemplateKind::kSafe, tracker.search_token + 1});
+      }
+    };
+    RuntimeFrameResult second_hit;
+    for (int frame = 1; frame <= 7; ++frame)
+      second_hit = runtime.process_frame(image, frame, frame * 40);
+    expect_true(second_hit.suspected_detector_guard_hits == 2 &&
+                    second_hit.output.tracking_phase == TrackingPhase::kTracking,
+                "two fresh detections and a strong Safe head reanchor tracking");
+    const DetectorRequest pending = detector.last_request;
+    detector.next_batch.reset();
+    detector.ready = false;
+    const auto reentered = runtime.process_frame(image, 8, 320);
+    expect_true(reentered.output.tracking_phase == TrackingPhase::kSuspected,
+                "weak Recent response reenters suspicion after reanchor");
+    if (contradictory_batch) {
+      DetectorBatch batch;
+      batch.source_frame_id = pending.frame_id + 1;
+      batch.source_timestamp_ms = pending.timestamp_ms + 40;
+      batch.generation = pending.generation;
+      batch.purpose = pending.purpose;
+      batch.candidates = {{target, 0.80F, 0}};
+      detector.next_batch = batch;
+    }
+    const auto gap = runtime.process_frame(image, 9, 360);
+    if (next_batch_arrives) {
+      DetectorBatch batch;
+      batch.source_frame_id = pending.frame_id + 1;
+      batch.source_timestamp_ms = pending.timestamp_ms + 40;
+      batch.generation = pending.generation;
+      batch.purpose = pending.purpose;
+      batch.candidates = {{target, 0.80F, 2}};
+      detector.next_batch = batch;
+    }
+    auto following = runtime.process_frame(image, 10, 400);
+    if (!next_batch_arrives) {
+      for (int frame = 11; frame <= 15; ++frame)
+        following = runtime.process_frame(image, frame, frame * 40);
+    }
+    return std::pair{gap, following};
+  };
+  const auto bridged = run(false, false, true);
+  expect_true(bridged.first.guard_short_gap_bridge &&
+                  bridged.first.plan.suspected_detector_guard &&
+                  bridged.first.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !bridged.first.output.accepted &&
+                  !bridged.first.output.trusted_for_state_update &&
+                  bridged.second.guard_batch_fresh &&
+                  bridged.second.output.tracking_phase != TrackingPhase::kSearching,
+              "one weak paired frame bridges to the next independent detector batch");
+  const auto deeper_dip = run(false, false, true, 0.38F, 0.72F);
+  expect_true(deeper_dip.first.guard_short_gap_bridge &&
+                  deeper_dip.first.plan.suspected_detector_guard &&
+                  deeper_dip.first.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !deeper_dip.first.output.accepted &&
+                  deeper_dip.second.output.tracking_phase != TrackingPhase::kSearching,
+              "confirmed detector and strong Safe bridge one deeper Recent dip");
+  const auto weak_pair = run(false, false, false, 0.38F, 0.60F);
+  expect_true(!weak_pair.first.guard_short_gap_bridge &&
+                  !weak_pair.first.plan.suspected_detector_guard &&
+                  weak_pair.second.output.tracking_phase == TrackingPhase::kSearching,
+              "two weak heads cannot bridge a detector gap");
+  const auto expired = run(false, false, false);
+  const auto split = run(true, false, false);
+  const auto contradicted = run(false, true, false);
+  expect_true(expired.first.guard_short_gap_bridge &&
+                  !expired.second.guard_short_gap_bridge &&
+                  expired.second.output.tracking_phase == TrackingPhase::kSearching,
+              "bridge expires without a successor detector result");
+  expect_true(!split.first.guard_short_gap_bridge &&
+                  !split.first.plan.suspected_detector_guard &&
+                  split.second.output.tracking_phase == TrackingPhase::kSearching,
+              "split tracker heads cannot extend stale detector evidence");
+  expect_true(!contradicted.first.guard_short_gap_bridge &&
+                  !contradicted.first.plan.suspected_detector_guard &&
+                  contradicted.first.guard_batch_received &&
+                  contradicted.first.guard_matching_candidates == 0 &&
+                  !contradicted.first.output.accepted,
+              "wrong-class detector result cancels the short gap bridge");
+}
+
+void test_display_hit_before_suspicion(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox target{40, 30, 20, 20};
+  const auto run = [&](bool carry_enabled, bool duplicate = false,
+                       bool wrong_class = false, bool stale = false) {
+    ControllerConfig config;
+    config.recognized_suspect_min_failed_metrics = 1;
+    config.suspected_detector_guard_enabled = true;
+    config.suspected_tracklet_hold_enabled = carry_enabled;
+    config.suspected_detector_guard_min_confidence = 0.35F;
+    config.suspected_detector_guard_min_iou = 0.50F;
+    config.suspected_detector_guard_required_hits = 2;
+    config.adaptive_display_enabled = true;
+    config.display_detector_refresh_enabled = true;
+    config.display_detector_min_interval_ms = 40;
+    config.display_detector_initial_interval_ms = 40;
+    config.detector_interval_ms = 40;
+    config.detector_stale_ms = 150;
+    config.reliable_psr = 5.0F;
+    config.reliable_peak_margin = 0.04F;
+    config.response_psr_drop_ratio = 0.20F;
+    config.occlusion_peak_margin_drop = 0.05F;
+    config.stable_frames_for_update = 99;
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.complete_immediately = true;
+    detector.source_age_ms = stale ? 200 : 0;
+    detector.automatic_candidates = {{target, 0.80F, wrong_class ? 0 : 2}};
+    if (duplicate) detector.automatic_candidates.push_back({target, 0.75F, 2});
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, target, 0, 0);
+    int phase = 0;
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      const auto metrics = phase == 0
+          ? ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F}
+          : phase == 1
+              ? ResponseMetrics{0.75F, 0.75F, 6.0F, 12.0F, 0.05F}
+              : ResponseMetrics{0.20F, 0.20F, 6.0F, 12.0F, 0.05F};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          TrackerObservation{plan.frame_id, plan.timestamp_ms, target,
+                             metrics, TemplateKind::kRecent,
+                             tracker.search_token + 1}};
+    };
+    std::vector<RuntimeFrameResult> frames;
+    for (int frame = 1; frame <= 20; ++frame) {
+      auto result = runtime.process_frame(image, frame, frame * 40);
+      if (phase == 0 && result.guard_reused_display &&
+          result.output.tracking_phase == TrackingPhase::kTracking &&
+          result.guard_batch_received) {
+        phase = 1;
+        detector.next_batch.reset();
+        detector.enabled = false;
+      } else if (phase > 0) {
+        ++phase;
+      }
+      frames.push_back(std::move(result));
+      if (phase >= 5) break;
+    }
+    return frames;
+  };
+  const auto supported = run(true);
+  const auto baseline = run(false);
+  const auto duplicate = run(true, true);
+  const auto wrong_class = run(true, false, true);
+  const auto stale = run(true, false, false, true);
+  for (const auto* frames : {&supported, &baseline, &duplicate, &wrong_class, &stale}) {
+    expect_true(frames->size() >= 5 && (*frames)[frames->size() - 5].guard_reused_display,
+                "test reaches a display batch while normal tracking is accepted");
+  }
+  const auto& hit = supported[supported.size() - 5];
+  const auto& tentative = supported[supported.size() - 4];
+  const auto& low = supported[supported.size() - 3];
+  const auto& expired = supported[supported.size() - 1];
+  expect_true(hit.guard_matching_candidates == 1 &&
+                  hit.output.tracking_phase == TrackingPhase::kTracking &&
+                  tentative.output.tracking_phase == TrackingPhase::kSuspected &&
+                  low.plan.suspected_detector_pending &&
+                  low.output.tracking_phase == TrackingPhase::kSuspected &&
+                  !low.output.accepted && !low.output.motion_update_valid &&
+                  !expired.plan.suspected_detector_pending,
+              "one pre-suspicion display hit only grants time-limited tentative evidence");
+  for (const auto* frames : {&baseline, &duplicate, &wrong_class, &stale}) {
+    const auto& low_negative = (*frames)[frames->size() - 3];
+    expect_true(!low_negative.plan.suspected_detector_pending &&
+                    !low_negative.output.accepted,
+                "disabled, ambiguous, wrong-class, and stale hits grant no tentative evidence");
+  }
+}
+
+void test_position_verified_detector_scale(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  struct ScaleResult { int applied_count; float width; float center_x; };
+  const auto run = [&](bool weak_probe, bool ambiguous_detection,
+                       bool displaced_probe = false) {
+    ControllerConfig config;
+    config.adaptive_display_enabled = true;
+    config.display_detector_refresh_enabled = true;
+    config.display_detector_min_interval_ms = 40;
+    config.display_detector_initial_interval_ms = 40;
+    config.detector_stale_ms = 150;
+    config.detector_confirmation_iou = 0.50F;
+    config.confirmation_required = 2;
+    config.stable_frames_for_update = 999;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    tracker.reliable_bbox = BBox{50, 20, 80, 80};
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      tracker.observation_override.reset();
+      if (!plan.tentative_visual_crop) return;
+      const ResponseMetrics metrics = weak_probe
+          ? ResponseMetrics{0.40F, 0.40F, 2.0F, 3.0F, 0.02F}
+          : ResponseMetrics{0.92F, 0.90F, 10.0F, 12.0F, 0.20F};
+      const BBox probe_box = displaced_probe ? BBox{100, 20, 80, 80}
+                                               : BBox{60, 20, 80, 80};
+      tracker.observation_override = std::vector<TrackerObservation>{
+          TrackerObservation{plan.frame_id, plan.timestamp_ms,
+                             probe_box, metrics,
+                             TemplateKind::kSafe, tracker.search_token + 1},
+          TrackerObservation{plan.frame_id, plan.timestamp_ms,
+                             probe_box, metrics,
+                             TemplateKind::kRecent, tracker.search_token + 1}};
+    };
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.complete_immediately = true;
+    detector.automatic_candidates = {{BBox{65, 35, 50, 50}, 0.90F, 2}};
+    if (ambiguous_detection)
+      detector.automatic_candidates.push_back({BBox{67, 37, 48, 48}, 0.85F, 2});
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    runtime.initialize(image, BBox{50, 20, 80, 80}, 0, 0);
+    int applied_count = 0;
+    float corrected_width = 0.0F;
+    float corrected_center_x = 0.0F;
+    for (int frame = 1; frame <= 8; ++frame) {
+      const auto result = runtime.process_frame(image, frame, frame * 40);
+      if (result.detector_verified_scale_applied && applied_count == 0) {
+        corrected_width = runtime.controller().current_bbox().width;
+        corrected_center_x = runtime.controller().current_bbox().x +
+            0.5F * corrected_width;
+      }
+      applied_count += result.detector_verified_scale_applied;
+    }
+    const auto& final = runtime.controller().current_bbox();
+    return ScaleResult{applied_count, applied_count ? corrected_width : final.width,
+        applied_count ? corrected_center_x : final.x + 0.5F * final.width};
+  };
+  const auto [accepted_count, accepted_width, accepted_center] = run(false, false);
+  expect_true(accepted_count == 2 && std::fabs(accepted_width - 64.0F) < 0.01F &&
+                  std::fabs(accepted_center - 90.0F) < 0.01F,
+              "fresh detector batches permit a later bounded correction");
+  const auto weak = run(true, false);
+  expect_true(weak.applied_count == 0 && weak.width >= 79.0F,
+              "weak local tracker heads cannot authorize detector size");
+  const auto ambiguous = run(false, true);
+  expect_true(ambiguous.applied_count == 0 && ambiguous.width >= 79.0F,
+              "ambiguous detections cannot authorize internal size");
+  const auto displaced = run(false, false, true);
+  expect_true(displaced.applied_count == 0 && displaced.width >= 79.0F,
+              "strong but position-inconsistent tracker heads cannot authorize size");
 }
 
 void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
@@ -3467,6 +4575,17 @@ void test_failed_acceptance_preserves_search_wait_credit() {
 }
 
 int main() {
+  {
+    using nanotrack::BBox;
+    const auto center = nanotrack::detector_crop_roi(BBox{600, 300, 80, 60}, 1280, 720);
+    const auto edge = nanotrack::detector_crop_roi(2.0F, 710.0F, 1280, 720);
+    const auto small = nanotrack::detector_crop_roi(50.0F, 40.0F, 100, 80);
+    expect_true(center.width == 416 && center.height == 416 &&
+                    center.x == 432 && center.y == 122 &&
+                    edge.x == 0 && edge.y == 304 &&
+                    small.width == 100 && small.height == 80,
+                "detector crops retain 416 pixels and shift inside frame edges");
+  }
   test_failed_acceptance_preserves_search_wait_credit();
   test_recovery_rollback_restores_trusted_trajectory();
   test_camera_history_requires_stable_recent_response();
@@ -3485,17 +4604,26 @@ int main() {
   test_identity_refresh_without_display(image);
   test_visual_suspect_gate();
   test_visual_probe_corrob_requires_reliable_tracker_response();
+  test_visual_probe_tracklet_supports_off_motion_target();
   test_recovery_probation_keeps_staged_head_during_suspicion();
   test_display_refresh_counts_on_suspicion_entry();
+  test_detector_confirmed_safe_reanchor();
   test_visual_probe_preserves_pending_guard_detection();
   test_guarded_visual_miss_revocation();
   test_lower_band_visibility_veto();
   test_guard_confirmation_waits_one_frame_for_reliable_tracker(image);
   test_suspected_detector_guard(image);
+  test_suspected_guard_short_gap_bridge(image);
+  test_display_hit_before_suspicion(image);
   test_delayed_display_guard_on_moving_target(image);
   test_tracking_size_detector_evidence(image);
+  test_position_verified_detector_scale(image);
   test_detector_aligned_initialization(image);
   test_continuous_instance_guide(image);
+  test_detector_full_object_crop(image);
+  test_suspected_detector_crop(image);
+  test_tracking_safe_retry_opt_in(image);
+  test_full_object_tracker_reanchor(image);
   test_instance_guide_prefetch(image);
   test_target_class_initialization(image);
   test_click_initialization_class_modes(image);
@@ -3507,6 +4635,7 @@ int main() {
   test_motion_search_detector_failure_isolation(image);
   test_runtime_atomic_search_commit(image);
   test_ordinary_probation_preserves_reliable_recent(image);
+  test_ordinary_probation_near_psr_dip(image);
   test_controller_rejects_stale_transition_acknowledgements();
   test_runtime_transition_failures(image);
   test_runtime_rolls_back_finished_frames(image);

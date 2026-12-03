@@ -72,6 +72,18 @@ struct TemplateSlotRevocation {
 const char* to_string(TemplateSlotRevocationReason reason);
 
 struct RuntimeFrameResult {
+  bool tracking_safe_retry = false;
+  bool suspected_detector_crop_applied = false;
+  bool suspected_detector_crop_confirmed = false;
+  bool raw_pair_detector_presence = false;
+  bool visual_raw_pair_crop_refreshed = false;
+  std::optional<BBox> suspected_detector_crop_bbox;
+  bool full_object_crop_applied = false;
+  bool full_object_crop_confirmed = false;
+  bool full_object_tracker_reanchored = false;
+  int full_object_crop_hits = 0;
+  std::optional<BBox> full_object_crop_proposal;
+  std::optional<BBox> full_object_crop_inference;
   bool instance_guide_applied = false;
   bool instance_guide_prefetched = false;
   std::optional<BBox> instance_guide_proposal;
@@ -94,10 +106,13 @@ struct RuntimeFrameResult {
   ControllerOutput output{};
   DetectorDiagnostics detector{};
   bool suspected_detector_guard_applied = false;
+  std::optional<BBox> display_guard_candidate_bbox;
+  bool display_guard_reanchored = false;
   bool guard_confirmation_continued = false;
   bool guard_stream_active = false;
   bool guard_batch_received = false;
   bool guard_batch_fresh = false;
+  bool guard_short_gap_bridge = false;
   bool guard_reused_display = false;
   bool guard_trace_continuous = false;
   bool guard_source_observation_found = false;
@@ -123,16 +138,29 @@ struct RuntimeFrameResult {
   bool camera_visible_extent_applied = false;
   bool camera_prediction_outside_view = false;
   bool detector_tracking_size_confirmed = false;
+  bool detector_verified_scale_applied = false;
   bool visual_probe_ran = false;
   bool visual_probe_deferred_pending_detector = false;
   bool visual_probe_hit = false;
+  bool visual_probe_tracklet_supported_hit = false;
   bool visual_probe_target_corrob = false;
+  bool visual_probe_pair_presence = false;
+  bool visual_probe_decoded_pair_presence = false;
+  bool visual_probe_weak_pair_presence = false;
+  bool visual_probe_decoded_pair_corrob = false;
   int visual_probe_nearby_candidates = 0;
   std::optional<float> visual_probe_nearest_distance_px;
   std::optional<float> visual_probe_nearest_confidence;
   std::optional<BBox> visual_probe_nearest_bbox;
   std::optional<float> visual_probe_nearest_iou_recent;
   std::optional<float> visual_probe_brightness_ratio;
+  std::optional<BBox> visual_local_probe_crop;
+  std::vector<TrackerObservation> visual_local_probe_observations;
+  std::vector<TrackerObservation> visual_primary_observations;
+  float visual_local_probe_ms = 0.0F;
+  std::string visual_local_probe_error;
+  bool visual_local_verified = false;
+  bool visual_local_crop_reused = false;
   int suspected_detector_guard_hits = 0;
   std::optional<float> suspected_detector_guard_confidence;
   float tracker_ms = 0.0F;
@@ -201,6 +229,12 @@ class LongTermRuntime {
   std::optional<std::uint64_t> last_visual_hit_frame_;
   int visual_hit_streak_ = 0;
   bool visual_streak_ambiguous_ = false;
+  struct VerifiedVisualCrop {
+    BBox bbox{};
+    std::uint64_t source_frame_id = 0;
+    std::int64_t source_timestamp_ms = 0;
+  };
+  std::optional<VerifiedVisualCrop> verified_visual_crop_;
   struct GuardObservation {
     std::uint64_t frame_id = 0;
     BBox recent_bbox{};
@@ -208,6 +242,7 @@ class LongTermRuntime {
   std::deque<GuardObservation> guard_observations_;
   DetectorTrackIdentity detector_identity_;
   ContinuousInstanceGuide instance_guide_;
+  bool instance_guide_seed_pending_ = false;
   std::optional<std::int64_t> last_guard_request_ms_;
   std::optional<std::uint64_t> last_guard_batch_frame_id_;
   std::optional<std::int64_t> last_guard_source_ms_;
@@ -228,7 +263,24 @@ class LongTermRuntime {
   int tracking_size_candidate_hits_ = 0;
   std::optional<BBox> confirmed_tracking_size_candidate_;
   std::optional<std::int64_t> confirmed_tracking_size_source_ms_;
+  std::optional<std::int64_t> last_detector_scale_source_ms_;
+  std::optional<std::int64_t> last_detector_scale_applied_ms_;
   std::optional<std::uint64_t> last_tracking_size_batch_frame_id_;
+  struct FullObjectCropSupport {
+    BBox detector_bbox{};
+    BBox tracker_bbox{};
+    std::int64_t timestamp_ms = 0;
+  };
+  std::optional<BBox> pending_full_object_crop_;
+  std::optional<std::int64_t> pending_full_object_crop_ms_;
+  int full_object_crop_hits_ = 0;
+  std::optional<FullObjectCropSupport> confirmed_full_object_crop_;
+  std::optional<std::uint64_t> last_full_object_crop_batch_frame_id_;
+  std::optional<BBox> pending_suspected_detector_crop_;
+  std::optional<std::uint64_t> pending_suspected_detector_source_;
+  std::optional<std::int64_t> pending_suspected_detector_ms_;
+  std::optional<BBox> confirmed_suspected_detector_crop_;
+  std::optional<std::int64_t> confirmed_suspected_detector_ms_;
   std::optional<float> last_guard_confidence_;
   struct DetectorMotionSupport {
     std::int64_t timestamp_ms = 0;

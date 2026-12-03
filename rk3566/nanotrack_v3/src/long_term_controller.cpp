@@ -1,4 +1,5 @@
 #include "long_term_controller.hpp"
+#include "detector_crop.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -180,6 +181,9 @@ void LongTermController::initialize(const BBox& initial_bbox,
   rollback_pending_ = false;
   resume_search_after_rollback_ = false;
   probation_reliable_frames_ = 0;
+  recovery_probation_detector_hits_ = 0;
+  last_recovery_probation_detector_source_.reset();
+  last_recovery_probation_detector_ms_.reset();
   occlusion_evidence_.reset();
   occlusion_decision_ = {};
   occlusion_suspicion_frames_ = 0;
@@ -287,6 +291,10 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       (timestamp_mode != TrackingMode::kTracking || motion_search_active_) &&
       camera_hint->timestamp_ms == timestamp_ms &&
       camera_hint->source_timestamp_ms <= timestamp_ms &&
+      // A current camera registration cannot make an old target velocity
+      // reliable again after a long recovery probation or search.
+      timestamp_ms - camera_hint->source_timestamp_ms <=
+          config_.motion_search_confidence_ms &&
       std::isfinite(camera_hint->velocity_x) && std::isfinite(camera_hint->velocity_y);
   BBox motion_predicted;
   MotionEstimator& predictor = shadow_motion_ ? *shadow_motion_ : motion_;
@@ -408,9 +416,34 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       tentative_control_->frame_id + 1 == frame_id &&
       timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms) {
     const auto& visual = tentative_control_->observation_bbox;
+    BBox extent = current_bbox_;
+    BBox crop_center = visual;
+    if (config_.suspected_tracklet_hold_enabled &&
+        tentative_control_->paired_extent_verified) {
+      // Two independent heads agreed on this provisional size. Let the next
+      // crop see the whole object even if trusted scale has lagged behind,
+      // while capping feedback from a growing decoded box.
+      extent.width = std::min(std::max(extent.width, visual.width),
+                              2.0F * extent.width);
+      extent.height = std::min(std::max(extent.height, visual.height),
+                               2.0F * extent.height);
+    }
+    if (config_.suspected_tracklet_hold_enabled &&
+        tentative_control_->paired_decoded_streak >= 2 &&
+        tentative_control_->paired_decoded_crop &&
+        tentative_control_->paired_decoded_crop->width < 0.85F * current_bbox_.width &&
+        tentative_control_->paired_decoded_crop->height < 0.85F * current_bbox_.height) {
+      // A stable pair can keep finding a much smaller visible object while
+      // the last accepted size remains frozen. Use that pair only to place
+      // the next inference crop; prediction and acceptance still use the
+      // independent trusted geometry.
+      crop_center = *tentative_control_->paired_decoded_crop;
+      extent = crop_center;
+    }
     plan.tentative_visual_crop = centered_box(
-        visual.x + 0.5F * visual.width, visual.y + 0.5F * visual.height,
-        current_bbox_, frame_size_);
+        crop_center.x + 0.5F * crop_center.width,
+        crop_center.y + 0.5F * crop_center.height,
+        extent, frame_size_);
   }
   const bool can_plan_probe = unified && loss_start_ms_ &&
       (config_.detector_target_mode != DetectorTargetMode::kSubtarget ||
@@ -527,7 +560,14 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
   plan.frame_id = frame_id;
   plan.timestamp_ms = timestamp_ms;
   plan.mode = mode_;
-  if (mode_ == TrackingMode::kSuspected) {
+  // The output phase can become SUSPECTED one frame before the timer-driven
+  // internal mode changes. Run the frozen Safe head on that very next frame,
+  // otherwise a second response dip can enter search without any crosscheck.
+  const bool recent_suspicion_pending =
+      config_.suspected_tracklet_hold_enabled &&
+      mode_ == TrackingMode::kTracking && !motion_search_active_ &&
+      last_output_phase_ == TrackingPhase::kSuspected;
+  if (mode_ == TrackingMode::kSuspected || recent_suspicion_pending) {
     plan.tracking_phase = TrackingPhase::kSuspected;
     // Recovery probation evaluates Staged, including during a response dip.
     // Replacing it with Safe would turn the next frame into a missing-head
@@ -653,8 +693,8 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     plan.detector_request = DetectorRequest{
         frame_id,
         timestamp_ms,
-        BBox{0.0F, 0.0F, static_cast<float>(frame_size_.width),
-             static_cast<float>(frame_size_.height)},
+        detector_crop_roi(plan.predicted_bbox, frame_size_.width,
+                          frame_size_.height),
         std::numeric_limits<std::size_t>::max(),
         detector_eligibility_generation_};
     last_detector_request_ms_ = timestamp_ms;
@@ -1025,7 +1065,8 @@ void LongTermController::complete_frame(const SearchPlan& plan,
         output.template_transition_reason = recovery ? "RECOVERY_CONFIRMED" : "STABLE_TRACKING";
         break;
       case TemplateAction::kCommitRecent:
-        output.template_transition_reason = "PROBATION_PASSED";
+        output.template_transition_reason = output.recovery_probation_detector_commit
+            ? "DETECTOR_CORROBORATED_PROBATION" : "PROBATION_PASSED";
         break;
       case TemplateAction::kRollbackRecent:
         output.template_transition_reason = rollback_pending_ ? "FRAME_INVALIDATED" : "PROBATION_REJECTED";
@@ -1076,6 +1117,9 @@ void LongTermController::reset_template_probation() noexcept {
   recovery_probation_ = false;
   rollback_pending_ = false;
   probation_reliable_frames_ = 0;
+  recovery_probation_detector_hits_ = 0;
+  last_recovery_probation_detector_source_.reset();
+  last_recovery_probation_detector_ms_.reset();
   stable_frames_ = 0;
 }
 
@@ -1242,6 +1286,15 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
       observation.bbox.height < bounded.height) {
     return RecentDisposition::kSearch;
   }
+  if (plan.visual_local_verified &&
+      recent.quality == QualityLevel::kReliable &&
+      recent.center_gate && recent.area_gate && recent.aspect_gate &&
+      !output.recovery_probation_geometry_conflict) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    return RecentDisposition::kTentative;
+  }
 
   const int reliable_failures =
       static_cast<int>(metrics.raw_score < config_.reliable_score) +
@@ -1279,6 +1332,69 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
       recognized_response_failures > 0 &&
       recognized_response_failures < config_.recognized_suspect_min_failed_metrics &&
       recent.quality == QualityLevel::kWeak;
+  // Two independent detector hits can preserve a geometrically sound Recent
+  // observation while its response dips. Keep it tentative: the detector does
+  // not authorize a trusted motion or template update.
+  const bool detector_supported_tentative = plan.suspected_detector_guard &&
+      recognized && !output.recovery_probation_geometry_conflict &&
+      !plan.visual_occlusion_search &&
+      recent.quality != QualityLevel::kReliable &&
+      recent.center_gate && recent.area_gate && recent.aspect_gate;
+  if (detector_supported_tentative) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    return RecentDisposition::kTentative;
+  }
+  if (plan.suspected_detector_presence && !plan.suspected_detector_guard &&
+      recognized && !output.recovery_probation_geometry_conflict &&
+      !plan.visual_occlusion_search && recent.center_gate &&
+      recent.area_gate && recent.aspect_gate) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    return RecentDisposition::kTentative;
+  }
+  if (plan.suspected_detector_pending && recognized &&
+      !output.recovery_probation_geometry_conflict && !plan.visual_occlusion_search &&
+      recent.center_gate && recent.area_gate && recent.aspect_gate) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    return RecentDisposition::kTentative;
+  }
+  // A single weak response metric must not discard a spatially continuous
+  // known target before the frozen Safe head has run. A small raw-score dip
+  // also qualifies when all three response-shape metrics remain reliable.
+  // Keep exactly this entry frame provisional; the next SUSPECTED frame uses
+  // the ordinary two-head gates and can still search if the target is gone.
+  const bool isolated_raw_dip =
+      metrics.raw_score < config_.weak_score &&
+      metrics.raw_score >= 0.80F * config_.weak_score &&
+      metrics.psr >= config_.reliable_psr &&
+      metrics.apce >= config_.reliable_apce &&
+      metrics.peak_margin >= config_.reliable_peak_margin;
+  const bool isolated_shape_dip =
+      metrics.raw_score >= config_.weak_score &&
+      metrics.psr >= 0.75F * config_.weak_psr &&
+      metrics.apce >= config_.reliable_apce &&
+      metrics.peak_margin > 0.0F;
+  if (config_.suspected_tracklet_hold_enabled && recognized &&
+      plan.tracking_phase == TrackingPhase::kTracking &&
+      !recent_probation_ && !recovery_probation_ &&
+      recent.quality == QualityLevel::kRejected && weak_failures == 1 &&
+      (isolated_raw_dip || isolated_shape_dip) &&
+      recent.center_gate && recent.area_gate && recent.aspect_gate &&
+      bbox_iou(current_bbox_, observation.bbox) >= 0.50F &&
+      normalized_center_distance(current_bbox_, observation.bbox) <= 0.25F &&
+      area_log_delta(current_bbox_, observation.bbox) <= 0.30F &&
+      aspect_log_delta(current_bbox_, observation.bbox) <= 0.20F) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    output.motion_gate_reason = "SINGLE_METRIC_ENTRY_HOLD";
+    return RecentDisposition::kTentative;
+  }
   if (recent.quality == QualityLevel::kRejected && !acute_isolated_dip) {
     return RecentDisposition::kSearch;
   }
@@ -1658,7 +1774,10 @@ BBox LongTermController::constrain_tentative_control(
 
 void LongTermController::publish_tentative(
     const SearchPlan& plan, const EvaluatedObservation& recent,
-    ControllerOutput& output) {
+    ControllerOutput& output, bool corroborated_visual_crop,
+    bool paired_extent_verified, bool paired_tracklet_crop,
+    bool paired_strong_verified,
+    std::optional<BBox> paired_decoded_crop) {
   // A provisional response breaks the run of trusted frames needed before
   // extracting a new recent template, even when it never starts full search.
   stable_frames_ = 0;
@@ -1692,9 +1811,15 @@ void LongTermController::publish_tentative(
   const auto& crop_reference = continues_episode && tentative_control_->crop_eligible
       ? tentative_control_->observation_bbox : current_bbox_;
   const bool crop_eligible = !recent_probation_ &&
-      recent.observation.template_kind == TemplateKind::kRecent &&
-      recent.quality == QualityLevel::kReliable &&
-      recovery_candidates_.temporally_consistent(crop_reference, bbox);
+      (recent.observation.template_kind == TemplateKind::kRecent ||
+       (corroborated_visual_crop &&
+        recent.observation.template_kind == TemplateKind::kSafe)) &&
+      (recent.quality == QualityLevel::kReliable ||
+       corroborated_visual_crop ||
+       (plan.suspected_detector_guard && recent.center_gate &&
+        recent.area_gate && recent.aspect_gate)) &&
+      (recovery_candidates_.temporally_consistent(crop_reference, bbox) ||
+       paired_extent_verified || paired_tracklet_crop);
   std::vector<TentativeMotionSample> motion_trace;
   if (continues_episode) motion_trace = tentative_control_->motion_trace;
   motion_trace.erase(motion_trace.begin(), std::find_if(
@@ -1702,9 +1827,20 @@ void LongTermController::publish_tentative(
         return plan.timestamp_ms - sample.timestamp_ms <= config_.suspicion_enter_ms;
       }));
   motion_trace.push_back({bbox, plan.motion_predicted_bbox, plan.timestamp_ms});
+  const std::size_t decoded_streak = paired_decoded_crop
+      ? 1 + (continues_episode && tentative_control_->paired_decoded_crop &&
+             bbox_iou(*tentative_control_->paired_decoded_crop,
+                      *paired_decoded_crop) >= 0.50F
+             ? tentative_control_->paired_decoded_streak : 0)
+      : 0;
   tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
                                         bbox, plan.frame_id, std::move(motion_trace),
-                                        crop_eligible};
+                                        crop_eligible, paired_extent_verified,
+                                        paired_strong_verified
+                                            ? 1 + (continues_episode
+                                                ? tentative_control_->paired_strong_streak : 0)
+                                            : 0,
+                                        paired_decoded_crop, decoded_streak};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;
@@ -2677,12 +2813,32 @@ void LongTermController::accept_observation(
     const SearchPlan& plan, const EvaluatedObservation& selected,
     AcceptedObservationPath acceptance_path, ControllerOutput& output,
     const ResponseBaselineEvaluation& response) {
+  const bool paired_reanchor =
+      acceptance_path == AcceptedObservationPath::kPairedTrackletReanchor;
+  const bool full_object_reanchor =
+      plan.full_object_tracker_reanchor_bbox &&
+      selected.observation.template_kind == TemplateKind::kRecent &&
+      selected.quality == QualityLevel::kReliable &&
+      (acceptance_path == AcceptedObservationPath::kDirect || paired_reanchor);
+  const auto shrink_reanchor_bbox = plan.detector_pair_shrink_reanchor_bbox
+      ? plan.detector_pair_shrink_reanchor_bbox
+      : plan.visual_pair_shrink_reanchor_bbox;
+  const bool visual_shrink_reanchor =
+      shrink_reanchor_bbox &&
+      std::fabs(selected.observation.bbox.x - shrink_reanchor_bbox->x) < 0.01F &&
+      std::fabs(selected.observation.bbox.y - shrink_reanchor_bbox->y) < 0.01F &&
+      std::fabs(selected.observation.bbox.width - shrink_reanchor_bbox->width) < 0.01F &&
+      std::fabs(selected.observation.bbox.height - shrink_reanchor_bbox->height) < 0.01F &&
+      selected.observation.template_kind == TemplateKind::kRecent &&
+      selected.quality == QualityLevel::kReliable &&
+      acceptance_path == AcceptedObservationPath::kDirect;
   const bool reacquired =
       acceptance_path != AcceptedObservationPath::kDirect &&
-      acceptance_path != AcceptedObservationPath::kShortConfirmation;
+      acceptance_path != AcceptedObservationPath::kShortConfirmation &&
+      !paired_reanchor;
   DimensionScaleState next_width = width_scale_state_;
   DimensionScaleState next_height = height_scale_state_;
-  if (reacquired) {
+  if (reacquired || paired_reanchor) {
     reset_scale_evidence(next_width);
     reset_scale_evidence(next_height);
   }
@@ -2693,6 +2849,47 @@ void LongTermController::accept_observation(
     scaled_bbox = bound_recent_scale(scaled_bbox, plan.timestamp_ms);
     next_width.emitted = scaled_bbox.width;
     next_height.emitted = scaled_bbox.height;
+  }
+  if (plan.visual_probe_target_corrob && plan.visual_probe_reanchor_bbox &&
+      selected.observation.template_kind == TemplateKind::kRecent &&
+      acceptance_path == AcceptedObservationPath::kDirect) {
+    // The two tracker heads and detector established the full visible extent.
+    // Seed the next crop from that extent; keeping the old size-limited box
+    // here immediately recreates the small-crop failure on the next frame.
+    scaled_bbox = *plan.visual_probe_reanchor_bbox;
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
+  }
+  if (full_object_reanchor) {
+    // The confirmed detector crop exposed the complete object, but the new
+    // geometry is the mean of two reliable NanoTrack decoded heads. Release
+    // the previous small-box size limiter so the next search stays on it.
+    scaled_bbox = *plan.full_object_tracker_reanchor_bbox;
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
+  }
+  if (visual_shrink_reanchor) {
+    scaled_bbox = *shrink_reanchor_bbox;
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
+  }
+  const bool detector_verified_scale =
+      plan.detector_verified_scale_bbox &&
+      selected.observation.template_kind == TemplateKind::kRecent &&
+      selected.quality == QualityLevel::kReliable &&
+      acceptance_path == AcceptedObservationPath::kDirect;
+  if (detector_verified_scale) {
+    scaled_bbox = *plan.detector_verified_scale_bbox;
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
   }
   output.tracking_bbox = scaled_bbox;
   output.display_bbox = stabilize_accepted_center(
@@ -2710,8 +2907,9 @@ void LongTermController::accept_observation(
   occlusion_coast_age_frames_ = 0;
   coast_probe_candidate_.reset();
   frozen_scale_reference_.reset();
-  if (loss_start_ms_) response_baseline_.reset_after_recovery();
-  if (reacquired || (!legacy_anchor_observations_ && loss_start_ms_)) {
+  if (loss_start_ms_ || paired_reanchor) response_baseline_.reset_after_recovery();
+  if (reacquired || paired_reanchor ||
+      (!legacy_anchor_observations_ && loss_start_ms_)) {
     if (motion_freeze_since_ms_) {
       output.motion_freeze_cleared = true;
       output.motion_freeze_age_ms = plan.timestamp_ms - *motion_freeze_since_ms_;
@@ -2728,7 +2926,41 @@ void LongTermController::accept_observation(
         output.tracking_bbox, output.tracking_bbox,
         selected.observation.metrics, true, false, false});
   } else {
-    if (motion_input_allows_correction(plan, selected, response, output)) {
+    if (detector_verified_scale) {
+      const MotionSnapshot trend = motion_last_clean_trend_.value_or(
+          motion_.snapshot(plan.timestamp_ms));
+      motion_.reanchor_preserving_velocity(output.tracking_bbox, trend,
+                                           plan.timestamp_ms);
+      reset_motion_input_gate();
+      motion_last_clean_trend_ = motion_.snapshot(plan.timestamp_ms);
+      output.motion_update_valid = true;
+      output.motion_gate_reason = "DETECTOR_VERIFIED_SCALE";
+    } else if (visual_shrink_reanchor) {
+      // A long tentative episode may have no matching motion prediction.
+      // Its large-box velocity is also a poor seed for the verified small
+      // tracker box, so restart motion at the two-head position.
+      motion_.initialize(output.tracking_bbox, plan.timestamp_ms,
+                         frame_size_.width, frame_size_.height);
+      reset_motion_input_gate();
+      motion_last_clean_trend_ = motion_.snapshot(plan.timestamp_ms);
+      output.motion_update_valid = true;
+      output.motion_gate_reason = plan.detector_pair_shrink_reanchor_bbox
+          ? "DETECTOR_PAIR_SHRINK_REANCHOR" : "VISUAL_PAIR_SHRINK_REANCHOR";
+    } else if (full_object_reanchor) {
+      const MotionSnapshot trend = motion_last_clean_trend_.value_or(
+          motion_.snapshot(plan.timestamp_ms));
+      if (motion_freeze_since_ms_) {
+        output.motion_freeze_cleared = true;
+        output.motion_freeze_age_ms =
+            plan.timestamp_ms - *motion_freeze_since_ms_;
+      }
+      motion_.reanchor_preserving_velocity(output.tracking_bbox, trend,
+                                           plan.timestamp_ms);
+      reset_motion_input_gate();
+      motion_last_clean_trend_ = motion_.snapshot(plan.timestamp_ms);
+      output.motion_update_valid = true;
+      output.motion_gate_reason = "FULL_OBJECT_TRACKER_REANCHOR";
+    } else if (motion_input_allows_correction(plan, selected, response, output)) {
       motion_.correct(output.tracking_bbox, plan.timestamp_ms);
       output.motion_update_valid = true;
       output.motion_correction_applied = true;
@@ -3180,6 +3412,58 @@ ControllerOutput LongTermController::finish_frame(
   const bool ordinary_recent =
       (!legacy_anchor_observations_ || recovery_probation_) && !loss_start_ms_ &&
       (plan.mode == TrackingMode::kTracking || plan.mode == TrackingMode::kSuspected);
+  const auto shrink_reanchor_bbox = plan.detector_pair_shrink_reanchor_bbox
+      ? plan.detector_pair_shrink_reanchor_bbox
+      : plan.visual_pair_shrink_reanchor_bbox;
+  if (ordinary_recent && plan.tracking_phase == TrackingPhase::kSuspected &&
+      shrink_reanchor_bbox && recent && safe &&
+      target_class_.status != TargetClassStatus::kUnknown &&
+      !recent_probation_ && !recovery_probation_ &&
+      !plan.visual_occlusion_search &&
+      recent->observation.decoded_bbox && safe->observation.decoded_bbox) {
+    const BBox& paired = *shrink_reanchor_bbox;
+    const auto shaped = [&](const EvaluatedObservation& head) {
+      const auto& metrics = head.observation.metrics;
+      return metrics.raw_score >= config_.reliable_score &&
+          metrics.psr >= config_.reliable_psr &&
+          metrics.apce >= config_.reliable_apce &&
+          metrics.peak_margin >= config_.reliable_peak_margin &&
+          bbox_iou(*head.observation.decoded_bbox, paired) >= 0.75F;
+    };
+    if (shaped(*recent) && shaped(*safe) &&
+        bbox_iou(*recent->observation.decoded_bbox,
+                 *safe->observation.decoded_bbox) >= 0.80F &&
+        current_bbox_.width >=
+            (plan.detector_pair_shrink_reanchor_bbox ? 1.20F : 2.0F) * paired.width &&
+        current_bbox_.height >=
+            (plan.detector_pair_shrink_reanchor_bbox ? 1.20F : 2.0F) * paired.height) {
+      TrackerObservation tracker_box = recent->observation;
+      tracker_box.bbox = paired;
+      tracker_box.decoded_bbox = paired;
+      auto verified = evaluate(tracker_box, plan);
+      verified.quality = QualityLevel::kReliable;
+      output.quality = verified.quality;
+      output.selected_template = TemplateKind::kRecent;
+      output.selected_metrics = tracker_box.metrics;
+      output.template_iou = bbox_iou(*recent->observation.decoded_bbox,
+                                     *safe->observation.decoded_bbox);
+      output.normalized_center_residual = verified.center_residual;
+      output.area_log_change = verified.area_log_change;
+      output.aspect_log_change = verified.aspect_log_change;
+      // Ordinary acceptance promotes the tentative shadow prediction before
+      // clearing suspicion. This early, detector-verified branch instead
+      // discards that stale large-box shadow and seeds motion from the pair.
+      shadow_motion_.reset();
+      clear_suspicion();
+      clear_unknown_grace();
+      response_baseline_.freeze();
+      accept_observation(plan, verified, AcceptedObservationPath::kDirect,
+                         output, response);
+      stable_frames_ = 0;
+      complete_frame(plan, output);
+      return output;
+    }
+  }
   std::optional<BBox> unknown_grace_search_seed;
   const auto& probation_template =
       legacy_anchor_observations_ && !recovery_probation_ ? anchor : staged;
@@ -3192,6 +3476,8 @@ ControllerOutput LongTermController::finish_frame(
   std::optional<EvaluatedObservation> selected;
   bool recognized_learning_paused = false;
   bool force_confirmation = false;
+  bool paired_tracklet_reanchor = false;
+  bool detector_paired_safe_reanchor = false;
   if (ordinary_recent) {
     selected = recent;
     const auto& other = staged ? staged : safe;
@@ -3224,6 +3510,28 @@ ControllerOutput LongTermController::finish_frame(
         output.template_iou >= config_.template_agreement_iou &&
         recovery_candidates_.geometry_consistent(
             staged->observation.bbox, recent->observation.bbox);
+    // An ordinary staged update must not turn a single near-threshold PSR
+    // dip into a lost target when the committed and staged heads still locate
+    // the same object. Keep the committed head for this frame; the trial slot
+    // is rolled back unless both heads become reliable again.
+    const bool ordinary_trial_recent_psr_grace =
+        recent_probation_ && !recovery_probation_ && recent && staged &&
+        target_class_.status != TargetClassStatus::kUnknown &&
+        plan.tracking_phase == TrackingPhase::kTracking &&
+        !plan.visual_occlusion_search &&
+        recent->quality == QualityLevel::kWeak &&
+        staged->quality == QualityLevel::kReliable &&
+        recent->center_gate && recent->area_gate && recent->aspect_gate &&
+        staged->center_gate && staged->area_gate && staged->aspect_gate &&
+        recent->observation.metrics.raw_score >= config_.reliable_score &&
+        recent->observation.metrics.psr >= config_.weak_psr &&
+        recent->observation.metrics.psr < config_.reliable_psr &&
+        recent->observation.metrics.apce >= config_.reliable_apce &&
+        recent->observation.metrics.peak_margin >= config_.reliable_peak_margin &&
+        output.template_iou >= std::max(0.70F, config_.template_agreement_iou) &&
+        bbox_iou(current_bbox_, recent->observation.bbox) >= 0.70F &&
+        recovery_candidates_.geometry_consistent(
+            staged->observation.bbox, recent->observation.bbox);
     RecentDisposition disposition = RecentDisposition::kSearch;
     if (!recent && unknown_grace_since_ms_) {
       output.unknown_grace_exit_reason = "NO_OBSERVATION";
@@ -3247,7 +3555,8 @@ ControllerOutput LongTermController::finish_frame(
       }
     } else if (recent && (probation_geometry_allows_acceptance ||
                           ordinary_trial_quality_failure ||
-                          ordinary_trial_recent_grace)) {
+                          ordinary_trial_recent_grace ||
+                          ordinary_trial_recent_psr_grace)) {
       disposition = config_.unknown_response_grace_ms > 0 &&
                             target_class_.status == TargetClassStatus::kUnknown
           ? assess_unknown_grace(plan, *recent, safe, response, output)
@@ -3258,10 +3567,334 @@ ControllerOutput LongTermController::finish_frame(
           (recent->quality == QualityLevel::kWeak || response.psr_drop ||
            response.apce_drop || response.peak_margin_drop);
     }
+    bool corroborated_visual_crop = false;
+    const bool paired_tracklet_crop = [&] {
+      if (!config_.suspected_tracklet_hold_enabled || !recent || !safe ||
+          plan.tracking_phase != TrackingPhase::kSuspected ||
+          target_class_.status == TargetClassStatus::kUnknown ||
+          recent_probation_ || recovery_probation_ ||
+          plan.visual_occlusion_search || output.tentative_motion_conflict ||
+          !tentative_control_ ||
+          tentative_control_->frame_id + 1 != plan.frame_id ||
+          plan.timestamp_ms <= tentative_control_->timestamp_ms ||
+          plan.timestamp_ms - tentative_control_->timestamp_ms >
+              config_.motion_max_dt_ms) return false;
+      const auto& previous = tentative_control_->observation_bbox;
+      const auto& recent_box = recent->observation.bbox;
+      const auto& safe_box = safe->observation.bbox;
+      const auto& recent_metrics = recent->observation.metrics;
+      const auto& safe_metrics = safe->observation.metrics;
+      const auto size_valid = [&](const EvaluatedObservation& head) {
+        const auto& box = head.observation.bbox;
+        const auto bounded = constrain_tracker_observation_dimensions(
+            box, current_bbox_, frame_size_);
+        return box.width >= bounded.width && box.height >= bounded.height;
+      };
+      const auto continuous = [&](const BBox& box) {
+        return bbox_iou(previous, box) >= 0.25F &&
+            normalized_center_distance(previous, box) <= 0.50F &&
+            area_log_delta(previous, box) <= 1.10F &&
+            aspect_log_delta(previous, box) <= 0.40F;
+      };
+      return bbox_iou(recent_box, safe_box) >= 0.50F &&
+          continuous(recent_box) && continuous(safe_box) &&
+          size_valid(*recent) && size_valid(*safe) &&
+          std::max(recent_metrics.raw_score, safe_metrics.raw_score) >=
+              config_.reliable_score &&
+          recent_metrics.raw_score >= config_.weak_score &&
+          safe_metrics.raw_score >= config_.weak_score &&
+          recent_metrics.psr >= 0.75F * config_.weak_psr &&
+          safe_metrics.psr >= 0.75F * config_.weak_psr &&
+          recent_metrics.apce >= 0.90F * config_.reliable_apce &&
+          safe_metrics.apce >= 0.90F * config_.reliable_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
+    }();
+    if (disposition == RecentDisposition::kTentative && paired_tracklet_crop)
+      corroborated_visual_crop = true;
+    if (recent && safe && !recent_probation_ && !recovery_probation_ &&
+        target_class_.status != TargetClassStatus::kUnknown &&
+        !plan.visual_occlusion_search && !output.tentative_motion_conflict) {
+      const float agreement = bbox_iou(recent->observation.bbox,
+                                      safe->observation.bbox);
+      const bool safe_geometry = safe->center_gate && safe->area_gate &&
+          safe->aspect_gate;
+      // A strong frozen template can carry a partially degraded Recent head,
+      // but a deep Recent collapse or a spatially separate Safe head cannot.
+      if (disposition == RecentDisposition::kTentative && safe_geometry &&
+          safe->quality == QualityLevel::kReliable &&
+          recent->quality != QualityLevel::kReliable &&
+          recent->observation.metrics.raw_score >= config_.weak_score &&
+          safe->observation.metrics.raw_score -
+                  recent->observation.metrics.raw_score >=
+              0.5F * (config_.reliable_score - config_.weak_score) &&
+          agreement >= std::max(0.5F, config_.template_agreement_iou)) {
+        selected = safe;
+        corroborated_visual_crop = true;
+      }
+      // Relative response loss alone cannot prove the target disappeared when
+      // independent templates still agree on a strong, geometrically valid
+      // observation. Continue provisionally without learning motion/template.
+      if (disposition == RecentDisposition::kSearch && safe_geometry &&
+          recent->quality != QualityLevel::kRejected &&
+          recent->center_gate && recent->area_gate && recent->aspect_gate &&
+          agreement >= std::max(0.5F, config_.template_agreement_iou) &&
+          recent->observation.metrics.raw_score >= config_.reliable_score &&
+          recent->observation.metrics.psr >= 0.8F * config_.weak_psr &&
+          recent->observation.metrics.apce >= config_.reliable_apce &&
+          recent->observation.metrics.peak_margin >= config_.weak_peak_margin &&
+          safe->observation.metrics.raw_score >= config_.weak_score &&
+          safe->observation.metrics.psr >= 0.8F * config_.weak_psr &&
+          safe->observation.metrics.apce >= config_.reliable_apce &&
+          safe->observation.metrics.peak_margin >= config_.weak_peak_margin) {
+        const auto safe_bounded = constrain_tracker_observation_dimensions(
+            safe->observation.bbox, current_bbox_, frame_size_);
+        const bool safe_size_valid =
+            safe->observation.bbox.width >= safe_bounded.width &&
+            safe->observation.bbox.height >= safe_bounded.height;
+        const bool safe_decoded_valid = !safe->observation.decoded_bbox || [&] {
+          const auto& decoded = *safe->observation.decoded_bbox;
+          const auto bounded = constrain_tracker_observation_dimensions(
+              decoded, current_bbox_, frame_size_);
+          return decoded.width >= bounded.width &&
+                 decoded.height >= bounded.height;
+        }();
+        if (safe_size_valid && safe_decoded_valid) {
+          disposition = RecentDisposition::kTentative;
+          corroborated_visual_crop = true;
+        }
+      }
+    }
+    bool tracklet_hold_used = false;
+    bool safe_spatial_rescue_used = false;
+    // In SUSPECTED, a lagging motion model can reject a continuous tracklet.
+    // The frozen Safe head may carry a collapsing Recent response, or confirm
+    // a stronger Recent response on the same nearby object. Two strong but
+    // spatially separate heads remain an identity conflict. This never learns
+    // trusted motion or a template, and visual occlusion remains a hard veto.
+    if (config_.suspected_tracklet_hold_enabled &&
+        disposition == RecentDisposition::kSearch && recent && safe &&
+        plan.tracking_phase == TrackingPhase::kSuspected &&
+        target_class_.status != TargetClassStatus::kUnknown &&
+        !recent_probation_ && !recovery_probation_ &&
+        !plan.visual_occlusion_search && tentative_control_ &&
+        tentative_control_->frame_id + 1 == plan.frame_id &&
+        plan.timestamp_ms > tentative_control_->timestamp_ms &&
+        plan.timestamp_ms - tentative_control_->timestamp_ms <=
+            config_.motion_max_dt_ms) {
+      const auto& previous = tentative_control_->observation_bbox;
+      const auto& safe_box = safe->observation.bbox;
+      const auto& safe_metrics = safe->observation.metrics;
+      const auto& recent_metrics = recent->observation.metrics;
+      const float agreement = bbox_iou(recent->observation.bbox, safe_box);
+      const bool paired = agreement >=
+              std::max(0.40F, config_.template_agreement_iou) &&
+          recent_metrics.raw_score >= config_.weak_score &&
+          recent_metrics.psr >= 0.75F * config_.weak_psr &&
+          recent_metrics.apce >= config_.weak_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin;
+      const bool recent_response_split =
+          (recent_metrics.raw_score < config_.weak_score ||
+           (recent_metrics.psr < config_.weak_psr &&
+            recent_metrics.apce < config_.reliable_apce &&
+            recent_metrics.peak_margin < config_.weak_peak_margin)) &&
+          safe_metrics.raw_score - recent_metrics.raw_score >=
+              0.5F * (config_.reliable_score - config_.weak_score);
+      const bool strong_safe_response =
+          safe_metrics.raw_score >= config_.reliable_score &&
+          safe_metrics.psr >= 0.8F * config_.weak_psr &&
+          safe_metrics.apce >= config_.reliable_apce &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
+      const bool emergency_safe_response =
+          recent_metrics.raw_score < 0.5F * config_.weak_score &&
+          safe_metrics.raw_score >= config_.weak_score &&
+          safe_metrics.raw_score - recent_metrics.raw_score >=
+              config_.reliable_score - config_.weak_score &&
+          safe_metrics.psr >= config_.weak_psr &&
+          safe_metrics.apce >= config_.reliable_apce &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
+      const bool continuous = bbox_iou(previous, safe_box) >= 0.25F &&
+          normalized_center_distance(previous, safe_box) <= 0.50F &&
+          area_log_delta(previous, safe_box) <=
+              std::min(0.50F, config_.max_area_log_change) &&
+          aspect_log_delta(previous, safe_box) <=
+              std::min(0.40F, config_.max_aspect_log_change);
+      const auto bounded = constrain_tracker_observation_dimensions(
+          safe_box, current_bbox_, frame_size_);
+      const bool size_valid = safe_box.width >= bounded.width &&
+                              safe_box.height >= bounded.height &&
+          (!safe->observation.decoded_bbox || [&] {
+            const auto& decoded = *safe->observation.decoded_bbox;
+            const auto decoded_bound = constrain_tracker_observation_dimensions(
+                decoded, current_bbox_, frame_size_);
+            return decoded.width >= decoded_bound.width &&
+                   decoded.height >= decoded_bound.height;
+          }());
+      const auto& recent_box = recent->observation.bbox;
+      const bool recent_continuous =
+          bbox_iou(previous, recent_box) >= 0.25F &&
+          normalized_center_distance(previous, recent_box) <= 0.50F &&
+          area_log_delta(previous, recent_box) <=
+              std::min(0.50F, config_.max_area_log_change) &&
+          aspect_log_delta(previous, recent_box) <=
+              std::min(0.40F, config_.max_aspect_log_change);
+      const auto recent_bounded = constrain_tracker_observation_dimensions(
+          recent_box, current_bbox_, frame_size_);
+      const bool recent_size_valid =
+          recent_box.width >= recent_bounded.width &&
+          recent_box.height >= recent_bounded.height;
+      // A strong Recent response can continue provisionally when a weaker
+      // frozen Safe head agrees on the same nearby object. The Safe head is
+      // corroboration, not a replacement for the stronger Recent position.
+      const bool corroborated_recent = agreement >= 0.40F &&
+          recent_continuous && recent_size_valid && continuous && size_valid &&
+          recent->center_gate && recent->area_gate && recent->aspect_gate &&
+          recent_metrics.raw_score >= config_.reliable_score &&
+          recent_metrics.psr >= config_.weak_psr &&
+          recent_metrics.apce >= config_.reliable_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin &&
+          safe_metrics.raw_score >= config_.weak_score &&
+          safe_metrics.psr >= 0.8F * config_.weak_psr &&
+          safe_metrics.apce >= config_.reliable_apce &&
+          safe_metrics.peak_margin > 0.0F;
+      // A high Recent score can still be a false peak after a sudden jump to
+      // the background. Keep a stronger Safe response on the previous visual
+      // tracklet provisional for one more frame, without accepting motion.
+      const bool recent_spatial_break =
+          bbox_iou(previous, recent_box) < 0.15F &&
+          normalized_center_distance(previous, recent_box) > 0.50F &&
+          bbox_iou(previous, safe_box) >= 0.30F &&
+          (safe_metrics.raw_score - recent_metrics.raw_score >=
+               0.5F * (config_.reliable_score - config_.weak_score) ||
+           (safe_metrics.psr >= config_.reliable_psr &&
+            safe_metrics.psr - recent_metrics.psr >=
+                0.5F * config_.weak_psr));
+      const bool rescued_safe =
+          (strong_safe_response || emergency_safe_response) && continuous &&
+          size_valid && (paired || recent_response_split || recent_spatial_break);
+      // When both independent templates keep the same adjacent visual
+      // tracklet, a small response-shape dip on each head is not evidence that
+      // the object disappeared. Require a reliable raw score on at least one
+      // head and a nontrivial shape response on both; do not learn from it.
+      const bool corroborated_pair = paired_tracklet_crop &&
+          recent_continuous && continuous && recent_size_valid && size_valid &&
+          agreement >= 0.50F;
+      if (corroborated_recent || rescued_safe || corroborated_pair) {
+        selected = corroborated_recent ? recent : rescued_safe ? safe :
+            recent_metrics.raw_score >= safe_metrics.raw_score ? recent : safe;
+        if (selected->quality == QualityLevel::kRejected)
+          selected->quality = QualityLevel::kWeak;
+        disposition = RecentDisposition::kTentative;
+        corroborated_visual_crop = true;
+        tracklet_hold_used = true;
+        safe_spatial_rescue_used = !corroborated_recent &&
+            recent_spatial_break && !paired && !recent_response_split;
+      }
+    }
+    if (disposition == RecentDisposition::kTentative &&
+        plan.suspected_detector_guard && recent && safe &&
+        plan.tracking_phase == TrackingPhase::kSuspected &&
+        !plan.visual_occlusion_search && !recent_probation_ &&
+        !recovery_probation_ && !output.tentative_motion_conflict &&
+        tentative_control_ &&
+        tentative_control_->frame_id + 1 == plan.frame_id &&
+        recent->quality != QualityLevel::kReliable &&
+        safe->quality == QualityLevel::kReliable &&
+        recent->center_gate && recent->area_gate && recent->aspect_gate &&
+        safe->center_gate && safe->area_gate && safe->aspect_gate &&
+        recent->observation.metrics.raw_score >= config_.weak_score &&
+        recent->observation.metrics.psr >= config_.weak_psr &&
+        recent->observation.metrics.apce >= config_.reliable_apce &&
+        recent->observation.metrics.peak_margin >= config_.weak_peak_margin &&
+        bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.75F &&
+        bbox_iou(tentative_control_->observation_bbox,
+                 recent->observation.bbox) >= 0.50F &&
+        bbox_iou(tentative_control_->observation_bbox,
+                 safe->observation.bbox) >= 0.50F) {
+      // Both tracker templates still follow the same recent tracklet, and two
+      // independent detector batches confirm its location. The reliable Safe
+      // response, rather than the detector box, supplies the accepted sample.
+      selected = safe;
+      disposition = RecentDisposition::kDirect;
+      detector_paired_safe_reanchor = true;
+    }
     if (disposition == RecentDisposition::kTentative) {
-      publish_tentative(plan, *selected, output);
-      complete_frame(plan, output);
-      return output;
+      const bool paired_extent_verified =
+          config_.suspected_tracklet_hold_enabled && recent && safe &&
+          selected && selected->observation.template_kind == TemplateKind::kRecent &&
+          plan.tracking_phase == TrackingPhase::kSuspected &&
+          !plan.visual_occlusion_search && !recent_probation_ &&
+          !recovery_probation_ && tentative_control_ &&
+          tentative_control_->frame_id + 1 == plan.frame_id &&
+          recent->quality == QualityLevel::kReliable &&
+          safe->quality == QualityLevel::kReliable &&
+          bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.5F &&
+          bbox_iou(tentative_control_->observation_bbox,
+                   recent->observation.bbox) >= 0.25F &&
+          bbox_iou(tentative_control_->observation_bbox,
+                   safe->observation.bbox) >= 0.25F &&
+          area_log_delta(recent->observation.bbox, current_bbox_) <= 1.1F &&
+          aspect_log_delta(recent->observation.bbox, current_bbox_) <= 0.4F;
+      // The frozen reference can remain above both heads after a sustained
+      // appearance change. A continuous Recent head with reliable absolute
+      // response and an independent, geometrically agreeing Safe head is
+      // enough to reanchor after three frames. The weaker Safe head must
+      // still pass the paired tracklet's shape and continuity floors.
+      const bool paired_strong_verified =
+          paired_tracklet_crop && !plan.visual_local_verified && selected &&
+          selected->observation.template_kind == TemplateKind::kRecent &&
+          bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.70F &&
+          recent->quality == QualityLevel::kReliable &&
+          recent->observation.metrics.raw_score >= config_.reliable_score &&
+          safe->observation.metrics.raw_score >=
+              0.75F * config_.reliable_score &&
+          recent->observation.metrics.psr >= config_.reliable_psr &&
+          recent->observation.metrics.apce >= config_.reliable_apce &&
+          recent->observation.metrics.peak_margin >=
+              config_.reliable_peak_margin;
+      paired_tracklet_reanchor = paired_strong_verified &&
+          tentative_control_->paired_strong_streak >= 2;
+      if (!paired_tracklet_reanchor) {
+        std::optional<BBox> paired_decoded_crop;
+        if (paired_tracklet_crop && recent && safe &&
+            recent->observation.decoded_bbox &&
+            safe->observation.decoded_bbox &&
+            recent->observation.metrics.raw_score >= config_.reliable_score &&
+            safe->observation.metrics.raw_score >= config_.reliable_score &&
+            recent->observation.metrics.psr >= config_.weak_psr &&
+            safe->observation.metrics.psr >= config_.weak_psr) {
+          const BBox& a = *recent->observation.decoded_bbox;
+          const BBox& b = *safe->observation.decoded_bbox;
+          const auto within_frame = [&](const BBox& raw) {
+            return raw.x >= 0.0F && raw.y >= 0.0F &&
+                raw.width > 0.0F && raw.height > 0.0F &&
+                raw.x + raw.width <= frame_size_.width &&
+                raw.y + raw.height <= frame_size_.height &&
+                raw.width >= 0.35F * current_bbox_.width &&
+                raw.height >= 0.35F * current_bbox_.height;
+          };
+          if (within_frame(a) && within_frame(b) && bbox_iou(a, b) >= 0.70F) {
+            paired_decoded_crop = BBox{
+                0.5F * (a.x + b.x), 0.5F * (a.y + b.y),
+                0.5F * (a.width + b.width), 0.5F * (a.height + b.height)};
+          }
+        }
+        publish_tentative(plan, *selected, output, corroborated_visual_crop,
+                          paired_extent_verified, paired_tracklet_crop,
+                          paired_strong_verified, paired_decoded_crop);
+        if (safe_spatial_rescue_used)
+          output.motion_gate_reason = "SUSPECTED_SAFE_SPATIAL_RESCUE";
+        else if (tracklet_hold_used)
+          output.motion_gate_reason = "SUSPECTED_TRACKLET_HOLD";
+        else if (paired_extent_verified &&
+                 (recent->observation.bbox.width > current_bbox_.width ||
+                  recent->observation.bbox.height > current_bbox_.height))
+          output.motion_gate_reason = "SUSPECTED_PAIRED_CROP";
+        else if (paired_tracklet_crop && corroborated_visual_crop)
+          output.motion_gate_reason = "SUSPECTED_PAIRED_TRACKLET_CROP";
+        complete_frame(plan, output);
+        return output;
+      }
     }
     if (disposition == RecentDisposition::kSearch && selected) {
       selected->quality = QualityLevel::kRejected;
@@ -3514,6 +4147,8 @@ ControllerOutput LongTermController::finish_frame(
     if (ordinary_recent) {
       accepted = selected->quality == QualityLevel::kReliable ||
                  output.unknown_learning_paused || recognized_learning_paused;
+      if (paired_tracklet_reanchor && accepted)
+        acceptance_path = AcceptedObservationPath::kPairedTrackletReanchor;
     } else if (!candidate_search_path && selected->quality == QualityLevel::kReliable &&
         !(config_.motion_search_enabled && occlusion_decision_.triggered) &&
         plan.hypothesis_source != HypothesisSource::kDetector) {
@@ -3595,6 +4230,12 @@ ControllerOutput LongTermController::finish_frame(
     defer_recovery_acceptance(plan, *selected, output);
   } else if (accepted) {
     accept_observation(plan, *selected, acceptance_path, output, response);
+    if (detector_paired_safe_reanchor)
+      output.motion_gate_reason = "DETECTOR_PAIRED_SAFE_REANCHOR";
+    if (paired_tracklet_reanchor)
+      output.motion_gate_reason = plan.full_object_tracker_reanchor_bbox
+          ? "SUSPECTED_PAIRED_FULL_OBJECT_REANCHOR"
+          : "SUSPECTED_PAIRED_REANCHOR";
     if (recognized_learning_paused) stable_frames_ = 0;
     const bool response_degraded = response.psr_drop || response.apce_drop ||
                                    response.peak_margin_drop;
@@ -3758,6 +4399,31 @@ ControllerOutput LongTermController::finish_frame(
     stable_frames_ = 0;
     if (recent_probation_) output.template_action = TemplateAction::kRollbackRecent;
   } else if (recent_probation_) {
+    const bool corroborated_staged = recovery_probation_ && accepted &&
+        !output.reacquired && !force_confirmation &&
+        output.quality == QualityLevel::kReliable &&
+        output.selected_template == TemplateKind::kStaged &&
+        !output.recovery_probation_geometry_conflict &&
+        staged && recent &&
+        bbox_iou(staged->observation.bbox, recent->observation.bbox) >= 0.70F &&
+        recent->observation.metrics.psr >= config_.weak_psr &&
+        recent->observation.metrics.apce >= config_.reliable_apce &&
+        recent->observation.metrics.peak_margin >= config_.weak_peak_margin &&
+        plan.recovery_probation_detector_source_frame_id;
+    if (corroborated_staged) {
+      const auto source = *plan.recovery_probation_detector_source_frame_id;
+      if (!last_recovery_probation_detector_source_ ||
+          source > *last_recovery_probation_detector_source_) {
+        if (!last_recovery_probation_detector_ms_ ||
+            plan.timestamp_ms - *last_recovery_probation_detector_ms_ > 500)
+          recovery_probation_detector_hits_ = 0;
+        ++recovery_probation_detector_hits_;
+        last_recovery_probation_detector_source_ = source;
+        last_recovery_probation_detector_ms_ = plan.timestamp_ms;
+      }
+      output.recovery_probation_detector_support = true;
+    }
+    output.recovery_probation_detector_hits = recovery_probation_detector_hits_;
     if (accepted && probation_templates_agree &&
         output.quality == QualityLevel::kReliable && !output.reacquired &&
         !force_confirmation) {
@@ -3765,6 +4431,10 @@ ControllerOutput LongTermController::finish_frame(
       if (probation_reliable_frames_ >= config_.recent_probation_frames) {
         output.template_action = TemplateAction::kCommitRecent;
       }
+    } else if (corroborated_staged &&
+               recovery_probation_detector_hits_ >= 2) {
+      output.template_action = TemplateAction::kCommitRecent;
+      output.recovery_probation_detector_commit = true;
     } else if (recovery_probation_ && accepted && staged &&
                output.selected_template == TemplateKind::kStaged) {
       // A reliable staged head keeps the recovered target alive, but recent

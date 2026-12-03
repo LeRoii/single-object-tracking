@@ -87,6 +87,8 @@ const char* acceptance_path_name(AcceptedObservationPath path) {
       return "occlusion_probe_recovery";
     case AcceptedObservationPath::kSearchReacquisition:
       return "search_reacquisition";
+    case AcceptedObservationPath::kPairedTrackletReanchor:
+      return "paired_tracklet_reanchor";
   }
   return "unknown";
 }

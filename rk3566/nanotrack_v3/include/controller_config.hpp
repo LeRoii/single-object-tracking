@@ -113,12 +113,19 @@ struct ControllerConfig {
   int visual_suspect_consecutive_frames = 2;
   // Experimental detector corroboration of a reliable NanoTrack observation.
   bool suspected_detector_guard_enabled = false;
+  bool suspected_tracklet_hold_enabled = false;
+  // Trial: retry a visibly degraded ordinary Recent inference with Safe on
+  // the same frame; healthy frames keep the existing single-head schedule.
+  bool tracking_safe_retry_enabled = false;
+  bool visual_probe_tracker_diagnostic_enabled = false;
+  bool visual_probe_tracker_recovery_enabled = false;
   // Experimental identity evidence uses a bounded independent refresh cadence.
   bool detector_identity_enabled = false;
   bool detector_aligned_initialization_enabled = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
   std::int64_t tracking_instance_guide_max_age_ms = 300;
+  bool detector_full_object_crop_enabled = false;
   bool recovery_motion_audit_enabled = false;
   bool frozen_motion_position_reanchor_enabled = false;
   bool recovery_confident_motion_gate_enabled = false;

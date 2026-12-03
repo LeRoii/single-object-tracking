@@ -94,6 +94,9 @@ std::string usage() {
       "[--output-video OUTPUT.avi] [--output-boxes OUTPUT.csv] [--max-frames N] "
       "[--start-frame N --end-frame N] [--output-size WIDTHxHEIGHT] "
       "[--replay-fps FPS (0=unpaced; headless only)] "
+      "[--synchronous-detector] "
+      "[--click-fallback-bbox-size WIDTHxHEIGHT] "
+      "[--click-detector-min-bbox-size WIDTHxHEIGHT] "
       "[--camera-motion true|false] [--interactive] "
       "[--sensor visible|infrared] [--controller-config FILE] "
       "[--session-metadata FILE] "
@@ -113,6 +116,7 @@ Options parse_options(const std::vector<std::string>& arguments) {
   }
   std::unordered_map<std::string, std::string> cli_values;
   bool interactive_seen = false;
+  bool synchronous_detector_seen = false;
   std::string runtime_config_path;
   for (std::size_t index = 1; index < arguments.size();) {
     const std::string& option = arguments[index];
@@ -128,12 +132,23 @@ Options parse_options(const std::vector<std::string>& arguments) {
       ++index;
       continue;
     }
+    if (option == "--synchronous-detector") {
+      if (synchronous_detector_seen) {
+        throw std::invalid_argument("duplicate option: --synchronous-detector");
+      }
+      synchronous_detector_seen = true;
+      options.synchronous_detector = true;
+      ++index;
+      continue;
+    }
     if (option != "--config" && option != "--video" &&
         option != "--bbox" && option != "--model-dir" &&
         option != "--camera-motion" &&
         option != "--output-video" && option != "--output-boxes" &&
         option != "--max-frames" && option != "--replay-fps" && option != "--start-frame" &&
         option != "--end-frame" && option != "--output-size" &&
+        option != "--click-fallback-bbox-size" &&
+        option != "--click-detector-min-bbox-size" &&
         option != "--controller-config" && option != "--sensor" &&
         option != "--session-metadata" && option != "--detector-model" &&
         option != "--detector-manifest" && option != "--detector-labels" &&
@@ -169,7 +184,6 @@ Options parse_options(const std::vector<std::string>& arguments) {
   }
   for (const auto& value : cli_values) values[value.first] = value.second;
   if (interactive_seen) options.interactive = true;
-
   const char* required[] = {"--video", "--model-dir"};
   for (const char* option : required) {
     if (values.find(option) == values.end()) {
@@ -242,6 +256,18 @@ Options parse_options(const std::vector<std::string>& arguments) {
     options.output_width = dimensions.first;
     options.output_height = dimensions.second;
   }
+  const auto click_fallback_size = values.find("--click-fallback-bbox-size");
+  if (click_fallback_size != values.end()) {
+    const auto dimensions = parse_output_size(click_fallback_size->second);
+    options.click_fallback_bbox_width = dimensions.first;
+    options.click_fallback_bbox_height = dimensions.second;
+  }
+  const auto click_detector_min_size = values.find("--click-detector-min-bbox-size");
+  if (click_detector_min_size != values.end()) {
+    const auto dimensions = parse_output_size(click_detector_min_size->second);
+    options.click_detector_min_bbox_width = dimensions.first;
+    options.click_detector_min_bbox_height = dimensions.second;
+  }
   const auto controller_config = values.find("--controller-config");
   if (controller_config != values.end()) {
     options.controller_config = controller_config->second;
@@ -298,6 +324,9 @@ Options parse_options(const std::vector<std::string>& arguments) {
   if (ambiguity != values.end()) {
     options.target_class_ambiguity_margin = parse_target_class_threshold(
         ambiguity->second, "--target-class-ambiguity-margin", 1.0F, true);
+  }
+  if (options.synchronous_detector && options.detector_model.empty()) {
+    throw std::invalid_argument("--synchronous-detector requires --detector-model");
   }
   return options;
 }

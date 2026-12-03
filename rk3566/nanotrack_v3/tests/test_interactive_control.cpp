@@ -1,5 +1,6 @@
 #include "interactive_control.hpp"
 
+#include <cmath>
 #include <iostream>
 #include <string>
 
@@ -23,6 +24,62 @@ int main() {
                   kInteractiveWindowHeight == 720,
               "interactive debug window defaults to 1280x720");
 
+  const auto fitted = interactive_image_rect(1920, 1080, 1280, 720);
+  expect_true(fitted.x == 0 && fitted.y == 0 && fitted.width == 1280 &&
+                  fitted.height == 720,
+              "16:9 source fills click canvas");
+  const auto mapped = map_interactive_click(640, 360, 1920, 1080, 1280, 720);
+  expect_true(mapped && mapped->x == 960 && mapped->y == 540,
+              "display click maps to original frame");
+  const auto pillarbox = interactive_image_rect(100, 100, 1280, 720);
+  expect_true(pillarbox.x == 280 && pillarbox.width == 720 &&
+                  !map_interactive_click(100, 360, 100, 100, 1280, 720),
+              "click in image padding is ignored");
+  const std::vector<DetectorCandidate> overlapping{
+      {{20, 20, 80, 80}, 0.8F, 2},
+      {{40, 40, 20, 20}, 0.9F, 5},
+      {{40, 40, 16, 16}, 0.9F, 4},
+      {{40, 40, 16, 16}, 0.9F, 3}};
+  const auto chosen = choose_interactive_click_target(
+      {48, 48}, {120, 100}, overlapping, 9, 64, 64);
+  expect_true(chosen.candidate_index == 2 && chosen.bbox.x == 40 &&
+                  chosen.bbox.width == 16,
+              "overlap chooses confidence then smaller area then original order");
+  const auto fallback = choose_interactive_click_target(
+      {80, 60}, {120, 100}, {}, 9, 64, 64);
+  expect_true(!fallback.candidate_index && fallback.bbox.x == 48 &&
+                  fallback.bbox.y == 28 && fallback.bbox.width == 64 &&
+                  fallback.bbox.height == 64,
+              "blank click gets centered default box");
+  const auto edge = choose_interactive_click_target(
+      {1, 1}, {120, 100}, {}, 9, 64, 64);
+  expect_true(edge.bbox.x == 0 && edge.bbox.y == 0 &&
+                  edge.bbox.width == 33 && edge.bbox.height == 33,
+              "fallback box clips at image edge while retaining click center");
+  const auto invalid_class = choose_interactive_click_target(
+      {48, 48}, {120, 100}, {{{40, 40, 16, 16}, 0.9F, 10}}, 9, 64, 64);
+  expect_true(!invalid_class.candidate_index,
+              "unverified detector class cannot initialize selected target");
+  const BBox partial_detector{973.034729F, 520.489929F, 34.091492F, 31.423828F};
+  const BBox expanded = minimum_detector_tracking_bbox(
+      partial_detector, {1920, 1080}, 36, 36);
+  expect_true(std::abs(expanded.x - 972.080475F) < 0.001F &&
+                  std::abs(expanded.y - 518.201843F) < 0.001F &&
+                  expanded.width == 36.0F && expanded.height == 36.0F,
+              "detector click minimum keeps the detector center");
+  const BBox full_detector{994.000916F, 581.063293F, 36.0F, 39.486084F};
+  const BBox unchanged = minimum_detector_tracking_bbox(
+      full_detector, {1920, 1080}, 36, 36);
+  expect_true(unchanged.x == full_detector.x && unchanged.y == full_detector.y &&
+                  unchanged.width == full_detector.width &&
+                  unchanged.height == full_detector.height,
+              "detector boxes above the minimum remain unchanged");
+  const BBox clipped_detector = minimum_detector_tracking_bbox(
+      {0, 0, 20, 20}, {100, 100}, 36, 36);
+  expect_true(clipped_detector.x == 0 && clipped_detector.y == 0 &&
+                  clipped_detector.width == 28 && clipped_detector.height == 28,
+              "minimum detector bbox clips at image edges");
+
   expect_true(decode_interactive_key('n') == InteractiveCommand::kStep,
               "n advances exactly one frame");
   expect_true(decode_interactive_key('N') == InteractiveCommand::kStep,
@@ -34,6 +91,10 @@ int main() {
   expect_true(decode_interactive_key(' ') ==
                   InteractiveCommand::kTogglePlayback,
               "space toggles continuous playback");
+  expect_true(decode_interactive_key('d') == InteractiveCommand::kToggleView &&
+                  decode_interactive_key('D') == InteractiveCommand::kToggleView &&
+                  decode_interactive_key(0x100064) == InteractiveCommand::kToggleView,
+              "D toggles the single window view across common HighGUI key codes");
   expect_true(decode_interactive_key('r') ==
                   InteractiveCommand::kSelectRoi,
               "r starts or resets ROI selection");
@@ -61,6 +122,8 @@ int main() {
   expect_true(std::string(to_string(InteractiveCommand::kStep)) == "step" &&
                   std::string(to_string(InteractiveCommand::kTogglePlayback)) ==
                       "play_pause" &&
+                  std::string(to_string(InteractiveCommand::kToggleView)) ==
+                      "toggle_view" &&
                   std::string(to_string(InteractiveCommand::kSelectRoi)) ==
                       "select_roi" &&
                   std::string(to_string(InteractiveCommand::kQuit)) == "quit" &&
@@ -75,6 +138,9 @@ int main() {
               "step advances once and remains paused");
   expect_true(!playback.handle_key(' ' ) && playback.playing(),
               "space enters continuous playback without an immediate step");
+  expect_true(!playback.handle_key('d') && playback.playing() &&
+                  !playback.selection_requested(),
+              "view toggle keeps playback state and does not select a target");
   expect_true(playback.handle_key(-1) && playback.playing(),
               "continuous timeout advances a frame");
   expect_true(!playback.handle_key('r') && !playback.playing() &&

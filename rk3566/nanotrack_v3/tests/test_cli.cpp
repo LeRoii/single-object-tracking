@@ -51,6 +51,27 @@ int main() {
       "1920x1080"};
   const Options options = parse_options(valid);
   expect_true(options.replay_fps == 0.0, "replay pacing is opt-in");
+  expect_true(!options.synchronous_detector,
+              "detector scheduling remains asynchronous by default");
+  {
+    auto command = valid;
+    command.insert(command.end(), {"--detector-model", "/tmp/detector.rknn",
+                                   "--detector-manifest", "/tmp/detector.json",
+                                   "--detector-labels", "/tmp/labels.txt",
+                                   "--synchronous-detector"});
+    expect_true(parse_options(command).synchronous_detector,
+                "replay can opt into synchronous detector timing");
+    auto duplicate = command;
+    duplicate.push_back("--synchronous-detector");
+    expect_throws([&] { parse_options(duplicate); }, "duplicate sync flag rejected");
+    command.push_back("--interactive");
+    expect_true(parse_options(command).synchronous_detector,
+                "interactive display can opt into current-frame detection");
+    auto missing_model = valid;
+    missing_model.push_back("--synchronous-detector");
+    expect_throws([&] { parse_options(missing_model); },
+                  "sync mode requires a real detector model");
+  }
   expect_true(!options.camera_motion, "camera motion is opt-in");
   for (const std::string setting : {"true", "false", "yes", "1", "", "TRUE"}) {
     auto command=valid; command.insert(command.end(), {"--camera-motion", setting});
@@ -151,6 +172,38 @@ int main() {
   expect_true(interactive_bbox_options.interactive &&
                   interactive_bbox_options.has_bbox,
               "interactive mode may initialize from a supplied bbox");
+  expect_true(interactive_bbox_options.click_fallback_bbox_width == 64 &&
+                  interactive_bbox_options.click_fallback_bbox_height == 64,
+              "interactive click fallback defaults to 64x64");
+  expect_true(interactive_bbox_options.click_detector_min_bbox_width == 36 &&
+                  interactive_bbox_options.click_detector_min_bbox_height == 36,
+              "detector click tracking bbox has a 36x36 minimum");
+  for (const std::string& size : {"0x64", "64x0", "-1x64", "64", "64x999999999999"}) {
+    auto invalid = interactive_with_bbox;
+    invalid.push_back("--click-fallback-bbox-size");
+    invalid.push_back(size);
+    expect_throws([&] { parse_options(invalid); },
+                  "invalid click fallback dimensions must fail");
+  }
+  auto custom = interactive_with_bbox;
+  custom.push_back("--click-fallback-bbox-size");
+  custom.push_back("80x96");
+  const Options custom_click = parse_options(custom);
+  expect_true(custom_click.click_fallback_bbox_width == 80 &&
+                  custom_click.click_fallback_bbox_height == 96 &&
+                  custom_click.bbox.width == interactive_bbox_options.bbox.width,
+              "click fallback size is configurable without changing --bbox");
+  auto detector_min = interactive_with_bbox;
+  detector_min.push_back("--click-detector-min-bbox-size");
+  detector_min.push_back("40x44");
+  const Options configured_detector_min = parse_options(detector_min);
+  expect_true(configured_detector_min.click_detector_min_bbox_width == 40 &&
+                  configured_detector_min.click_detector_min_bbox_height == 44 &&
+                  configured_detector_min.bbox.width == interactive_bbox_options.bbox.width,
+              "detector click minimum is configurable without changing --bbox");
+  detector_min.back() = "0x44";
+  expect_throws([&] { parse_options(detector_min); },
+                "invalid detector click minimum must fail");
 
   std::vector<std::string> long_term = valid;
   long_term.insert(long_term.end(),
@@ -351,6 +404,32 @@ int main() {
         [&] { parse_options({"nanotrack_v3", "--config", path.string()}); },
         "invalid runtime config must fail strictly: " + invalid.first);
   }
+  const std::filesystem::path click_size_config = config_dir / "click-size.conf";
+  write_text_file(click_size_config,
+                  "video=input.mp4\nmodel_dir=models\ninteractive=true\n"
+                  "click_fallback_bbox_size=80x96\n");
+  const Options configured_click =
+      parse_options({"nanotrack_v3", "--config", click_size_config.string()});
+  expect_true(configured_click.click_fallback_bbox_width == 80 &&
+                  configured_click.click_fallback_bbox_height == 96,
+              "runtime config sets click fallback dimensions");
+  const std::filesystem::path detector_min_config = config_dir / "detector-min-size.conf";
+  write_text_file(detector_min_config,
+                  "video=input.mp4\nmodel_dir=models\ninteractive=true\n"
+                  "click_detector_min_bbox_size=40x44\n");
+  const Options configured_detector_min_file =
+      parse_options({"nanotrack_v3", "--config", detector_min_config.string()});
+  expect_true(configured_detector_min_file.click_detector_min_bbox_width == 40 &&
+                  configured_detector_min_file.click_detector_min_bbox_height == 44,
+              "runtime config sets detector click minimum dimensions");
+  const std::filesystem::path invalid_click_size =
+      config_dir / "invalid-click-size.conf";
+  write_text_file(invalid_click_size,
+                  "video=input.mp4\nmodel_dir=models\ninteractive=true\n"
+                  "click_fallback_bbox_size=0x64\n");
+  expect_throws(
+      [&] { parse_options({"nanotrack_v3", "--config", invalid_click_size.string()}); },
+      "invalid runtime-config click dimensions fail before playback");
 
   const std::filesystem::path original_working_directory =
       std::filesystem::current_path();
@@ -386,6 +465,9 @@ int main() {
       parse_options({"nanotrack_v3", "--config", rk3588_config.string()});
   expect_true(rk3588.interactive && !rk3588.has_bbox,
               "RK3588 debug config starts interactive for mouse selection");
+  expect_true(rk3588.click_fallback_bbox_width == 64 &&
+                  rk3588.click_fallback_bbox_height == 64,
+              "RK3588 debug config defines click fallback size");
   expect_true(
       rk3588.video ==
           "/home/neardi/Project/SOT/nanotrack_v3_debug_main-1bf657f/data/occ_video_1/1.mp4" &&
