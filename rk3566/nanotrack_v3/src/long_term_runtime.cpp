@@ -381,7 +381,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   tracking_size_candidate_hits_ = 0;
   confirmed_tracking_size_candidate_.reset();
   confirmed_tracking_size_source_ms_.reset();
-  last_detector_scale_source_ms_.reset();
+  detector_scale_corrected_ = false;
   last_tracking_size_batch_frame_id_.reset();
   pending_full_object_crop_.reset();
   pending_full_object_crop_ms_.reset();
@@ -666,8 +666,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     // the same target. The detector must already have two independent hits.
     if (confirmed_tracking_size_candidate_ &&
         confirmed_tracking_size_source_ms_ &&
-        (!last_detector_scale_source_ms_ ||
-         *confirmed_tracking_size_source_ms_ > *last_detector_scale_source_ms_) &&
+        !detector_scale_corrected_ &&
         result.plan.tracking_phase == TrackingPhase::kTracking &&
         !controller_.recent_probation_ && !controller_.recovery_probation_ &&
         !result.full_object_crop_applied && !result.instance_guide_applied &&
@@ -1803,7 +1802,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       std::string_view(result.output.motion_gate_reason) ==
       "DETECTOR_VERIFIED_SCALE";
   if (result.detector_verified_scale_applied)
-    last_detector_scale_source_ms_ = confirmed_tracking_size_source_ms_;
+    detector_scale_corrected_ = true;
   result.full_object_tracker_reanchored =
       result.output.accepted && result.plan.full_object_tracker_reanchor_bbox &&
       (std::string_view(result.output.motion_gate_reason) ==

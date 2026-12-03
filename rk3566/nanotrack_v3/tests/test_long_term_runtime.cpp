@@ -3714,7 +3714,7 @@ void test_display_hit_before_suspicion(const nanotrack::ImageView& image) {
 
 void test_position_verified_detector_scale(const nanotrack::ImageView& image) {
   using namespace nanotrack;
-  struct ScaleResult { bool applied; float width; float center_x; };
+  struct ScaleResult { int applied_count; float width; float center_x; };
   const auto run = [&](bool weak_probe, bool ambiguous_detection,
                        bool displaced_probe = false) {
     ControllerConfig config;
@@ -3754,34 +3754,34 @@ void test_position_verified_detector_scale(const nanotrack::ImageView& image) {
       detector.automatic_candidates.push_back({BBox{67, 37, 48, 48}, 0.85F, 2});
     LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
     runtime.initialize(image, BBox{50, 20, 80, 80}, 0, 0);
-    bool applied = false;
+    int applied_count = 0;
     float corrected_width = 0.0F;
     float corrected_center_x = 0.0F;
     for (int frame = 1; frame <= 8; ++frame) {
       const auto result = runtime.process_frame(image, frame, frame * 40);
-      if (result.detector_verified_scale_applied && !applied) {
+      if (result.detector_verified_scale_applied && applied_count == 0) {
         corrected_width = runtime.controller().current_bbox().width;
         corrected_center_x = runtime.controller().current_bbox().x +
             0.5F * corrected_width;
       }
-      applied = applied || result.detector_verified_scale_applied;
+      applied_count += result.detector_verified_scale_applied;
     }
     const auto& final = runtime.controller().current_bbox();
-    return ScaleResult{applied, applied ? corrected_width : final.width,
-        applied ? corrected_center_x : final.x + 0.5F * final.width};
+    return ScaleResult{applied_count, applied_count ? corrected_width : final.width,
+        applied_count ? corrected_center_x : final.x + 0.5F * final.width};
   };
-  const auto [accepted, accepted_width, accepted_center] = run(false, false);
-  expect_true(accepted && std::fabs(accepted_width - 64.0F) < 0.01F &&
+  const auto [accepted_count, accepted_width, accepted_center] = run(false, false);
+  expect_true(accepted_count == 1 && std::fabs(accepted_width - 64.0F) < 0.01F &&
                   std::fabs(accepted_center - 90.0F) < 0.01F,
-              "two detector hits correct internal size without shifting original tracker center");
+              "one detector-confirmed size step preserves original tracker center");
   const auto weak = run(true, false);
-  expect_true(!weak.applied && weak.width >= 79.0F,
+  expect_true(weak.applied_count == 0 && weak.width >= 79.0F,
               "weak local tracker heads cannot authorize detector size");
   const auto ambiguous = run(false, true);
-  expect_true(!ambiguous.applied && ambiguous.width >= 79.0F,
+  expect_true(ambiguous.applied_count == 0 && ambiguous.width >= 79.0F,
               "ambiguous detections cannot authorize internal size");
   const auto displaced = run(false, false, true);
-  expect_true(!displaced.applied && displaced.width >= 79.0F,
+  expect_true(displaced.applied_count == 0 && displaced.width >= 79.0F,
               "strong but position-inconsistent tracker heads cannot authorize size");
 }
 
