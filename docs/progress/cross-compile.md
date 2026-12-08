@@ -1,12 +1,24 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`camera_performance_candidate_component_verified_pending_callback_test`
-- 最近核对：`2026-12-08T20:02:26+08:00`
-- 核对分支/工作树：`codex/a8-latest-deploy-20261208` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 任务状态：`camera_performance_candidate_installed_waiting_manual_callback_test`
+- 最近核对：`2026-12-08T23:18:53+08:00`
+- 核对分支/工作树：`codex/a8-camera-performance-20261208` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
 - 部署目标及实际消费源码：`main@3eef0b599782bc428dc91161f470824744635f5a`，HTTPS ls-remote 已确认与 GitHub main 一致。
 - 责任边界：用户要求最新算法独立部署并提供手动启动命令；已通过 1.103 WSL 完成交叉编译和独立安装，静态预检通过；保留原程序运行，等待用户手动启动及测试。
 
 
+
+## 2026-12-08T23:18:53+08:00 相机优化候选交叉编译、独立安装与静态预检
+
+- 实际消费本任务源码 `0db81a8124e771125d5e616d095029116b9c08c5`，算法基线 main3eef0b5；源码包 SHA-256 `8e224fcb1192d71e9e4bf5a1128b14b23b3d926a40294906bdcbe6e287f89a36`。在 `/home/wjm/a8-camera-fast-0db81a8-20261208/sdk` 独立构建，命令 `BUILD_JOBS=4 ./run.sh --platform A8 --no-install` 成功。原 SDK 关键源码、旧程序和 A8 库前后哈希一致，库仍 fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040。
+- 程序 SHA-256 `b6dc3528d19abdb2907cd4efafe6360bc13a8c37cd40ad0121462336e632e70f`；安装包 `75637865b48214331127bf1aa585a5b39eb09691f0792259144e5bdaa5b04ebe`。吊舱目录 `/app/nanotrack_rk3588_camera_fast_0db81a8_20261208`，从已重新逐项校验的main3eef0b5候选复制七项模型，配置controller保持原 b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b。默认相机补偿/精确缩图/专用线程开启，限幅/存图关闭；可用 FAST_RESIZE=0及WORKER=0同时恢复原计算路径。
+- 已执行新包及模型全哈希校验、ldd和动态加载器verify、`sh start-test.sh --check`，全部通过。预检 `log/preflight-limit-0-1158-5022`；原版PID1534及原bin哈希不变。未启动候选或发送跟踪/伺服命令；已请求用户手动切换并点选约10秒，待回报后核对完整回调和实际输入频率。
+- 独立组件的OpenCV8线程补充测量完成，优化后含派发等待均值9.254ms，输出保持一致。该结果仍不能代替真实回调30FPS验证。完整源码/模型/二进制/日志身份和边界见本目录 `docs/deployments/rk3588-a8-camera-fast-0db81a8-20261208/deployment.json`；进度和记录同一提交，结果身份从Git查询。
+
+### Handoff
+
+- 协调/Debug接收0db81a8及本安装记录提交；候选仅独立静态预检通过，等待用户闭环测试，保持生产handoff为false。未修改STATUS/契约，未合main或推送。
+- 后续使用本候选实际日志中的resize/phase/dispatch和CPU字段判断，不把历史106ms与独立9ms当成同环境A/B；必要时用户以两个开关同时置0跑原路径对照。日志目录按启动单独保存。
 
 ## 2026-12-08T23:14:00+08:00 相机分段测时及保留面积平均的性能候选
 

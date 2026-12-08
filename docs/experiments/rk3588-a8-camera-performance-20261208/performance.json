@@ -156,5 +156,6 @@
     "rk3566/nanotrack_v3/adapters/a8/native-lib_impl.cpp": "cc3647ae0e3dd28b4a6e15ad09b73a845c78a11c05a2d5b1c6711fa0eeda3955",
     "rk3566/nanotrack_v3/tools/benchmark_camera_stages.cpp": "2a9e148799259cc93d299b4e66bab0fd92a38a764b35bfc1ae0f17657cf04755",
     "rk3566/nanotrack_v3/tools/compare_camera_sequence.cpp": "2006e7c7a387bc019465838e48689b7ac477e80b5e1fa5b82dfc30001724d06a"
-  }
+  },
+  "threads8_worker_total_mean_ms": 9.25410295
 }
