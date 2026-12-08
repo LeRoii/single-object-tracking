@@ -1,10 +1,25 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`latest_main_prepared_host_pass_waiting_wsl_network_not_deployed`
-- 最近核对：`2026-12-08T19:39:03+08:00`
+- 任务状态：`latest_main_cross_built_pod_installed_preflight_pass_manual_test_pending`
+- 最近核对：`2026-12-08T20:02:26+08:00`
 - 核对分支/工作树：`codex/a8-latest-deploy-20261208` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
 - 部署目标及实际消费源码：`main@3eef0b599782bc428dc91161f470824744635f5a`，HTTPS ls-remote 已确认与 GitHub main 一致。
-- 责任边界：用户要求最新算法独立部署并提供手动启动命令；当前编译机/吊舱网络不通，尚未交叉编译或部署。
+- 责任边界：用户要求最新算法独立部署并提供手动启动命令；已通过 1.103 WSL 完成交叉编译和独立安装，静态预检通过；保留原程序运行，等待用户手动启动及测试。
+
+
+## 2026-12-08T20:02:26+08:00 最新 main 独立候选安装完成，等待手动测试
+
+- 分支 `codex/a8-latest-deploy-20261208`，工作树同上，基线及准备提交 `c8ebe9441976406e2c097250f5387825a8592a29`；再次 HTTPS 查询 GitHub main 仍为 `3eef0b599782bc428dc91161f470824744635f5a`，实际编译该 main 生产源码。本次提交只增加构建/启动脚本、配置副本和部署记录，不改生产算法。结果提交从 Git 查询。
+- 用户提供 `192.168.1.103` 后，使用现有 SSH 密钥登录 WSL `wjm@192.168.1.103:2222`；经该机转发连接 `root@192.168.2.119`，核对既有吊舱主机指纹一致。在 `/home/wjm/a8-main-3eef0b5-20261208/sdk` 独立复制 SDK，使用原 A8 库 `fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040` 构建；原 SDK 关键源码、原构建二进制及库哈希前后不变。
+- 执行 `BUILD_JOBS=4 ./run.sh --platform A8 --no-install` 成功。新程序 SHA-256 `a533f8c5cef4f847d4db132dc0e82f722f00383671942d2d94d60ec8c6854c47`；包 `7ed2f51245eb6bbb417c7a0d3148716963c288f413fa363bab763d80a67744bc`。本地输入、输出、模型、配置、编译日志和部署日志的绝对路径及全部 SHA-256 见 `docs/deployments/rk3588-a8-main-3eef0b5-20261208/deployment.json`；准备阶段主机回归 26/26 PASS。
+- 吊舱独立目录 `/app/nanotrack_rk3588_main_3eef0b5_20261208` 上传哈希及全部 payload/七项模型校验通过，ELF 依赖全部解析，动态加载器 `--verify` 返回 0，`sh start-test.sh --check` 返回 `CHECK OK; program not started`。预检日志位于 `log/preflight-limit-0-1649-6167`。BusyBox tar 不支持 -z，首次未解出文件；随后 `gzip -dc ... | tar xf -` 成功。没有运行模型初始化或跟踪，不能声称实机效果通过。
+- 保留 `/app/bin/viewlink_app` PID1534（start_ticks1256）和 watchdog PID1535，原版二进制哈希仍为 `46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70`。用户先手动 `sh /app/nanotrack_rk3588_main_3eef0b5_20261208/stop-stock.sh`，再 `sh /app/nanotrack_rk3588_main_3eef0b5_20261208/start-test.sh`；新停止脚本只针对原版进程及对应看护，不改开机配置，尚未执行。测试停止用同目录 `stop-test.sh`。
+- 默认 `AI_CONTROL_LIMIT=0`、`AI_CAMERA_MOTION=1`、`AI_DEBUG_IMAGES=0`；主配置是 main 原样 `rk3588-ten-car-identity.conf`。构建副本只重定向配置和日志路径及更新版本标识，保留初始化/跟踪/SUSPECTED 原返回值；日志通过原私有挂载包装器写入每次启动目录，保留此前视频配置。没有使用其他任务未提交改动。
+
+### Handoff
+
+- 协调/Debug 对话请接收本节同一提交及 deployment.json，登记“main 3eef0b5 A8 独立测试候选已安装、静态预检通过、人工启动与效果待验收”；生产契约仍 `available=false`，本任务未修改 STATUS/契约，也未合并或推送 main。
+- 下一次测试分析使用本次程序、配置和模型身份及对应 `log/manual-*` 日志，不将历史开发板/吊舱结果冒充此次验收。用户反馈启动输出及测试现象后再读日志。原看护会重启原程序，手动切换时需先运行 stop-stock；没有主动停止现有画面。
 
 ## 2026-12-08T19:39:03+08:00 最新 main 部署准备与 A8 异步测试适配
 

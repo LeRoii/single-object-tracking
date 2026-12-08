@@ -1,0 +1,82 @@
+{
+  "recorded_at": "2026-12-08T20:02:26+08:00",
+  "source_main": "3eef0b599782bc428dc91161f470824744635f5a",
+  "preparation_commit": "c8ebe9441976406e2c097250f5387825a8592a29",
+  "branch": "codex/a8-latest-deploy-20261208",
+  "worktree": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking",
+  "consumed_upstream": [
+    "b69eb6c7c5e89568ad5195099ea0386e5ad73e6f",
+    "07d54d2c514a2056bc6fb23ddb801c6c49b5a0e0"
+  ],
+  "authorization": "User explicitly requested latest-main pod deployment; independent test candidate, formal coordinator handoff remains unavailable. User starts and accepts testing.",
+  "wsl": {
+    "host": "192.168.1.103:2222",
+    "user": "wjm",
+    "hostname": "plzy",
+    "isolated_root": "/home/wjm/a8-main-3eef0b5-20261208",
+    "a8_library_sha256": "fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040",
+    "native_lib_header_sha256": "32be8b05a8bf008701679de793135f2adbb5452841441bde34d2cedf49dca38f",
+    "actual_rknn_header_sha256": "370180a3f07ce4a768527a8c2d6506becd0a0047959b37714b6028e5ebf250b1",
+    "original_sdk_verified_unchanged": true
+  },
+  "pod": {
+    "host": "192.168.2.119",
+    "hostname": "ok3588",
+    "install_root": "/app/nanotrack_rk3588_main_3eef0b5_20261208",
+    "host_key_sha256": "ukCnmiyhU3GFmsFCdm99JvNqe7dh+rFD0xlKiyGTt7w",
+    "kernel": "Linux 5.10.66 #10 SMP Mon Aug 19 17:01:40 CST 2024 aarch64",
+    "rknn_runtime_sha256": "9c5e43179e83f82b3ec1f2c2f9b520559af23ab76327aca63500db30d63d6910",
+    "driver_version": "Not observed; debugfs version not available",
+    "stock_binary_sha256": "46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70",
+    "stock_process_unchanged": "pid1534 start_ticks1256; watchdog1535; no candidate started",
+    "preflight": "CHECK OK; program not started",
+    "preflight_log": "log/preflight-limit-0-1649-6167",
+    "runtime_validation": "ldd resolved all dependencies; loader --verify exit0; private video mount /bin/true passed; no model inference or tracking claimed"
+  },
+  "build_command": "BUILD_JOBS=4 ./run.sh --platform A8 --no-install",
+  "packaging_changes": [
+    "Adapter build copy only: deployment config path -> independent root; frame CSV -> existing private namespace SDK log mount; AI_READY core_base identity ->3eef0b5. No callback, control or algorithm logic changes.",
+    "Current main A8 helper headers and all core include/src copied from pinned archive; add detector_track_identity.cpp; omit obsolete init_frame_snapshot.cpp; link existing observation-only diagnostic wrappers.",
+    "AI_CONTROL_LIMIT=0, AI_CAMERA_MOTION=1, AI_DEBUG_IMAGES=0; main rk3588-ten-car-identity.conf unchanged. Existing video seed/wrapper reused after hash verification.",
+    "start --check permits stock program to stay active and only runs /bin/true inside private namespace; actual start still blocks other program/watchdog. stop-stock.sh is manual only."
+  ],
+  "verification": [
+    "Host 26/26 tests pass after asynchronous test-fixture fix (see preparation.json).",
+    "Cross build success; original SDK and library hashes unchanged.",
+    "Local and pod payload+7 model checksums pass; no missing ELF dependencies; startup static preflight passes."
+  ],
+  "exceptions": [
+    "Pod BusyBox tar lacks -z; initial extraction failed before files extracted. Used gzip -dc package | tar xf - successfully.",
+    "Live SDK RKNN header differs from host fixture header; actual compiled SDK header hash recorded separately.",
+    "Pod clock remains epoch-derived; local timestamp used for record."
+  ],
+  "acceptance": "PENDING user manual start and visual test; not production approved",
+  "files_sha256": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/build-environment.log": "4db720ab2e8c00d64a359a57376cdaf40c0c5a6e85bb33adcacfa368c39fa0b0",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/build-initial.log": "f824faec339533486d6f7eb454745cec0b3e24fd875414994607c372ecf6eb98",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/build-original.log": "dc13a165f110ce601da1216fd84eda2b7563c6497b15687a414a7378473455e6",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/build-test-fixture-fixed.log": "ceb00db8e8bf912deaa2a1afe92e0842e8bbfa8a53b574c98f91aa748db21e1d",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/build.log": "182ef632c35967abf554ce4606c76bb58444297b2cc845a3bdf44b9e16ad16f6",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/build.sha256": "33d038236726b97ffb14c72f0cab9faa13289b755d41ce6bdf5af35a62ccddcd",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/configure.log": "eec1b47053e48973c36bfaf07bb4c9455f222f3e266b6dd134333b5e3a2ec48f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/ctest-before-fixture-fix.log": "6823e77e831a77c619d326f93a311d7d3243899a00344487da6a48db9b0f9182",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/ctest-fixed.log": "13c3a2903b9b6042a606f84f0fbe21ae4cc502dc2ef107d8bd441039e8ce33a4",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/deploy/bin/viewlink_app": "a533f8c5cef4f847d4db132dc0e82f722f00383671942d2d94d60ec8c6854c47",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/deploy/start-test.sh": "e6b8f0f4222eec6743314e76c832468ced52e9d202843feed10feef887ff3f66",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/deploy/stop-stock.sh": "78a56b173e58df19c060103ea292f400db262b91286308edc3a78f746ad2dd6c",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/deploy/stop-test.sh": "be652ac880ae3813e2f651976da98fe750b8ff484cfac9ebacec81be0f3166d9",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/deploy.tar.gz": "7ed2f51245eb6bbb417c7a0d3148716963c288f413fa363bab763d80a67744bc",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/input/algorithm-3eef0b5.tar.gz": "80420f2b69c6ef8808b24184e454ef734181838ca0445dec23f2ad7d1a1c9208",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/input/build-wsl.sh": "1a8eb51867930028c854463c3417eb653149633e5d59836106aa305534b9c001",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/input/diagnostic_trace.cpp": "2e10606d5e565afc7522b30a1c984d642a8cb2f85f46d07f5bc57b76dbbbce98",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/input/native-lib_impl.cpp": "874778c36ce97a2a69af0357f2bbf5a68d409acc467656f0730bee2d52d3b076",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/original-before.sha256": "6fcab9edc2630e594db70bd8acdf7e0b45cf8e6c4d2060bdc2f947475756e62a",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/original-unchanged.log": "aa948378f8d0807f7309f19db72e67d95921c61537059eb2b25fb2003ff7c6e2",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/pod-final-verification.log": "129ac72589a45c2466092f8a3b7cc1ef914217a14664f8baa902fed72aad2344",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/pod-install-preflight.log": "bb0b4b1a22ec6032d3fde706335c8fb293daaab1f4077601b9756c03a07b9701",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/test-details.log": "2ad0d9e963a9e0642956bb1d897ba7d2c13d4b6b2062ccef1e25d79441090104",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/viewlink_app": "a533f8c5cef4f847d4db132dc0e82f722f00383671942d2d94d60ec8c6854c47"
+  },
+  "payload_sha256": "b29e763e5c5f2ed82cca6316043b91a128188968563b1c4dbac62c7819d45941  VERSION.txt\na533f8c5cef4f847d4db132dc0e82f722f00383671942d2d94d60ec8c6854c47  bin/viewlink_app\nb02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b  config/controller.conf\nbf64c55b45bcf53f4e71b5f4dbb03778caf30b5d3f43afd01a2478ddb262c423  config/production-deployment.conf\ne6b8f0f4222eec6743314e76c832468ced52e9d202843feed10feef887ff3f66  start-test.sh\n78a56b173e58df19c060103ea292f400db262b91286308edc3a78f746ad2dd6c  stop-stock.sh\nbe652ac880ae3813e2f651976da98fe750b8ff484cfac9ebacec81be0f3166d9  stop-test.sh\n48f90901238f46ceaa5dd7f60790ff41e37e33ded4996f25350fe75054b63803  systemconf.seed.ini\ne060e6aa0f774ca50a2574a856c38cd1f400f904befe0e551ff02533cd612ec4  with-video-config\n",
+  "models_sha256": "eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55  models/nanotrack/template_backbone.rknn\nd3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee  models/nanotrack/search_backbone.rknn\n4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5  models/nanotrack/head.rknn\n3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261  models/nanotrack/manifest.json\n8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c  models/detector/yolov8n-visdrone9-rk3588-fp16.rknn\nac2b536c3a46761138ecc67a2be865890b8bc0bbe2fb7195c2bb8b12d34049c9  models/detector/detector-manifest.json\n41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992  models/detector/visdrone9.txt\n"
+}
