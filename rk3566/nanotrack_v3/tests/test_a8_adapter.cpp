@@ -199,6 +199,15 @@ int main() {
   cv::setNumThreads(1);
   cv::Mat base(180,320,CV_8UC3); cv::RNG rng(143);
   rng.fill(base,cv::RNG::UNIFORM,0,255);
+  {
+    nanotrack_adapter::SynchronousCameraWorker worker;
+    int calls=0;bool threw=false;
+    worker.run([&] { ++calls; });
+    try { worker.run([] { throw std::runtime_error("probe"); }); }
+    catch(const std::runtime_error&) { threw=true; }
+    for(int i=0;i<200;++i) worker.run([&] { ++calls; });
+    check(threw && calls==201,"camera worker waits, propagates errors and remains reusable");
+  }
   camera_tests(base);
   status_and_output_tests();
   callback_tests(base);

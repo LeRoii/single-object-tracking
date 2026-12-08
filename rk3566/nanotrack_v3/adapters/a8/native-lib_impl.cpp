@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <sched.h>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -321,9 +322,22 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
         throw std::runtime_error("AI_CAMERA_MOTION must be 0 or 1");
       context->camera_motion_enabled = std::string(setting) == "1";
     }
+    bool fast_camera_resize = true;
+    if (const char* setting = std::getenv("AI_CAMERA_FAST_RESIZE")) {
+      if (std::string(setting) != "0" && std::string(setting) != "1")
+        throw std::runtime_error("AI_CAMERA_FAST_RESIZE must be 0 or 1");
+      fast_camera_resize = std::string(setting) == "1";
+    }
+    bool camera_worker = true;
+    if (const char* setting = std::getenv("AI_CAMERA_WORKER")) {
+      if (std::string(setting) != "0" && std::string(setting) != "1")
+        throw std::runtime_error("AI_CAMERA_WORKER must be 0 or 1");
+      camera_worker = std::string(setting) == "1";
+    }
     // Opt in with the instance-guide profile; preserve old configs otherwise.
     context->camera_input.configure(context->camera_motion_enabled &&
-        controller_config.tracking_instance_guide_enabled, controller_config.motion_max_dt_ms);
+        controller_config.tracking_instance_guide_enabled, controller_config.motion_max_dt_ms,
+        fast_camera_resize, camera_worker);
     const bool write_header = !std::filesystem::exists(kFrameLog) ||
                              std::filesystem::file_size(kFrameLog) == 0;
     context->frame_log.open(kFrameLog, std::ios::app);
@@ -473,7 +487,8 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
     std::fprintf(stderr,
         "AI_CAMERA frame=%llu enabled=%d valid=%d epoch=%llu dx=%.3f dy=%.3f "
         "response=%.4f elapsed_ms=%.3f reason=%s seed_unverified=%d api_return=%d "
-        "guide_applied=%d guide_prefetched=%d guide_source=%llu guide_age_ms=%lld guide_reason=%s\n",
+        "guide_applied=%d guide_prefetched=%d guide_source=%llu guide_age_ms=%lld guide_reason=%s "
+        "resize_ms=%.3f gray_ms=%.3f prepare_ms=%.3f phase_ms=%.3f fast_resize=%d cpu=%d cv_threads=%d worker=%d worker_cpu=%d affinity_error=%d dispatch_ms=%.3f\n",
         static_cast<unsigned long long>(result.output.frame_id),
         context.camera_input.enabled() ? 1 : 0, camera && camera->valid ? 1 : 0,
         static_cast<unsigned long long>(camera ? camera->epoch : 0),
@@ -483,7 +498,12 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
         nanotrack_adapter::host_tracking_available(result) ? 1 : 0,
         result.instance_guide_applied ? 1 : 0, result.instance_guide_prefetched ? 1 : 0,
         static_cast<unsigned long long>(result.instance_guide_source),
-        static_cast<long long>(result.instance_guide_age_ms), result.instance_guide_reason);
+        static_cast<long long>(result.instance_guide_age_ms), result.instance_guide_reason,
+        context.camera_input.resize_ms(), context.camera_input.gray_ms(),
+        context.camera_input.prepare_ms(), context.camera_input.phase_ms(),
+        context.camera_input.fast_resize_used() ? 1 : 0, sched_getcpu(), cv::getNumThreads(),
+        context.camera_input.worker_enabled() ? 1 : 0, context.camera_input.worker_cpu(),
+        context.camera_input.worker_affinity_error(), context.camera_input.dispatch_ms());
     // A false host status does not cancel the runtime: subsequent callbacks must
     // continue searching until recovery or an explicit STATE_TRACK_CANCEL.
     return nanotrack_adapter::host_tracking_available(result);

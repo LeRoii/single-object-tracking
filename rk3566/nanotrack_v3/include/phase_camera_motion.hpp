@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera_search_motion.hpp"
+#include "camera_area_resize.hpp"
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
@@ -14,7 +15,11 @@ namespace nanotrack {
 // background motion; parallax/large foregrounds remain experimental limits.
 class PhaseCameraMotion {
  public:
+  void set_fast_resize(bool enabled) { fast_resize_ = enabled; }
+
   void reset(const cv::Mat& frame) {
+    const auto start = Clock::now();
+    reset_timing();
     ++offset_.epoch;
     offset_.x = offset_.y = 0.0;
     offset_.valid = false;
@@ -23,6 +28,7 @@ class PhaseCameraMotion {
     size_ = frame.size();
     try { previous_ = gray(frame); }
     catch (const cv::Exception& e) { error = e.what(); }
+    elapsed_ms = milliseconds(start, Clock::now());
   }
 
   CameraTranslation reference() const {
@@ -31,19 +37,23 @@ class PhaseCameraMotion {
 
   CameraTranslation update(const cv::Mat& frame) {
     const auto start = std::chrono::steady_clock::now();
-    response = 0.0;
+    reset_timing();
     error.clear();
     offset_.valid = false;
     try {
       cv::Mat current = gray(frame);
       if (!previous_.empty() && frame.size() == size_) {
+        const auto prepare_start = Clock::now();
         if (window_.empty()) cv::createHanningWindow(window_, current.size(), CV_32F);
         // phaseCorrelate may window its inputs in place: retain unwindowed
         // grayscale frames so the previous image isn't windowed twice.
         cv::Mat old_copy = previous_.clone(), new_copy = current.clone();
         cv::Scalar mean, deviation;
         cv::meanStdDev(current, mean, deviation);
+        const auto phase_start = Clock::now();
+        prepare_ms = milliseconds(prepare_start, phase_start);
         const auto shift = cv::phaseCorrelate(old_copy, new_copy, window_, &response);
+        phase_ms = milliseconds(phase_start, Clock::now());
         if (deviation[0] >= 1.0 && std::isfinite(response) && response >= .15 &&
             std::isfinite(shift.x) && std::isfinite(shift.y) &&
             std::hypot(shift.x, shift.y) <= .15 * std::hypot(320, 180)) {
@@ -69,17 +79,33 @@ class PhaseCameraMotion {
 
   double response = 0.0;
   double elapsed_ms = 0.0;
+  double resize_ms = 0.0, gray_ms = 0.0, prepare_ms = 0.0, phase_ms = 0.0;
+  bool fast_resize_used = false;
   std::string error;
 
  private:
-  static cv::Mat gray(const cv::Mat& frame) {
+  using Clock = std::chrono::steady_clock;
+  static double milliseconds(Clock::time_point start, Clock::time_point end) {
+    return std::chrono::duration<double, std::milli>(end - start).count();
+  }
+  void reset_timing() {
+    response = elapsed_ms = resize_ms = gray_ms = prepare_ms = phase_ms = 0.;
+    fast_resize_used = false;
+  }
+  cv::Mat gray(const cv::Mat& frame) {
+    const auto start = Clock::now();
     cv::Mat small, gray8, result;
-    cv::resize(frame, small, cv::Size(320, 180), 0, 0, cv::INTER_AREA);
+    fast_resize_used = area_resize_.resize(frame, small, fast_resize_);
+    const auto resized = Clock::now();
+    resize_ms = milliseconds(start, resized);
     if (small.channels() == 1) gray8 = small;
     else cv::cvtColor(small, gray8, cv::COLOR_BGR2GRAY);
     gray8.convertTo(result, CV_32F);
+    gray_ms = milliseconds(resized, Clock::now());
     return result;
   }
+  bool fast_resize_ = true;
+  CameraAreaResize area_resize_;
   CameraTranslation offset_{};
   cv::Mat previous_, window_;
   cv::Size size_;

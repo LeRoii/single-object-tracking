@@ -1,0 +1,160 @@
+{
+  "recorded_at": "2026-12-08T23:14:58+08:00",
+  "base_commit": "41782f7456d2dd7a17da76a26cb01fefa34678f6",
+  "algorithm_main": "3eef0b599782bc428dc91161f470824744635f5a",
+  "branch": "codex/a8-camera-performance-20261208",
+  "worktree": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking",
+  "pod": "root@192.168.2.119 via WSL192.168.1.103:2222",
+  "scope": "isolated profiling on real RK3588 pod, stock app remained running; no candidate app startup or servo command",
+  "opencv": "3.4.15 static SDK libraries, unchanged libviewlink.a (not linked into probes)",
+  "measurement": "45 iterations alternating direct-path order; first5 excluded for timing; original caller constrained CPU2, OpenCV threads1; mode0 baseline, mode1 exact vector resize inline, mode2 same exact resize plus synchronous big-core camera worker",
+  "stats": {
+    "0": {
+      "resize_ms": {
+        "mean": 149.034572225,
+        "p95_nearest_rank": 154.374807,
+        "max": 156.477433
+      },
+      "gray_ms": {
+        "mean": 0.49840005,
+        "p95_nearest_rank": 1.722,
+        "max": 5.315334
+      },
+      "prepare_ms": {
+        "mean": 0.500908425,
+        "p95_nearest_rank": 0.599375,
+        "max": 2.079875
+      },
+      "phase_ms": {
+        "mean": 13.108733575,
+        "p95_nearest_rank": 16.96596,
+        "max": 17.409585
+      },
+      "total_ms": {
+        "mean": 163.157919475,
+        "p95_nearest_rank": 167.284267,
+        "max": 167.635725
+      }
+    },
+    "1": {
+      "resize_ms": {
+        "mean": 109.158528675,
+        "p95_nearest_rank": 114.135011,
+        "max": 117.215887
+      },
+      "gray_ms": {
+        "mean": 0.40683125,
+        "p95_nearest_rank": 0.33075,
+        "max": 4.822709
+      },
+      "prepare_ms": {
+        "mean": 0.60012615,
+        "p95_nearest_rank": 0.619792,
+        "max": 5.238626
+      },
+      "phase_ms": {
+        "mean": 13.185587825,
+        "p95_nearest_rank": 17.592169,
+        "max": 17.691336
+      },
+      "total_ms": {
+        "mean": 123.363826925,
+        "p95_nearest_rank": 127.914513,
+        "max": 130.51443
+      }
+    },
+    "2": {
+      "resize_ms": {
+        "mean": 5.648606775,
+        "p95_nearest_rank": 6.625209,
+        "max": 6.825
+      },
+      "gray_ms": {
+        "mean": 0.084707225,
+        "p95_nearest_rank": 0.090708,
+        "max": 0.108208
+      },
+      "prepare_ms": {
+        "mean": 0.144951025,
+        "p95_nearest_rank": 0.179667,
+        "max": 0.872667
+      },
+      "phase_ms": {
+        "mean": 2.693221125,
+        "p95_nearest_rank": 3.029834,
+        "max": 4.115708
+      },
+      "total_ms": {
+        "mean": 9.169016575,
+        "p95_nearest_rank": 11.484376,
+        "max": 14.185502
+      }
+    }
+  },
+  "equivalence": "45 pod translated-real-frame iterations: pixel infinity norm0; dx/dy/response/valid differences0 across all modes; worker affinity succeeded and caller affinity unchanged. 374 host white-gray sequence frames: pixel/shift/response differences0, validity identical.",
+  "host_tests": "26/26 PASS, 9.86s including actual A8 callback fixture and 201 sequential worker jobs plus exception recovery",
+  "pod_tests": "Actual cross-linked OpenCV phase camera tests PASS, include non-contiguous4K input, constants, random pixels, cumulative translations and reset timings",
+  "fixture": {
+    "source_video": "/home/u20/single-object-tracking/20261129_155146.mp4",
+    "source_sha256": "aa5c4d6ac5f1b176c729f2a7398d47208fe433bd99187f1e3020f5d3a0621748",
+    "crop": "2216x1248+0+120",
+    "single_frame_seconds": 158,
+    "derived_size": "3840x2160; upscaled screen recording, NOT native4K sensor frame",
+    "derived_sha256": "19244ab89bc7dae0c1db9d03b9257af0be8d8c0cd46d1489eb12e0d7caa548d6",
+    "user_authorized_single_frame_upload": true,
+    "host_sequence": "149s,374 frames,upscaled4K"
+  },
+  "changes": [
+    "Exact12x12 integer-area BGR reducer on4K only; no sample skipping or intermediary quantization. Other inputs retain OpenCV AREA.",
+    "A8 synchronous one-worker computation on RK3588 CPU4-7; does not change host thread affinity or carry input beyond callback. No global OpenCV thread changes.",
+    "Separate resize/gray/prepare/phase/dispatch timing; reference reset now measured.",
+    "AI_CAMERA_FAST_RESIZE=0 and AI_CAMERA_WORKER=0 jointly restore original execution path; AI_CAMERA_MOTION=0 disables compensation as before."
+  ],
+  "boundaries": [
+    "Standalone timing differs from previous actual callback106ms; previous logs did not record CPU or resize/phase breakdown. Mechanism measured directly, exact old callback environment not reconstructed.",
+    "Pipeline/30FPS/physical target preservation still needs manual candidate tracking test.",
+    "Generic phase correlation quality gates, source timestamps, control boxes, return contract, model and controller thresholds unchanged.",
+    "No production coordinator handoff; no integration or push."
+  ],
+  "artifacts_sha256": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-real-cpu4-block.csv": "f1e12a96ed0d65c60e3efcbdd86f1bd1523799ca86679928d8e027bec68cd03c",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-vector-unit.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-real-cpu2-vector.csv": "195ea4c5be92a58c450c362c254896efa65636ffb713074dffeae886e6da9966",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-white-gray-4k-equivalence.csv": "67f7d568d223bb089b1c79c1f2463beeb606f6be89de5a6990f4673fafd24067",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-unit-tests.log": "32224740d01cbcc70c8b577e79ea768571f63e06474afd8ca92777fa680c2aef",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-cpu2-thread1.csv": "fea278c56234c5c8e08d3203fae4f4c104a8e05966f84d34f23cbea3a128a02a",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/block-deinterleave-resize.hpp": "33bf51bc3947b8859b6eb9314308d652bcc2e2041a2014867b6d87a028c0b385",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-final-build.log": "0f244f445304a6954ae7fc1b65e1ec9f9d165fcdfdea95f05a739bed0b1eee13",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-block-unit.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-real-fixture-check.log": "0cecd757d4e1c3314acbf4e77e87aaa75feb5ebb5c1afae11e2b39c598920181",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-build-initial.log": "1b1a82b513d6c2d91834c92fb376831e427dd694a95fadbdb7b239ab124e9afd",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-default.csv": "aeb8509a08a04742deee37f9c0eefcf23793aa0bdf7a568510156c8f33513159",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-stage-baseline.csv": "cf4e983447677a8911ae100bf98687af81735d4ee15ec7eb997b5e207c839e8c",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-build.log": "05941184b262daa18e5df1f3eb73232149d9f88e3911c9763027636545dba659",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-real-cpu4-vector.csv": "9df336e0a14f99683cf3cb9e55026b42ebc14d991347f792968dae12ee1d11a0",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-real-cpu2-block.csv": "8b4a42139b29d2762e2b93b9add9c0dfd5e5b595f73ef565cfbc61bfa47aa780",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/test_phase_camera_motion.gz": "4d62f033df22485a44916ed516df0fe07d62d5116e98c52de5def7e973d4d23c",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-final-ctest.log": "0afa8e3908ec7f1d21dcb551079ad718fd1638cdb0956928a35b7de0bc54baf5",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-worker-build.log": "357dc6f99fc5194b045aca6abd2bc683e0d8de21858369f9c2fab068bcb6719b",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-ctest.log": "a0fc59f9d98de73c5e35ef061f26f27cb0b706c4060356ab4aea56713b060364",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/white-gray-158s-bgr.ppm.gz": "4a17755cf2289fe5708234cd72f75a1786503a4aa376531e72144884ba514796",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-cpu4-thread1.csv": "c90d9b04f397e57c523e52e448c5dc47622590563ec1b4295f9f6e999fd1b35b",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-real-worker.csv": "acb00dba8785c09af59f9bf25dd63f6246214867cec1c7fc0cccaff03cc83870",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/benchmark_camera_stages.gz": "486ded6b970ddc4416fa410eb016649185a07ca22ad4ffe4ac11204fd6f83056",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/row-sum-resize.hpp": "867592c8fe85f62d94b73d7146c9325b623b4195b474c30fce1f5af40c44b4f9",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/build-probes.sh": "f6e05b7dcc914e41d73e31aeb69dd9dd0fed5962b30d946dd2f20bf67130db56",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-worker-ctest.log": "1aa6050a595cdf5994ee65a9fd1dac16a8b89048cad9365d1021be9da383d5ce",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/pod-real-worker-threads8.csv": "b29f59c5f951f71ea83e81d58ce1abad520b702e35f62eb355b5169ff6eb3c85"
+  },
+  "source_sha256": {
+    "rk3566/nanotrack_v3/include/camera_area_resize.hpp": "fb59ccf05936ca8b511e9b3eb438210eb0b8a1435bb812c685a732696d93a5c2",
+    "rk3566/nanotrack_v3/include/phase_camera_motion.hpp": "f8e3ecc14963e693be662c7e02d3bd406b7fdbf74005daeb71dc156f2c42d88f",
+    "rk3566/nanotrack_v3/adapters/a8/host_tracking_status.hpp": "f7f79e9344aa496720ad10fa83d569773cb5691f6c483b4b97dd2b1d4b6b24ac",
+    "rk3566/nanotrack_v3/adapters/a8/control_error_limiter.hpp": "bb287535d9b2338d9c432de3822fa84df11f44fef2c427f281f3734098fe6625",
+    "rk3566/nanotrack_v3/adapters/a8/camera_worker.hpp": "8384db13d7d623b71fbef7e656b3cdeef73d3f7507d6c174930b877c496428c6",
+    "rk3566/nanotrack_v3/adapters/a8/camera_input.hpp": "f557ca22aaba605099fd6b1a0e88a9f9552e780c6355df5e1cb6d89062bfade7",
+    "rk3566/nanotrack_v3/adapters/a8/native-lib_impl.cpp": "cc3647ae0e3dd28b4a6e15ad09b73a845c78a11c05a2d5b1c6711fa0eeda3955",
+    "rk3566/nanotrack_v3/tools/benchmark_camera_stages.cpp": "2a9e148799259cc93d299b4e66bab0fd92a38a764b35bfc1ae0f17657cf04755",
+    "rk3566/nanotrack_v3/tools/compare_camera_sequence.cpp": "2006e7c7a387bc019465838e48689b7ac477e80b5e1fa5b82dfc30001724d06a"
+  }
+}

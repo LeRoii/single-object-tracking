@@ -67,3 +67,20 @@ controller/runtime 和 OpenCV。未调用的 RKNN 模型加载函数由链接器
 `/app/nanotrack_rk3588_a8_camera_seed_20261129/`，尚未创建。生成实际交付包前须
 统一配置、日志及模型路径，核对 SDK/库身份，完成对应构建和验证。
 本轮未交叉编译生产程序、未安装、未启动吊舱程序，也未自动合入 main。
+
+## 相机耗时优化候选（2026-12-08）
+
+`AI_CAMERA_FAST_RESIZE=1` 默认使用 3840×2160 BGR 的精确 12×12 面积平均实现，
+保留所有像素及原有舍入、灰度转换、相位相关窗口和有效性门限。其他尺寸/类型
+沿用 OpenCV AREA；设为 0 可对照原路径。没有隔帧配准或沿用旧位移。
+
+`AI_CAMERA_WORKER=1` 默认将相机计算放在一个专用线程，RK3588 上只给这个线程
+设置 CPU4–7 亲和性。调用线程等待本帧计算完成，宿主线程的亲和性不变；不排队、
+不在返回后借用输入缓冲。若亲和性设置失败则沿用继承的限制，并在日志中报告
+错误，不能据此声称实时性达标。设为 0 使用原同步调用线程。
+
+`AI_CAMERA` 追加 `resize_ms`、`gray_ms`、`prepare_ms`、`phase_ms`、
+`fast_resize`、`cpu`、`cv_threads`、`worker`、`worker_cpu`、`affinity_error`、
+`dispatch_ms`。elapsed_ms 覆盖相机内部总工作，dispatch_ms 还包含任务派发与等待；
+两者都不包含 NanoTrack。重建参考也报告实际缩图耗时，不再记作零。
+这是文本诊断字段的向后兼容追加；tracking CSV schema 17 未改变。
