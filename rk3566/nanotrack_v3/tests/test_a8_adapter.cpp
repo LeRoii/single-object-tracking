@@ -208,6 +208,25 @@ int main() {
     for(int i=0;i<200;++i) worker.run([&] { ++calls; });
     check(threw && calls==201,"camera worker waits, propagates errors and remains reusable");
   }
+  {
+    nanotrack_adapter::CameraInput serial,overlap;
+    serial.configure(true,200,true,false);overlap.configure(true,200,true,true);
+    serial.begin(base,0);overlap.begin(base,0);
+    cv::Mat rgb;cv::cvtColor(base,rgb,cv::COLOR_BGR2RGB);
+    check(overlap.prepare_rgb(rgb,33,false),"camera overlaps only within the same callback");
+    bool rejected=false;
+    try { overlap.prepare_rgb(rgb,34,false); } catch(const std::logic_error&) { rejected=true; }
+    auto a=serial.update(base,33),b=overlap.finish_rgb();
+    check(rejected && a->valid==b->valid && std::abs(a->x-b->x)<1e-9 &&
+          std::abs(a->y-b->y)<1e-9 && serial.response()==overlap.response(),
+          "RGB overlap is equivalent and never queues another frame");
+    overlap.prepare_rgb(rgb,66,false);overlap.clear();
+    rgb.setTo(cv::Scalar::all(0));
+    check(std::string(overlap.reason())=="CLEARED",
+          "cancel/exception cleanup drains borrowed input before return");
+    check(overlap.prepare_rgb(rgb,99,true) && overlap.finish_rgb().has_value(),
+          "camera remains reusable after pending-frame cancellation");
+  }
   camera_tests(base);
   status_and_output_tests();
   callback_tests(base);

@@ -9,16 +9,19 @@ namespace nanotrack_adapter {
 // the caller's RGB buffer. Cumulative displacement is in full-frame pixels.
 class CameraInput {
  public:
+  ~CameraInput() { drain(); }
   void configure(bool enabled, std::int64_t max_gap_ms, bool fast_resize = true,
                  bool worker = true) {
     enabled_ = enabled;
     worker_enabled_ = worker;
     motion_.set_fast_resize(fast_resize);
+    motion_.set_parallel_resize(worker);
     max_gap_ms_ = max_gap_ms;
     clear();
   }
 
   void clear() noexcept {
+    drain();
     last_time_.reset();
     reason_ = "CLEARED";
   }
@@ -33,10 +36,39 @@ class CameraInput {
     return compute([&] { return update_impl(bgr,time); });
   }
 
+  // Begin current-frame registration while the callback converts RGB to BGR.
+  // finish_rgb/drain must complete before the caller releases its input buffer.
+  bool prepare_rgb(const cv::Mat& rgb, std::int64_t time, bool initialize) {
+    if (!enabled_ || !worker_enabled_) return false;
+    if (pending_) throw std::logic_error("camera frame already pending");
+    pending_start_ = std::chrono::steady_clock::now();
+    pending_result_.reset();
+    worker_.submit([this,rgb,time,initialize] {
+      motion_.set_input_rgb(true);
+      try { pending_result_ = initialize ? begin_impl(rgb,time) : update_impl(rgb,time); }
+      catch (...) { motion_.set_input_rgb(false); throw; }
+      motion_.set_input_rgb(false);
+    });
+    pending_ = true;
+    return true;
+  }
+  std::optional<nanotrack::CameraTranslation> finish_rgb() {
+    if (!pending_) throw std::logic_error("no camera frame pending");
+    try { worker_.wait(); } catch (...) { pending_=false; throw; }
+    pending_ = false;
+    dispatch_ms_ = std::chrono::duration<double,std::milli>(
+        std::chrono::steady_clock::now()-pending_start_).count();
+    return pending_result_;
+  }
+
  private:
+  void drain() noexcept {
+    if (pending_) { try { worker_.wait(); } catch (...) {} pending_=false; }
+  }
   std::optional<nanotrack::CameraTranslation> begin_impl(const cv::Mat& bgr,
                                                        std::int64_t time) {
-    clear();
+    last_time_.reset();
+    reason_ = "CLEARED";
     if (!enabled_) { reason_ = "DISABLED"; return std::nullopt; }
     motion_.reset(bgr);
 
@@ -90,6 +122,9 @@ class CameraInput {
         std::chrono::steady_clock::now()-start).count();
     return result;
   }
+  bool pending_ = false;
+  std::chrono::steady_clock::time_point pending_start_;
+  std::optional<nanotrack::CameraTranslation> pending_result_;
   bool worker_enabled_ = true;
   double dispatch_ms_ = 0.;
   SynchronousCameraWorker worker_;

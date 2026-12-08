@@ -25,7 +25,7 @@ int main() {
   cv::Mat other(base.size(),base.type());rng.fill(other,cv::RNG::UNIFORM,0,255);
   check(!camera.update(other).valid,"uncorrelated scene cut invalidates reference");
   // Exact 4K anti-aliased thumbnails including non-contiguous camera buffers.
-  CameraAreaResize resize;
+  CameraAreaResize resize;resize.set_parallel(true);
   cv::Mat storage(2162,3844,CV_8UC3);
   auto frame=storage(cv::Rect(2,1,3840,2160));
   for (int n=0;n<3;++n) {
@@ -44,7 +44,7 @@ int main() {
   cv::resize(base,expected,{320,180},0,0,cv::INTER_AREA);
   check(cv::norm(expected,fallback,cv::NORM_INF)==0,"fallback unchanged");
   rng.fill(frame,cv::RNG::UNIFORM,0,256);
-  PhaseCameraMotion original,optimized;original.set_fast_resize(false);
+  PhaseCameraMotion original,optimized;original.set_fast_resize(false);optimized.set_parallel_resize(true);
   original.reset(frame);optimized.reset(frame);
   for(int n=1;n<=4;++n) {
     cv::Mat shifted;const cv::Mat transform=(cv::Mat_<double>(2,3)<<1,0,12*n,0,1,-12*n);

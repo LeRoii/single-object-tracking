@@ -31,6 +31,12 @@ int main(int argc, char** argv) {
   camera[0].set_fast_resize(false);camera[1].set_fast_resize(true);
   camera[0].reset(base);camera[1].reset(base);
   nanotrack_adapter::CameraInput worker;worker.configure(true,200,true,true);worker.begin(base,0);
+  nanotrack_adapter::CameraInput overlap;overlap.configure(true,200,true,true);overlap.begin(base,0);
+  cv::Mat rgb,restored,warm;
+  // Match the app: its OpenCV pool is created before the callback thread is pinned.
+  cv::cvtColor(base,warm,cv::COLOR_BGR2RGB);
+  if(argc>3) { cpu_set_t cpus;CPU_ZERO(&cpus);CPU_SET(std::stoi(argv[3]),&cpus);
+    if(sched_setaffinity(0,sizeof(cpus),&cpus)!=0)return 6; }
   cpu_set_t before; sched_getaffinity(0,sizeof(before),&before);
   nanotrack::CameraAreaResize resize;
   std::cout << "frame,mode,cpu,resize_ms,gray_ms,prepare_ms,phase_ms,total_ms,response,dx,dy,valid,pixel_max_error\n";
@@ -52,6 +58,14 @@ int main(int argc, char** argv) {
               << worker.gray_ms() << ',' << worker.prepare_ms() << ',' << worker.phase_ms() << ','
               << worker.dispatch_ms() << ',' << worker.response() << ',' << result->x << ','
               << result->y << ',' << result->valid << ',' << difference << '\n';
+    cv::cvtColor(frame,rgb,cv::COLOR_BGR2RGB);
+    overlap.prepare_rgb(rgb,(i+1)*33,false);
+    cv::cvtColor(rgb,restored,cv::COLOR_RGB2BGR);
+    auto ov=overlap.finish_rgb();
+    std::cout << i << ",3," << overlap.worker_cpu() << ',' << overlap.resize_ms() << ','
+              << overlap.gray_ms() << ',' << overlap.prepare_ms() << ',' << overlap.phase_ms() << ','
+              << overlap.dispatch_ms() << ',' << overlap.response() << ',' << ov->x << ','
+              << ov->y << ',' << ov->valid << ',' << difference << '\n';
     cpu_set_t after;sched_getaffinity(0,sizeof(after),&after);
     if (!CPU_EQUAL(&before,&after) || worker.worker_affinity_error()!=0) return 5;
     if (difference != 0) return 4;

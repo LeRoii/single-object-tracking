@@ -1,5 +1,6 @@
 #pragma once
 
+#include "camera_compute_worker.hpp"
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <cstdint>
@@ -14,14 +15,25 @@ namespace nanotrack {
 // Other dimensions/types deliberately retain the original OpenCV path.
 class CameraAreaResize {
  public:
+  void set_parallel(bool enabled) { parallel_ = enabled; }
   bool resize(const cv::Mat& src, cv::Mat& dst, bool enabled = true) {
     if (!enabled || src.type() != CV_8UC3 || src.cols != 3840 || src.rows != 2160) {
       cv::resize(src, dst, {320, 180}, 0, 0, cv::INTER_AREA);
       return false;
     }
     dst.create(180, 320, CV_8UC3);
+    if (parallel_) {
+      worker_.submit([&] { reduce_rows(src,dst,90,180); });
+      try { reduce_rows(src,dst,0,90); }
+      catch (...) { worker_.wait(); throw; }
+      worker_.wait();
+    } else reduce_rows(src,dst,0,180);
+    return true;
+  }
+ private:
+  static void reduce_rows(const cv::Mat& src,cv::Mat& dst,int first,int end) {
     constexpr float scale = 1.f / 144.f;
-    for (int y = 0; y < 180; ++y) {
+    for (int y = first; y < end; ++y) {
       auto* output = dst.ptr<unsigned char>(y);
       for (int x = 0; x < 320; ++x) {
         unsigned int sum[3]{};
@@ -55,8 +67,8 @@ class CameraAreaResize {
           output[x * 3 + c] = cv::saturate_cast<unsigned char>(sum[c] * scale);
       }
     }
-    return true;
   }
-
+  bool parallel_ = false;
+  SynchronousCameraWorker worker_;
 };
 }  // namespace nanotrack

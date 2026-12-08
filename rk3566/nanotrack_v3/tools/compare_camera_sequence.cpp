@@ -9,8 +9,8 @@ int main(int argc,char**argv) {
  cv::VideoCapture cap(argv[1]);if(!cap.isOpened())return 3;
  cap.set(cv::CAP_PROP_POS_MSEC,std::stod(argv[2])*1000);
  int count=std::stoi(argv[3]);bool upscale=std::stoi(argv[4]);
- nanotrack::PhaseCameraMotion baseline,candidate;baseline.set_fast_resize(false);
- nanotrack::CameraAreaResize resize;cv::Mat image;
+ nanotrack::PhaseCameraMotion baseline,candidate;baseline.set_fast_resize(false);candidate.set_parallel_resize(true);
+ nanotrack::CameraAreaResize resize;resize.set_parallel(true);cv::Mat image;
  std::cout<<"frame,pixel_max_error,valid_equal,shift_error,response_error,baseline_ms,candidate_ms\n";
  for(int n=0;n<count;++n){
   if(!cap.read(image))return 4;

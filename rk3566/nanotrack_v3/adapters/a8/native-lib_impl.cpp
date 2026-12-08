@@ -49,6 +49,7 @@ struct AlgorithmContext {
   bool task_active = false;
   bool control_limit_enabled = false;
   bool camera_motion_enabled = true;
+  bool camera_overlap_enabled = true;
   nanotrack_adapter::CameraInput camera_input;
   ControlErrorLimiter control_limiter;
   std::ofstream frame_log;
@@ -328,6 +329,11 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
         throw std::runtime_error("AI_CAMERA_FAST_RESIZE must be 0 or 1");
       fast_camera_resize = std::string(setting) == "1";
     }
+    if (const char* setting = std::getenv("AI_CAMERA_OVERLAP")) {
+      if (std::string(setting) != "0" && std::string(setting) != "1")
+        throw std::runtime_error("AI_CAMERA_OVERLAP must be 0 or 1");
+      context->camera_overlap_enabled = std::string(setting) == "1";
+    }
     bool camera_worker = true;
     if (const char* setting = std::getenv("AI_CAMERA_WORKER")) {
       if (std::string(setting) != "0" && std::string(setting) != "1")
@@ -417,8 +423,17 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
   }
 
   try {
-    const nanotrack::ImageView image = make_bgr_view(context, img_in);
+    if (info->cmd != STATE_INIT_TRACK &&
+        (info->cmd != STATE_DO_TRACK || !context.task_active)) return false;
     const std::int64_t timestamp_ms = next_timestamp_ms(context);
+    const cv::Mat rgb(context.frame_height, context.frame_width, CV_8UC3, img_in,
+                      context.frame_stride);
+    const bool camera_pending = context.camera_overlap_enabled && context.camera_input.prepare_rgb(
+        rgb, timestamp_ms, info->cmd == STATE_INIT_TRACK);
+    const nanotrack::ImageView image = make_bgr_view(context, img_in);
+    const auto camera_sample = camera_pending ? context.camera_input.finish_rgb() :
+        (info->cmd == STATE_INIT_TRACK ? context.camera_input.begin(context.bgr_frame, timestamp_ms) :
+                                        context.camera_input.update(context.bgr_frame, timestamp_ms));
     if (info->cmd == STATE_INIT_TRACK) {
       const nanotrack::BBox initial_bbox =
           sanitize_input_bbox(info->init_track_box, context.frame_width,
@@ -427,7 +442,7 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
           to_rect(initial_bbox, context.frame_width, context.frame_height);
       const auto initialization = context.runtime->initialize(
           image, initial_bbox, ++context.frame_id, timestamp_ms, {},
-          context.camera_input.begin(context.bgr_frame, timestamp_ms));
+          camera_sample);
       const auto initial_row = nanotrack::make_initial_log_row(
           context.frame_id, timestamp_ms, initial_bbox, true,
           context.detector->can_submit(), context.detector_target_mode,
@@ -473,7 +488,7 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
 
     const nanotrack::RuntimeFrameResult result = context.runtime->process_frame(
         image, ++context.frame_id, timestamp_ms, false,
-        context.camera_input.update(context.bgr_frame, timestamp_ms));
+        camera_sample);
     context.frame_log << nanotrack::tracking_csv_row(
         nanotrack::make_tracking_log_row(result)) << '\n';
     context.frame_log.flush();
@@ -488,7 +503,7 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
         "AI_CAMERA frame=%llu enabled=%d valid=%d epoch=%llu dx=%.3f dy=%.3f "
         "response=%.4f elapsed_ms=%.3f reason=%s seed_unverified=%d api_return=%d "
         "guide_applied=%d guide_prefetched=%d guide_source=%llu guide_age_ms=%lld guide_reason=%s "
-        "resize_ms=%.3f gray_ms=%.3f prepare_ms=%.3f phase_ms=%.3f fast_resize=%d cpu=%d cv_threads=%d worker=%d worker_cpu=%d affinity_error=%d dispatch_ms=%.3f\n",
+        "resize_ms=%.3f gray_ms=%.3f prepare_ms=%.3f phase_ms=%.3f fast_resize=%d cpu=%d cv_threads=%d worker=%d worker_cpu=%d affinity_error=%d dispatch_ms=%.3f overlap=%d\n",
         static_cast<unsigned long long>(result.output.frame_id),
         context.camera_input.enabled() ? 1 : 0, camera && camera->valid ? 1 : 0,
         static_cast<unsigned long long>(camera ? camera->epoch : 0),
@@ -503,7 +518,8 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
         context.camera_input.prepare_ms(), context.camera_input.phase_ms(),
         context.camera_input.fast_resize_used() ? 1 : 0, sched_getcpu(), cv::getNumThreads(),
         context.camera_input.worker_enabled() ? 1 : 0, context.camera_input.worker_cpu(),
-        context.camera_input.worker_affinity_error(), context.camera_input.dispatch_ms());
+        context.camera_input.worker_affinity_error(), context.camera_input.dispatch_ms(),
+        context.camera_overlap_enabled ? 1 : 0);
     // A false host status does not cancel the runtime: subsequent callbacks must
     // continue searching until recovery or an explicit STATE_TRACK_CANCEL.
     return nanotrack_adapter::host_tracking_available(result);

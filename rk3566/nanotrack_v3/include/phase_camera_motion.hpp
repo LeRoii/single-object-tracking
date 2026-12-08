@@ -15,6 +15,8 @@ namespace nanotrack {
 // background motion; parallax/large foregrounds remain experimental limits.
 class PhaseCameraMotion {
  public:
+  void set_parallel_resize(bool parallel) { area_resize_.set_parallel(parallel); }
+  void set_input_rgb(bool rgb) { input_rgb_ = rgb; }
   void set_fast_resize(bool enabled) { fast_resize_ = enabled; }
 
   void reset(const cv::Mat& frame) {
@@ -99,11 +101,12 @@ class PhaseCameraMotion {
     const auto resized = Clock::now();
     resize_ms = milliseconds(start, resized);
     if (small.channels() == 1) gray8 = small;
-    else cv::cvtColor(small, gray8, cv::COLOR_BGR2GRAY);
+    else cv::cvtColor(small, gray8, input_rgb_ ? cv::COLOR_RGB2GRAY : cv::COLOR_BGR2GRAY);
     gray8.convertTo(result, CV_32F);
     gray_ms = milliseconds(resized, Clock::now());
     return result;
   }
+  bool input_rgb_ = false;
   bool fast_resize_ = true;
   CameraAreaResize area_resize_;
   CameraTranslation offset_{};
