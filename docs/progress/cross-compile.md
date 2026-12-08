@@ -1,10 +1,23 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`a8_camera_adapter_integrated_main_host_pass_not_deployed`
-- 最近核对：`2026-11-29T23:29:46+08:00`
-- 核对分支/工作树：`codex/a8-camera-seed-validity` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
-- 核对基线及实际消费：`main@69edd22b6e23ee42466729a013d58fae9d7da3df`；本节与源码/测试同一结果提交，提交身份由 Git 查询。
-- 责任边界：用户授权将 A8 源码接线合入本地 main，暂不部署；无新的生产 handoff。
+- 任务状态：`latest_main_prepared_host_pass_waiting_wsl_network_not_deployed`
+- 最近核对：`2026-12-08T19:39:03+08:00`
+- 核对分支/工作树：`codex/a8-latest-deploy-20261208` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 部署目标及实际消费源码：`main@3eef0b599782bc428dc91161f470824744635f5a`，HTTPS ls-remote 已确认与 GitHub main 一致。
+- 责任边界：用户要求最新算法独立部署并提供手动启动命令；当前编译机/吊舱网络不通，尚未交叉编译或部署。
+
+## 2026-12-08T19:39:03+08:00 最新 main 部署准备与 A8 异步测试适配
+
+- 开始工作树仍为 `f882283`，已明确报告与最新 main 不一致；以干净 `3eef0b599782bc428dc91161f470824744635f5a` 新建本轮分支。读取最新 main 的 STATUS、共享契约和 board-validation，核对异步候选源码 `b69eb6c7c5e89568ad5195099ea0386e5ad73e6f`、记录 `07d54d2c514a2056bc6fb23ddb801c6c49b5a0e0` 已集成；不把此前候选板测当成本次程序验收。共享生产 handoff 仍 false，未修改其裁决。
+- 初次主机 **25/26 PASS**，A8 旧模拟 detector 只实现 detect_blocking，而最新核心通过 submit/poll 等待初始化，导致种子/相机提示两处断言失败。只修正 `tests/test_a8_adapter.cpp` 的模拟异步提交和消费，并增加初始化恰好提交一次且结果已消费断言；算法、配置和适配源码均未改。复测 **26/26 PASS，8.54 秒**，实际命令及源码、测试程序、前后日志哈希见 `docs/deployments/rk3588-a8-main-3eef0b5-20261208/preparation.json`。该记录与测试修复同一提交，结果身份从 Git 查询。
+- 已保存原 main 算法源码归档 `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/input/algorithm-3eef0b5.tar.gz`，SHA-256 `80420f2b69c6ef8808b24184e454ef734181838ca0445dec23f2ad7d1a1c9208`。本地原独立包七项 RK3588 官方 NanoTrack/VisDrone9 模型及清单逐个重新验证通过，输入绝对路径及哈希见 preparation.json。没有消费其他工作树未提交修改、没有新增模型或生产二进制。
+- 实测 `192.168.1.104:2222`、`192.168.1.105:2222` 均 No route to host，`192.168.2.119:22` 超时，已请求用户提供当前 Windows/WSL 地址或恢复网络。GitHub SSH 22 超时、443 公钥认证失败；HTTPS 只读确认 main 成功。没有连接到吊舱、没有更改其进程或文件，也未提供未经安装验证的启动命令。
+- 上游头仍为开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`、数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`、实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c`、A8 `23ec614b198380033ce21947970adbe922831968`。本轮未直接消费其新增工件；models 为本地既有交付缓存并重新哈希，未据此声称实机加载通过。
+
+### Handoff
+
+- 协调/Debug 可接收本节同一提交中的 A8 测试模拟器修复；保留旧同步测试失败证据，不把修复误报成算法修改或吊舱修复。共享 STATUS/契约由协调对话维护。
+- 等待可达的 WSL 编译机地址后，核对实际 A8 SDK/库、用锁定 main 源码交叉编译，统一独立包路径及启动脚本，验证上传哈希和静态预检后才给用户启动命令。用户自行启动和测试，不主动启动吊舱程序。本节不是部署完成或人工验收，未合并/推送 main。
 
 ## 2026-11-29T23:29:46+08:00 A8 适配层合入本地 main
 

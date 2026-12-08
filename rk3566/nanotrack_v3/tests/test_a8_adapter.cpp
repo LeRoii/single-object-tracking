@@ -39,16 +39,24 @@ class FixtureDetector final : public nanotrack::DetectorAdapter {
  public:
   bool recognized = true;
   bool available() const override { return true; }
-  bool can_submit() const override { return true; }
-  void submit(const nanotrack::ImageView&, const nanotrack::DetectorRequest&) override {}
-  std::optional<nanotrack::DetectorBatch> poll() override { return {}; }
-  std::optional<nanotrack::DetectorBlockingResult> detect_blocking(
+  bool can_submit() const override { return !pending; }
+  std::optional<nanotrack::DetectorBatch> pending;
+  int initialization_submissions = 0;
+  void submit(
       const nanotrack::ImageView&, const nanotrack::DetectorRequest& request) override {
+    if (pending) throw std::logic_error("fixture detector busy");
+    if (request.purpose == nanotrack::DetectorRequestPurpose::kInitialization)
+      ++initialization_submissions;
     nanotrack::DetectorBatch b;
     b.source_frame_id = request.frame_id; b.source_timestamp_ms = request.timestamp_ms;
     b.request_id = 1; b.generation = request.generation; b.purpose = request.purpose;
     if (recognized) b.candidates = {{{40,30,20,20}, .95F, 2}};
-    return nanotrack::DetectorBlockingResult{1,b};
+    pending = b;
+  }
+  std::optional<nanotrack::DetectorBatch> poll() override {
+    auto result = pending;
+    pending.reset();
+    return result;
   }
 };
 
@@ -137,6 +145,8 @@ void callback_tests(cv::Mat& rgb) {
   info.platform_type=RK_A8; info.rgb_img_size={rgb.cols,rgb.rows};
   info.init_track_box={40,30,20,20}; info.cmd=STATE_INIT_TRACK;
   check(do_tracker_detector(rgb.data,&info,&display), "INIT success keeps true acknowledgement");
+  check(detector_ptr->initialization_submissions == 1 && !detector_ptr->pending,
+        "A8 initialization consumes exactly one asynchronously submitted detection");
   check(g_context->runtime->last_initialization().detector_aligned_seed,
         "callback really takes the detector-defined seed path");
   check(display.width>0, "initial display remains available");
