@@ -1,0 +1,169 @@
+{
+  "camera": {
+    "elapsed_ms": {
+      "n": 552,
+      "mean": 10.40076268115942,
+      "p50": 10.180499999999999,
+      "p95": 12.263,
+      "p99": 12.904,
+      "max": 14.046
+    },
+    "resize_ms": {
+      "n": 552,
+      "mean": 7.522351449275362,
+      "p50": 7.3285,
+      "p95": 9.18,
+      "p99": 9.775,
+      "max": 11.282
+    },
+    "gray_ms": {
+      "n": 552,
+      "mean": 0.08817934782608695,
+      "p50": 0.081,
+      "p95": 0.101,
+      "p99": 0.176,
+      "max": 1.105
+    },
+    "prepare_ms": {
+      "n": 552,
+      "mean": 0.12707427536231883,
+      "p50": 0.112,
+      "p95": 0.164,
+      "p99": 0.632,
+      "max": 1.073
+    },
+    "phase_ms": {
+      "n": 552,
+      "mean": 2.659135869565217,
+      "p50": 2.5065,
+      "p95": 3.328,
+      "p99": 3.997,
+      "max": 4.836
+    },
+    "dispatch_ms": {
+      "n": 552,
+      "mean": 10.485269927536232,
+      "p50": 10.251999999999999,
+      "p95": 12.319,
+      "p99": 13.417,
+      "max": 16.523
+    }
+  },
+  "episodes": [
+    {
+      "episode": "1",
+      "tracking_frames": 161,
+      "duration_s": 6.053697,
+      "fps": 26.430130216295925,
+      "callback_ms": {
+        "n": 161,
+        "mean": 29.84444099378882,
+        "p50": 29.797,
+        "p95": 31.472,
+        "p99": 34.018,
+        "max": 34.051
+      },
+      "interval_ms": {
+        "n": 160,
+        "mean": 37.83560625,
+        "p50": 37.3455,
+        "p95": 40.706,
+        "p99": 49.779,
+        "max": 50.111
+      },
+      "interval_over50ms": 1,
+      "interval_over100ms": 0,
+      "returns": {
+        "1": 161
+      },
+      "init_ms": 174.844
+    },
+    {
+      "episode": "2",
+      "tracking_frames": 275,
+      "duration_s": 10.424305,
+      "fps": 26.28472593616553,
+      "callback_ms": {
+        "n": 275,
+        "mean": 29.819338181818182,
+        "p50": 29.772,
+        "p95": 31.339,
+        "p99": 33.356,
+        "max": 34.971
+      },
+      "interval_ms": {
+        "n": 274,
+        "mean": 38.044908759124084,
+        "p50": 37.2935,
+        "p95": 44.636,
+        "p99": 51.576,
+        "max": 51.85
+      },
+      "interval_over50ms": 7,
+      "interval_over100ms": 0,
+      "returns": {
+        "1": 275
+      },
+      "init_ms": 159.72
+    },
+    {
+      "episode": "3",
+      "tracking_frames": 116,
+      "duration_s": 4.340891,
+      "fps": 26.492257004379976,
+      "callback_ms": {
+        "n": 116,
+        "mean": 29.91606896551724,
+        "p50": 29.7305,
+        "p95": 32.101,
+        "p99": 35.186,
+        "max": 37.238
+      },
+      "interval_ms": {
+        "n": 115,
+        "mean": 37.746878260869565,
+        "p50": 37.235,
+        "p95": 40.629,
+        "p99": 49.339,
+        "max": 49.781
+      },
+      "interval_over50ms": 0,
+      "interval_over100ms": 0,
+      "returns": {
+        "1": 116
+      },
+      "init_ms": 141.767
+    }
+  ],
+  "files_sha256": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/stderr.log": "3073c4aa4b3698f5a2a204eeca829d8c6835983cd3acdd24cb1922dc2ec3d0da",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/inputs.sha256": "d603a181f4deafd1358176d64a42f994e846378b60af8be7582cfb91778a683d",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/runtime.txt": "a0f5291b0120a3311c31e80124805a2c9d607fd424eacfe32b7c658e9c23843b",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/parameters.txt": "cffcfab9c3149a4d0bb3e283e94507ac4e6eb93e10d8ba8a5835ceb439b7a04f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/stdout.log": "b72f11383fd08a746d307081c37266564780a09a0142ad9d19abf724caba05e0",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/input-check.log": "1dd05fb446d9a5c7b01da0de760ad046c4b97250bea709aee42bc21088c191f9",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/frames.csv": "cb7c252fb37c41064ec6f73507a75512014b446ff186b0876e140afe6cba76db",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/debug/events.log": "4bb9891dccc88f480fb858fe90be613f6ec9bb2cbdc4126bf345ad38402e921c"
+  },
+  "boundary": "User manually started, reported complete and confirmed manual stop; final logs fetched after exit, same hashes as initial snapshot.552 DO_TRACK plus3 INIT frames. No sensor frame ID, dense truth or recognized-object association acceptance.",
+  "tracking_phase": {
+    "TRACKING": 555
+  },
+  "target_class_status": {
+    "UNKNOWN": 555
+  },
+  "camera_valid": {
+    "1": 552
+  },
+  "camera_reasons": {
+    "REGISTERED": 552
+  },
+  "guide_applied": {
+    "0": 552
+  },
+  "runtime_ms_mean": 18.3588809057971,
+  "tracker_ms_mean": 18.194457014492755,
+  "weighted_callback_ms": 29.84698731884058,
+  "pooled_fps_excluding_episode_gaps": 26.370278189142912,
+  "warnings": "Host stdout has canvas update and RGA_BLIT Invalid argument messages; no AI exception/error observed, all552 callbacks returnedtrue. Do not claim entire host log error-free or attribute warnings to this optimization without comparison."
+}

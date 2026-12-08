@@ -1,12 +1,34 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`camera_performance_candidate_installed_waiting_manual_callback_test`
-- 最近核对：`2026-12-08T23:18:53+08:00`
+- 任务状态：`camera_overlap_v2_manual_test_26fps_not_30fps`
+- 最近核对：`2026-12-08T23:57:13+08:00`
 - 核对分支/工作树：`codex/a8-camera-performance-20261208` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
-- 部署目标及实际消费源码：`main@3eef0b599782bc428dc91161f470824744635f5a`，HTTPS ls-remote 已确认与 GitHub main 一致。
-- 责任边界：用户要求最新算法独立部署并提供手动启动命令；已通过 1.103 WSL 完成交叉编译和独立安装，静态预检通过；保留原程序运行，等待用户手动启动及测试。
+- 部署目标及实际消费源码：本任务 `ad507104acac99313f650db02ecd7b4055bc40b2`；算法基线 `main@3eef0b599782bc428dc91161f470824744635f5a`。
+- 责任边界：第二版独立安装及用户手动测试完成，实测26.3～26.5FPS；用户确认已手动停止。未达30FPS，未合main/推送或变更生产契约。
 
 
+
+## 2026-12-08T23:57:13+08:00 第二版人工回调验证完成：约26.4FPS，未达30FPS
+
+- 用户手动启动并回复已测，实际程序哈希与93694ed候选一致，参数OVERLAP/WORKER/FAST_RESIZE/CAMERA均1，CONTROL_LIMIT/DEBUG_IMAGES均0。日志 `manual-limit-0-1579-7512`；三次点选分别161/275/116跟踪回调，6.05/10.42/4.34秒，26.430/26.285/26.492FPS。552次回调均值29.85ms，间隔约37.9ms，最大51.85ms，无超过100ms间隔。第一版约25FPS、31.8ms，仅不同现场运行对比，不是同输入配对A/B。
+- 相机内部均值10.401ms（resize7.522、phase2.659），含派发/颜色转换重叠区间10.485ms；runtime18.359ms、tracker18.194ms。重叠期间资源竞争使相机单项比第一版8.13ms慢，完整回调仍约快2ms；两阶段已重叠，不能额外再叠加颜色转换时间。回调外约8ms仍存在，不能认为逐帧30FPS已经恢复。
+- 555行含3次初始化全部TRACKING/UNKNOWN；552次配准有效、REGISTERED、线程亲和错误0，全部返回true。实例关联guide全部未应用，本次不能验证可识别目标补偿效果或目标身份准确率。日志有宿主canvas/RGA_BLIT参数报错，未见算法异常，不能泛称整个宿主无报错。无传感器帧号，FPS仅回调起点统计。
+- 用户明确确认测试后手动停程序；最终日志和初次快照八项哈希一致，非意外退出。frames.csv SHA-256 `cb7c252fb37c41064ec6f73507a75512014b446ff186b0876e140afe6cba76db`，stderr `3073c4aa4b3698f5a2a204eeca829d8c6835983cd3acdd24cb1922dc2ec3d0da`。完整事件、环境、配置身份和测量边界见 `docs/deployments/rk3588-a8-camera-overlap-ad50710-20261208/manual-7512-timing.json`，原文件保留在本工作树artifacts同名目录manual-7512-final。
+
+### Handoff
+
+- 协调/Debug应接收源码ad50710与本提交的独立安装/实测记录：第二版实际小幅提速到26.4FPS，30FPS目标仍未达成；用户已手动停止。未合main/推送，不自动升级生产handoff。后续若继续优化，需区分颜色转换/配准内存竞争、18.4ms跟踪和约8ms宿主回调外间隔，避免仅看camera_ms。
+
+## 2026-12-08T23:54:31+08:00 用户确认手动重启；第二版恢复验证并独立安装
+
+- 实际消费本任务已提交源码 `ad507104acac99313f650db02ecd7b4055bc40b2`，工作树/分支同上。重新核对四上游头仍为291e62d/6b927bc/742b1f2/23ec614；未消费其他任务新候选，未改STATUS/契约。用户明确确认上次重启为手动，本轮恢复独立探针验证，不将其归因为程序崩溃。
+- 当前吊舱上同SDK相机单测exit0，45次变换位移/response/有效性差异0。预热5次后40次统计：专用线程并行缩图3.834ms、phase2.595ms、含派发7.438ms；RGB重叠模式联合区间9.874ms，其中resize6.315ms、phase2.697ms。后者包含正常颜色转换且存在资源竞争，不能直接与前者相减推断完整回调收益。单帧素材是此前用户已授权的158s截图放大4K，非传感器原始4K；完整视频未上传。
+- WSL独立SDK构建 `BUILD_JOBS=4 ./run.sh --platform A8 --no-install` 成功，原SDK源码/旧程序/库哈希不变。新程序SHA-256 `93694ed10c68e377294ee4a01aca88603615b6cf988b4bdab7622a9c0cfd9218`，包 `2ff6c7d3d337fefefe18997db3c3a2a1ef43ee8c0b292fde6930ded598ea8a41`。独立目录 `/app/nanotrack_rk3588_camera_overlap_ad50710_20261208`；配置/七项模型复用重新校验的既有main3eef0b5工件，A8库仍fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040。
+- 上传、payload/模型校验、ldd、loader verify、start-test --check均通过，预检目录 `log/preflight-limit-0-1324-5317`。保留原程序PID1537，没有启动候选或发送跟踪控制。已给用户手动切换和约10秒点选步骤，实际回调/FPS待验证。完整路径、输入和输出哈希见 `docs/deployments/rk3588-a8-camera-overlap-ad50710-20261208/deployment.json`。
+
+### Handoff
+
+- 协调/Debug接收ad50710及本记录提交：第二版独立组件通过、已编译安装、待用户闭环；上一版约25FPS不转借给本版。保留正式handoff不可用，未合main/推送。下一步读取本版实际回调频率/分段耗时/异常及日志身份，不能只凭独立探针宣称逐帧达标。
 
 ## 2026-12-08T23:31:35+08:00 第二步候选主机通过；吊舱重启打断独立测时
 
