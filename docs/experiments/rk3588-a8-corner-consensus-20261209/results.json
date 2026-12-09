@@ -1,0 +1,557 @@
+{
+  "recorded_at": "2026-12-09T21:48:25+08:00",
+  "branch": "codex/a8-corner-consensus-offline-20261209",
+  "worktree": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking",
+  "base_commit": "45477ad840b566a200cfb4607e3a51d6ff04b58d",
+  "source_commit": "9668e92d1e3f62e7320f0ca8d278b672c00438a3",
+  "input_source_commit": "17d8b9b2d2c9004e95311cbb76955fac1ff0a688",
+  "input_run": "manual-limit-0-1078-6074",
+  "input_manifest": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-capture-20261209/manual-6074/remote.sha256",
+  "input_manifest_sha256": "5f95f0190db67a0daa9f69d2809bcb367e26278e0cb0086962497faca5824268",
+  "input_verification": "local450/450 match original remote manifest; independent board replay442/442 image+captureCSV hashes match local; no changes to inputs",
+  "source_archive_sha256": "d32ee6106b83ff0ee4c1e0c1f4a3c3709c937ccf1772aef0af32cbba9debfb15",
+  "board_program_sha256": "546d2f7927203e9a0f6b69594eba7b554af40dec5bf5044f12e5d72d9610cc76",
+  "board_unit_sha256": "c82f54c2fee152de6fdb1b176efa00174a5debf781812ea65b83b6881738f830",
+  "sdk_library_sha256": "fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040",
+  "board": {
+    "host": "ok3588 192.168.2.119",
+    "kernel": "5.10.66 #10 SMP Mon Aug19 2024",
+    "opencv": "A8 SDK static OpenCV3.4.15",
+    "cpu": 4,
+    "opencv_threads": 8,
+    "rk_runtime_driver": "not used; CPU image processing only",
+    "viewlink_app": "none running before/after; no app start/stop or replacement"
+  },
+  "validation": {
+    "host": "4/4 relevant CTest PASS0.15s; final single test_corner_consensus exit0 after formatting-only warning cleanup",
+    "pod": "independent unit exit0; 441 images,436 pairs,3 passes per policy; stable decisions across3 passes",
+    "host_pod_decision_mismatch": 0,
+    "host_pod_max_output_difference_px": 0.003376834285577153,
+    "recomputed_full_vs_recorded_max_difference_px": 9.485000482066172e-09,
+    "full_logged_comparable_pairs": 415
+  },
+  "host_results": {
+    "2": {
+      "pairs": 436,
+      "crop_accepted": 226,
+      "fallback": 210,
+      "moving": 102,
+      "moving_crop_accepted": 13,
+      "crop_vs_full_delta": {
+        "n": 226,
+        "mean": 1.745787001694904,
+        "p50": 0.835862337246,
+        "p95": 6.25608330037,
+        "max": 16.0434843962
+      },
+      "bad20": [],
+      "reference_invalid_but_crop_valid": [],
+      "reasons": {
+        "CORNER_CONSENSUS": 226,
+        "INSUFFICIENT_TEXTURE": 174,
+        "NO_CONSENSUS": 36
+      },
+      "timing": {
+        "reference_ms": {
+          "n": 1308,
+          "mean": 1.1429211819571865,
+          "p50": 1.1316565,
+          "p95": 1.23258,
+          "max": 1.706426
+        },
+        "texture_ms": {
+          "n": 1308,
+          "mean": 0.3782683264525994,
+          "p50": 0.371687,
+          "p95": 0.418978,
+          "max": 0.68959
+        },
+        "crop_ms": {
+          "n": 1308,
+          "mean": 1.529523146788991,
+          "p50": 2.4068585000000002,
+          "p95": 2.880351,
+          "max": 4.727229
+        },
+        "fallback_ms": {
+          "n": 1308,
+          "mean": 0.5509501207951071,
+          "p50": 0.0,
+          "p95": 1.189105,
+          "max": 1.749359
+        },
+        "total_ms": {
+          "n": 1308,
+          "mean": 2.4588099258409786,
+          "p50": 2.7847135,
+          "p95": 3.945331,
+          "max": 6.446556
+        }
+      },
+      "per_episode": {
+        "1": {
+          "n": 62,
+          "crop": 7,
+          "moving_crop": 0
+        },
+        "2": {
+          "n": 138,
+          "crop": 14,
+          "moving_crop": 4
+        },
+        "3": {
+          "n": 99,
+          "crop": 76,
+          "moving_crop": 3
+        },
+        "4": {
+          "n": 137,
+          "crop": 129,
+          "moving_crop": 6
+        }
+      }
+    },
+    "3": {
+      "pairs": 436,
+      "crop_accepted": 103,
+      "fallback": 333,
+      "moving": 102,
+      "moving_crop_accepted": 0,
+      "crop_vs_full_delta": {
+        "n": 103,
+        "mean": 0.5662704962804699,
+        "p50": 0.467176479082,
+        "p95": 1.21082802477,
+        "max": 4.11699677088
+      },
+      "bad20": [],
+      "reference_invalid_but_crop_valid": [],
+      "reasons": {
+        "INSUFFICIENT_TEXTURE": 306,
+        "NO_CONSENSUS": 27,
+        "CORNER_CONSENSUS": 103
+      },
+      "timing": {
+        "reference_ms": {
+          "n": 1308,
+          "mean": 1.1429211819571865,
+          "p50": 1.1316565,
+          "p95": 1.23258,
+          "max": 1.706426
+        },
+        "texture_ms": {
+          "n": 1308,
+          "mean": 0.3775684166666667,
+          "p50": 0.369459,
+          "p95": 0.4249,
+          "max": 0.638302
+        },
+        "crop_ms": {
+          "n": 1308,
+          "mean": 1.1050742041284403,
+          "p50": 9.2e-05,
+          "p95": 3.843076,
+          "max": 4.593617
+        },
+        "fallback_ms": {
+          "n": 1308,
+          "mean": 0.8786033891437309,
+          "p50": 1.129678,
+          "p95": 1.221914,
+          "max": 1.88263
+        },
+        "total_ms": {
+          "n": 1308,
+          "mean": 2.3613151032110093,
+          "p50": 1.529832,
+          "p95": 4.992325,
+          "max": 5.638375
+        }
+      },
+      "per_episode": {
+        "1": {
+          "n": 62,
+          "crop": 0,
+          "moving_crop": 0
+        },
+        "2": {
+          "n": 138,
+          "crop": 0,
+          "moving_crop": 0
+        },
+        "3": {
+          "n": 99,
+          "crop": 0,
+          "moving_crop": 0
+        },
+        "4": {
+          "n": 137,
+          "crop": 103,
+          "moving_crop": 0
+        }
+      }
+    }
+  },
+  "pod_results": {
+    "2": {
+      "pairs": 436,
+      "crop_accepted": 226,
+      "fallback": 210,
+      "moving": 102,
+      "moving_crop_accepted": 13,
+      "crop_vs_full_delta": {
+        "n": 226,
+        "mean": 1.7457870163173934,
+        "p50": 0.835862537531,
+        "p95": 6.2560811099,
+        "max": 16.0434817726
+      },
+      "bad20": [],
+      "reference_invalid_but_crop_valid": [],
+      "reasons": {
+        "CORNER_CONSENSUS": 226,
+        "INSUFFICIENT_TEXTURE": 174,
+        "NO_CONSENSUS": 36
+      },
+      "timing": {
+        "reference_ms": {
+          "n": 1308,
+          "mean": 2.5550988272171256,
+          "p50": 2.554709,
+          "p95": 2.568125,
+          "max": 2.589417
+        },
+        "texture_ms": {
+          "n": 1308,
+          "mean": 0.371320249235474,
+          "p50": 0.3712915,
+          "p95": 0.380625,
+          "max": 0.404834
+        },
+        "crop_ms": {
+          "n": 1308,
+          "mean": 3.393468861620795,
+          "p50": 5.483625,
+          "p95": 5.535834,
+          "max": 8.180376
+        },
+        "fallback_ms": {
+          "n": 1308,
+          "mean": 1.2384401995412844,
+          "p50": 0.0,
+          "p95": 2.586792,
+          "max": 2.617126
+        },
+        "total_ms": {
+          "n": 1308,
+          "mean": 5.003360658256881,
+          "p50": 5.861917,
+          "p95": 8.380168,
+          "max": 11.102584
+        }
+      },
+      "per_episode": {
+        "1": {
+          "n": 62,
+          "crop": 7,
+          "moving_crop": 0
+        },
+        "2": {
+          "n": 138,
+          "crop": 14,
+          "moving_crop": 4
+        },
+        "3": {
+          "n": 99,
+          "crop": 76,
+          "moving_crop": 3
+        },
+        "4": {
+          "n": 137,
+          "crop": 129,
+          "moving_crop": 6
+        }
+      }
+    },
+    "3": {
+      "pairs": 436,
+      "crop_accepted": 103,
+      "fallback": 333,
+      "moving": 102,
+      "moving_crop_accepted": 0,
+      "crop_vs_full_delta": {
+        "n": 103,
+        "mean": 0.5662706031314922,
+        "p50": 0.467178588529,
+        "p95": 1.21082754753,
+        "max": 4.11700112968
+      },
+      "bad20": [],
+      "reference_invalid_but_crop_valid": [],
+      "reasons": {
+        "INSUFFICIENT_TEXTURE": 306,
+        "NO_CONSENSUS": 27,
+        "CORNER_CONSENSUS": 103
+      },
+      "timing": {
+        "reference_ms": {
+          "n": 1308,
+          "mean": 2.5550988272171256,
+          "p50": 2.554709,
+          "p95": 2.568125,
+          "max": 2.589417
+        },
+        "texture_ms": {
+          "n": 1308,
+          "mean": 0.37086021712538225,
+          "p50": 0.370417,
+          "p95": 0.37975,
+          "max": 0.394625
+        },
+        "crop_ms": {
+          "n": 1308,
+          "mean": 2.442281109327217,
+          "p50": 0.0,
+          "p95": 8.260293,
+          "max": 8.303168
+        },
+        "fallback_ms": {
+          "n": 1308,
+          "mean": 1.9699248845565749,
+          "p50": 2.5760005,
+          "p95": 2.595542,
+          "max": 2.616542
+        },
+        "total_ms": {
+          "n": 1308,
+          "mean": 4.783222529051987,
+          "p50": 2.958959,
+          "p95": 10.749376,
+          "max": 11.173459
+        }
+      },
+      "per_episode": {
+        "1": {
+          "n": 62,
+          "crop": 0,
+          "moving_crop": 0
+        },
+        "2": {
+          "n": 138,
+          "crop": 0,
+          "moving_crop": 0
+        },
+        "3": {
+          "n": 99,
+          "crop": 0,
+          "moving_crop": 0
+        },
+        "4": {
+          "n": 137,
+          "crop": 103,
+          "moving_crop": 0
+        }
+      }
+    }
+  },
+  "additional_results": {
+    "2": {
+      "trajectory_vs_full_reference": {
+        "1": {
+          "max": 7.895642903871667,
+          "end": 0.0,
+          "frame": "9",
+          "xy": [
+            7.835970759727706,
+            0.9688855031175798
+          ]
+        },
+        "2": {
+          "max": 60.730180641057416,
+          "end": 60.730180641057416,
+          "frame": "92",
+          "xy": [
+            -59.79879720966524,
+            10.595220289017
+          ]
+        },
+        "3": {
+          "max": 47.303531078666786,
+          "end": 47.303531078666786,
+          "frame": "504",
+          "xy": [
+            1.7696596630178663,
+            -47.2704173578728
+          ]
+        },
+        "4": {
+          "max": 94.08930247168142,
+          "end": 92.3899533550452,
+          "frame": "638",
+          "xy": [
+            -60.26041516684312,
+            -72.25980351154617
+          ]
+        }
+      },
+      "fast_reference_frames": 102,
+      "fast_crop_frames": 13,
+      "fallback_fraction": 0.481651376146789,
+      "remaining_average_preprocessing_budget_ms_using_historical_resize": 1.3723436496870303,
+      "budget_boundary": "Illustrative only: prior actual full resize7.3707ms from another run/environment. Positive value is maximum average corner preprocessing cost to break even, not measured end-to-end benefit; ignores contention/dispatch/frequency differences.",
+      "full_invalid_output_invalid": 13,
+      "validity_mismatch": 0,
+      "examples": [
+        {
+          "frame": "34",
+          "fallback": "1",
+          "reason": "INSUFFICIENT_TEXTURE",
+          "texture_mask": "0",
+          "attempted": "0",
+          "output_dx": "325.435935847",
+          "output_dy": "114.665085284",
+          "reference_dx": "325.435935847",
+          "reference_dy": "114.665085284"
+        },
+        {
+          "frame": "441",
+          "fallback": "1",
+          "reason": "INSUFFICIENT_TEXTURE",
+          "texture_mask": "0",
+          "attempted": "0",
+          "output_dx": "0.387492719513",
+          "output_dy": "172.421244917",
+          "reference_dx": "0.387492719513",
+          "reference_dy": "172.421244917"
+        },
+        {
+          "frame": "546",
+          "fallback": "1",
+          "reason": "NO_CONSENSUS",
+          "texture_mask": "13",
+          "attempted": "3",
+          "output_dx": "-15.1991780658",
+          "output_dy": "-96.5566647901",
+          "reference_dx": "-15.1991780658",
+          "reference_dy": "-96.5566647901"
+        }
+      ]
+    },
+    "3": {
+      "trajectory_vs_full_reference": {
+        "1": {
+          "max": 0.0,
+          "end": 0.0,
+          "frame": null
+        },
+        "2": {
+          "max": 0.0,
+          "end": 0.0,
+          "frame": null
+        },
+        "3": {
+          "max": 0.0,
+          "end": 0.0,
+          "frame": null
+        },
+        "4": {
+          "max": 10.271402499800221,
+          "end": 8.525395446423792,
+          "frame": "638",
+          "xy": [
+            -7.1129296103041,
+            -7.4099893165753885
+          ]
+        }
+      },
+      "fast_reference_frames": 102,
+      "fast_crop_frames": 0,
+      "fallback_fraction": 0.7637614678899083,
+      "remaining_average_preprocessing_budget_ms_using_historical_resize": -0.48687430132663767,
+      "budget_boundary": "Illustrative only: prior actual full resize7.3707ms from another run/environment. Positive value is maximum average corner preprocessing cost to break even, not measured end-to-end benefit; ignores contention/dispatch/frequency differences.",
+      "full_invalid_output_invalid": 13,
+      "validity_mismatch": 0,
+      "examples": [
+        {
+          "frame": "34",
+          "fallback": "1",
+          "reason": "INSUFFICIENT_TEXTURE",
+          "texture_mask": "0",
+          "attempted": "0",
+          "output_dx": "325.435935847",
+          "output_dy": "114.665085284",
+          "reference_dx": "325.435935847",
+          "reference_dy": "114.665085284"
+        },
+        {
+          "frame": "441",
+          "fallback": "1",
+          "reason": "INSUFFICIENT_TEXTURE",
+          "texture_mask": "0",
+          "attempted": "0",
+          "output_dx": "0.387492719513",
+          "output_dy": "172.421244917",
+          "reference_dx": "0.387492719513",
+          "reference_dy": "172.421244917"
+        },
+        {
+          "frame": "546",
+          "fallback": "1",
+          "reason": "NO_CONSENSUS",
+          "texture_mask": "13",
+          "attempted": "3",
+          "output_dx": "-15.1991780658",
+          "output_dy": "-96.5566647901",
+          "reference_dx": "-15.1991780658",
+          "reference_dy": "-96.5566647901"
+        }
+      ]
+    }
+  },
+  "timing_boundary": "O2; resident pre-resized320x180 gray tiles only. Disk IO,4K crop/resize/color conversion, capture IO, model/callback/servo omitted. No actual full-loop FPS claim. Explicit texture time includes both previous/current descriptors.",
+  "effect_boundary": "Full-frame translation is a reference, not ground-truth. Cumulative differences integrate candidate-minus-reference within contiguous valid segments with resets at breaks. Motion>=30 and error>20 are reporting filters only. Dataset indoor4selections; no true target tracking replay.",
+  "conclusion": "Both policies reject previously observed false-nearzero crop cases via full fallback;2vote accepts51.8% but cumulative difference94.09px,3vote accepts23.6% and max10.27px. At >=30px motion only13/102 and0/102 accept crops. Computation increases vs full small-image baseline; no demonstrated end-to-end benefit; not suitable for promotion as-is.",
+  "handoff": "Coordinator/Debug consume9668e92 plus this results record only as offline experiment. No A8 adapter change or viewlink deployment, no main merge/push, STATUS/contract unchanged.",
+  "commands": [
+    "cmake --build /tmp/nt-a8-latest-20261208-host -j4",
+    "ctest --test-dir /tmp/nt-a8-latest-20261208-host -R corner_|a8_adapter --output-on-failure",
+    "replay_corner_consensus artifacts/a8-corner-capture-20261209/manual-6074/debug/corners 3 1",
+    "bash /home/wjm/a8-corner-consensus-9668e92-20261209/build-wsl.sh",
+    "/tmp/nt-corner-consensus-unit-9668e92",
+    "cd /app/nanotrack_rk3588_corner_capture_17d8b9b_20261209/log/manual-limit-0-1078-6074; /tmp/nt-corner-consensus-9668e92 debug/corners 3 8 4"
+  ],
+  "artifacts_sha256": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/build-final.log": "9cb62c0275c094ac6394775e7616bbf66cabcdff489f8d60cc1464e7d2bc4515",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/build-o2.log": "b3e937d4a05d242b437e14ee0966eee6ba12edda1e1518ff3e8f24b95263d7f8",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/build-wsl.sh": "e51ebc36a050aa24df132c543ec6db0271836eac0e79f53544faf4db93c9053b",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/build.log": "3448c65bfbd2c0850ca5321318a2ceec9a4835c5a624af8b1db566df6e134e6a",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/build.sha256": "848c31823efac1ea8cb470015952cb2dddacd6bc03fc9e4b4c2d285c37479f22",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/host-default-build.csv": "a7cb9ae5d95c9d970608f2e407605b8c4bf589dc128e181d80cc69480d33fcd4",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/host-default-build.summary.json": "39eb49f4fb34ef929bba57a298dbb27ae71e83b1f159c7b373bb50fcab251e21",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/host-summary.txt": "34c3229f36b6891ba23394a5b384fceb64a252360503297993ba3615a857a95f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/host.csv": "6b94c4fbcc55eb36cd72c852203108cf230b9e4230efd057a1178e802b588202",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/host.extra.json": "4fa5677b26486f80eef14bf0b4a96e591c72cd25394daa0c1ebb43090032fb86",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/host.log": "14459fc8f1e2bfe7818cbb96c2c0e1fdde8f34443e022280f1ccfd498fcd2394",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/host.summary.json": "79930a5f9b690fb69e551e8ee7a90436fb92c89626fa1302f861b400ba7f0073",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/pod-inputs.sha256": "18c29f53564553991b0ffab5c83fda4a01e9bb9c76aa20aef48649d4acef5742",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/pod-status.log": "46385159e47b3fb6a53ba580bb4148e2847abdcf22b5ad66c4c31d36c8fc522c",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/pod-summary.txt": "427503e55e3f70f04425423cd82a87545ed7084aecf05835fb35bae9aa804a17",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/pod.csv": "60e3c2607ee17e156d665db8ff946b3c56ca13761496e09552b32ba77dffba9f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/pod.extra.json": "316e1129b185e78c3687326b03296ccffff98c9cf0ec4000ab380655ce8f41a9",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/pod.log": "8465c03c41e3399cadc89252fb82080aab42e70dcbe5f2fed75777ff6f20257f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/pod.summary.json": "c9867a673a725d6c6637fe5cb6c1a711a20803fdf6110d7301db56a12eb82408",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/replay": "546d2f7927203e9a0f6b69594eba7b554af40dec5bf5044f12e5d72d9610cc76",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/replay-build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/source-9668e92.tar.gz": "d32ee6106b83ff0ee4c1e0c1f4a3c3709c937ccf1772aef0af32cbba9debfb15",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/summarize.py": "8a8c2b5a83e2541b005876e5567ccea23a2b20446a639552ef7e5968f969f97f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/tests-o2.log": "6ca5baa5bbb2bf5f91f3c2b2596dccd066e4dfe787fb82c3cd2dffe50296e9e9",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/tests.log": "18986f7557e2cb1ffb2d06e01420b71cc2abdb31aac2b981fb8e3cf81d3ce296",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/trajectory.py": "11e983a6289631f06dfe61d8eafb228bf868a6220dbf978904bda877f0024c1d",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/unit": "c82f54c2fee152de6fdb1b176efa00174a5debf781812ea65b83b6881738f830",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-consensus-20261209/unit-build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "host_executables_sha256": {
+    "/tmp/nt-a8-latest-20261208-host/replay_corner_consensus": "0002df55bf4c51af89d81cb5f9d6f65722f1f066319979696ae395614575ad23",
+    "/tmp/nt-a8-latest-20261208-host/test_corner_consensus": "d4a9909a0c5a157830f0b01af8dfd2bda22629026f3f9a410318bccb9d4d5513"
+  }
+}
