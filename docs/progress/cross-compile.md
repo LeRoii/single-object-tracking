@@ -1,12 +1,23 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`corner_consensus_offline_evaluated_not_promoted`
-- 最近核对：`2026-12-09T21:48:25+08:00`
-- 核对分支/工作树：`codex/a8-corner-consensus-offline-20261209` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
-- 当前实验实际消费源码：`9668e92d1e3f62e7320f0ca8d278b672c00438a3`，输入来自17d8b9b候选manual6074。
-- 责任边界：四角多区域一致性候选仅离线验证；已完成主机和RK3588独立小图测时，尚无4K端到端收益，不接入A8/不部署viewlink。
+- 任务状态：`exact_full_frame_preprocess_evaluated_not_integrated`
+- 最近核对：`2026-12-09T22:16:25+08:00`
+- 核对分支/工作树：`codex/a8-fused-preprocess-20261209` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 当前实验实际消费源码：`e0786bd3059304b78613c14c977dac100422ec38`；对照历史 `e5d3d44c00d9af574843c6693bfa4e75acd23cc5` / `7a4662460789319d8908181ae7fc9ce19c7d0b50`。
+- 责任边界：整幅RGB->BGR/AREA合并及线程调度仅独立工具验证，像素完全一致；未接入A8、未部署/启停viewlink，未证明实际30FPS。
 
+## 2026-12-09T22:16:25+08:00 整幅合并预处理独立验证完成，4线程节省约0.7~0.9ms
 
+- 最终消费e0786bd3059304b78613c14c977dac100422ec38，源码包ef77e13c3e3a375cb618cebafe23fc3da3fd528c9c7baa04a67cd0a32227b53b。独立unit SHA6a532c1dd84a2fe3db8216f69ccca834c6e09d1d6265140762538a4ad504cee5，benchmark SHA8bbd984caf4f624b1b535569acce560452fbf9958db905ed32558829ca35a204。编译机1.101，吊舱2.119，OpenCV3.4.15、GCC10.3 -O2；未链接libviewlink/RKNN、未加载模型。
+- 主机相关3/3通过，最终扩展两种内核单测通过；ARM streamed/tiled×1..4线程，随机/极值/全部累加值/stride/回退/别名/输入保留/调用者亲和性全部通过。三版各198帧×6方案的BGR/小RGB/灰度逐像素一致，配准valid/epoch一致、CSV记录的累计x/y/response差0。输入是已获授权2:38单帧放大4K并生成平移序列，不能当真实传感器回放或跟踪效果证明。
+- 最终180计时帧/方案：原重叠7.659ms（P95 8.514）；仅颜色移大核7.237ms（P95 7.593）；合并1/2/3/4线程11.314/7.772/6.906/6.745ms，4线程P95 6.803。最终4线程节省0.913ms/11.9%，首版节省0.727ms/9.7%。仅移颜色在三组有快有慢，未见稳定收益；分块版多线程较慢，最终保留两种内核并默认streamed。
+- 计时包含完整4K BGR写出、整幅AREA/灰度/相位及线程等待；不含输入生成、校验/写日志、跟踪/NPU/宿主开销。当前独立基准不能直接代入现场10.485ms配准重叠区间；约0.9ms收益不足以证明现场约4.6ms缺口已消除，未宣称30FPS。
+- 原始数据路径artifacts/a8-fused-preprocess-20261209，最终CSV final/pod.csv SHA f051d271412d19f3335c12cb471a5c1e93d646cf7a77e95e54d14f9800be5a2b，stderr SHA526d522f2e16a7f29352e447dcdeb412ae2ee815ed516de13a49d4a7080e9387。全部提交/输入/编译/库/二进制/日志哈希、命令、分段统计和环境见docs/experiments/rk3588-a8-fused-preprocess-20261209/results.json及README。
+- 最后只读核对viewlink_app无进程，stock SHA46325de3...与原有证据一致。未改A8适配源码、宿主库、算法输入、配置/模型、跟踪门槛；未部署/启停跟踪程序、未合main/push。四上游头291e62d/6b927bc/742b1f2/23ec614复核未变，无新结果消费。
+
+### Handoff
+
+- 协调/Debug需接收e0786bd及本结果记录：独立合并4线程具备像素等价与小幅实测提速证据，但A8实际回调/NPU竞争和30FPS仍未验证；不得自动升级为生产交付或覆盖已部署程序。后续若用户授权接入，保留原路径开关，先测实际完整回调及分位耗时，不更改配准门或算法输入。STATUS与integration-contract不改。
 
 ## 2026-12-09T22:13:09+08:00 第二版未胜出，保留两种独立内核并默认首版
 
