@@ -11,7 +11,7 @@ void exact(const cv::Mat& a,const cv::Mat& b,const char* why) {
   if(a.size()!=b.size() || a.type()!=b.type() || cv::norm(a,b,cv::NORM_INF)!=0) throw std::runtime_error(why);
 }
 struct Case {
-  explicit Case(int k):kind(k),fused(std::max(1,k-1)) {
+  explicit Case(int k,bool tiled):kind(k),fused(std::max(1,k-1),tiled) {
     camera.configure(true,200,true,true);phase.set_input_rgb(true);
   }
   void run(const cv::Mat& rgb,int frame) {
@@ -44,9 +44,11 @@ struct Case {
   double total_ms=0,color_ms=0,pre_ms=0,phase_ms=0,resize_ms=0,camera_ms=0,response=0;
 };
 int main(int argc,char** argv) {try {
-  if(argc<2) throw std::runtime_error("usage: benchmark fixture.ppm [frames=60] [rounds=3] [cvthreads=8]");
+  if(argc<2) throw std::runtime_error("usage: benchmark fixture.ppm [frames=60] [rounds=3] [cvthreads=8] [kernel=streamed|tiled]");
   int frames=argc>2?std::stoi(argv[2]):60, rounds=argc>3?std::stoi(argv[3]):3,threads=argc>4?std::stoi(argv[4]):8;
   if(frames<10 || rounds<1 || threads<1) throw std::runtime_error("invalid count");
+  std::string kernel=argc>5?argv[5]:"streamed";
+  if(kernel!="streamed" && kernel!="tiled")throw std::runtime_error("invalid kernel");
   cv::setNumThreads(threads);
   std::ifstream in(argv[1],std::ios::binary);std::string magic;int w,h,max;
   in>>magic>>w>>h>>max;in.get();
@@ -63,11 +65,11 @@ int main(int argc,char** argv) {try {
 #endif
   cpu_set_t caller_mask;sched_getaffinity(0,sizeof(caller_mask),&caller_mask);
   std::cerr<<"opencv="<<CV_VERSION<<" cv_threads="<<cv::getNumThreads()<<" caller_cpu="<<sched_getcpu()
-           <<" fixture=BGR_P6_to_RGB workers_mask=4..7 warmup_frames=6 phase_full_frame=320x180\n";
+           <<" kernel="<<kernel<<" fixture=BGR_P6_to_RGB workers_mask=4..7 warmup_frames=6 phase_full_frame=320x180\n";
   std::cout<<"round,frame,case,order,total_ms,color_ms,fused_ms,camera_ms,resize_ms,phase_ms,x,y,response,valid,epoch,pixel_diff\n";
   std::cout<<std::setprecision(12);
   for(int round=0;round<rounds;++round) {
-    std::vector<std::unique_ptr<Case>> cases;for(int k=0;k<6;++k)cases.emplace_back(new Case(k));
+    std::vector<std::unique_ptr<Case>> cases;for(int k=0;k<6;++k)cases.emplace_back(new Case(k,kernel=="tiled"));
     for(int frame=0;frame<frames+6;++frame) {
       // Synthetic translated sequence of the approved real frame, not recorded motion.
       // Include zero, positive/negative and larger displacements; all generation is untimed.

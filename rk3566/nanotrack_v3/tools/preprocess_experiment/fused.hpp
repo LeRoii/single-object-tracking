@@ -15,7 +15,7 @@
 namespace preprocess_experiment {
 class Fused {
  public:
-  explicit Fused(int threads) : count_(threads) {
+  explicit Fused(int threads, bool tiled = false) : count_(threads), tiled_(tiled) {
     if (threads < 1 || threads > 4) throw std::invalid_argument("threads must be 1..4");
     for (int i=0;i<count_;++i) workers_.emplace_back(new nanotrack::SynchronousCameraWorker);
   }
@@ -36,7 +36,10 @@ class Fused {
     int submitted=0;std::exception_ptr error;
     try {
       for (int i=0;i<count_;++i) {
-        workers_[i]->submit([&,i] { rows(rgb,bgr,small,180*i/count_,180*(i+1)/count_,scratch_[i]); });
+        workers_[i]->submit([&,i] {
+          if(tiled_) rows(rgb,bgr,small,180*i/count_,180*(i+1)/count_,scratch_[i]);
+          else rows_streamed(rgb,bgr,small,180*i/count_,180*(i+1)/count_,scratch_[i]);
+        });
         ++submitted;
       }
     } catch (...) { error=std::current_exception(); }
@@ -136,6 +139,7 @@ class Fused {
     }
   }
   int count_;
+  bool tiled_;
   std::array<Scratch,4> scratch_{};
   std::vector<std::unique_ptr<nanotrack::SynchronousCameraWorker>> workers_;
 };

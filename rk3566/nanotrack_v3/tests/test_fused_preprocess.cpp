@@ -25,8 +25,8 @@ int main() { try {
     cv::cvtColor(rgb,expected,cv::COLOR_RGB2BGR);cv::resize(rgb,small,{320,180},0,0,cv::INTER_AREA);
     nanotrack::CameraAreaResize old;old.set_parallel(true);old.resize(rgb,oldsmall);
     equal(small,oldsmall,"current AREA != OpenCV");cv::cvtColor(small,gray,cv::COLOR_RGB2GRAY);
-    for(int n=1;n<=4;++n) {
-      Fused f(n);cv::Mat got,thumb,g;
+    for(int kernel=0;kernel<2;++kernel) for(int n=1;n<=4;++n) {
+      Fused f(n,kernel==1);cv::Mat got,thumb,g;
       require(f.run(rgb,got,thumb),"not specialized");
       equal(got,expected,"BGR mismatch");equal(thumb,small,"AREA mismatch");
       cv::cvtColor(thumb,g,cv::COLOR_RGB2GRAY);equal(g,gray,"gray mismatch");
@@ -41,6 +41,6 @@ int main() { try {
   bool rejected=false;try {f.run(odd,odd,s);} catch(const std::invalid_argument&){rejected=true;}
   require(rejected,"alias not rejected");
   sched_getaffinity(0,sizeof(after),&after);require(CPU_EQUAL(&before,&after),"caller affinity changed");
-  std::cout<<"PASS patterns=5 workers=1..4 all_sums=0..36720 strided/reuse/fallback/alias/input/affinity exact\n";
+  std::cout<<"PASS kernels=streamed,tiled patterns=5 workers=1..4 all_sums=0..36720 strided/reuse/fallback/alias/input/affinity exact\n";
   return 0;
 } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 1; } }

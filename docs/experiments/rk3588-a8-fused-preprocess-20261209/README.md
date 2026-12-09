@@ -23,3 +23,8 @@
 独立交叉编译：沿用A8 SDK工具链/静态OpenCV3.4.15，`-std=c++17 -O2 -Wall -Wextra`，链接opencv_imgproc/opencv_core/ade/ittnotify/tegra_hal/pthread/dl/z；不链接宿主libviewlink或RKNN，不产生viewlink_app。
 
 吊舱：只在/tmp上传独立可执行和已获授权的同一帧，先运行单测，再运行 `benchmark input.ppm 60 3 8`。不得启动或停止跟踪程序；本实验不证明完整回调达到30FPS或跟踪效果。最终源码、二进制、原始日志、环境及测量值见 results.json。
+
+
+## 保留选择
+
+第二版寄存器分块只改善1/2线程，3/4线程反而慢于首版。最终工具默认`streamed`（首版逐行累加），保留`tiled`作为可复现实验；benchmark最后一个可选参数选择内核。两版都逐像素一致，不能因减少理论内存读写就推断更快。最终单测遍历两种内核及四种线程数。
