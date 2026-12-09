@@ -61,6 +61,30 @@ class CameraInput {
     return pending_result_;
   }
 
+  // Synchronous, same-frame precomputed full-frame RGB thumbnail. Shares the
+  // exact continuity state with the original path; no stale thumbnail is kept.
+  std::optional<nanotrack::CameraTranslation> process_rgb_small(
+      const cv::Mat& small, cv::Size source_size, std::int64_t time, bool initialize) {
+    if (pending_) throw std::logic_error("camera frame already pending");
+    return compute([&]() -> std::optional<nanotrack::CameraTranslation> {
+      if (!enabled_) { reason_="DISABLED"; return std::nullopt; }
+      const bool discontinuity=!last_time_ || time<=*last_time_ ||
+          time-*last_time_>max_gap_ms_ || size_!=source_size;
+      nanotrack::CameraTranslation sample;
+      if (initialize || discontinuity) {
+        motion_.reset_rgb_small(small,source_size);
+        sample=motion_.reference();
+        reason_=sample.valid ? "INITIAL_REFERENCE" : "INVALID_REFERENCE";
+        if (!initialize) { sample.valid=false;reason_="INPUT_DISCONTINUITY"; }
+      } else {
+        sample=motion_.update_rgb_small(small,source_size);
+        reason_=sample.valid ? "REGISTERED" : "REGISTRATION_INVALID";
+      }
+      last_time_=time;size_=source_size;
+      return sample;
+    });
+  }
+
  private:
   void drain() noexcept {
     if (pending_) { try { worker_.wait(); } catch (...) {} pending_=false; }

@@ -122,7 +122,7 @@ void status_and_output_tests() {
     }
   }
 }
-void callback_tests(cv::Mat& rgb) {
+void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
   auto context=std::make_unique<AlgorithmContext>();
   auto tracker=std::make_unique<FixtureTracker>(); auto* tracker_ptr=tracker.get();
   auto detector=std::make_unique<FixtureDetector>(); auto* detector_ptr=detector.get();
@@ -134,6 +134,7 @@ void callback_tests(cv::Mat& rgb) {
   config.stable_frames_for_update=999;
   context->runtime=std::make_unique<nanotrack::LongTermRuntime>(config,
       *context->tracker,*context->detector,nanotrack::TargetClassRuntimeConfig{-1,9,{}});
+  context->camera_fused_enabled=fused_enabled;
   context->frame_width=rgb.cols; context->frame_height=rgb.rows;
   context->frame_stride=rgb.step;
   context->camera_input.configure(true,200);
@@ -151,9 +152,14 @@ void callback_tests(cv::Mat& rgb) {
         "callback really takes the detector-defined seed path");
   check(display.width>0, "initial display remains available");
   info.cmd=STATE_DO_TRACK;
-  auto moved=shift(rgb,10,0);
+  check(g_context->frame_preprocessor.fused_used()==(fused_enabled && rgb.cols==3840),
+        "actual callback selects configured fused path");
+  cv::Mat expected;cv::cvtColor(rgb,expected,cv::COLOR_RGB2BGR);
+  check(cv::norm(expected,g_context->bgr_frame,cv::NORM_INF)==0,"actual callback BGR pixels unchanged");
+  const int delta=rgb.cols==3840 ? 12 : 10;
+  auto moved=shift(rgb,delta,0);
   check(do_tracker_detector(moved.data,&info,&display), "first accepted tracking frame returns true");
-  check(std::abs(tracker_ptr->last_plan.predicted_bbox.x-50)<1.,
+  check(std::abs(tracker_ptr->last_plan.predicted_bbox.x-(40+delta))<1.,
         "actual callback supplies initial and per-frame motion to instance crop guidance");
   check(info.track_box_result.rect[0].width>0, "accepted callback emits control box");
   tracker_ptr->fail_infer=true;
@@ -230,5 +236,8 @@ int main() {
   camera_tests(base);
   status_and_output_tests();
   callback_tests(base);
+  cv::Mat large;cv::resize(base,large,{3840,2160},0,0,cv::INTER_NEAREST);
+  callback_tests(large,true);
+  callback_tests(large,false);
   return failures?1:0;
 }

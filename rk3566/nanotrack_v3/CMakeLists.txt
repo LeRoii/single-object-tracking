@@ -148,13 +148,18 @@ if(BUILD_TESTING)
     target_include_directories(test_corner_capture PRIVATE adapters/a8 ${OpenCV_INCLUDE_DIRS})
     target_link_libraries(test_corner_capture PRIVATE ${OpenCV_LIBS} Threads::Threads)
     add_test(NAME corner_capture COMMAND test_corner_capture)
+    add_executable(test_a8_preprocess tests/test_a8_preprocess.cpp)
+    target_include_directories(test_a8_preprocess PRIVATE include adapters/a8 ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(test_a8_preprocess PRIVATE ${OpenCV_LIBS} Threads::Threads)
+    target_compile_options(test_a8_preprocess PRIVATE -O2 -Wall -Wextra)
+    add_test(NAME a8_preprocess COMMAND test_a8_preprocess)
     add_executable(test_a8_adapter tests/test_a8_adapter.cpp)
     target_include_directories(test_a8_adapter PRIVATE
       adapters/a8 ${A8_SDK_INCLUDE_DIR} ${RKNN_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
     target_link_libraries(test_a8_adapter PRIVATE nanotrack_controller_support ${OpenCV_LIBS})
     # Test the actual C callback with injected tracker/detector interfaces.
     # Uncalled production RKNN model factories are discarded, not mocked.
-    target_compile_options(test_a8_adapter PRIVATE -Wall -Wextra -Wpedantic
+    target_compile_options(test_a8_adapter PRIVATE -O2 -Wall -Wextra -Wpedantic
       -ffunction-sections -fdata-sections)
     target_link_options(test_a8_adapter PRIVATE -Wl,--gc-sections)
     add_test(NAME a8_adapter COMMAND test_a8_adapter)
