@@ -1,12 +1,23 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`camera_overlap_v2_manual_test_26fps_not_30fps`
-- 最近核对：`2026-12-08T23:57:13+08:00`
+- 任务状态：`corner_capture_candidate_installed_waiting_manual_test`
+- 最近核对：`2026-12-09T21:25:56+08:00`
 - 核对分支/工作树：`codex/a8-corner-capture-20261209` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
-- 部署目标及实际消费源码：本任务 `ad507104acac99313f650db02ecd7b4055bc40b2`；算法基线 `main@3eef0b599782bc428dc91161f470824744635f5a`。
-- 责任边界：第二版独立安装及用户手动测试完成，实测26.3～26.5FPS；用户确认已手动停止。未达30FPS，未合main/推送或变更生产契约。
+- 部署目标及实际消费源码：本任务 `17d8b9b2d2c9004e95311cbb76955fac1ff0a688`，基线 `48b5743ce106ebd753a0d1c2532c52b0eb4d8ac0`。
+- 责任边界：四角裁剪取证候选独立编译安装、静态预检通过；原程序保持运行，等待用户手动启动/点选。未合main/推送或变更生产契约。
 
 
+
+## 2026-12-09T21:25:56+08:00 四角取证候选独立安装完成，等待用户点选
+
+- 实际消费本任务提交17d8b9b2d2c9004e95311cbb76955fac1ff0a688，源码归档SHA-256 `07967c60b27ce3e315733147155c644e559c39f9f8d7378d59f1d38f556b7904`；WSL改为用户指定1.101:2222。独立目录 `/home/wjm/a8-corner-capture-17d8b9b-20261209/sdk` 执行 `BUILD_JOBS=4 ./run.sh --platform A8 --no-install` 成功。原SDK关键源码、库和旧构建哈希前后不变。
+- 新程序SHA-256 `c21ead0bc44c2cfb8370fad4897685a44c8278123003cb1e5144fbdaa8a391c5`，包 `db99a9ee722d5d30b556b4255476acadd0399c1c49a04dfd270fa4390bf5223f`。吊舱独立目录 `/app/nanotrack_rk3588_corner_capture_17d8b9b_20261209`；七项模型从逐项重新校验的第二版目录复制，控制配置b02c85cd不变。默认CORNER_CAPTURE1，原整幅相机/重叠/线程开启，CONTROL_LIMIT0、旧DEBUG_IMAGES0。
+- 同SDK编译的独立test_corner_capture哈希76bcfc4eb985612e20f98c6882e3c92ca0d1ce38c5c35b4a66b54aec1e9095be，吊舱运行exit0；验证合成输入拷贝/存图/限额，无摄像头/串口访问。终端单帧复制6.027ms不是稳态回调结果，未据此声称取证无开销；用户测试后必须比较频率及丢弃记录。完整日志在artifacts/a8-corner-capture-20261209/pod-unit.log（仅stdout，诊断stderr保留于工具输出）。
+- 上传包/payload/模型哈希全通过、ldd无缺失、loader --verify退出0、start-test --check为CHECK OK，预检目录log/preflight-limit-0-814-3897。stock PID1540及46325de3哈希保留，未启动候选或发送跟踪命令。全部输入/输出/模型/配置/日志路径和哈希见 `docs/deployments/rk3588-a8-corner-capture-17d8b9b-20261209/deployment.json`。
+
+### Handoff
+
+- 协调/Debug接收17d8b9b及本部署记录提交，独立取证候选静态预检和合成图单测通过，实际图像/帧率/快速回中共同内容待用户验证。按新README启动、四方向点选、取消后等2秒停止；新capture.csv schema1需与AI_CORNER丢弃标记和原tracking CSV17联合分析。没有更改STATUS/契约，没有合main或push。
 
 ## 2026-12-09T21:21:40+08:00 四角裁剪旁路取证：主机28/28通过，准备独立编译
 
