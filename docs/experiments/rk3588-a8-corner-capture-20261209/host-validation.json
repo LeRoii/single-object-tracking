@@ -1,0 +1,17 @@
+{
+  "recorded_at": "2026-12-09T21:21:40+08:00",
+  "base": "48b5743ce106ebd753a0d1c2532c52b0eb4d8ac0",
+  "source_commit": "same commit as this record; resolve from Git",
+  "commands": [
+    "cmake --build /tmp/nt-a8-latest-20261208-host -j4",
+    "ctest --test-dir /tmp/nt-a8-latest-20261208-host --output-on-failure"
+  ],
+  "result": "28/28 PASS 20.23s",
+  "boundary": "host fixtures only; no actual pod candidate started",
+  "sha256": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-capture-20261209/host-build.log": "a7302884588c888a19de3f69b8a5ab8cc020510660e2f8a1c6831f6aedcc3c4f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-corner-capture-20261209/host-ctest.log": "b829e9a62f34c65a5e6b0f550fcc144e5faff514f120f16508ae00428d6582a4",
+    "/tmp/nt-a8-latest-20261208-host/test_corner_capture": "b79ea823318e7c6adab66ba7ccc0c82cc3b919a95c069b6c32a771b890bc991c",
+    "/tmp/nt-a8-latest-20261208-host/analyze_corner_capture": "5d0692f894dc05a4d0e8239ddf0db268723b5c505a27871643e9cc0c735c6663"
+  }
+}

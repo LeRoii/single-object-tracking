@@ -98,6 +98,7 @@ class CameraInput {
   }
 
  public:
+  const cv::Mat& diagnostic_gray() const { return motion_.diagnostic_gray(); }
   double dispatch_ms() const { return dispatch_ms_; }
   bool worker_enabled() const { return worker_enabled_; }
   int worker_cpu() const { return worker_enabled_ ? worker_.cpu() : sched_getcpu(); }

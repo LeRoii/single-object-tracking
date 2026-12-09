@@ -3,6 +3,7 @@
 #include "control_error_limiter.hpp"
 #include "host_tracking_status.hpp"
 #include "camera_input.hpp"
+#include "corner_capture.hpp"
 #include "controller_config.hpp"
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
@@ -51,6 +52,7 @@ struct AlgorithmContext {
   bool camera_motion_enabled = true;
   bool camera_overlap_enabled = true;
   nanotrack_adapter::CameraInput camera_input;
+  nanotrack_adapter::CornerCapture corner_capture;
   ControlErrorLimiter control_limiter;
   std::ofstream frame_log;
   nanotrack::DetectorTargetMode detector_target_mode = nanotrack::DetectorTargetMode::kFullObject;
@@ -344,6 +346,15 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
     context->camera_input.configure(context->camera_motion_enabled &&
         controller_config.tracking_instance_guide_enabled, controller_config.motion_max_dt_ms,
         fast_camera_resize, camera_worker);
+    if (const char* capture = std::getenv("AI_CORNER_CAPTURE")) {
+      if (std::string(capture) != "0" && std::string(capture) != "1")
+        throw std::runtime_error("AI_CORNER_CAPTURE must be 0 or 1");
+      if (std::string(capture) == "1") {
+        const char* debug = std::getenv("AI_DEBUG_DIR");
+        if (!debug || !*debug) throw std::runtime_error("corner capture requires AI_DEBUG_DIR");
+        context->corner_capture.configure(std::string(debug) + "/corners");
+      }
+    }
     const bool write_header = !std::filesystem::exists(kFrameLog) ||
                              std::filesystem::file_size(kFrameLog) == 0;
     context->frame_log.open(kFrameLog, std::ios::app);
@@ -434,6 +445,15 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
     const auto camera_sample = camera_pending ? context.camera_input.finish_rgb() :
         (info->cmd == STATE_INIT_TRACK ? context.camera_input.begin(context.bgr_frame, timestamp_ms) :
                                         context.camera_input.update(context.bgr_frame, timestamp_ms));
+    nanotrack_adapter::CornerCapture::Meta capture_meta;
+    capture_meta.frame=context.frame_id+1;capture_meta.time_ms=timestamp_ms;
+    capture_meta.initial=info->cmd==STATE_INIT_TRACK;
+    if(camera_sample) {
+      capture_meta.epoch=camera_sample->epoch;capture_meta.valid=camera_sample->valid;
+      capture_meta.x=camera_sample->x;capture_meta.y=camera_sample->y;
+    }
+    capture_meta.response=context.camera_input.response();
+    context.corner_capture.capture(rgb,context.camera_input.diagnostic_gray(),capture_meta);
     if (info->cmd == STATE_INIT_TRACK) {
       const nanotrack::BBox initial_bbox =
           sanitize_input_bbox(info->init_track_box, context.frame_width,

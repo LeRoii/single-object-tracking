@@ -2,11 +2,22 @@
 
 - 任务状态：`camera_overlap_v2_manual_test_26fps_not_30fps`
 - 最近核对：`2026-12-08T23:57:13+08:00`
-- 核对分支/工作树：`codex/a8-camera-performance-20261208` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 核对分支/工作树：`codex/a8-corner-capture-20261209` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
 - 部署目标及实际消费源码：本任务 `ad507104acac99313f650db02ecd7b4055bc40b2`；算法基线 `main@3eef0b599782bc428dc91161f470824744635f5a`。
 - 责任边界：第二版独立安装及用户手动测试完成，实测26.3～26.5FPS；用户确认已手动停止。未达30FPS，未合main/推送或变更生产契约。
 
 
+
+## 2026-12-09T21:21:40+08:00 四角裁剪旁路取证：主机28/28通过，准备独立编译
+
+- 用户授权添加四角两种尺寸测试日志/图像并编译安装，用户手动点选。基线本任务48b5743（源码ad50710），干净工作树切到 `codex/a8-corner-capture-20261209`；四上游头仍291e62d/6b927bc/742b1f2/23ec614，未消费新上游候选。当前源码与本节同提交；生产契约仍不可用。
+- 原整幅配准保持控制路径。为避免实时八次phase额外负载，改为同步只复制所需RGB区域/已有整幅小图，异步保存两种裁剪的灰度输入，离线计算八组位移。新增AI_CORNER_CAPTURE默认0，实验启动设1；6次点选×前6秒/180输入、3槽、640MiB字节上限。逐帧记录复制/漏存/时间，CSV只列完成文件，PGM不调用JPEG库，header时间不污染测量像素。具体布局、字段和测量边界见 `docs/experiments/rk3588-a8-corner-capture-20261209/README.md`。
+- 主机构建+CTest28/28 PASS 20.23s。覆盖缓冲所有权/非连续输入/四角像素和比例/限额/已知位移/共同区域NCC，无效或跨漏存帧不能当相邻帧比较。完整命令、程序和日志哈希在host-validation.json；不将主机测试当板端实测。
+- 用户提供新WSL地址1.101后已连通，核对吊舱基线程序93694ed一致；原版PID1540运行、/app可用4.2GiB。没有停止程序或启动候选，下一步独立SDK构建、哈希预检，再给人工命令。
+
+### Handoff
+
+- 协调/Debug接收本次源码提交及取证schema1约定；生产CSV仍17，未知/已知目标逻辑和控制不变，不合main/推送。候选只为判断裁剪的相邻帧共同内容；不能用整幅配准估算重叠比例充当真值，不能用点选画面边缘证明物理最大转速。
 
 ## 2026-12-08T23:57:13+08:00 第二版人工回调验证完成：约26.4FPS，未达30FPS
 

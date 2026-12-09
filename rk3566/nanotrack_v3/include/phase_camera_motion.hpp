@@ -79,6 +79,8 @@ class PhaseCameraMotion {
     return offset_;
   }
 
+  const cv::Mat& diagnostic_gray() const { return previous_; }
+
   double response = 0.0;
   double elapsed_ms = 0.0;
   double resize_ms = 0.0, gray_ms = 0.0, prepare_ms = 0.0, phase_ms = 0.0;
