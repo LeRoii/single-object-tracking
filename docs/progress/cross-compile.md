@@ -1,10 +1,24 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`exact_full_frame_preprocess_evaluated_not_integrated`
-- 最近核对：`2026-12-09T22:16:25+08:00`
-- 核对分支/工作树：`codex/a8-fused-preprocess-20261209` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
-- 当前实验实际消费源码：`e0786bd3059304b78613c14c977dac100422ec38`；对照历史 `e5d3d44c00d9af574843c6693bfa4e75acd23cc5` / `7a4662460789319d8908181ae7fc9ce19c7d0b50`。
-- 责任边界：整幅RGB->BGR/AREA合并及线程调度仅独立工具验证，像素完全一致；未接入A8、未部署/启停viewlink，未证明实际30FPS。
+- 任务状态：`a8_fused4_candidate_installed_waiting_human_test`
+- 最近核对：`2026-12-09T22:33:10+08:00`
+- 核对分支/工作树：`codex/a8-fused-integrate-20261209` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 当前部署实际消费源码：`7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4`；基线`23199755d7fda819900405faf4369748f61c6e2a`，合并算子源自`e0786bd3059304b78613c14c977dac100422ec38`。
+- 责任边界：用户授权A8接入、交叉编译及独立部署已完成，主机回归/ARM单测/启动静态预检通过；程序未自动启动，真实帧率/跟踪效果待人工测试，不是生产handoff。
+
+## 2026-12-09T22:33:10+08:00 四线程合并预处理A8候选安装完成，等待用户启动
+
+- 实际消费7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4；归档SHA e3a5ae61d419dde63dbab62fa1c898cfadaed5b1308294aa23b3cc193cf8110c。WSL1.101隔离目录/home/wjm/a8-fused4-20261209/sdk执行BUILD_JOBS=4 ./run.sh --platform A8 --no-install成功。宿主库fec1c432...，原SDK关键源码/旧构建/库五项前后校验全部OK。部署副本仅替换配置/日志路径及身份文本，prepare-input.py与实际编译输入cmp相同；诊断封装2e10606d...复用已核验版本。
+- 新viewlink_app SHA63468cbeaf44e555c9f73eb9d34c0dd2cb5d498df89e99f48feda2986a723c76，包SHAb3aa17982b05343b0c052fc95150cf86a7b2f94a49a0a982317e3b1d8c063641。安装根/app/nanotrack_rk3588_fused4_20261209。七项模型从逐项重新核验的ad50710目录复制，model清单1ff2ad62...一致；controller b02c85cd...不变，部署配置3f787c4f...仅改根目录。
+- 主机31/31通过；同源ARM test_fused_preprocess（b904c2b5...）及test_a8_preprocess（cf0ef4f6...）在吊舱执行均PASS，验证像素、位移、断帧、取消、异常重试、模式/分辨率切换和回退；仅合成输入，不调用摄像头/串口或RKNN。源程序保留原路径开关，AI_CAMERA_FUSED_PREPROCESS默认1，4个streamed worker；为0回原同帧重叠路径。CONTROL_LIMIT/DEBUG_IMAGES/CORNER_CAPTURE均0。
+- payload/models校验通过；初次裸ldd因未设置/app/lib显示两个编解码库缺失，保留初始记录，按启动相同LD_LIBRARY_PATH=/app/lib:/usr/lib复查后全部解析，loader --verify成功。开启/关闭合并的start-test --check均CHECK OK，日志分别preflight-fused-1-limit-0-4790-10174及preflight-fused-0-limit-0-4790-10204；非法开关拒绝。脚本SHAd5a43d2d...与本地一致，最终PREFLIGHT_EXIT=0。
+- /app/bin/viewlink_app仍46325de3...，rknn runtime仍9c5e4317...；预检前后无viewlink进程，未启动/停止应用或改自启动。RKNN驱动debug路径不存在，未将历史驱动版本当本次观测；模型实际加载和完整回调表现等待用户启动。
+- 完整源码、输入/输出路径、库/模型/程序/配置/脚本/日志哈希、命令、环境及边界见docs/deployments/rk3588-a8-fused4-20261209/deployment.json。原始构建和验证材料保留artifacts/a8-fused4-20261209。手动启动/停止和原路径对照命令见同目录README。
+
+### Handoff
+
+- 协调/Debug接收7f9f559及本部署记录。用户下一步运行候选并点选，之后应联合AI_CAMERA的fused_used/preprocessing_ms、events callback_us/起点间隔与跟踪CSV分析；合并阶段时间不再含于相机elapsed_ms，不能错算或重复相加。CSV17未改，文本preprocess_schema=1。
+- 本候选仅为人工实际帧率和跟踪测试；尚无30FPS或效果验收，不升级生产契约。STATUS/integration-contract未改，未合main或推送。若回归，停候选后AI_CAMERA_FUSED_PREPROCESS=0使用同一程序对照，无需替换宿主库。
 
 ## 2026-12-09T22:26:56+08:00 用户授权合并4线程接入A8并部署独立候选
 

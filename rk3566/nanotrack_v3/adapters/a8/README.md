@@ -95,3 +95,20 @@ AI_CAMERA 追加 overlap 字段，dispatch_ms 为提交到取回的墙钟时间�
 精确4K缩图将上下两半输出行分给相机线程和一个辅助线程；两者均在大核上计算，
 全部像素与原面积平均保持一致。辅助线程只在4K优化路径首次使用时创建，任务
 完成后才返回，不影响相位相关的时序或累计位移。非4K输入仍用原OpenCV路径。
+
+## 整幅合并预处理候选（2026-12-09）
+
+`AI_CAMERA_FUSED_PREPROCESS=1`默认选择已验证的streamed四线程算子，一次读取
+完整RGB同时生成原尺寸BGR及320x180整幅AREA小图，再执行原灰度与相位相关。
+小图位移始终按原始图像尺寸换算；取消、断帧、重新点选、异常的连续性处理不变。
+`frame_preprocessor.hpp`与`camera_fused_preprocess.hpp`必须和其余源文件同提交。
+
+设为0即可恢复上节原同帧重叠路径，相机补偿仍开启。禁用相机/worker/fast resize
+或输入不是3840x2160时自动使用旧路径。OVERLAP仅控制旧路径，不能用它单独关闭
+合并处理。新路径不跨帧复用输入，不改变完整BGR像素、返回值或伺服框。
+
+`AI_CAMERA preprocess_schema=1`增加`fused_requested/used/workers/ms`、
+`preprocessing_ms`和`fused_affinity_error`。比较两条路径应看`preprocessing_ms`
+及外层`callback_us`，因为合并路径缩图计入`fused_ms`，不在相机`elapsed_ms`内。
+跟踪CSV仍为17。该候选已交叉编译并独立安装但尚未人工运行；精确路径、配置、
+测试及哈希见`docs/deployments/rk3588-a8-fused4-20261209/`，不自动构成生产验收。
