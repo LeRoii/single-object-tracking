@@ -54,6 +54,51 @@ class Fused {
  private:
   using Scratch=std::array<std::uint16_t,3840*3>;
   static void rows(const cv::Mat& rgb,cv::Mat& bgr,cv::Mat& small,int first,int end,Scratch& scratch) {
+#if defined(__aarch64__)
+    (void)scratch;
+    // Four AREA cells share one 48-pixel-wide strip. Hold vertical sums in
+    // registers for all twelve rows instead of loading/storing a 23 KiB array
+    // on each source row. 48 is divisible by both the 12-pixel cell and SIMD16.
+    constexpr float scale=1.f/144.f;
+    for(int y=first;y<end;++y) for(int x=0;x<3840;x+=48) {
+      uint16x8_t acc[3][6];
+      #pragma GCC unroll 3
+      for(int c=0;c<3;++c) {
+        #pragma GCC unroll 6
+        for(int a=0;a<6;++a)acc[c][a]=vdupq_n_u16(0);
+      }
+      for(int dy=0;dy<12;++dy) {
+        const auto* src=rgb.ptr<unsigned char>(y*12+dy)+x*3;
+        auto* dst=bgr.ptr<unsigned char>(y*12+dy)+x*3;
+        #pragma GCC unroll 3
+        for(int g=0;g<3;++g) {
+          auto v=vld3q_u8(src+g*48);
+          #pragma GCC unroll 3
+          for(int c=0;c<3;++c) {
+            acc[c][g*2]=vaddw_u8(acc[c][g*2],vget_low_u8(v.val[c]));
+            acc[c][g*2+1]=vaddw_u8(acc[c][g*2+1],vget_high_u8(v.val[c]));
+          }
+          auto r=v.val[0];v.val[0]=v.val[2];v.val[2]=r;vst3q_u8(dst+g*48,v);
+        }
+      }
+      alignas(16) std::uint16_t vertical[3][48];
+      #pragma GCC unroll 3
+      for(int c=0;c<3;++c) {
+        #pragma GCC unroll 6
+        for(int a=0;a<6;++a)vst1q_u16(vertical[c]+a*8,acc[c][a]);
+      }
+      auto* out=small.ptr<unsigned char>(y)+x/12*3;
+      for(int cell=0;cell<4;++cell) for(int c=0;c<3;++c) {
+        const auto* p=vertical[c]+cell*12;
+        unsigned sum=vaddlvq_u16(vld1q_u16(p))+vaddlv_u16(vld1_u16(p+8));
+        out[cell*3+c]=cv::saturate_cast<unsigned char>(sum*scale);
+      }
+    }
+#else
+    rows_streamed(rgb,bgr,small,first,end,scratch);
+#endif
+  }
+  static void rows_streamed(const cv::Mat& rgb,cv::Mat& bgr,cv::Mat& small,int first,int end,Scratch& scratch) {
     constexpr float scale=1.f/144.f;
     for(int y=first;y<end;++y) {
       scratch.fill(0);
