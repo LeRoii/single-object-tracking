@@ -1,10 +1,23 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`a8_fused4_candidate_installed_waiting_human_test`
-- 最近核对：`2026-12-09T22:33:10+08:00`
+- 任务状态：`a8_fused4_human_timing_observed_main_integration_authorized`
+- 最近核对：`2026-12-09T22:40:49+08:00`
 - 核对分支/工作树：`codex/a8-fused-integrate-20261209` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
-- 当前部署实际消费源码：`7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4`；基线`23199755d7fda819900405faf4369748f61c6e2a`，合并算子源自`e0786bd3059304b78613c14c977dac100422ec38`。
-- 责任边界：用户授权A8接入、交叉编译及独立部署已完成，主机回归/ARM单测/启动静态预检通过；程序未自动启动，真实帧率/跟踪效果待人工测试，不是生产handoff。
+- 实际部署/测试源码：`7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4`；用户本轮授权将当前改动合入main并推送，main整合目标为本记录所在提交，实际远端身份以推送后ls-remote为准。
+- 责任边界：11673人工短测观察到28.07FPS，尚未稳定30FPS；合并代码不等于正式生产或目标身份验收。未重新部署/启停吊舱程序，协调契约保持原裁决。
+
+## 2026-12-09T22:40:49+08:00 11673人工测试记录及main合并授权
+
+- 实际消费源码7f9f559、部署记录a009fc70285bb243adf7070c272cda5f3841cca0，程序SHA63468cbeaf44e555c9f73eb9d34c0dd2cb5d498df89e99f48feda2986a723c76。用户明确表示已测后要求合并并推送；不将状态日志当目标身份验收。原始13文件已从吊舱只读取回并逐项核对哈希，比较用7512八项日志身份再次匹配。
+- 测试目录/app/nanotrack_rk3588_fused4_20261209/log/manual-fused-1-limit-0-5034-11673，357 DO_TRACK及3 INIT，全部TRACKING/UNKNOWN，357次配准有效、fused_used=1、workers=4、亲和错误0。三段27.62/28.51/27.97FPS，按段内起点间隔汇总28.074FPS；回调均27.845ms，预处理8.523ms（合并5.598、后续配准派发2.925），runtime18.325ms。间隔均35.620ms，回调外7.772ms，2个间隔>50ms、0个>100ms。没有AI异常，宿主canvas告警与旧版本都存在；未由进程缺席推断异常退出。
+- 相较7512：26.370->28.074FPS（+6.46%），完整回调29.847->27.845ms（-2.002），预处理10.485->8.523ms（-1.962），runtime18.359->18.325ms基本不变。三个初始化172.114/157.315/142.011ms单列，不混入正常帧。每段仅约3.7~4.8秒、非同场景开关配对，不证明全部场景30FPS或身份保持。
+- 汇总与日志身份保存docs/deployments/rk3588-a8-fused4-20261209/manual-11673-timing.json；原始数据位于artifacts/a8-fused4-20261209/manual-11673。src跟踪核心相对main@3eef0b599782bc428dc91161f470824744635f5a无差异；当前改动为相机预处理、A8接线/默认关闭的取证设施、独立实验/回归和文档，裁剪一致性实验未接入运行路径。
+- main工作树/home/u20/single-object-tracking/.worktrees/occlusion-main-integration起始干净、HEAD3eef0b5；当前分支以其为祖先，可快进整合。主机31/31及同源ARM两项单测证据保持有效，7f9f559之后仅文档，合并后将再次核对源树身份，不把文档改动误报为新程序验证。远端核对/快进及非强制推送结果记录于本次终端证据。
+
+### Handoff
+
+- 协调/Debug接收本提交和7f9f559对应A8源码/测试身份。用户授权main合并与推送，不包含Debug同步；未修改STATUS/integration-contract。后续消费main时仍核对实际head、模型和已部署63468cbe程序，main代码同步不会自动替换板端程序。
+- 实际调用频率已升至约28FPS，剩余约2.3ms平均间隔缺口及波动仍待优化。性能分析使用preprocessing_ms而非合并模式的camera elapsed_ms，并结合完整callback_us；没有更改相位门限、跟踪阈值、控制输出或A8库。
 
 ## 2026-12-09T22:33:10+08:00 四线程合并预处理A8候选安装完成，等待用户启动
 

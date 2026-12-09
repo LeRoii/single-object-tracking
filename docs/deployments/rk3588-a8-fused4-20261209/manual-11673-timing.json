@@ -1,0 +1,565 @@
+{
+  "run": "manual-fused-1-limit-0-5034-11673",
+  "source": "7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4",
+  "program_sha256": "63468cbeaf44e555c9f73eb9d34c0dd2cb5d498df89e99f48feda2986a723c76",
+  "new": {
+    "episodes": [
+      {
+        "episode": 1,
+        "tracking_frames": 102,
+        "duration_s": 3.657080000000001,
+        "fps": 27.617662178568686,
+        "callback_ms": {
+          "n": 102,
+          "mean": 28.294450980392156,
+          "p50": 28.0565,
+          "p95": 30.581,
+          "p99": 32.217,
+          "max": 32.626
+        },
+        "interval_ms": {
+          "n": 101,
+          "mean": 36.208712871287126,
+          "p50": 35.318,
+          "p95": 41.542,
+          "p99": 49.872,
+          "max": 51.36
+        },
+        "outside_callback_ms": {
+          "n": 101,
+          "mean": 7.909554455445544,
+          "p50": 7.166,
+          "p95": 10.042,
+          "p99": 19.952,
+          "max": 23.265
+        },
+        "init_ms": 172.114,
+        "phase_counts": {
+          "TRACKING": 102
+        }
+      },
+      {
+        "episode": 2,
+        "tracking_frames": 137,
+        "duration_s": 4.770137000000001,
+        "fps": 28.510711537215805,
+        "callback_ms": {
+          "n": 137,
+          "mean": 27.46770802919708,
+          "p50": 27.43,
+          "p95": 29.2,
+          "p99": 30.482,
+          "max": 31.752
+        },
+        "interval_ms": {
+          "n": 136,
+          "mean": 35.07453676470588,
+          "p50": 34.6165,
+          "p95": 37.755,
+          "p99": 48.897,
+          "max": 49.796
+        },
+        "outside_callback_ms": {
+          "n": 136,
+          "mean": 7.601816176470588,
+          "p50": 7.077999999999999,
+          "p95": 8.909,
+          "p99": 19.938,
+          "max": 20.013
+        },
+        "init_ms": 157.315,
+        "phase_counts": {
+          "TRACKING": 137
+        }
+      },
+      {
+        "episode": 3,
+        "tracking_frames": 118,
+        "duration_s": 4.182314,
+        "fps": 27.974944014246656,
+        "callback_ms": {
+          "n": 118,
+          "mean": 27.895008474576272,
+          "p50": 27.834,
+          "p95": 29.669,
+          "p99": 29.947,
+          "max": 30.098
+        },
+        "interval_ms": {
+          "n": 117,
+          "mean": 35.7462735042735,
+          "p50": 35.139,
+          "p95": 39.12,
+          "p99": 48.825,
+          "max": 50.023
+        },
+        "outside_callback_ms": {
+          "n": 117,
+          "mean": 7.850290598290599,
+          "p50": 7.055,
+          "p95": 9.523,
+          "p99": 21.204,
+          "max": 21.356
+        },
+        "init_ms": 142.011,
+        "phase_counts": {
+          "TRACKING": 118
+        }
+      }
+    ],
+    "tracking_frames": 357,
+    "aggregate_fps": 28.074002117921754,
+    "callback_ms": {
+      "n": 357,
+      "mean": 27.8451568627451,
+      "p50": 27.736,
+      "p95": 29.898,
+      "p99": 32.208,
+      "max": 32.626
+    },
+    "interval_ms": {
+      "n": 354,
+      "mean": 35.62014406779661,
+      "p50": 35.0255,
+      "p95": 39.096,
+      "p99": 49.796,
+      "max": 51.36
+    },
+    "outside_callback_ms": {
+      "n": 354,
+      "mean": 7.77174011299435,
+      "p50": 7.083,
+      "p95": 9.207,
+      "p99": 20.088,
+      "max": 23.265
+    },
+    "interval_over_33_333_ms": 339,
+    "interval_over_50_ms": 2,
+    "interval_over_100_ms": 0,
+    "runtime_ms": {
+      "n": 357,
+      "mean": 18.325260862745097,
+      "p50": 18.157127,
+      "p95": 19.689253,
+      "p99": 21.368668,
+      "max": 23.494921
+    },
+    "tracker_ms": {
+      "n": 357,
+      "mean": 18.16736295238095,
+      "p50": 18.02471,
+      "p95": 19.520668,
+      "p99": 20.136084,
+      "max": 21.365459
+    },
+    "camera": {
+      "elapsed_ms": {
+        "n": 357,
+        "mean": 2.8795658263305324,
+        "p50": 2.757,
+        "p95": 3.393,
+        "p99": 3.715,
+        "max": 4.108
+      },
+      "resize_ms": {
+        "n": 357,
+        "mean": 0.0009747899159663866,
+        "p50": 0.001,
+        "p95": 0.001,
+        "p99": 0.002,
+        "max": 0.002
+      },
+      "gray_ms": {
+        "n": 357,
+        "mean": 0.08805322128851541,
+        "p50": 0.083,
+        "p95": 0.107,
+        "p99": 0.135,
+        "max": 0.588
+      },
+      "prepare_ms": {
+        "n": 357,
+        "mean": 0.13205882352941176,
+        "p50": 0.116,
+        "p95": 0.175,
+        "p99": 0.61,
+        "max": 0.623
+      },
+      "phase_ms": {
+        "n": 357,
+        "mean": 2.6553053221288514,
+        "p50": 2.546,
+        "p95": 3.193,
+        "p99": 3.469,
+        "max": 3.593
+      },
+      "dispatch_ms": {
+        "n": 357,
+        "mean": 2.9245042016806724,
+        "p50": 2.787,
+        "p95": 3.49,
+        "p99": 4.085,
+        "max": 4.371
+      },
+      "fused_ms": {
+        "n": 357,
+        "mean": 5.59787675070028,
+        "p50": 5.415,
+        "p95": 7.359,
+        "p99": 7.885,
+        "max": 9.451
+      },
+      "preprocessing_ms": {
+        "n": 357,
+        "mean": 8.523025210084034,
+        "p50": 8.319,
+        "p95": 10.389,
+        "p99": 10.779,
+        "max": 12.169
+      }
+    },
+    "camera_flags": {
+      "valid": {
+        "1": 357
+      },
+      "reason": {
+        "REGISTERED": 357
+      },
+      "fused_used": {
+        "1": 357
+      },
+      "fused_workers": {
+        "4": 357
+      },
+      "cpu": {
+        "2": 357
+      },
+      "cv_threads": {
+        "8": 357
+      },
+      "affinity_error": {
+        "0": 357
+      },
+      "fused_affinity_error": {
+        "0": 357
+      },
+      "guide_applied": {
+        "0": 357
+      }
+    },
+    "false_returns": 0,
+    "phase_counts": {
+      "TRACKING": 357
+    }
+  },
+  "baseline_run": "manual-limit-0-1579-7512",
+  "baseline_source": "ad507104acac99313f650db02ecd7b4055bc40b2",
+  "baseline": {
+    "episodes": [
+      {
+        "episode": 1,
+        "tracking_frames": 161,
+        "duration_s": 6.053697000000001,
+        "fps": 26.43013021629592,
+        "callback_ms": {
+          "n": 161,
+          "mean": 29.84444099378882,
+          "p50": 29.797,
+          "p95": 31.472,
+          "p99": 34.018,
+          "max": 34.051
+        },
+        "interval_ms": {
+          "n": 160,
+          "mean": 37.83560625,
+          "p50": 37.3455,
+          "p95": 40.706,
+          "p99": 49.779,
+          "max": 50.111
+        },
+        "outside_callback_ms": {
+          "n": 160,
+          "mean": 7.99485,
+          "p50": 7.2365,
+          "p95": 9.912,
+          "p99": 19.949,
+          "max": 20.906
+        },
+        "init_ms": 174.844,
+        "phase_counts": {
+          "TRACKING": 161
+        }
+      },
+      {
+        "episode": 2,
+        "tracking_frames": 275,
+        "duration_s": 10.424304999999993,
+        "fps": 26.284725936165547,
+        "callback_ms": {
+          "n": 275,
+          "mean": 29.819338181818182,
+          "p50": 29.772,
+          "p95": 31.339,
+          "p99": 33.356,
+          "max": 34.971
+        },
+        "interval_ms": {
+          "n": 274,
+          "mean": 38.044908759124084,
+          "p50": 37.2935,
+          "p95": 44.636,
+          "p99": 51.576,
+          "max": 51.85
+        },
+        "outside_callback_ms": {
+          "n": 274,
+          "mean": 8.220178832116789,
+          "p50": 7.233499999999999,
+          "p95": 10.32,
+          "p99": 21.133,
+          "max": 21.42
+        },
+        "init_ms": 159.72,
+        "phase_counts": {
+          "TRACKING": 275
+        }
+      },
+      {
+        "episode": 3,
+        "tracking_frames": 116,
+        "duration_s": 4.340890999999998,
+        "fps": 26.492257004379983,
+        "callback_ms": {
+          "n": 116,
+          "mean": 29.91606896551724,
+          "p50": 29.7305,
+          "p95": 32.101,
+          "p99": 35.186,
+          "max": 37.238
+        },
+        "interval_ms": {
+          "n": 115,
+          "mean": 37.746878260869565,
+          "p50": 37.235,
+          "p95": 40.629,
+          "p99": 49.339,
+          "max": 49.781
+        },
+        "outside_callback_ms": {
+          "n": 115,
+          "mean": 7.828,
+          "p50": 7.237,
+          "p95": 9.545,
+          "p99": 19.757,
+          "max": 20.148
+        },
+        "init_ms": 141.767,
+        "phase_counts": {
+          "TRACKING": 116
+        }
+      }
+    ],
+    "tracking_frames": 552,
+    "aggregate_fps": 26.3702781891429,
+    "callback_ms": {
+      "n": 552,
+      "mean": 29.84698731884058,
+      "p50": 29.7675,
+      "p95": 31.601,
+      "p99": 34.051,
+      "max": 37.238
+    },
+    "interval_ms": {
+      "n": 549,
+      "mean": 37.92148087431694,
+      "p50": 37.308,
+      "p95": 41.241,
+      "p99": 50.435,
+      "max": 51.85
+    },
+    "outside_callback_ms": {
+      "n": 549,
+      "mean": 8.07235883424408,
+      "p50": 7.234,
+      "p95": 9.792,
+      "p99": 20.89,
+      "max": 21.42
+    },
+    "interval_over_33_333_ms": 549,
+    "interval_over_50_ms": 8,
+    "interval_over_100_ms": 0,
+    "runtime_ms": {
+      "n": 552,
+      "mean": 18.3588809057971,
+      "p50": 18.248856500000002,
+      "p95": 19.742336,
+      "p99": 21.706127,
+      "max": 24.415421
+    },
+    "tracker_ms": {
+      "n": 552,
+      "mean": 18.194457014492755,
+      "p50": 18.0700645,
+      "p95": 19.596502,
+      "p99": 20.865252,
+      "max": 22.082085
+    },
+    "camera": {
+      "elapsed_ms": {
+        "n": 552,
+        "mean": 10.40076268115942,
+        "p50": 10.180499999999999,
+        "p95": 12.263,
+        "p99": 12.904,
+        "max": 14.046
+      },
+      "resize_ms": {
+        "n": 552,
+        "mean": 7.522351449275362,
+        "p50": 7.3285,
+        "p95": 9.18,
+        "p99": 9.775,
+        "max": 11.282
+      },
+      "gray_ms": {
+        "n": 552,
+        "mean": 0.08817934782608695,
+        "p50": 0.081,
+        "p95": 0.101,
+        "p99": 0.176,
+        "max": 1.105
+      },
+      "prepare_ms": {
+        "n": 552,
+        "mean": 0.12707427536231883,
+        "p50": 0.112,
+        "p95": 0.164,
+        "p99": 0.632,
+        "max": 1.073
+      },
+      "phase_ms": {
+        "n": 552,
+        "mean": 2.659135869565217,
+        "p50": 2.5065,
+        "p95": 3.328,
+        "p99": 3.997,
+        "max": 4.836
+      },
+      "dispatch_ms": {
+        "n": 552,
+        "mean": 10.485269927536232,
+        "p50": 10.251999999999999,
+        "p95": 12.319,
+        "p99": 13.417,
+        "max": 16.523
+      }
+    },
+    "camera_flags": {
+      "valid": {
+        "1": 552
+      },
+      "reason": {
+        "REGISTERED": 552
+      },
+      "fused_used": {
+        "null": 552
+      },
+      "fused_workers": {
+        "null": 552
+      },
+      "cpu": {
+        "2": 552
+      },
+      "cv_threads": {
+        "8": 552
+      },
+      "affinity_error": {
+        "0": 552
+      },
+      "fused_affinity_error": {
+        "null": 552
+      },
+      "guide_applied": {
+        "0": 552
+      }
+    },
+    "false_returns": 0,
+    "phase_counts": {
+      "TRACKING": 552
+    }
+  },
+  "boundary": "DO_TRACK only; FPS=(N-1)/(last_begin-first_begin) per episode, aggregated over within-episode intervals; initialization and cross-click gaps excluded. Historical different-scene comparison, not same-input paired A/B. No sensor frame IDs or target-identity truth.",
+  "change": {
+    "fps_percent": 6.460773438030332,
+    "callback_saved_ms": 2.0018304560954796,
+    "preprocess_saved_ms": 1.9622447174521973,
+    "runtime_saved_ms": 0.03362004305200372
+  },
+  "input_log_hashes": {
+    "systemconf.ini": {
+      "sha256": "48f90901238f46ceaa5dd7f60790ff41e37e33ded4996f25350fe75054b63803",
+      "bytes": 2891
+    },
+    "fd-map.txt": {
+      "sha256": "192c14aa10793c1bab14e3460346f24e8931be1887cd4b16e5aadfafcee353d6",
+      "bytes": 17084
+    },
+    "runtime.txt": {
+      "sha256": "a0f5291b0120a3311c31e80124805a2c9d607fd424eacfe32b7c658e9c23843b",
+      "bytes": 383
+    },
+    "stdout.log": {
+      "sha256": "a4fb5d288e12609be3f388b07688bbdeafe8bffa279ac80bc4f1d5c46ab6c2a0",
+      "bytes": 49251
+    },
+    "stderr.log": {
+      "sha256": "a743bac03d2e51622eca528cec473fb3ef4a098f1a2ecd427be18087f7705e8b",
+      "bytes": 515860
+    },
+    "pid": {
+      "sha256": "bd8ea3d1ef8928e41970d2b4929710afa4db8a7e7581d5389dbfa2dbe9b74491",
+      "bytes": 6
+    },
+    "input-check.log": {
+      "sha256": "1dd05fb446d9a5c7b01da0de760ad046c4b97250bea709aee42bc21088c191f9",
+      "bytes": 485
+    },
+    "systemconf.before.ini": {
+      "sha256": "48f90901238f46ceaa5dd7f60790ff41e37e33ded4996f25350fe75054b63803",
+      "bytes": 2891
+    },
+    "video-preflight.log": {
+      "sha256": "308b362b43270b7572878c2f34c7e994b9785b852afb00b5ac6275780cb87b96",
+      "bytes": 205
+    },
+    "parameters.txt": {
+      "sha256": "8cf283acfad0e87176aca9346c08283e65a9730aa5b4a3051f3fe92b437c2b53",
+      "bytes": 168
+    },
+    "inputs.sha256": {
+      "sha256": "6282de7ee4c7fa4eaeb7e1b76b395599592a8bc43be11dbc7dcd1592c0cb5683",
+      "bytes": 510
+    },
+    "debug/events.log": {
+      "sha256": "79c4d2d559fa9d5d25dc59a321297681f74ffaa439446e08ad4c4535d67a8580",
+      "bytes": 341305
+    },
+    "frames.csv": {
+      "sha256": "92dca2ed27df4b7718ed9c2dd5f55e4993c18691924b4fafff377b27486868b7",
+      "bytes": 464790
+    }
+  },
+  "baseline_hashes_reverified": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/stderr.log": "3073c4aa4b3698f5a2a204eeca829d8c6835983cd3acdd24cb1922dc2ec3d0da",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/inputs.sha256": "d603a181f4deafd1358176d64a42f994e846378b60af8be7582cfb91778a683d",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/runtime.txt": "a0f5291b0120a3311c31e80124805a2c9d607fd424eacfe32b7c658e9c23843b",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/parameters.txt": "cffcfab9c3149a4d0bb3e283e94507ac4e6eb93e10d8ba8a5835ceb439b7a04f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/stdout.log": "b72f11383fd08a746d307081c37266564780a09a0142ad9d19abf724caba05e0",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/input-check.log": "1dd05fb446d9a5c7b01da0de760ad046c4b97250bea709aee42bc21088c191f9",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/frames.csv": "cb7c252fb37c41064ec6f73507a75512014b446ff186b0876e140afe6cba76db",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/manual-7512-final/debug/events.log": "4bb9891dccc88f480fb858fe90be613f6ec9bb2cbdc4126bf345ad38402e921c"
+  },
+  "new_parameters": "AI_CONTROL_LIMIT=0\nAI_DEBUG_IMAGES=0\nAI_CAMERA_MOTION=1\nAI_CAMERA_FAST_RESIZE=1\nAI_CAMERA_WORKER=1\nAI_CAMERA_OVERLAP=1\nAI_CAMERA_FUSED_PREPROCESS=1\nAI_CORNER_CAPTURE=0\n",
+  "current_process_state": "No viewlink_app observed when reading logs; reason for exit not inferred",
+  "identity_evidence_boundary": "All 360 CSV records TRACKING/UNKNOWN; no images recorded, cannot prove target identity from state alone"
+}
