@@ -514,11 +514,16 @@ class Window(QMainWindow):
             boxes=[(candidate,"#e3b341","候选"),
                    (row["estimated_bbox_xywh"],"#7ea5d8","估计"),
                    (row["target_bbox_xywh"],"#52c17e","真值")]
+            if row["target_state"] == "partial_occlusion" and row["visible_bbox_xywh"] is not None:
+                boxes.append((row["visible_bbox_xywh"], "#f7a8e5", "可见部分"))
             boxes.extend((d.get("bbox_xywh"),"#fa8d69",d.get("distractor_id","干扰"))
                          for d in row.get("distractors", []))
             self.state.blockSignals(True); self.state.setCurrentText(row["target_state"]); self.state.blockSignals(False)
             note = ("\n可见部分框未填；导出仍为草稿" if
-                    row["review_status"] == "manual_confirmed_partial_target_only" else "")
+                    row["review_status"] == "manual_confirmed_partial_target_only" else
+                    "\n已保存可见部分框；缺完整目标框，导出仍为草稿" if
+                    row["target_state"] == "partial_occlusion" and
+                    row["visible_bbox_xywh"] is not None and row["target_bbox_xywh"] is None else "")
             self.detail.setText(f"审核：{row['review_status']}\n身份：{row['identity_status']}\n画框后点确认{note}")
         if self.drawn: boxes.append((self.drawn,"#00e5ff","当前编辑"))
         if self.visible_drawn: boxes.append((self.visible_drawn,"#f7a8e5","可见部分"))
@@ -533,6 +538,8 @@ class Window(QMainWindow):
         if not eid: return self.error("请先创建目标")
         row,_=self.project.frame(eid,self.fid)
         box=self.drawn or row["candidate_bbox_xywh"] or row["target_bbox_xywh"]
+        if self.visible_drawn is not None and self.state.currentText() != "partial_occlusion":
+            return self.error("已画可见部分框，请先将右上角状态设为 partial_occlusion 再确认")
         try:
             self.project.edit(eid,self.fid,state=self.state.currentText(),box=box,
                               visible_box=self.visible_drawn or row["visible_bbox_xywh"])

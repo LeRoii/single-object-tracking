@@ -166,6 +166,19 @@ class NavigationTest(unittest.TestCase):
             self.assertEqual(row["target_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
             self.assertIsNone(row["visible_bbox_xywh"])
             self.assertEqual(row["review_status"], "manual_confirmed_partial_target_only")
+            window.visible_drawn = [8, 5, 8, 10]
+            window.state.setCurrentText("visible")
+            with patch.object(window, "error") as warning:
+                window.confirm()
+            warning.assert_called_once()
+            self.assertEqual(project.frame(eid, 1)[0]["visible_bbox_xywh"], None)
+            self.assertEqual(window.visible_drawn, [8, 5, 8, 10])
+            window.state.setCurrentText("partial_occlusion")
+            window.confirm()
+            self.assertEqual(project.frame(eid, 1)[0]["visible_bbox_xywh"], [8.0, 5.0, 8.0, 10.0])
+            window.seek(2)
+            window.seek(1)
+            self.assertIn(([8.0, 5.0, 8.0, 10.0], "#f7a8e5", "可见部分"), window.canvas.boxes)
             project.db.close()
 
 

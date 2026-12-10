@@ -53,3 +53,9 @@
 - 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `cd39018d1350b9ce8eeb642ad42b5b1542ed26ca`，起始工作树干净。用户明确允许人工核对后的候选框作为部分遮挡帧的完整目标真值，无需另画目标框。此需求与 `rk3566/nanotrack_v3/docs/long-term-tracking-dataset-ground-truth-requirements.zh-CN.md` 第 9 节“部分遮挡时 `visible_bbox_xywh` 必填”的完整交付要求，以及原桌面工具“须另画可见部分框”的交互规则存在差异；先保留目标框与可见部分框的不同语义，未提供可见部分框时标为草稿，未改写统一真值需求文档。
 - 单帧“确认当前框”可在 `partial_occlusion` 状态直接采纳当前候选作为 `target_bbox_xywh`；批量确认也可选择右上角 `partial_occlusion`，将连续区间中各帧候选采纳为部分遮挡目标框。`visible_bbox_xywh` 未经单独核对时保持 `null`，新增 `manual_confirmed_partial_target_only` 审核状态，导出元数据记录 `incomplete_partial_bbox_count`，`formal_evaluation_authorized=false`。若补画可见区域并再次确认，则可消除这一草稿原因。其他批量确认安全拦截仍有效。
 - 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`17/17 PASS`；包含单帧和批量部分遮挡候选确认、草稿门和补全后的正式导出。`python -m compileall -q tools/annotation_desktop` 与 `git diff --check` 通过。未修改用户 SQLite 项目；真实桌面操作及对完整真值需求文档的最终调整仍待人审。
+
+## 2026-12-10T22:05:30+08:00 已保存可见部分框回显
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `2c59e509a9d0a4217b86c44bbd74f8ed383a30d9`，起始工作树干净。用户报告可见部分框确认后切帧返回不见；代码确认 `show_frame()` 只画当前编辑的 `visible_drawn`，不画数据库里的 `visible_bbox_xywh`。另有 `visible` 状态会把单独画的可见部分框替换为目标框的潜在静默损失路径。
+- 只读检查 `/home/u20/sot-data/annotation-project1210.sqlite`：界面第 163 帧保留可见部分框 `[854.94,801.37,47.38,39.14]`，但 `target_bbox_xywh=null`、`bbox_valid=false`；第 164 帧是已确认的部分遮挡目标框而可见部分未标。原项目未修改。修复为部分遮挡帧从持久化字段回显粉色可见部分框；若新画可见部分框时状态不是 `partial_occlusion`，阻止确认并保留当前画框供状态纠正。缺完整目标框时界面提示导出仍为草稿。
+- 实际运行桌面/存储单测 `17/17 PASS`，新增回归覆盖保存后切至下一帧再返回时的回显，以及错误状态被拦截且临时画框保留。将上述用户项目经 SQLite 只读连接备份到临时文件，在 Qt offscreen 中打开副本并定位界面第 163 帧，观察到保存框与粉色回显框坐标一致。`compileall` 和 `git diff --check` 通过；真实桌面人工操作尚待用户复测。
