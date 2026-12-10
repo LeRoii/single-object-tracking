@@ -59,3 +59,11 @@
 - 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `2c59e509a9d0a4217b86c44bbd74f8ed383a30d9`，起始工作树干净。用户报告可见部分框确认后切帧返回不见；代码确认 `show_frame()` 只画当前编辑的 `visible_drawn`，不画数据库里的 `visible_bbox_xywh`。另有 `visible` 状态会把单独画的可见部分框替换为目标框的潜在静默损失路径。
 - 只读检查 `/home/u20/sot-data/annotation-project1210.sqlite`：界面第 163 帧保留可见部分框 `[854.94,801.37,47.38,39.14]`，但 `target_bbox_xywh=null`、`bbox_valid=false`；第 164 帧是已确认的部分遮挡目标框而可见部分未标。原项目未修改。修复为部分遮挡帧从持久化字段回显粉色可见部分框；若新画可见部分框时状态不是 `partial_occlusion`，阻止确认并保留当前画框供状态纠正。缺完整目标框时界面提示导出仍为草稿。
 - 实际运行桌面/存储单测 `17/17 PASS`，新增回归覆盖保存后切至下一帧再返回时的回显，以及错误状态被拦截且临时画框保留。将上述用户项目经 SQLite 只读连接备份到临时文件，在 Qt offscreen 中打开副本并定位界面第 163 帧，观察到保存框与粉色回显框坐标一致。`compileall` 和 `git diff --check` 通过；真实桌面人工操作尚待用户复测。
+
+## 2026-12-10T22:20:25+08:00 用户修订评测与部分遮挡标注口径
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `9cd9869c4c0b8beb0eafcdcb35bfdc0bd12001bd`，起始工作树干净。输入为用户明确修订的标注与指标定义；未修改现有用户 SQLite、旧版数据包和历史评测结果，也未修改协调对话拥有的 `STATUS.md` 或 `integration-contract.yaml`。
+- 用户决定：仅完整可见时使用 IoU；部分遮挡只标可见部分框，并以该框中心作中心误差真值；完全遮挡和出画以估计框中心单列统计，不能混为可观测位置精度。用户说明当前跟踪输出通常经 detector 修正为可见区域框。新文档 `rk3566/nanotrack_v3/docs/ground-truth-evaluation-policy-v1.1.zh-CN.md` 记录字段、指标、估计不确定性和版本边界；旧版需求文档保留历史内容并指向修订，冲突时以 v1.1 为准。
+- 桌面工具单帧和批量部分遮挡确认现在只写 `visible_bbox_xywh`，完整目标框留空，`visible_bbox_valid=true`，`bbox_valid=false`；没有可见部分框仍需审核。导出元数据标记 `ground_truth_schema_version=1.1`、`evaluation_policy_version=full-visible-iou-other-center-v1`。逐帧 `annotation_policy_version` 防止旧项目未经重审就取得新口径正式授权；`legacy_policy_frame_count` 非零则保持草稿。用户项目中的旧标注不被自动迁移。
+- 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`18/18 PASS`，覆盖部分遮挡单帧/批量确认、可见区域回显、旧口径帧重审门。`compileall`、`git diff --check` 通过。另将用户 SQLite 经只读连接备份到临时目录，在 Qt offscreen 中确认副本的界面第 163 帧：仅保留可见部分框、`annotation_policy_version=1.1`；副本导出 `draft=true`、`legacy_policy_frame_count=270`，原项目未改动。未执行新的算法评测或板端验证。
+- **Handoff / 待协调**：协调对话需将此新口径纳入下一版集成契约；评测负责人需修改 `scripts/evaluate_occ_video_1.py` 等评测器，分别输出完整可见 IoU、部分遮挡可见中心误差、完全遮挡/出画相对估计中心误差和缺框/估计覆盖率，并与旧版结果隔离。在评测器实际修改、测试和冻结前，新文档与工具导出不能视为新口径评测已完成。不得把辅助估计提升为精确可观测真值或让 detector 候选直接授权控制。

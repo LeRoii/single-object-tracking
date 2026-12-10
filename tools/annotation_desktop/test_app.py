@@ -139,8 +139,8 @@ class NavigationTest(unittest.TestCase):
             with patch("tools.annotation_desktop.app.QMessageBox.question",
                        return_value=QMessageBox.Yes):
                 window.batch_confirm()
-            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "manual_confirmed_partial_target_only")
-            self.assertEqual(project.frame(eid, 2)[0]["review_status"], "manual_confirmed_partial_target_only")
+            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "manual_confirmed_partial_visible")
+            self.assertEqual(project.frame(eid, 2)[0]["review_status"], "manual_confirmed_partial_visible")
             project.db.close()
 
     def test_confirm_button_accepts_partial_candidate_without_extra_drawing(self):
@@ -163,15 +163,15 @@ class NavigationTest(unittest.TestCase):
             window.state.setCurrentText("partial_occlusion")
             window.confirm()
             row = project.frame(eid, 1)[0]
-            self.assertEqual(row["target_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
-            self.assertIsNone(row["visible_bbox_xywh"])
-            self.assertEqual(row["review_status"], "manual_confirmed_partial_target_only")
+            self.assertIsNone(row["target_bbox_xywh"])
+            self.assertEqual(row["visible_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            self.assertEqual(row["review_status"], "manual_confirmed_partial_visible")
             window.visible_drawn = [8, 5, 8, 10]
             window.state.setCurrentText("visible")
             with patch.object(window, "error") as warning:
                 window.confirm()
             warning.assert_called_once()
-            self.assertEqual(project.frame(eid, 1)[0]["visible_bbox_xywh"], None)
+            self.assertEqual(project.frame(eid, 1)[0]["visible_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
             self.assertEqual(window.visible_drawn, [8, 5, 8, 10])
             window.state.setCurrentText("partial_occlusion")
             window.confirm()

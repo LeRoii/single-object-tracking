@@ -39,26 +39,42 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.project.edit(self.eid, 2, state="full_occlusion", box=[1, 1, 4, 4])
 
-    def test_partial_occlusion_candidate_is_target_truth_without_visible_box(self):
+    def test_partial_occlusion_uses_visible_box_without_full_target_box(self):
         self.project.candidate(self.eid, 1, [11, 10, 20, 20], 0, source="siamabc")
+        self.project.edit(self.eid, 1, state="partial_occlusion")
+        self.assertEqual(self.project.frame(self.eid, 1)[0]["review_status"], "needs_human_review")
         self.project.edit(self.eid, 1, state="partial_occlusion",
-                          box=self.project.frame(self.eid, 1)[0]["candidate_bbox_xywh"])
+                          visible_box=self.project.frame(self.eid, 1)[0]["candidate_bbox_xywh"])
         for fid in (2, 3):
             self.project.edit(self.eid, fid, state="visible", box=[10 + fid, 10, 20, 20])
         row = self.project.frame(self.eid, 1)[0]
-        self.assertEqual(row["target_bbox_xywh"], [11.0, 10.0, 20.0, 20.0])
-        self.assertIsNone(row["visible_bbox_xywh"])
-        self.assertTrue(row["bbox_valid"])
+        self.assertIsNone(row["target_bbox_xywh"])
+        self.assertEqual(row["visible_bbox_xywh"], [11.0, 10.0, 20.0, 20.0])
+        self.assertFalse(row["bbox_valid"])
+        self.assertTrue(row["visible_bbox_valid"])
         self.assertEqual(row["candidate_source"], "siamabc")
-        self.assertEqual(row["review_status"], "manual_confirmed_partial_target_only")
-        draft = self.project.export(Path(self.tmp.name) / "partial-draft", self.eid)
-        meta = json.loads((draft / "annotation_metadata.json").read_text())
-        self.assertTrue(meta["draft"])
-        self.assertEqual(meta["incomplete_partial_bbox_count"], 1)
-        self.project.edit(self.eid, 1, state="partial_occlusion", box=row["target_bbox_xywh"],
-                          visible_box=[13, 10, 16, 20])
-        complete = self.project.export(Path(self.tmp.name) / "partial-complete", self.eid)
-        self.assertFalse(json.loads((complete / "annotation_metadata.json").read_text())["draft"])
+        self.assertEqual(row["review_status"], "manual_confirmed_partial_visible")
+        exported = self.project.export(Path(self.tmp.name) / "partial-visible", self.eid)
+        meta = json.loads((exported / "annotation_metadata.json").read_text())
+        self.assertFalse(meta["draft"])
+        self.assertEqual(meta["incomplete_partial_bbox_count"], 0)
+        self.assertEqual(meta["ground_truth_schema_version"], "1.1")
+
+    def test_legacy_policy_frame_requires_re_review_for_v11_export(self):
+        for fid in (1, 2, 3):
+            self.project.edit(self.eid, fid, state="visible", box=[10 + fid, 10, 20, 20])
+        row, _ = self.project.frame(self.eid, 1)
+        row.pop("annotation_policy_version")
+        with self.project.db:
+            self.project.db.execute("UPDATE frames SET data=? WHERE episode_id=? AND frame_id=?",
+                                    (json.dumps(row), self.eid, 1))
+        out = self.project.export(Path(self.tmp.name) / "legacy-recheck", self.eid)
+        metadata = json.loads((out / "annotation_metadata.json").read_text())
+        self.assertEqual(metadata["legacy_policy_frame_count"], 1)
+        self.assertTrue(metadata["draft"])
+        self.project.edit(self.eid, 1, state="visible", box=row["target_bbox_xywh"])
+        out = self.project.export(Path(self.tmp.name) / "rechecked", self.eid)
+        self.assertFalse(json.loads((out / "annotation_metadata.json").read_text())["draft"])
 
     def test_import_preserves_review_status(self):
         self.project.edit(self.eid, 1, state="visible", box=[12, 12, 20, 20])
@@ -148,7 +164,7 @@ class StoreTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "突变"):
             self.project.plan_batch_confirm(self.eid, 1, 3)
 
-    def test_batch_partial_uses_each_candidate_and_leaves_visible_regions_unknown(self):
+    def test_batch_partial_uses_each_candidate_as_visible_region(self):
         for fid in (1, 2, 3):
             self.project.candidate(self.eid, fid, [10 + fid, 10, 20, 20], 0)
         plan = self.project.plan_batch_confirm(self.eid, 0, 3, "partial_occlusion")
@@ -156,12 +172,12 @@ class StoreTest(unittest.TestCase):
         for fid in (1, 2, 3):
             row = self.project.frame(self.eid, fid)[0]
             self.assertEqual(row["target_state"], "partial_occlusion")
-            self.assertEqual(row["target_bbox_xywh"], [10.0 + fid, 10.0, 20.0, 20.0])
-            self.assertIsNone(row["visible_bbox_xywh"])
+            self.assertIsNone(row["target_bbox_xywh"])
+            self.assertEqual(row["visible_bbox_xywh"], [10.0 + fid, 10.0, 20.0, 20.0])
         meta = json.loads((self.project.export(Path(self.tmp.name) / "batch-partial", self.eid) /
                            "annotation_metadata.json").read_text())
-        self.assertEqual(meta["incomplete_partial_bbox_count"], 3)
-        self.assertTrue(meta["draft"])
+        self.assertEqual(meta["incomplete_partial_bbox_count"], 0)
+        self.assertFalse(meta["draft"])
 
 
 if __name__ == "__main__":

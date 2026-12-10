@@ -521,7 +521,7 @@ class Window(QMainWindow):
             self.state.blockSignals(True); self.state.setCurrentText(row["target_state"]); self.state.blockSignals(False)
             note = ("\n可见部分框未填；导出仍为草稿" if
                     row["review_status"] == "manual_confirmed_partial_target_only" else
-                    "\n已保存可见部分框；缺完整目标框，导出仍为草稿" if
+                    "\n已保存可见部分框；部分遮挡按可见部分中心评测" if
                     row["target_state"] == "partial_occlusion" and
                     row["visible_bbox_xywh"] is not None and row["target_bbox_xywh"] is None else "")
             self.detail.setText(f"审核：{row['review_status']}\n身份：{row['identity_status']}\n画框后点确认{note}")
@@ -537,12 +537,20 @@ class Window(QMainWindow):
         eid=self.episode.currentData()
         if not eid: return self.error("请先创建目标")
         row,_=self.project.frame(eid,self.fid)
-        box=self.drawn or row["candidate_bbox_xywh"] or row["target_bbox_xywh"]
-        if self.visible_drawn is not None and self.state.currentText() != "partial_occlusion":
+        state=self.state.currentText()
+        if self.visible_drawn is not None and state != "partial_occlusion":
             return self.error("已画可见部分框，请先将右上角状态设为 partial_occlusion 再确认")
+        if state == "partial_occlusion":
+            visible_box=(self.visible_drawn or self.drawn or row["visible_bbox_xywh"] or
+                         row["candidate_bbox_xywh"])
+            if visible_box is None:
+                return self.error("部分遮挡帧需要可见部分框；请画框或确认候选框")
+            box=None
+        else:
+            box=self.drawn or row["candidate_bbox_xywh"] or row["target_bbox_xywh"]
+            visible_box=None
         try:
-            self.project.edit(eid,self.fid,state=self.state.currentText(),box=box,
-                              visible_box=self.visible_drawn or row["visible_bbox_xywh"])
+            self.project.edit(eid,self.fid,state=state,box=box,visible_box=visible_box)
             self.drawn=self.visible_drawn=self.estimate_drawn=None
             self.tracks.invalidate()
             self.show_frame()
@@ -564,7 +572,7 @@ class Window(QMainWindow):
             return self.error(exc)
         if not plan.candidates:
             return self.error("区间内没有待确认的候选框")
-        partial_note = ("部分遮挡候选框须覆盖可定位的完整目标范围；可见部分框留空，导出仍为草稿。\n" if
+        partial_note = ("部分遮挡候选框须准确包围可见部分；只保存可见部分框，按其中心单列评测。\n" if
                         target_state == "partial_occlusion" else "")
         message = (f"当前目标：{eid}\n第 {start+1}–{end+1} 帧\n"
                    f"将各帧候选框确认为 {target_state} 真值：{len(plan.candidates)} 帧\n"

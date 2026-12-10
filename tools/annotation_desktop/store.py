@@ -155,6 +155,9 @@ class Project:
             raise ValueError("可见帧需要目标框")
         if state == "visible":
             visible_box = box
+        elif state == "partial_occlusion":
+            visible_box = visible_box or box
+            box = None
         if estimate is not None:
             import math
             if len(estimate) != 4 or not all(math.isfinite(float(v)) for v in estimate) or estimate[2] <= 0 or estimate[3] <= 0:
@@ -162,14 +165,16 @@ class Project:
             estimate = list(map(float, estimate))
         data, rev = self.frame(eid, fid)
         prev = json.dumps(data, ensure_ascii=False)
-        review_status = ("manual_confirmed_partial_target_only" if state == "partial_occlusion" and box and not visible_box
-                         else "manual_confirmed_partial" if state == "partial_occlusion" and box
+        review_status = ("manual_confirmed_partial_visible" if state == "partial_occlusion" and visible_box
+                         else "needs_human_review" if state == "partial_occlusion"
                          else "manual_confirmed_visible" if box else "manual_confirmed_no_bbox")
         data.update(target_state=state, target_bbox_xywh=box, visible_bbox_xywh=visible_box,
-                    bbox_valid=box is not None, estimated_bbox_xywh=estimate,
+                    bbox_valid=box is not None, visible_bbox_valid=visible_box is not None,
+                    estimated_bbox_xywh=estimate,
+                    annotation_policy_version="1.1",
                     identity_status=identity,
                     review_status=review_status,
-                    bbox_source="human_confirmed" if box else "not_available")
+                    bbox_source="human_confirmed" if box or visible_box else "not_available")
         self._put(eid, fid, data, rev, prev)
 
     def candidate(self, eid, fid, box, expected_revision, source="unknown", model_sha256=None):
@@ -207,10 +212,13 @@ class Project:
             review = row["review_status"]
             if review.startswith("manual_confirmed"):
                 allowed_states = ("visible", "partial_occlusion") if target_state == "partial_occlusion" else ("visible",)
-                if row["target_state"] not in allowed_states or not row["bbox_valid"]:
+                has_relevant_box = (row["visible_bbox_xywh"] is not None if row["target_state"] == "partial_occlusion"
+                                    else row["bbox_valid"])
+                if row["target_state"] not in allowed_states or not has_relevant_box:
                     raise ValueError(f"第 {fid+1} 帧已有不可观测真值；请分段确认")
                 preserved.append(fid)
-                box = row["target_bbox_xywh"]
+                box = (row["visible_bbox_xywh"] if row["target_state"] == "partial_occlusion"
+                       else row["target_bbox_xywh"])
             else:
                 allowed_states = ("ambiguous", "visible", "partial_occlusion") if target_state == "partial_occlusion" else ("ambiguous", "visible")
                 if review != "needs_human_review" or row["target_state"] not in allowed_states:
@@ -250,10 +258,13 @@ class Project:
                     raise ValueError("区间标注已变化，请重新检查批量确认预览")
                 previous = json.dumps(row, ensure_ascii=False)
                 partial = plan.target_state == "partial_occlusion"
-                row.update(target_state=plan.target_state, target_bbox_xywh=list(box),
-                           visible_bbox_xywh=None if partial else list(box), bbox_valid=True,
+                row.update(target_state=plan.target_state,
+                           target_bbox_xywh=None if partial else list(box),
+                           visible_bbox_xywh=list(box), bbox_valid=not partial,
+                           visible_bbox_valid=True,
+                           annotation_policy_version="1.1",
                            estimated_bbox_xywh=None, identity_status="certain",
-                           review_status=("manual_confirmed_partial_target_only" if partial
+                           review_status=("manual_confirmed_partial_visible" if partial
                                           else "manual_confirmed_visible"),
                            bbox_source="human_confirmed",
                            review_method="batch_after_visual_review")
@@ -404,12 +415,13 @@ class Project:
         rows = [self.frame(eid, fid)[0] for fid in range(info["frame_count"])]
         unreviewed = sum(row["review_status"] == "needs_human_review" for row in rows)
         incomplete_partial = sum(row["target_state"] == "partial_occlusion" and
-                                 (row["target_bbox_xywh"] is None or row["visible_bbox_xywh"] is None)
+                                 row["visible_bbox_xywh"] is None
                                  for row in rows)
         unresolved = sum(row["review_status"] == "needs_human_review" or
                          (row["target_state"] == "partial_occlusion" and
-                          (row["target_bbox_xywh"] is None or row["visible_bbox_xywh"] is None))
+                          row["visible_bbox_xywh"] is None)
                          for row in rows)
+        legacy_policy = sum(row.get("annotation_policy_version") != "1.1" for row in rows)
         events = [json.loads(r[0]) for r in self.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,))]
         has_unobservable = any(self.frame(eid, fid)[0]["target_state"] in ("full_occlusion", "out_of_view")
                                for fid in range(info["frame_count"]))
@@ -425,20 +437,22 @@ class Project:
         event_complete = not has_unobservable or all(
             fid in covered for fid in range(info["frame_count"])
             if self.frame(eid, fid)[0]["target_state"] in ("full_occlusion", "out_of_view"))
-        formal = not unresolved and event_complete
-        metadata = {"ground_truth_schema_version": "1.0", "video": info,
+        formal = not unresolved and not legacy_policy and event_complete
+        metadata = {"ground_truth_schema_version": "1.1", "video": info,
+                    "evaluation_policy_version": "full-visible-iou-other-center-v1",
                     "draft": not formal, "formal_evaluation_authorized": formal,
                     "unresolved_review_count": unresolved,
                     "unreviewed_frame_count": unreviewed,
                     "incomplete_partial_bbox_count": incomplete_partial,
+                    "legacy_policy_frame_count": legacy_policy,
                     "episode": {**episode, "init_box": json.loads(episode["init_box"])}}
         (out / "annotation_metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
         with (out / "frames.jsonl").open("w") as f:
             for fid in range(info["frame_count"]):
                 data, _ = self.frame(eid, fid)
-                data["ground_truth_schema_version"] = "1.0"
+                data["ground_truth_schema_version"] = "1.1"
                 f.write(json.dumps(data, ensure_ascii=False) + "\n")
-        (out / "events.json").write_text(json.dumps({"ground_truth_schema_version": "1.0", "events": events}, ensure_ascii=False, indent=2) + "\n")
+        (out / "events.json").write_text(json.dumps({"ground_truth_schema_version": "1.1", "events": events}, ensure_ascii=False, indent=2) + "\n")
         with (out / "checksums.sha256").open("w") as f:
             for name in ("annotation_metadata.json", "frames.jsonl", "events.json"):
                 f.write(f"{hashlib.sha256((out / name).read_bytes()).hexdigest()}  {name}\n")
