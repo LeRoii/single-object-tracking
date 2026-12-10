@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .app import Window
 from .store import Project
@@ -111,6 +111,35 @@ class NavigationTest(unittest.TestCase):
             window.show_confirmed_candidates.setChecked(True)
             self.assertEqual(window.canvas.boxes[0][0], [6.0, 5.0, 10.0, 10.0])
             self.assertEqual(project.frame(eid, 1)[0]["candidate_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            project.db.close()
+
+    def test_batch_button_requires_explicit_review_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "batch.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 3}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            project.candidate(eid, 1, [6, 5, 10, 10], 0, source="siamabc")
+            project.candidate(eid, 2, [7, 5, 10, 10], 0, source="siamabc")
+            window = Window()
+            window.project = project
+            window.info = info
+            window.cap = FakeCapture()
+            window.slider.setMaximum(2)
+            window.end.setMaximum(2)
+            window.refresh_episodes()
+            window.end.setValue(2)
+            with patch("tools.annotation_desktop.app.QMessageBox.question",
+                       return_value=QMessageBox.No):
+                window.batch_confirm()
+            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "needs_human_review")
+            with patch("tools.annotation_desktop.app.QMessageBox.question",
+                       return_value=QMessageBox.Yes):
+                window.batch_confirm()
+            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "manual_confirmed_visible")
+            self.assertEqual(project.frame(eid, 2)[0]["review_status"], "manual_confirmed_visible")
             project.db.close()
 
 

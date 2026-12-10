@@ -1,12 +1,23 @@
 """Durable, revisioned annotation project and ground-truth export."""
 import hashlib
 import json
+import math
 import sqlite3
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
 
 STATES = {"visible", "partial_occlusion", "full_occlusion", "out_of_view", "ambiguous"}
+
+
+@dataclass(frozen=True)
+class BatchConfirmPlan:
+    episode_id: str
+    start_frame: int
+    end_frame: int
+    candidates: tuple
+    preserved: tuple
 
 
 def video_info(path):
@@ -167,6 +178,86 @@ class Project:
         data["candidate_model_sha256"] = model_sha256
         self._put(eid, fid, data, rev, json.dumps(self.frame(eid, fid)[0]))
         return True
+
+    def plan_batch_confirm(self, eid, start, end):
+        """Prepare a visible-only review interval; reject uncertain boundaries."""
+        info = self.info()
+        if not info or not 0 <= start <= end < info["frame_count"]:
+            raise ValueError("批量确认帧范围无效")
+        if not any(row["id"] == eid for row in self.episodes()):
+            raise ValueError("目标不存在")
+        for event in self.events(eid):
+            event_start = event.get("start_frame", event.get("onset_frame", event.get("first_unobservable_frame")))
+            event_end = event.get("end_frame", event.get("last_unobservable_frame"))
+            if event_end is None and event.get("re_emergence_frames"):
+                event_end = event["re_emergence_frames"][-1]
+            if event_start is not None and event_end is not None and event_start <= end and event_end >= start:
+                raise ValueError(f"第 {max(start, event_start)+1} 帧位于 {event.get('type', '事件')} 事件内；请分段确认")
+
+        candidates, preserved = [], []
+        previous_box = None
+        for fid in range(start, end + 1):
+            row, revision = self.frame(eid, fid)
+            review = row["review_status"]
+            if review.startswith("manual_confirmed"):
+                if row["target_state"] != "visible" or not row["bbox_valid"]:
+                    raise ValueError(f"第 {fid+1} 帧已有不可观测真值；请分段确认")
+                preserved.append(fid)
+                box = row["target_bbox_xywh"]
+            else:
+                if review != "needs_human_review" or row["target_state"] not in ("ambiguous", "visible"):
+                    raise ValueError(f"第 {fid+1} 帧状态需单独复核；请分段确认")
+                if row.get("estimated_bbox_xywh") is not None or row.get("distractors"):
+                    raise ValueError(f"第 {fid+1} 帧含估计框或干扰物；请单独复核")
+                box = row.get("candidate_bbox_xywh")
+                if box is None:
+                    raise ValueError(f"第 {fid+1} 帧缺少候选框；请分段确认")
+                try:
+                    checked_box = valid_box(box, info["width"], info["height"])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"第 {fid+1} 帧候选框无效；请单独复核") from exc
+                if any(abs(a - b) > 1e-6 for a, b in zip(checked_box, map(float, box))):
+                    raise ValueError(f"第 {fid+1} 帧候选框超出画面；请单独复核")
+                box = checked_box
+                candidates.append((fid, revision, tuple(box)))
+            if previous_box is not None:
+                px, py, pw, ph = previous_box
+                x, y, w, h = box
+                distance = math.hypot((x + w / 2) - (px + pw / 2),
+                                      (y + h / 2) - (py + ph / 2))
+                diagonal = max(math.hypot(pw, ph), math.hypot(w, h))
+                if distance > 2 * diagonal or max(w / pw, pw / w, h / ph, ph / h) > 2.5:
+                    raise ValueError(f"第 {fid+1} 帧候选框位置或尺寸突变；请单独复核")
+            previous_box = box
+        return BatchConfirmPlan(eid, start, end, tuple(candidates), tuple(preserved))
+
+    def apply_batch_confirm(self, plan):
+        """Apply a reviewed plan atomically, preserving candidate provenance."""
+        if self.plan_batch_confirm(plan.episode_id, plan.start_frame, plan.end_frame) != plan:
+            raise ValueError("区间标注已变化，请重新检查批量确认预览")
+        with self.db:
+            for fid, revision, box in plan.candidates:
+                row, current_revision = self.frame(plan.episode_id, fid)
+                if current_revision != revision:
+                    raise ValueError("区间标注已变化，请重新检查批量确认预览")
+                previous = json.dumps(row, ensure_ascii=False)
+                row.update(target_state="visible", target_bbox_xywh=list(box),
+                           visible_bbox_xywh=list(box), bbox_valid=True,
+                           estimated_bbox_xywh=None, identity_status="certain",
+                           review_status="manual_confirmed_visible",
+                           bbox_source="human_confirmed",
+                           review_method="batch_after_visual_review")
+                current = json.dumps(row, ensure_ascii=False)
+                updated = self.db.execute(
+                    "UPDATE frames SET data=?,revision=? WHERE episode_id=? AND frame_id=? AND revision=?",
+                    (current, revision + 1, plan.episode_id, fid, revision))
+                if updated.rowcount != 1:
+                    raise ValueError("区间标注已变化，请重新检查批量确认预览")
+                self.db.execute("DELETE FROM history WHERE episode_id=? AND frame_id=? AND undone=1",
+                                (plan.episode_id, fid))
+                self.db.execute("INSERT INTO history(episode_id,frame_id,previous,current) VALUES(?,?,?,?)",
+                                (plan.episode_id, fid, previous, current))
+        return len(plan.candidates)
 
     def _put(self, eid, fid, data, rev, prev):
         cur = json.dumps(data, ensure_ascii=False)

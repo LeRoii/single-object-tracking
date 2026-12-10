@@ -85,6 +85,48 @@ class StoreTest(unittest.TestCase):
         self.assertFalse(self.project.events(self.eid))
         self.assertEqual(self.project.frame(self.eid, 0)[0], before)
 
+    def test_batch_confirm_preserves_anchor_and_candidate_provenance(self):
+        for fid in (1, 2, 3):
+            self.project.candidate(self.eid, fid, [10 + fid, 10, 20, 20], 0,
+                                   source="siamabc", model_sha256="model-hash")
+        anchor = self.project.frame(self.eid, 0)[0]
+        plan = self.project.plan_batch_confirm(self.eid, 0, 3)
+        self.assertEqual(len(plan.candidates), 3)
+        self.assertEqual(plan.preserved, (0,))
+        self.assertEqual(self.project.apply_batch_confirm(plan), 3)
+        self.assertEqual(self.project.frame(self.eid, 0)[0], anchor)
+        row = self.project.frame(self.eid, 2)[0]
+        self.assertEqual(row["target_state"], "visible")
+        self.assertEqual(row["target_bbox_xywh"], [12.0, 10.0, 20.0, 20.0])
+        self.assertEqual(row["visible_bbox_xywh"], row["target_bbox_xywh"])
+        self.assertEqual(row["candidate_source"], "siamabc")
+        self.assertEqual(row["review_method"], "batch_after_visual_review")
+        self.project.undo(self.eid, 2)
+        self.assertEqual(self.project.frame(self.eid, 2)[0]["review_status"], "needs_human_review")
+
+    def test_batch_confirm_blocks_event_and_missing_candidate(self):
+        self.project.candidate(self.eid, 1, [11, 10, 20, 20], 0)
+        with self.assertRaisesRegex(ValueError, "第 3 帧缺少候选框"):
+            self.project.plan_batch_confirm(self.eid, 0, 3)
+        self.project.candidate(self.eid, 2, [12, 10, 20, 20], 0)
+        self.project.candidate(self.eid, 3, [13, 10, 20, 20], 0)
+        self.project.add_event(self.eid, "full_occlusion", 2, 2)
+        with self.assertRaisesRegex(ValueError, "第 3 帧位于"):
+            self.project.plan_batch_confirm(self.eid, 0, 3)
+        self.assertEqual(self.project.frame(self.eid, 1)[0]["review_status"], "needs_human_review")
+
+    def test_batch_confirm_rejects_stale_plan_and_jump(self):
+        self.project.candidate(self.eid, 1, [11, 10, 20, 20], 0)
+        self.project.candidate(self.eid, 2, [12, 10, 20, 20], 0)
+        plan = self.project.plan_batch_confirm(self.eid, 0, 2)
+        self.project.edit(self.eid, 1, state="visible", box=[11, 10, 20, 20])
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            self.project.apply_batch_confirm(plan)
+        self.assertEqual(self.project.frame(self.eid, 2)[0]["review_status"], "needs_human_review")
+        self.project.candidate(self.eid, 3, [80, 60, 10, 10], 0)
+        with self.assertRaisesRegex(ValueError, "突变"):
+            self.project.plan_batch_confirm(self.eid, 1, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

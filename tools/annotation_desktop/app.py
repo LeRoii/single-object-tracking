@@ -258,12 +258,14 @@ class Window(QMainWindow):
         self.canvas = Canvas(); self.canvas.box_drawn.connect(self.on_box); main.addWidget(self.canvas, 1)
         right = QVBoxLayout(); main.addLayout(right)
         self.state = QComboBox(); self.state.addItems(sorted(STATES)); right.addWidget(self.state)
-        for label, action in (("确认当前框", self.confirm), ("标为无可观测框", self.confirm_empty),
+        for label, action in (("确认当前框", self.confirm),
+                              ("批量确认候选框（至终点）", self.batch_confirm),
+                              ("标为无可观测框", self.confirm_empty),
                               ("撤销本帧", self.undo), ("重做本帧", self.redo),
                               ("向前传播", lambda: self.propagate(-1)),
                               ("向后传播", lambda: self.propagate(1)), ("取消推理", self.cancel)):
             b=QPushButton(label); b.clicked.connect(action); right.addWidget(b)
-        right.addWidget(QLabel("传播到帧号"))
+        right.addWidget(QLabel("传播/批量终点帧号（从 0 开始）"))
         self.end = QSpinBox(); right.addWidget(self.end)
         self.event_type=QComboBox(); self.event_type.addItems(["full_occlusion","out_of_view_reentry","same_class_distractor","deformation"]); right.addWidget(self.event_type)
         event_btn=QPushButton("记录事件：当前帧至终点"); event_btn.clicked.connect(self.add_event); right.addWidget(event_btn)
@@ -536,6 +538,35 @@ class Window(QMainWindow):
             self.tracks.invalidate()
             self.show_frame()
         except Exception as e: self.error(e)
+
+    def batch_confirm(self):
+        eid = self.episode.currentData()
+        if not eid: return self.error("请先选择目标")
+        if self.process: return self.error("预标注仍在运行，请等待完成或取消")
+        if self.play_timer.isActive(): self.toggle_play()
+        start, end = sorted((self.fid, self.end.value()))
+        try:
+            plan = self.project.plan_batch_confirm(eid, start, end)
+        except ValueError as exc:
+            return self.error(exc)
+        if not plan.candidates:
+            return self.error("区间内没有待确认的候选框")
+        message = (f"当前目标：{eid}\n第 {start+1}–{end+1} 帧\n"
+                   f"将各帧候选框确认为 visible 真值：{len(plan.candidates)} 帧\n"
+                   f"保留已有人工真值：{len(plan.preserved)} 帧\n\n"
+                   "请确认你已逐帧查看这段视频，目标始终可见、身份一致且框正确。"
+                   "完全遮挡、出画、形变或干扰段应单独复核。")
+        answer = QMessageBox.question(
+            self, "批量确认候选框", message,
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes: return
+        try:
+            accepted = self.project.apply_batch_confirm(plan)
+            self.tracks.invalidate()
+            self.show_frame()
+            self.statusBar().showMessage(f"已批量确认 {accepted} 帧；原有人工真值未改动")
+        except ValueError as exc:
+            self.error(exc)
 
     def confirm_empty(self):
         eid=self.episode.currentData()
