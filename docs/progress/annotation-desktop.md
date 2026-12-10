@@ -74,3 +74,9 @@
 - 新增放大、缩小、原始像素 100%、适应窗口、聚焦当前目标及显示比例；滚轮围绕鼠标所指图像位置缩放，最大为适应窗口比例的 32 倍。聚焦优先用当前帧人工真值/可见部分，缺失时用候选框。画布只转换并缩放当前可见的源图区域，画框时将屏幕矩形裁剪并映射回原视频像素；缩放和平移不改标注数据、视频或真值语义。
 - 验证输入 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4`，SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`。Qt offscreen 定位内部帧 162，聚焦 `[854.94,801.37,47.38,39.14]` 可见部分框后保存 `/tmp/annotation-zoom-preview.png`，SHA-256 `9d38187f4ac3cebb5841e683ea64bbb27c09f3189548084404d18f991d4ff1e8`；人工检查预览图中目标和框同处画布中央。该 1920×1080 帧在 640×400 离屏画布上连续 12 次缩放重绘中位 `0.48 ms`、最大 `0.77 ms`，不代表用户真实 X11 显示延迟。
 - 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`19/19 PASS`，其中新增回归验证指针锚点、14×12 像素小框的原图坐标、适应/原始像素和聚焦按钮。`python -m compileall -q tools/annotation_desktop`、`git diff --check` 通过。尚待用户真实桌面手工检查缩放手感；目前没有证据表明改用其他语言能改善此任务，先继续使用 PySide6。
+
+## 2026-12-10T23:00:58+08:00 误画临时框撤销
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `79d2ffa0e7b16cd7000f7bfe5a96ad987e22d6aa`，起始工作树干净。用户询问误画框如何删除；现有未确认框仅能切帧清除，已保存框可用“撤销本帧”。
+- 新增“撤销刚画的框（Esc）”按钮和 Escape 快捷键。拖拽中按 Esc 先取消当前拖拽；已画未确认时撤销最近一次画框并恢复同类型上一次临时框，其他类型临时框保持；保存、切帧或换项目时只清理对应临时历史。该功能不写 SQLite，已保存标注仍由原“撤销本帧”处理。
+- 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`20/20 PASS`；随后针对拖拽取消补充断言，单项回归 `1/1 PASS`。Qt offscreen 中实际打开窗口并以 `QTest.keyClick(window, Qt.Key_Escape)` 验证临时框被清除；`compileall` 与 `git diff --check` 通过。未修改用户项目或任何数据集；真实桌面 Esc 交互待用户复测。

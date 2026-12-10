@@ -88,6 +88,38 @@ class NavigationTest(unittest.TestCase):
         canvas.actual_pixels()
         self.assertAlmostEqual(canvas.scale, 1.0, delta=0.001)
 
+    def test_undo_pending_box_preserves_saved_truth_and_earlier_drawings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "pending.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 2}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            saved = project.frame(eid, 0)[0]
+            window = Window()
+            window.project = project
+            window.info = info
+            window.cap = FakeCapture()
+            window.slider.setMaximum(1)
+            window.refresh_episodes()
+            window.on_box([6, 5, 10, 10])
+            window.draw_mode.setCurrentText("可见部分框")
+            window.on_box([8, 5, 7, 9])
+            window.canvas.start = QPoint(10, 10)
+            window.canvas.end = QPoint(20, 20)
+            window.undo_pending_box()
+            self.assertIsNone(window.canvas.start)
+            self.assertEqual(window.visible_drawn, [8, 5, 7, 9])
+            window.undo_pending_box()
+            self.assertIsNone(window.visible_drawn)
+            self.assertEqual(window.drawn, [6, 5, 10, 10])
+            window.undo_pending_box()
+            self.assertIsNone(window.drawn)
+            self.assertEqual(project.frame(eid, 0)[0], saved)
+            self.assertEqual(window.undo_pending_shortcut.key().toString(), "Esc")
+            project.db.close()
+
     def test_recent_project_reopens_existing_database(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "saved-project.db"

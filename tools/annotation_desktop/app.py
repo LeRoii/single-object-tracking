@@ -9,7 +9,7 @@ import sys
 
 import cv2
 from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QProcess, QSettings, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
     QCheckBox, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider,
     QSpinBox, QVBoxLayout, QWidget)
@@ -105,6 +105,13 @@ class Canvas(QLabel):
         if x2 - x1 < 1 or y2 - y1 < 1:
             return None
         return [round(x1, 2), round(y1, 2), round(x2 - x1, 2), round(y2 - y1, 2)]
+
+    def cancel_drag(self):
+        if self.start is None:
+            return False
+        self.start = self.end = None
+        self.update_image()
+        return True
 
     def set_frame(self, image, boxes):
         if image is not self.frame:
@@ -309,6 +316,7 @@ class Window(QMainWindow):
         self.visible_drawn = None
         self.estimate_drawn = None
         self.distractor_drawn = None
+        self.pending_box_history = []
         self.process = None
         self.pending = b""
         self.job_revision = {}
@@ -340,12 +348,15 @@ class Window(QMainWindow):
         right = QVBoxLayout(); main.addLayout(right)
         self.state = QComboBox(); self.state.addItems(sorted(STATES)); right.addWidget(self.state)
         for label, action in (("确认当前框", self.confirm),
+                              ("撤销刚画的框（Esc）", self.undo_pending_box),
                               ("批量确认候选框（至终点）", self.batch_confirm),
                               ("标为无可观测框", self.confirm_empty),
                               ("撤销本帧", self.undo), ("重做本帧", self.redo),
                               ("向前传播", lambda: self.propagate(-1)),
                               ("向后传播", lambda: self.propagate(1)), ("取消推理", self.cancel)):
             b=QPushButton(label); b.clicked.connect(action); right.addWidget(b)
+        self.undo_pending_shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        self.undo_pending_shortcut.activated.connect(self.undo_pending_box)
         right.addWidget(QLabel("传播/批量终点帧号（从 0 开始）"))
         self.end = QSpinBox(); right.addWidget(self.end)
         self.event_type=QComboBox(); self.event_type.addItems(["full_occlusion","out_of_view_reentry","same_class_distractor","deformation"]); right.addWidget(self.event_type)
@@ -434,6 +445,8 @@ class Window(QMainWindow):
         self.fid = 0
         self.frame_cache.clear()
         self.drawn = self.visible_drawn = self.estimate_drawn = self.distractor_drawn = None
+        self.pending_box_history.clear()
+        self.canvas.cancel_drag()
         self.setWindowTitle(f"遮挡视频标注 — {project.path}")
         self.title.setText(f"项目：{project.path}")
         self.settings.setValue("last_project", str(project.path))
@@ -499,6 +512,7 @@ class Window(QMainWindow):
             eid=self.project.add_episode(name.strip(),self.fid,self.drawn,
                                          category=category.strip() or "unknown",scope=self.scope.currentText())
             self.drawn=self.visible_drawn=self.estimate_drawn=None
+            self.forget_pending_boxes("drawn", "visible_drawn", "estimate_drawn")
             self.refresh_episodes(); self.episode.setCurrentIndex(self.episode.findData(eid))
         except Exception as e: self.error(e)
 
@@ -539,6 +553,7 @@ class Window(QMainWindow):
         try:
             self.project.add_distractor(eid,self.fid,name.strip(),self.distractor_drawn)
             self.distractor_drawn=None; self.show_frame()
+            self.forget_pending_boxes("distractor_drawn")
         except Exception as e: self.error(e)
 
     def mark_range(self):
@@ -556,17 +571,35 @@ class Window(QMainWindow):
         self.show_frame()
 
     def on_box(self, box):
-        if self.draw_mode.currentIndex()==0: self.drawn=box
-        elif self.draw_mode.currentIndex()==1: self.visible_drawn=box
-        elif self.draw_mode.currentIndex()==2: self.estimate_drawn=box
-        else: self.distractor_drawn=box
+        name = ("drawn", "visible_drawn", "estimate_drawn", "distractor_drawn")[
+            self.draw_mode.currentIndex()]
+        self.pending_box_history.append((name, getattr(self, name)))
+        setattr(self, name, box)
         self.show_frame()
+
+    def forget_pending_boxes(self, *names):
+        self.pending_box_history = [entry for entry in self.pending_box_history
+                                    if entry[0] not in names]
+
+    def undo_pending_box(self):
+        if self.canvas.cancel_drag():
+            self.statusBar().showMessage("已取消当前画框")
+            return
+        if not self.pending_box_history:
+            self.statusBar().showMessage("当前没有未确认画框；已确认的框请用“撤销本帧”")
+            return
+        name, previous = self.pending_box_history.pop()
+        setattr(self, name, previous)
+        self.show_frame()
+        self.statusBar().showMessage("已撤销刚画的框；已保存标注未改变")
 
     def seek(self, fid):
         if not self.info: return
         next_fid=max(0,min(self.info["frame_count"]-1,int(fid)))
         if next_fid != self.fid:
             self.drawn=self.visible_drawn=self.estimate_drawn=self.distractor_drawn=None
+            self.pending_box_history.clear()
+            self.canvas.cancel_drag()
         self.fid=next_fid
         self.slider.blockSignals(True); self.slider.setValue(self.fid); self.slider.blockSignals(False)
         self.end.setValue(self.fid)
@@ -663,6 +696,7 @@ class Window(QMainWindow):
         try:
             self.project.edit(eid,self.fid,state=state,box=box,visible_box=visible_box)
             self.drawn=self.visible_drawn=self.estimate_drawn=None
+            self.forget_pending_boxes("drawn", "visible_drawn", "estimate_drawn")
             self.tracks.invalidate()
             self.show_frame()
         except Exception as e: self.error(e)
@@ -712,6 +746,7 @@ class Window(QMainWindow):
         try:
             self.project.edit(eid,self.fid,state=state,estimate=estimate or row["estimated_bbox_xywh"])
             self.drawn=self.visible_drawn=self.estimate_drawn=None
+            self.forget_pending_boxes("drawn", "visible_drawn", "estimate_drawn")
             self.tracks.invalidate()
             self.show_frame()
         except Exception as e: self.error(e)
