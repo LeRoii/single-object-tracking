@@ -18,6 +18,7 @@ class BatchConfirmPlan:
     end_frame: int
     candidates: tuple
     preserved: tuple
+    target_state: str = "visible"
 
 
 def video_info(path):
@@ -152,8 +153,8 @@ class Project:
         visible_box = valid_box(visible_box, info["width"], info["height"]) if visible_box else None
         if state == "visible" and box is None:
             raise ValueError("可见帧需要目标框")
-        if state == "partial_occlusion" and box is not None and visible_box is None:
-            raise ValueError("部分遮挡的真值框需要另画可见部分框")
+        if state == "visible":
+            visible_box = box
         if estimate is not None:
             import math
             if len(estimate) != 4 or not all(math.isfinite(float(v)) for v in estimate) or estimate[2] <= 0 or estimate[3] <= 0:
@@ -161,10 +162,13 @@ class Project:
             estimate = list(map(float, estimate))
         data, rev = self.frame(eid, fid)
         prev = json.dumps(data, ensure_ascii=False)
+        review_status = ("manual_confirmed_partial_target_only" if state == "partial_occlusion" and box and not visible_box
+                         else "manual_confirmed_partial" if state == "partial_occlusion" and box
+                         else "manual_confirmed_visible" if box else "manual_confirmed_no_bbox")
         data.update(target_state=state, target_bbox_xywh=box, visible_bbox_xywh=visible_box,
                     bbox_valid=box is not None, estimated_bbox_xywh=estimate,
                     identity_status=identity,
-                    review_status="manual_confirmed_visible" if box else "manual_confirmed_no_bbox",
+                    review_status=review_status,
                     bbox_source="human_confirmed" if box else "not_available")
         self._put(eid, fid, data, rev, prev)
 
@@ -179,9 +183,11 @@ class Project:
         self._put(eid, fid, data, rev, json.dumps(self.frame(eid, fid)[0]))
         return True
 
-    def plan_batch_confirm(self, eid, start, end):
-        """Prepare a visible-only review interval; reject uncertain boundaries."""
+    def plan_batch_confirm(self, eid, start, end, target_state="visible"):
+        """Prepare a reviewed candidate interval; reject uncertain boundaries."""
         info = self.info()
+        if target_state not in ("visible", "partial_occlusion"):
+            raise ValueError("批量确认只支持可见或部分遮挡状态")
         if not info or not 0 <= start <= end < info["frame_count"]:
             raise ValueError("批量确认帧范围无效")
         if not any(row["id"] == eid for row in self.episodes()):
@@ -200,12 +206,14 @@ class Project:
             row, revision = self.frame(eid, fid)
             review = row["review_status"]
             if review.startswith("manual_confirmed"):
-                if row["target_state"] != "visible" or not row["bbox_valid"]:
+                allowed_states = ("visible", "partial_occlusion") if target_state == "partial_occlusion" else ("visible",)
+                if row["target_state"] not in allowed_states or not row["bbox_valid"]:
                     raise ValueError(f"第 {fid+1} 帧已有不可观测真值；请分段确认")
                 preserved.append(fid)
                 box = row["target_bbox_xywh"]
             else:
-                if review != "needs_human_review" or row["target_state"] not in ("ambiguous", "visible"):
+                allowed_states = ("ambiguous", "visible", "partial_occlusion") if target_state == "partial_occlusion" else ("ambiguous", "visible")
+                if review != "needs_human_review" or row["target_state"] not in allowed_states:
                     raise ValueError(f"第 {fid+1} 帧状态需单独复核；请分段确认")
                 if row.get("estimated_bbox_xywh") is not None or row.get("distractors"):
                     raise ValueError(f"第 {fid+1} 帧含估计框或干扰物；请单独复核")
@@ -229,11 +237,11 @@ class Project:
                 if distance > 2 * diagonal or max(w / pw, pw / w, h / ph, ph / h) > 2.5:
                     raise ValueError(f"第 {fid+1} 帧候选框位置或尺寸突变；请单独复核")
             previous_box = box
-        return BatchConfirmPlan(eid, start, end, tuple(candidates), tuple(preserved))
+        return BatchConfirmPlan(eid, start, end, tuple(candidates), tuple(preserved), target_state)
 
     def apply_batch_confirm(self, plan):
         """Apply a reviewed plan atomically, preserving candidate provenance."""
-        if self.plan_batch_confirm(plan.episode_id, plan.start_frame, plan.end_frame) != plan:
+        if self.plan_batch_confirm(plan.episode_id, plan.start_frame, plan.end_frame, plan.target_state) != plan:
             raise ValueError("区间标注已变化，请重新检查批量确认预览")
         with self.db:
             for fid, revision, box in plan.candidates:
@@ -241,10 +249,12 @@ class Project:
                 if current_revision != revision:
                     raise ValueError("区间标注已变化，请重新检查批量确认预览")
                 previous = json.dumps(row, ensure_ascii=False)
-                row.update(target_state="visible", target_bbox_xywh=list(box),
-                           visible_bbox_xywh=list(box), bbox_valid=True,
+                partial = plan.target_state == "partial_occlusion"
+                row.update(target_state=plan.target_state, target_bbox_xywh=list(box),
+                           visible_bbox_xywh=None if partial else list(box), bbox_valid=True,
                            estimated_bbox_xywh=None, identity_status="certain",
-                           review_status="manual_confirmed_visible",
+                           review_status=("manual_confirmed_partial_target_only" if partial
+                                          else "manual_confirmed_visible"),
                            bbox_source="human_confirmed",
                            review_method="batch_after_visual_review")
                 current = json.dumps(row, ensure_ascii=False)
@@ -391,8 +401,15 @@ class Project:
         out.mkdir(parents=True, exist_ok=True)
         episode = next(x for x in self.episodes() if x["id"] == eid)
         info = self.info()
-        unreviewed = sum(self.frame(eid, fid)[0]["review_status"] == "needs_human_review"
-                         for fid in range(info["frame_count"]))
+        rows = [self.frame(eid, fid)[0] for fid in range(info["frame_count"])]
+        unreviewed = sum(row["review_status"] == "needs_human_review" for row in rows)
+        incomplete_partial = sum(row["target_state"] == "partial_occlusion" and
+                                 (row["target_bbox_xywh"] is None or row["visible_bbox_xywh"] is None)
+                                 for row in rows)
+        unresolved = sum(row["review_status"] == "needs_human_review" or
+                         (row["target_state"] == "partial_occlusion" and
+                          (row["target_bbox_xywh"] is None or row["visible_bbox_xywh"] is None))
+                         for row in rows)
         events = [json.loads(r[0]) for r in self.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,))]
         has_unobservable = any(self.frame(eid, fid)[0]["target_state"] in ("full_occlusion", "out_of_view")
                                for fid in range(info["frame_count"]))
@@ -408,10 +425,12 @@ class Project:
         event_complete = not has_unobservable or all(
             fid in covered for fid in range(info["frame_count"])
             if self.frame(eid, fid)[0]["target_state"] in ("full_occlusion", "out_of_view"))
-        formal = not unreviewed and event_complete
+        formal = not unresolved and event_complete
         metadata = {"ground_truth_schema_version": "1.0", "video": info,
                     "draft": not formal, "formal_evaluation_authorized": formal,
-                    "unresolved_review_count": unreviewed,
+                    "unresolved_review_count": unresolved,
+                    "unreviewed_frame_count": unreviewed,
+                    "incomplete_partial_bbox_count": incomplete_partial,
                     "episode": {**episode, "init_box": json.loads(episode["init_box"])}}
         (out / "annotation_metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
         with (out / "frames.jsonl").open("w") as f:

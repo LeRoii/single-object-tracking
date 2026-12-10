@@ -517,7 +517,9 @@ class Window(QMainWindow):
             boxes.extend((d.get("bbox_xywh"),"#fa8d69",d.get("distractor_id","干扰"))
                          for d in row.get("distractors", []))
             self.state.blockSignals(True); self.state.setCurrentText(row["target_state"]); self.state.blockSignals(False)
-            self.detail.setText(f"审核：{row['review_status']}\n身份：{row['identity_status']}\n画框后点确认")
+            note = ("\n可见部分框未填；导出仍为草稿" if
+                    row["review_status"] == "manual_confirmed_partial_target_only" else "")
+            self.detail.setText(f"审核：{row['review_status']}\n身份：{row['identity_status']}\n画框后点确认{note}")
         if self.drawn: boxes.append((self.drawn,"#00e5ff","当前编辑"))
         if self.visible_drawn: boxes.append((self.visible_drawn,"#f7a8e5","可见部分"))
         if self.estimate_drawn: boxes.append((self.estimate_drawn,"#8cabf5","当前估计"))
@@ -544,17 +546,23 @@ class Window(QMainWindow):
         if not eid: return self.error("请先选择目标")
         if self.process: return self.error("预标注仍在运行，请等待完成或取消")
         if self.play_timer.isActive(): self.toggle_play()
+        target_state = self.state.currentText()
+        if target_state == "ambiguous": target_state = "visible"
+        if target_state not in ("visible", "partial_occlusion"):
+            return self.error("请先在右上角选择 visible 或 partial_occlusion")
         start, end = sorted((self.fid, self.end.value()))
         try:
-            plan = self.project.plan_batch_confirm(eid, start, end)
+            plan = self.project.plan_batch_confirm(eid, start, end, target_state)
         except ValueError as exc:
             return self.error(exc)
         if not plan.candidates:
             return self.error("区间内没有待确认的候选框")
+        partial_note = ("部分遮挡候选框须覆盖可定位的完整目标范围；可见部分框留空，导出仍为草稿。\n" if
+                        target_state == "partial_occlusion" else "")
         message = (f"当前目标：{eid}\n第 {start+1}–{end+1} 帧\n"
-                   f"将各帧候选框确认为 visible 真值：{len(plan.candidates)} 帧\n"
+                   f"将各帧候选框确认为 {target_state} 真值：{len(plan.candidates)} 帧\n"
                    f"保留已有人工真值：{len(plan.preserved)} 帧\n\n"
-                   "请确认你已逐帧查看这段视频，目标始终可见、身份一致且框正确。"
+                   f"{partial_note}请确认你已逐帧查看这段视频，目标身份一致且候选框准确。"
                    "完全遮挡、出画、形变或干扰段应单独复核。")
         answer = QMessageBox.question(
             self, "批量确认候选框", message,

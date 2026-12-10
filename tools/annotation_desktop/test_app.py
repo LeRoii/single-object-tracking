@@ -135,11 +135,37 @@ class NavigationTest(unittest.TestCase):
                        return_value=QMessageBox.No):
                 window.batch_confirm()
             self.assertEqual(project.frame(eid, 1)[0]["review_status"], "needs_human_review")
+            window.state.setCurrentText("partial_occlusion")
             with patch("tools.annotation_desktop.app.QMessageBox.question",
                        return_value=QMessageBox.Yes):
                 window.batch_confirm()
-            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "manual_confirmed_visible")
-            self.assertEqual(project.frame(eid, 2)[0]["review_status"], "manual_confirmed_visible")
+            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "manual_confirmed_partial_target_only")
+            self.assertEqual(project.frame(eid, 2)[0]["review_status"], "manual_confirmed_partial_target_only")
+            project.db.close()
+
+    def test_confirm_button_accepts_partial_candidate_without_extra_drawing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "partial.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 3}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            project.candidate(eid, 1, [6, 5, 10, 10], 0, source="siamabc")
+            window = Window()
+            window.project = project
+            window.info = info
+            window.cap = FakeCapture()
+            window.slider.setMaximum(2)
+            window.end.setMaximum(2)
+            window.refresh_episodes()
+            window.seek(1)
+            window.state.setCurrentText("partial_occlusion")
+            window.confirm()
+            row = project.frame(eid, 1)[0]
+            self.assertEqual(row["target_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            self.assertIsNone(row["visible_bbox_xywh"])
+            self.assertEqual(row["review_status"], "manual_confirmed_partial_target_only")
             project.db.close()
 
 
