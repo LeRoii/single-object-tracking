@@ -67,3 +67,10 @@
 - 桌面工具单帧和批量部分遮挡确认现在只写 `visible_bbox_xywh`，完整目标框留空，`visible_bbox_valid=true`，`bbox_valid=false`；没有可见部分框仍需审核。导出元数据标记 `ground_truth_schema_version=1.1`、`evaluation_policy_version=full-visible-iou-other-center-v1`。逐帧 `annotation_policy_version` 防止旧项目未经重审就取得新口径正式授权；`legacy_policy_frame_count` 非零则保持草稿。用户项目中的旧标注不被自动迁移。
 - 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`18/18 PASS`，覆盖部分遮挡单帧/批量确认、可见区域回显、旧口径帧重审门。`compileall`、`git diff --check` 通过。另将用户 SQLite 经只读连接备份到临时目录，在 Qt offscreen 中确认副本的界面第 163 帧：仅保留可见部分框、`annotation_policy_version=1.1`；副本导出 `draft=true`、`legacy_policy_frame_count=270`，原项目未改动。未执行新的算法评测或板端验证。
 - **Handoff / 待协调**：协调对话需将此新口径纳入下一版集成契约；评测负责人需修改 `scripts/evaluate_occ_video_1.py` 等评测器，分别输出完整可见 IoU、部分遮挡可见中心误差、完全遮挡/出画相对估计中心误差和缺框/估计覆盖率，并与旧版结果隔离。在评测器实际修改、测试和冻结前，新文档与工具导出不能视为新口径评测已完成。不得把辅助估计提升为精确可观测真值或让 detector 候选直接授权控制。
+
+## 2026-12-10T22:36:22+08:00 小目标画布缩放与聚焦
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `f24bc812b760e4573b177b2bfee8a9e7a7ead93c`，起始工作树干净。原画布已有隐藏的滚轮缩放和中键平移，但滚轮以画布中心缩放且无显式控件；高倍率时重绘整张图像导致耗时明显增加。
+- 新增放大、缩小、原始像素 100%、适应窗口、聚焦当前目标及显示比例；滚轮围绕鼠标所指图像位置缩放，最大为适应窗口比例的 32 倍。聚焦优先用当前帧人工真值/可见部分，缺失时用候选框。画布只转换并缩放当前可见的源图区域，画框时将屏幕矩形裁剪并映射回原视频像素；缩放和平移不改标注数据、视频或真值语义。
+- 验证输入 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4`，SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`。Qt offscreen 定位内部帧 162，聚焦 `[854.94,801.37,47.38,39.14]` 可见部分框后保存 `/tmp/annotation-zoom-preview.png`，SHA-256 `9d38187f4ac3cebb5841e683ea64bbb27c09f3189548084404d18f991d4ff1e8`；人工检查预览图中目标和框同处画布中央。该 1920×1080 帧在 640×400 离屏画布上连续 12 次缩放重绘中位 `0.48 ms`、最大 `0.77 ms`，不代表用户真实 X11 显示延迟。
+- 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`19/19 PASS`，其中新增回归验证指针锚点、14×12 像素小框的原图坐标、适应/原始像素和聚焦按钮。`python -m compileall -q tools/annotation_desktop`、`git diff --check` 通过。尚待用户真实桌面手工检查缩放手感；目前没有证据表明改用其他语言能改善此任务，先继续使用 PySide6。

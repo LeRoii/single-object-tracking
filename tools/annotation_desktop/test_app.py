@@ -9,9 +9,10 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
+from PySide6.QtCore import QPoint, QRect
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .app import Window
+from .app import Canvas, Window
 from .store import Project
 
 
@@ -60,6 +61,32 @@ class NavigationTest(unittest.TestCase):
             self.assertEqual(int(window.canvas.frame[0, 0, 0]), fid)
         self.assertEqual(capture.set_calls, [9])
         self.assertEqual(capture.read_calls, [0, 1, 2, 3, 9, 10])
+
+    def test_zoom_keeps_cursor_anchor_and_small_box_source_coordinates(self):
+        canvas = Canvas()
+        canvas.resize(640, 400)
+        canvas.set_frame(np.zeros((1080, 1920, 3), dtype=np.uint8), [])
+        anchor = QPoint(510, 230)
+        source_before = ((anchor.x() - canvas.offset.x()) / canvas.scale,
+                         (anchor.y() - canvas.offset.y()) / canvas.scale)
+        canvas.set_zoom(12.0, anchor)
+        source_after = ((anchor.x() - canvas.offset.x()) / canvas.scale,
+                        (anchor.y() - canvas.offset.y()) / canvas.scale)
+        self.assertAlmostEqual(source_before[0], source_after[0], delta=0.2)
+        self.assertAlmostEqual(source_before[1], source_after[1], delta=0.2)
+        target = [1000, 500, 14, 12]
+        canvas.focus_box(target)
+        rect = QRect(round(canvas.offset.x() + target[0] * canvas.scale),
+                     round(canvas.offset.y() + target[1] * canvas.scale),
+                     round(target[2] * canvas.scale), round(target[3] * canvas.scale))
+        mapped = canvas.view_rect_to_box(rect)
+        for actual, expected in zip(mapped, target):
+            self.assertAlmostEqual(actual, expected, delta=0.2)
+        canvas.fit_view()
+        self.assertEqual(canvas.zoom, 1.0)
+        self.assertEqual(canvas.pan, QPoint())
+        canvas.actual_pixels()
+        self.assertAlmostEqual(canvas.scale, 1.0, delta=0.001)
 
     def test_recent_project_reopens_existing_database(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -111,6 +138,9 @@ class NavigationTest(unittest.TestCase):
             window.show_confirmed_candidates.setChecked(True)
             self.assertEqual(window.canvas.boxes[0][0], [6.0, 5.0, 10.0, 10.0])
             self.assertEqual(project.frame(eid, 1)[0]["candidate_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            window.focus_target()
+            self.assertGreater(window.canvas.zoom, 1.0)
+            self.assertIn("显示比例：", window.zoom_label.text())
             project.db.close()
 
     def test_batch_button_requires_explicit_review_confirmation(self):

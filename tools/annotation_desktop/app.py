@@ -1,13 +1,14 @@
 """Single-user annotation desktop; model predictions remain unconfirmed."""
 import json
 import hashlib
+import math
 import os
 from collections import OrderedDict
 from pathlib import Path
 import sys
 
 import cv2
-from PySide6.QtCore import Qt, QRect, QPoint, QProcess, QSettings, QTimer, Signal
+from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QProcess, QSettings, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
     QCheckBox, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider,
@@ -21,6 +22,9 @@ SOURCE_ROOT = ROOT if (ROOT / "repos/fear").exists() else ROOT.parents[1]
 
 class Canvas(QLabel):
     box_drawn = Signal(list)
+    scale_changed = Signal(float)
+    MIN_ZOOM = 0.5
+    MAX_ZOOM = 32.0
 
     def __init__(self):
         super().__init__()
@@ -37,6 +41,70 @@ class Canvas(QLabel):
         self.pan_start = None
         self.base_key = None
         self.base_pixmap = None
+        self.reported_scale = None
+
+    def fit_scale(self):
+        if self.frame is None:
+            return 1.0
+        h, w = self.frame.shape[:2]
+        return min(self.width() / w, self.height() / h)
+
+    def set_zoom(self, zoom, anchor=None):
+        if self.frame is None:
+            return
+        new_zoom = max(self.MIN_ZOOM, min(self.MAX_ZOOM, zoom))
+        if new_zoom == self.zoom:
+            return
+        anchor = anchor or QPoint(self.width() // 2, self.height() // 2)
+        source_x = (anchor.x() - self.offset.x()) / self.scale
+        source_y = (anchor.y() - self.offset.y()) / self.scale
+        self.zoom = new_zoom
+        h, w = self.frame.shape[:2]
+        new_scale = self.fit_scale() * self.zoom
+        base_x = (self.width() - round(w * new_scale)) // 2
+        base_y = (self.height() - round(h * new_scale)) // 2
+        self.pan = QPoint(round(anchor.x() - base_x - source_x * new_scale),
+                          round(anchor.y() - base_y - source_y * new_scale))
+        self.update_image()
+
+    def zoom_by(self, factor, anchor=None):
+        self.set_zoom(self.zoom * factor, anchor)
+
+    def fit_view(self):
+        self.zoom = 1.0
+        self.pan = QPoint()
+        self.update_image()
+
+    def actual_pixels(self):
+        self.set_zoom(1.0 / self.fit_scale())
+
+    def focus_box(self, box):
+        if self.frame is None or box is None:
+            return
+        x, y, w, h = box
+        if w <= 0 or h <= 0:
+            return
+        desired_scale = min(self.width() / (w * 2), self.height() / (h * 2))
+        self.zoom = max(self.MIN_ZOOM, min(self.MAX_ZOOM, desired_scale / self.fit_scale()))
+        scale = self.fit_scale() * self.zoom
+        image_h, image_w = self.frame.shape[:2]
+        base_x = (self.width() - round(image_w * scale)) // 2
+        base_y = (self.height() - round(image_h * scale)) // 2
+        self.pan = QPoint(round(self.width() / 2 - base_x - (x + w / 2) * scale),
+                          round(self.height() / 2 - base_y - (y + h / 2) * scale))
+        self.update_image()
+
+    def view_rect_to_box(self, rect):
+        if self.frame is None:
+            return None
+        h, w = self.frame.shape[:2]
+        x1 = max(0.0, min(float(w), (rect.x() - self.offset.x()) / self.scale))
+        y1 = max(0.0, min(float(h), (rect.y() - self.offset.y()) / self.scale))
+        x2 = max(0.0, min(float(w), (rect.x() + rect.width() - self.offset.x()) / self.scale))
+        y2 = max(0.0, min(float(h), (rect.y() + rect.height() - self.offset.y()) / self.scale))
+        if x2 - x1 < 1 or y2 - y1 < 1:
+            return None
+        return [round(x1, 2), round(y1, 2), round(x2 - x1, 2), round(y2 - y1, 2)]
 
     def set_frame(self, image, boxes):
         if image is not self.frame:
@@ -48,20 +116,35 @@ class Canvas(QLabel):
         if self.frame is None:
             return
         h, w = self.frame.shape[:2]
-        self.scale = min(self.width()/w, self.height()/h) * self.zoom
+        self.scale = self.fit_scale() * self.zoom
+        if self.reported_scale != self.scale:
+            self.reported_scale = self.scale
+            self.scale_changed.emit(self.scale)
         sw, sh = round(w*self.scale), round(h*self.scale)
         self.offset = QPoint((self.width()-sw)//2, (self.height()-sh)//2) + self.pan
         key = (id(self.frame), self.width(), self.height(), sw, sh,
                self.offset.x(), self.offset.y())
         if key != self.base_key:
-            rgb = cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB)
-            img = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888)
             self.base_pixmap = QPixmap(self.size())
             self.base_pixmap.fill(QColor("#10151d"))
-            base_painter = QPainter(self.base_pixmap)
-            base_painter.drawPixmap(QRect(self.offset, self.offset+QPoint(sw,sh)),
-                                    QPixmap.fromImage(img))
-            base_painter.end()
+            left = max(0, self.offset.x())
+            top = max(0, self.offset.y())
+            right = min(self.width(), self.offset.x() + sw)
+            bottom = min(self.height(), self.offset.y() + sh)
+            if right > left and bottom > top:
+                x1 = max(0, math.floor((left - self.offset.x()) / self.scale))
+                y1 = max(0, math.floor((top - self.offset.y()) / self.scale))
+                x2 = min(w, math.ceil((right - self.offset.x()) / self.scale))
+                y2 = min(h, math.ceil((bottom - self.offset.y()) / self.scale))
+                rgb = cv2.cvtColor(self.frame[y1:y2, x1:x2], cv2.COLOR_BGR2RGB)
+                image = QImage(rgb.data, x2 - x1, y2 - y1, rgb.strides[0], QImage.Format_RGB888)
+                target = QRectF(self.offset.x() + x1 * self.scale,
+                                self.offset.y() + y1 * self.scale,
+                                (x2 - x1) * self.scale, (y2 - y1) * self.scale)
+                painter = QPainter(self.base_pixmap)
+                painter.drawPixmap(target, QPixmap.fromImage(image),
+                                   QRectF(0, 0, x2 - x1, y2 - y1))
+                painter.end()
             self.base_key = key
         pix = self.base_pixmap.copy()
         p = QPainter(pix)
@@ -108,19 +191,17 @@ class Canvas(QLabel):
             return
         if self.start and self.end:
             r = QRect(self.start, self.end).normalized()
-            x = max(0, (r.x()-self.offset.x())/self.scale)
-            y = max(0, (r.y()-self.offset.y())/self.scale)
-            w = min(self.frame.shape[1]-x, r.width()/self.scale)
-            h = min(self.frame.shape[0]-y, r.height()/self.scale)
-            if w > 2 and h > 2:
-                self.box_drawn.emit([round(x, 2), round(y, 2), round(w, 2), round(h, 2)])
+            box = self.view_rect_to_box(r)
+            if box is not None:
+                self.box_drawn.emit(box)
         self.start = self.end = None
         self.update_image()
 
     def wheelEvent(self, event):
-        factor=1.2 if event.angleDelta().y()>0 else 1/1.2
-        self.zoom=max(0.5,min(8.0,self.zoom*factor))
-        self.update_image()
+        delta = event.angleDelta().y() or event.pixelDelta().y()
+        if delta:
+            self.zoom_by(1.25 ** (delta / 120), event.position().toPoint())
+            event.accept()
 
 
 class Tracks(QWidget):
@@ -280,6 +361,20 @@ class Window(QMainWindow):
         right.addWidget(self.show_confirmed_candidates)
         self.detail = QLabel("无标注"); self.detail.setWordWrap(True); right.addWidget(self.detail)
         right.addStretch()
+        zoom_controls = QHBoxLayout(); base.addLayout(zoom_controls)
+        for label, action in (("缩小 −", lambda: self.canvas.zoom_by(1 / 1.25)),
+                              ("放大 +", lambda: self.canvas.zoom_by(1.25)),
+                              ("原始像素 100%", self.canvas.actual_pixels),
+                              ("适应窗口", self.canvas.fit_view),
+                              ("聚焦当前目标", self.focus_target)):
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            zoom_controls.addWidget(button)
+        self.zoom_label = QLabel("显示比例：--")
+        zoom_controls.addWidget(self.zoom_label)
+        zoom_controls.addStretch()
+        self.canvas.scale_changed.connect(
+            lambda scale: self.zoom_label.setText(f"显示比例：{scale * 100:.0f}%"))
         controls = QHBoxLayout(); base.addLayout(controls)
         prev=QPushButton("◀"); prev.clicked.connect(lambda:self.seek(self.fid-1)); controls.addWidget(prev)
         self.play_btn=QPushButton("播放"); self.play_btn.clicked.connect(self.toggle_play); controls.addWidget(self.play_btn)
@@ -476,6 +571,22 @@ class Window(QMainWindow):
         self.slider.blockSignals(True); self.slider.setValue(self.fid); self.slider.blockSignals(False)
         self.end.setValue(self.fid)
         self.show_frame()
+
+    def focus_target(self):
+        if not self.project or not self.info:
+            return self.error("请先打开项目并导入视频")
+        eid = self.episode.currentData()
+        if not eid:
+            return self.error("请先选择目标")
+        row, _ = self.project.frame(eid, self.fid)
+        if row["target_state"] == "partial_occlusion":
+            box = self.visible_drawn or self.drawn or row["visible_bbox_xywh"]
+        else:
+            box = self.drawn or row["target_bbox_xywh"]
+        box = box or row["candidate_bbox_xywh"]
+        if box is None:
+            return self.error("当前帧没有可聚焦的目标框或候选框")
+        self.canvas.focus_box(box)
 
     def toggle_play(self):
         if not self.info: return
