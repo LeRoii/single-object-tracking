@@ -77,6 +77,14 @@ class StoreTest(unittest.TestCase):
             tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
         self.assertEqual(tables, {"unrelated"})
 
+    def test_deleting_event_preserves_frame_truth(self):
+        self.project.add_event(self.eid, "full_occlusion", 1, 2)
+        event_id = self.project.events(self.eid)[0]["event_id"]
+        before = self.project.frame(self.eid, 0)[0]
+        self.assertTrue(self.project.delete_event(self.eid, event_id))
+        self.assertFalse(self.project.events(self.eid))
+        self.assertEqual(self.project.frame(self.eid, 0)[0], before)
+
 
 if __name__ == "__main__":
     unittest.main()

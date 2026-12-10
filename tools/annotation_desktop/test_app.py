@@ -1,5 +1,6 @@
 """Regression coverage for interactive video navigation."""
 import os
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -87,6 +88,30 @@ class NavigationTest(unittest.TestCase):
             choose.assert_called_once()
             self.assertEqual(window.project.path, path)
             window.project.db.close()
+
+    def test_confirmed_frame_hides_candidate_until_requested(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "candidate.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 3}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            project.candidate(eid, 1, [6, 5, 10, 10], 0, source="siamabc")
+            project.edit(eid, 1, state="visible", box=[7, 5, 10, 10])
+            window = Window()
+            window.project = project
+            window.info = info
+            window.cap = FakeCapture()
+            window.slider.setMaximum(2)
+            window.refresh_episodes()
+            window.seek(1)
+            self.assertIsNone(window.canvas.boxes[0][0])
+            self.assertEqual(window.canvas.boxes[2][0], [7.0, 5.0, 10.0, 10.0])
+            window.show_confirmed_candidates.setChecked(True)
+            self.assertEqual(window.canvas.boxes[0][0], [6.0, 5.0, 10.0, 10.0])
+            self.assertEqual(project.frame(eid, 1)[0]["candidate_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            project.db.close()
 
 
 if __name__ == "__main__":

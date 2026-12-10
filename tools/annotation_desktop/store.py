@@ -270,6 +270,16 @@ class Project:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO events VALUES(?,?,?)", (event_id, eid, json.dumps(data)))
 
+    def events(self, eid):
+        return [json.loads(row[0]) for row in self.db.execute(
+            "SELECT data FROM events WHERE episode_id=? ORDER BY id", (eid,))]
+
+    def delete_event(self, eid, event_id):
+        with self.db:
+            cursor = self.db.execute(
+                "DELETE FROM events WHERE episode_id=? AND id=?", (eid, event_id))
+        return cursor.rowcount == 1
+
     def add_distractor(self, eid, fid, distractor_id, box, category="unknown"):
         if not distractor_id.strip():
             raise ValueError("干扰物 ID 不能为空")

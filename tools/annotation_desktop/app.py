@@ -10,7 +10,7 @@ import cv2
 from PySide6.QtCore import Qt, QRect, QPoint, QProcess, QSettings, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
-    QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider,
+    QCheckBox, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider,
     QSpinBox, QVBoxLayout, QWidget)
 
 from .store import Project, STATES
@@ -134,11 +134,14 @@ class Tracks(QWidget):
         self.cache_eid = None
         self.cache_rows = None
         self.cache_events = None
+        self.cache_event_details = None
+        self.setMouseTracking(True)
 
     def invalidate(self):
         self.cache_eid = None
         self.cache_rows = None
         self.cache_events = None
+        self.cache_event_details = None
         self.update()
 
     def load_cache(self, eid, count):
@@ -151,6 +154,7 @@ class Tracks(QWidget):
                 row = json.loads(raw)
                 rows[fid] = (row["target_state"], row["review_status"])
         event_frames = set()
+        event_details = {}
         for record in self.owner.project.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,)):
             event = json.loads(record[0])
             start = event.get("start_frame", event.get("onset_frame", event.get("first_unobservable_frame")))
@@ -158,8 +162,12 @@ class Tracks(QWidget):
             if end is None and event.get("re_emergence_frames"):
                 end = event["re_emergence_frames"][-1]
             if start is not None and end is not None:
-                event_frames.update(range(max(0, start), min(count-1, end)+1))
+                description = f"{event.get('type', '事件')}：第 {start+1}–{end+1} 帧"
+                for fid in range(max(0, start), min(count-1, end)+1):
+                    event_frames.add(fid)
+                    event_details.setdefault(fid, []).append(description)
         self.cache_eid, self.cache_rows, self.cache_events = eid, rows, event_frames
+        self.cache_event_details = event_details
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -193,6 +201,16 @@ class Tracks(QWidget):
         if self.owner.info and self.width() > 98:
             fid = int((event.position().x()-90)*self.owner.info["frame_count"]/(self.width()-98))
             self.selected.emit(max(0,min(self.owner.info["frame_count"]-1,fid)))
+
+    def mouseMoveEvent(self, event):
+        info, eid = self.owner.info, self.owner.episode.currentData()
+        if not info or not eid or self.width() <= 98:
+            return
+        fid = int((event.position().x()-90)*info["frame_count"]/(self.width()-98))
+        fid = max(0, min(info["frame_count"]-1, fid))
+        self.load_cache(eid, info["frame_count"])
+        details = self.cache_event_details.get(fid, [])
+        self.setToolTip(f"第 {fid+1} 帧" + ("\n" + "\n".join(details) if details else "\n无事件"))
 
 
 class Window(QMainWindow):
@@ -231,7 +249,7 @@ class Window(QMainWindow):
         self.title = QLabel("先打开项目，再导入视频"); top.addWidget(self.title, 1)
         main = QHBoxLayout(); base.addLayout(main, 1)
         left = QVBoxLayout(); main.addLayout(left)
-        self.episode = QComboBox(); self.episode.currentIndexChanged.connect(self.show_frame)
+        self.episode = QComboBox(); self.episode.currentIndexChanged.connect(self.on_episode_changed)
         left.addWidget(self.episode)
         btn = QPushButton("新建目标（先画框）"); btn.clicked.connect(self.add_episode); left.addWidget(btn)
         self.scope = QComboBox(); self.scope.addItems(["full_object", "local_part"]); left.addWidget(self.scope)
@@ -249,9 +267,15 @@ class Window(QMainWindow):
         self.end = QSpinBox(); right.addWidget(self.end)
         self.event_type=QComboBox(); self.event_type.addItems(["full_occlusion","out_of_view_reentry","same_class_distractor","deformation"]); right.addWidget(self.event_type)
         event_btn=QPushButton("记录事件：当前帧至终点"); event_btn.clicked.connect(self.add_event); right.addWidget(event_btn)
+        self.event_list=QComboBox(); right.addWidget(self.event_list)
+        delete_event_btn=QPushButton("删除选中事件"); delete_event_btn.clicked.connect(self.delete_selected_event)
+        right.addWidget(delete_event_btn)
         distractor_btn=QPushButton("保存干扰物框"); distractor_btn.clicked.connect(self.save_distractor); right.addWidget(distractor_btn)
         state_btn=QPushButton("标记状态区间：当前帧至终点"); state_btn.clicked.connect(self.mark_range); right.addWidget(state_btn)
         self.engine = QComboBox(); self.engine.addItems(["SiamABC (GPU)", "FEAR (GPU)", "CSRT (备用)"]); right.addWidget(self.engine)
+        self.show_confirmed_candidates=QCheckBox("显示已确认帧的候选框")
+        self.show_confirmed_candidates.toggled.connect(lambda _checked: self.show_frame())
+        right.addWidget(self.show_confirmed_candidates)
         self.detail = QLabel("无标注"); self.detail.setWordWrap(True); right.addWidget(self.detail)
         right.addStretch()
         controls = QHBoxLayout(); base.addLayout(controls)
@@ -349,7 +373,24 @@ class Window(QMainWindow):
         if self.project:
             for e in self.project.episodes(): self.episode.addItem(e["id"], e["id"])
         self.episode.blockSignals(False); self.show_frame()
+        self.refresh_event_list()
         self.tracks.invalidate()
+
+    def on_episode_changed(self):
+        self.refresh_event_list()
+        self.tracks.invalidate()
+        self.show_frame()
+
+    def refresh_event_list(self):
+        self.event_list.clear()
+        eid=self.episode.currentData()
+        if not eid or not self.project: return
+        for event in self.project.events(eid):
+            start=event.get("start_frame", event.get("onset_frame"))
+            end=event.get("end_frame", event.get("last_unobservable_frame"))
+            label=(f"{event.get('type', '事件')}：第 {start+1}–{end+1} 帧"
+                   if start is not None and end is not None else event["event_id"])
+            self.event_list.addItem(label, event["event_id"])
 
     def add_episode(self):
         if not self.info or not self.drawn: return self.error("先在画布上框选目标")
@@ -378,8 +419,20 @@ class Window(QMainWindow):
         if not eid: return self.error("请先创建目标")
         try:
             self.project.add_event(eid,self.event_type.currentText(),min(self.fid,self.end.value()),max(self.fid,self.end.value()))
+            self.refresh_event_list()
             self.tracks.invalidate()
         except Exception as e: self.error(e)
+
+    def delete_selected_event(self):
+        eid=self.episode.currentData()
+        event_id=self.event_list.currentData()
+        if not eid or not event_id: return self.error("请先选择一条事件")
+        answer=QMessageBox.question(self,"删除事件",f"删除“{self.event_list.currentText()}”？逐帧状态和框不会改变。")
+        if answer != QMessageBox.Yes: return
+        if self.project.delete_event(eid,event_id):
+            self.refresh_event_list()
+            self.tracks.invalidate()
+            self.statusBar().showMessage("事件已删除；逐帧状态未改变")
 
     def save_distractor(self):
         eid=self.episode.currentData()
@@ -453,7 +506,10 @@ class Window(QMainWindow):
         boxes=[]; eid=self.episode.currentData()
         if eid:
             row,_=self.project.frame(eid,self.fid)
-            boxes=[(row["candidate_bbox_xywh"],"#e3b341","候选"),
+            confirmed=row["review_status"].startswith("manual_confirmed")
+            candidate=(row["candidate_bbox_xywh"] if not confirmed or
+                       self.show_confirmed_candidates.isChecked() else None)
+            boxes=[(candidate,"#e3b341","候选"),
                    (row["estimated_bbox_xywh"],"#7ea5d8","估计"),
                    (row["target_bbox_xywh"],"#52c17e","真值")]
             boxes.extend((d.get("bbox_xywh"),"#fa8d69",d.get("distractor_id","干扰"))
