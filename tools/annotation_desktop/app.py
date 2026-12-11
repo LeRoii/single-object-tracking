@@ -120,6 +120,7 @@ class Canvas(QLabel):
     scale_changed = Signal(float)
     MIN_ZOOM = 0.5
     MAX_ZOOM = 32.0
+    HANDLE_PX = 7
 
     def __init__(self):
         super().__init__()
@@ -136,6 +137,11 @@ class Canvas(QLabel):
         self.offset = QPoint()
         self.pan = QPoint()
         self.pan_start = None
+        self.editable_box = None
+        self.edit_start = None
+        self.edit_origin = None
+        self.edit_handle = None
+        self.edit_preview = None
         self.base_key = None
         self.base_pixmap = None
         self.reported_scale = None
@@ -204,17 +210,75 @@ class Canvas(QLabel):
         return [round(x1, 2), round(y1, 2), round(x2 - x1, 2), round(y2 - y1, 2)]
 
     def cancel_drag(self):
-        if self.start is None:
+        if self.start is None and self.edit_start is None:
             return False
         self.start = self.end = None
+        self.edit_start = self.edit_origin = self.edit_handle = self.edit_preview = None
         self.update_image()
         return True
 
-    def set_frame(self, image, boxes):
+    def set_frame(self, image, boxes, editable_box=None):
         if image is not self.frame:
             self.base_key = None
         self.frame, self.boxes = image, boxes
+        self.editable_box = list(editable_box) if editable_box is not None else None
         self.update_image()
+
+    def editable_rect(self):
+        if self.editable_box is None:
+            return None
+        x, y, w, h = self.editable_box
+        return QRectF(self.offset.x() + x * self.scale,
+                      self.offset.y() + y * self.scale, w * self.scale, h * self.scale)
+
+    def edit_hit(self, point):
+        rect = self.editable_rect()
+        if rect is None:
+            return None
+        x, y = point.x(), point.y()
+        left, right, top, bottom = rect.left(), rect.right(), rect.top(), rect.bottom()
+        radius = min(self.HANDLE_PX, max(3, min(rect.width(), rect.height()) / 5))
+        near_left, near_right = abs(x - left) <= radius, abs(x - right) <= radius
+        near_top, near_bottom = abs(y - top) <= radius, abs(y - bottom) <= radius
+        for hit, active in (("nw", near_left and near_top), ("ne", near_right and near_top),
+                            ("se", near_right and near_bottom), ("sw", near_left and near_bottom),
+                            ("n", near_top and left <= x <= right),
+                            ("e", near_right and top <= y <= bottom),
+                            ("s", near_bottom and left <= x <= right),
+                            ("w", near_left and top <= y <= bottom)):
+            if active:
+                return hit
+        return "move" if left <= x <= right and top <= y <= bottom else None
+
+    def edited_box(self, point):
+        x, y, width, height = self.edit_origin
+        dx = (point.x() - self.edit_start.x()) / self.scale
+        dy = (point.y() - self.edit_start.y()) / self.scale
+        image_h, image_w = self.frame.shape[:2]
+        handle = self.edit_handle
+        if handle == "move":
+            return [round(max(0, min(image_w - width, x + dx)), 2),
+                    round(max(0, min(image_h - height, y + dy)), 2), width, height]
+        left, top, right, bottom = x, y, x + width, y + height
+        if "w" in handle:
+            left = max(0, min(right - 1, left + dx))
+        if "e" in handle:
+            right = min(image_w, max(left + 1, right + dx))
+        if "n" in handle:
+            top = max(0, min(bottom - 1, top + dy))
+        if "s" in handle:
+            bottom = min(image_h, max(top + 1, bottom + dy))
+        return [round(left, 2), round(top, 2), round(right - left, 2),
+                round(bottom - top, 2)]
+
+    def update_edit_cursor(self, point):
+        hit = self.edit_hit(point)
+        cursor = {"move": Qt.SizeAllCursor, "nw": Qt.SizeFDiagCursor,
+                  "se": Qt.SizeFDiagCursor, "ne": Qt.SizeBDiagCursor,
+                  "sw": Qt.SizeBDiagCursor, "n": Qt.SizeVerCursor,
+                  "s": Qt.SizeVerCursor, "e": Qt.SizeHorCursor,
+                  "w": Qt.SizeHorCursor}.get(hit, Qt.CrossCursor)
+        self.setCursor(cursor)
 
     def update_image(self):
         if self.frame is None:
@@ -260,6 +324,22 @@ class Canvas(QLabel):
             px=self.offset.x()+round(x*self.scale); py=self.offset.y()+round(y*self.scale)
             p.drawRect(QRect(px, py, round(bw*self.scale), round(bh*self.scale)))
             p.drawText(px, max(15, py-3), label)
+        selected = self.edit_preview or self.editable_box
+        if selected is not None:
+            x, y, bw, bh = selected
+            left = self.offset.x() + x * self.scale
+            top = self.offset.y() + y * self.scale
+            right, bottom = left + bw * self.scale, top + bh * self.scale
+            if self.edit_preview is not None:
+                p.setPen(QPen(QColor("#00e5ff"), 2))
+                p.drawRect(QRectF(left, top, right - left, bottom - top))
+            else:
+                p.setPen(QPen(QColor("#1d2430"), 1))
+            p.setBrush(QColor("#ffffff") if self.edit_preview is None else QColor("#00e5ff"))
+            for hx in (left, right):
+                for hy in (top, bottom):
+                    p.drawRect(QRectF(hx - 3, hy - 3, 6, 6))
+            p.setBrush(Qt.NoBrush)
         if self.start and self.end:
             p.setPen(QPen(QColor("#00e5ff"), 2))
             p.drawRect(QRect(self.start, self.end).normalized())
@@ -276,6 +356,14 @@ class Canvas(QLabel):
             self.pan_start=event.position().toPoint()
             return
         if event.button() == Qt.LeftButton and self.frame is not None:
+            point = event.position().toPoint()
+            hit = self.edit_hit(point)
+            if hit is not None:
+                self.edit_start = point
+                self.edit_origin = self.editable_box.copy()
+                self.edit_handle = hit
+                self.edit_preview = self.edit_origin.copy()
+                return
             self.start = event.position().toPoint()
             self.end = self.start
 
@@ -286,13 +374,28 @@ class Canvas(QLabel):
             self.pan_start=now
             self.update_image()
             return
+        if self.edit_start is not None:
+            self.edit_preview = self.edited_box(event.position().toPoint())
+            self.update_image()
+            return
         if self.start:
             self.end = event.position().toPoint()
             self.update_image()
+        else:
+            self.update_edit_cursor(event.position().toPoint())
 
     def mouseReleaseEvent(self, event):
         if event.button()==Qt.MiddleButton:
             self.pan_start=None
+            return
+        if event.button() == Qt.LeftButton and self.edit_start is not None:
+            box = self.edited_box(event.position().toPoint())
+            changed = any(abs(a - b) > 0.01 for a, b in zip(box, self.edit_origin))
+            self.edit_start = self.edit_origin = self.edit_handle = self.edit_preview = None
+            if changed:
+                self.box_drawn.emit(box)
+            self.update_image()
+            self.update_edit_cursor(event.position().toPoint())
             return
         if self.start and self.end:
             r = QRect(self.start, self.end).normalized()
@@ -447,7 +550,8 @@ class Window(QMainWindow):
         btn = QPushButton("新建目标（先画框）"); btn.clicked.connect(self.add_episode); left.addWidget(btn)
         self.scope = QComboBox(); self.scope.addItems(["full_object", "local_part"]); left.addWidget(self.scope)
         self.draw_mode = QComboBox(); self.draw_mode.addItems(["目标框", "可见部分框", "估计框", "干扰物框"]); left.addWidget(self.draw_mode)
-        self.draw_mode.setToolTip("画框类型：1 目标、2 可见部分、3 估计、4 干扰物")
+        self.draw_mode.setToolTip("画框类型：1 目标、2 可见部分、3 估计、4 干扰物；框内拖动、四角或边缘拖动可调整")
+        self.draw_mode.currentIndexChanged.connect(self.on_draw_mode_changed)
         left.addStretch()
         self.workspace.addWidget(left_panel)
         self.canvas = Canvas(); self.canvas.box_drawn.connect(self.on_box)
@@ -894,6 +998,10 @@ class Window(QMainWindow):
         setattr(self, name, box)
         self.show_frame()
 
+    def on_draw_mode_changed(self, _index):
+        self.canvas.cancel_drag()
+        self.show_frame()
+
     def forget_pending_boxes(self, *names):
         self.pending_box_history = [entry for entry in self.pending_box_history
                                     if entry[0] not in names]
@@ -976,17 +1084,21 @@ class Window(QMainWindow):
             image = self.frame_cache[self.fid]
         else:
             self.frame_cache.move_to_end(self.fid)
-        boxes=[]; eid=self.episode.currentData()
+        boxes=[]; editable_box=None; eid=self.episode.currentData()
         if eid:
             row,_=self.project.frame(eid,self.fid)
             confirmed=row["review_status"].startswith("manual_confirmed")
-            candidate=(row["candidate_bbox_xywh"] if not confirmed or
-                       self.show_confirmed_candidates.isChecked() else None)
+            candidate=(row["candidate_bbox_xywh"] if (not confirmed or
+                       self.show_confirmed_candidates.isChecked()) and
+                       not self.drawn and not self.visible_drawn else None)
             boxes=[(candidate,"#e3b341","候选"),
-                   (row.get("estimate_proposal_bbox_xywh"),"#8cabf5","外推候选"),
-                   (row["estimated_bbox_xywh"],"#7ea5d8","估计"),
-                   (row["target_bbox_xywh"],"#52c17e","真值")]
-            if row["target_state"] == "partial_occlusion" and row["visible_bbox_xywh"] is not None:
+                   (row.get("estimate_proposal_bbox_xywh") if not self.estimate_drawn else None,
+                    "#8cabf5","外推候选"),
+                   (row["estimated_bbox_xywh"] if not self.estimate_drawn else None,
+                    "#7ea5d8","估计"),
+                   (row["target_bbox_xywh"] if not self.drawn else None,"#52c17e","真值")]
+            if (row["target_state"] == "partial_occlusion" and
+                    row["visible_bbox_xywh"] is not None and not self.visible_drawn):
                 boxes.append((row["visible_bbox_xywh"], "#f7a8e5", "可见部分"))
             boxes.extend((d.get("bbox_xywh"),"#fa8d69",d.get("distractor_id","干扰"))
                          for d in row.get("distractors", []))
@@ -1002,11 +1114,24 @@ class Window(QMainWindow):
                 note += "\n外推候选待逐帧确认，可在估计框模式下重新画框调整"
             self.detail.setText(f"已存状态：{row['target_state']}\n审核：{row['review_status']}\n"
                                 f"身份：{row['identity_status']}\n画框后点确认{note}")
+            mode = self.draw_mode.currentIndex()
+            if mode == 0:
+                editable_box = self.drawn or row["target_bbox_xywh"] or candidate
+            elif mode == 1:
+                editable_box = self.visible_drawn or row["visible_bbox_xywh"] or candidate
+            elif mode == 2:
+                editable_box = (self.estimate_drawn or row.get("estimate_proposal_bbox_xywh") or
+                                row["estimated_bbox_xywh"])
+            else:
+                editable_box = self.distractor_drawn
+        else:
+            editable_box = (self.drawn, self.visible_drawn, self.estimate_drawn,
+                            self.distractor_drawn)[self.draw_mode.currentIndex()]
         if self.drawn: boxes.append((self.drawn,"#00e5ff","当前编辑"))
         if self.visible_drawn: boxes.append((self.visible_drawn,"#f7a8e5","可见部分"))
         if self.estimate_drawn: boxes.append((self.estimate_drawn,"#8cabf5","当前估计"))
         if self.distractor_drawn: boxes.append((self.distractor_drawn,"#fa8d69","当前干扰"))
-        self.canvas.set_frame(image,boxes)
+        self.canvas.set_frame(image,boxes,editable_box)
         self.frame_label.setText(f"{self.fid+1}/{self.info['frame_count']}")
         self.tracks.update()
 

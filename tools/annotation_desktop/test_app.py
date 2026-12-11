@@ -321,6 +321,133 @@ class NavigationTest(unittest.TestCase):
         canvas.actual_pixels()
         self.assertAlmostEqual(canvas.scale, 1.0, delta=0.001)
 
+    def test_canvas_drag_and_corner_resize_emit_source_boxes_without_saving(self):
+        canvas = Canvas()
+        canvas.resize(640, 400)
+        canvas.show()
+        QApplication.processEvents()
+        canvas.set_frame(np.zeros((100, 160, 3), dtype=np.uint8),
+                         [([40, 25, 20, 20], "#8cabf5", "外推候选")],
+                         [40, 25, 20, 20])
+        canvas.set_zoom(2.0)
+        emitted = []
+        canvas.box_drawn.connect(emitted.append)
+
+        def point(x, y):
+            return QPoint(round(canvas.offset.x() + x * canvas.scale),
+                          round(canvas.offset.y() + y * canvas.scale))
+
+        center, moved = point(50, 35), point(55, 39)
+        QTest.mousePress(canvas, Qt.LeftButton, pos=center)
+        QTest.mouseMove(canvas, moved)
+        QTest.mouseRelease(canvas, Qt.LeftButton, pos=moved)
+        self.assertEqual(len(emitted), 1)
+        for actual, expected in zip(emitted[-1], [45, 29, 20, 20]):
+            self.assertAlmostEqual(actual, expected, delta=0.3)
+        canvas.set_frame(canvas.frame, [], emitted[-1])
+        corner, larger = point(65, 49), point(69, 52)
+        QTest.mousePress(canvas, Qt.LeftButton, pos=corner)
+        QTest.mouseMove(canvas, larger)
+        QTest.mouseRelease(canvas, Qt.LeftButton, pos=larger)
+        self.assertEqual(len(emitted), 2)
+        for actual, expected in zip(emitted[-1], [45, 29, 24, 23]):
+            self.assertAlmostEqual(actual, expected, delta=0.3)
+        canvas.set_frame(canvas.frame, [], emitted[-1])
+        center = point(57, 40)
+        QTest.mousePress(canvas, Qt.LeftButton, pos=center)
+        QTest.mouseMove(canvas, point(60, 40))
+        self.assertTrue(canvas.cancel_drag())
+        QTest.mouseRelease(canvas, Qt.LeftButton, pos=point(60, 40))
+        self.assertEqual(len(emitted), 2)
+        canvas.close()
+
+    def test_editing_estimate_proposal_waits_for_confirmation_and_preserves_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "drag-estimate.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 3}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            project.edit(eid, 1, state="visible", box=[6, 5, 10, 10])
+            project.edit(eid, 2, state="full_occlusion")
+            plan = project.plan_forward_estimates(eid, 2, 2)
+            project.apply_forward_estimates(plan)
+            window = Window(); window.project = project; window.info = info
+            window.cap = FakeCapture(); window.slider.setMaximum(2)
+            window.refresh_episodes(); window.seek(2)
+            window.state.setCurrentText("full_occlusion")
+            window.draw_mode.setCurrentText("估计框")
+            window.show(); QApplication.processEvents()
+            box = window.canvas.editable_box
+            self.assertEqual(box, [7.0, 5.0, 10.0, 10.0])
+            center = QPoint(round(window.canvas.offset.x() + 12 * window.canvas.scale),
+                            round(window.canvas.offset.y() + 10 * window.canvas.scale))
+            moved = center + QPoint(round(2 * window.canvas.scale), 0)
+            QTest.mousePress(window.canvas, Qt.LeftButton, pos=center)
+            window.draw_mode.setCurrentText("目标框")
+            QTest.mouseRelease(window.canvas, Qt.LeftButton, pos=moved)
+            self.assertIsNone(window.drawn)
+            self.assertIsNone(window.estimate_drawn)
+            window.draw_mode.setCurrentText("估计框")
+            QTest.mousePress(window.canvas, Qt.LeftButton, pos=center)
+            QTest.mouseMove(window.canvas, moved)
+            QTest.mouseRelease(window.canvas, Qt.LeftButton, pos=moved)
+            for actual, expected in zip(window.estimate_drawn, [9.0, 5.0, 10.0, 10.0]):
+                self.assertAlmostEqual(actual, expected, delta=0.03)
+            self.assertIsNone(project.frame(eid, 2)[0]["estimated_bbox_xywh"])
+            self.assertEqual(project.frame(eid, 2)[0]["estimate_proposal_bbox_xywh"], box)
+            with patch.object(EstimateDialog, "exec", lambda dialog:
+                              (dialog.validate_and_accept(), dialog.result())[1]):
+                window.confirm_empty()
+            saved = project.frame(eid, 2)[0]
+            for actual, expected in zip(saved["estimated_bbox_xywh"], [9.0, 5.0, 10.0, 10.0]):
+                self.assertAlmostEqual(actual, expected, delta=0.03)
+            self.assertEqual(saved["estimate_initial_bbox_xywh"], box)
+            self.assertTrue(saved["estimate_manual_adjusted"])
+            window.close(); project.db.close()
+
+    def test_dragging_saved_truth_and_visible_part_requires_explicit_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "drag-truth.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 2}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            project.edit(eid, 1, state="partial_occlusion", visible_box=[8, 5, 8, 10])
+            window = Window(); window.project = project; window.info = info
+            window.cap = FakeCapture(); window.slider.setMaximum(1)
+            window.refresh_episodes(); window.show(); QApplication.processEvents()
+
+            def move_one_pixel(box):
+                scale, offset = window.canvas.scale, window.canvas.offset
+                center = QPoint(round(offset.x() + (box[0] + box[2] / 2) * scale),
+                                round(offset.y() + (box[1] + box[3] / 2) * scale))
+                target = center + QPoint(round(scale), 0)
+                QTest.mousePress(window.canvas, Qt.LeftButton, pos=center)
+                QTest.mouseMove(window.canvas, target)
+                QTest.mouseRelease(window.canvas, Qt.LeftButton, pos=target)
+
+            window.seek(0)
+            move_one_pixel([5, 5, 10, 10])
+            self.assertEqual(project.frame(eid, 0)[0]["target_bbox_xywh"], [5.0, 5.0, 10.0, 10.0])
+            self.assertAlmostEqual(window.drawn[0], 6, delta=0.03)
+            window.confirm()
+            self.assertAlmostEqual(project.frame(eid, 0)[0]["target_bbox_xywh"][0], 6, delta=0.03)
+
+            window.seek(1)
+            window.state.setCurrentText("partial_occlusion")
+            window.draw_mode.setCurrentText("可见部分框")
+            move_one_pixel([8, 5, 8, 10])
+            self.assertEqual(project.frame(eid, 1)[0]["visible_bbox_xywh"], [8.0, 5.0, 8.0, 10.0])
+            self.assertAlmostEqual(window.visible_drawn[0], 9, delta=0.03)
+            window.confirm()
+            row = project.frame(eid, 1)[0]
+            self.assertAlmostEqual(row["visible_bbox_xywh"][0], 9, delta=0.03)
+            self.assertIsNone(row["target_bbox_xywh"])
+            window.close(); project.db.close()
+
     def test_undo_pending_box_preserves_saved_truth_and_earlier_drawings(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Project(Path(directory) / "pending.sqlite")

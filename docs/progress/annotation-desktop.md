@@ -119,3 +119,11 @@
 - 实际离屏测量：前进 140→180 帧中位 `27.5 ms`，倒退 179→100 帧中位 `8.9 ms`、95 分位 `20.0 ms`、最大 `660.4 ms`，80 次中 2 次超过 100 ms；再前进 101→180 帧中位 `9.7 ms`。仍有缓存边界的偶发解码等待，真实 X11 键盘手感待用户复测。
 - 实际运行 `QT_QPA_PLATFORM=offscreen /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app.NavigationTest.test_backward_navigation_reads_a_block_instead_of_seeking_each_frame tools.annotation_desktop.test_app.NavigationTest.test_shortcuts_edit_frames_and_pause_inside_input_controls tools.annotation_desktop.test_app.NavigationTest.test_sequential_and_cached_frames_avoid_random_seek -v`，`3/3 PASS`，覆盖反向成块读取、下拉框选择后快捷键恢复及顺序播放/缓存帧身份。完整套件曾开始运行，已通过前 7 项；因临时 SQLite 初始化异常缓慢而中止，未计为完整通过。存储层未改，无板端或模型结果。
 - **Handoff**：仅桌面交互性能修复，评测与 v1.2 数据语义不变，无需更新协调契约。
+
+## 2026-12-11T20:34:12+08:00 图像框直接拖动与缩放
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，起始提交 `d45a2acde6effc17a95a9777a8e1d1f9b1289a63`，起始工作树干净。仅修改标注界面、交互回归和工具手册；未修改用户项目 `/home/u20/sot-data/annotation-project1210.sqlite`、统一视频或协调者文件。
+- 画布为左侧选中的目标框、可见部分框、外推候选/估计框显示白色可编辑角点，拖动预览为青色，原框的候选/真值颜色与标签仍保留；框内拖动移动，边缘或角点拖动调整宽高，框外仍能重新画框。缩放/平移后仍按原视频坐标计算；编辑限制在图像边界内且宽高至少 1 像素。当前帧仅形成待确认编辑，目标/可见部分须按“确认当前框”，估计框须按“标为无可观测框”并完成溯源弹窗；Esc 取消拖动或待确认修改。已有干扰物继续按原 ID 保存流程。
+- 外推候选经人工拖动或缩放后，保存时仍将原始自动候选留在 `estimate_initial_bbox_xywh`，并计算 `estimate_manual_adjusted`；不得把移动后的估计框变为可观测真值。旧真值/可见框在确认前不会写入 SQLite。框类型与 v1.2 评测语义保持一致。
+- 实际运行 `QT_QPA_PLATFORM=offscreen /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，`32/32 PASS`，耗时 `138.128 s`。新回归覆盖放大后拖动与角点缩放坐标、拖动中取消、外推候选确认前数据库不变、确认后原始候选溯源和人工调整标记，以及真值/部分可见框确认门。随后补充切换画框类型时取消正在进行的拖动、保留原候选颜色与标签，定向交互回归 `3/3 PASS`；`compileall` 和 `git diff --check` 通过。以统一视频 `data/occ_video_1/frame_000175.png` 做离屏放大视觉检查，截图 `/tmp/annotation-drag-handles.png` SHA-256 `1d5cfa777ffd604aa72bf428526121f14ee9e62678d96a4b97fef005d7cfaba3`，可见外推候选蓝框及白色编辑角点。测试使用模拟图像和临时 SQLite；真实 X11 桌面鼠标手感待用户复测，无开发板或模型结果。
+- **Handoff**：标注交互变化不影响已有导出字段或协调契约；仍要求估计框与可观测真值分开消费。
