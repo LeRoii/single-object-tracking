@@ -102,3 +102,11 @@
 - 新 [v1.2 口径](../../rk3566/nanotrack_v3/docs/ground-truth-evaluation-policy-v1.2.zh-CN.md) 覆盖旧版辅助估计字段要求及评分用途：有估计框时仍需方法和依据帧，主观置信/中心半径/尺寸比例改为选填；完全遮挡/出画辅助框只供定性复核，不再给出相对人工估计的正式中心准确率。导出标记 `ground_truth_schema_version=1.2`、`evaluation_policy_version=full-visible-iou-reappearance-v2`、`occlusion_estimate_scoring=qualitative_only`；待确认候选和缺方法/依据帧的旧估计会保持草稿。可观测真值的 v1.1 语义不变，旧文档增加 v1.2 指针，不重写历史条款。
 - 实际执行 `/home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_store tools.annotation_desktop.test_app -q`，`26/26 PASS`；覆盖部分遮挡框不参与外推、原始与人工框分层、撤销重做、旧口径锚点拒绝、过期计划拒绝、待确认候选和依据真值变化后的草稿门。`python -m compileall -q tools/annotation_desktop` 与 `git diff --check` 通过。测试使用临时 SQLite 与模拟图像，没有修改用户项目或统一测试数据；真实桌面逐帧操作尚待用户验收，无板端、模型或二进制结果。
 - **Handoff / 待协调**：协调对话需采纳 v1.2 估计口径并同步集成契约；评测负责人需更新消费者，停止把人工辅助估计中心误差当正式评分，增加重现后可观测定位、找回时间和定性轨迹复核。当前 `scripts/evaluate_occ_video_1.py` 未消费 v1.2 桌面导出，不能宣称评测器已迁移。
+
+## 2026-12-11T13:48:22+08:00 桌面布局与主要快捷键
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，起始提交 `996890e172aa422f5fcf2aa0830352e882a1c936`，起始工作树干净。用户提供的截图显示底部三轨时间轴被纵向堆叠的右侧按钮挤出窗口；用户选择“常用固定、高级折叠”，快捷键在全窗口生效但不抢编辑控件输入。
+- 右侧固定状态、单帧确认、无可观测框、临时框撤销、本帧撤销/重做和终点帧；区间传播、事件干扰、推理显示、帧详情放入可折叠且独立滚动的面板。中央画布及左右栏可调宽，画布最小尺寸改为 480×270，底部三轨固定为 94 像素并保持在主工作区之外。新增帧导航、播放、画框类型、状态、确认/撤销、缩放、批量/外推、项目和导出的快捷键；`F1` 展示完整清单。画布点击获取键盘焦点，编辑控件和弹窗内暂停主窗口快捷键。单人项目 SQLite 和标注语义未改。
+- 离屏 Qt 使用实际视频 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4`（SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`）第 171 帧生成 `/tmp/annotation-layout-1280x720.png`（SHA-256 `c33ffa204a9a828bea822fa50a17d46037b2bde7550ba0d1ac36caa5b270ad32`）；窗口 1280×720 时画布 749×484、三轨区域 y=595、高 94、完整位于窗口内。布局回归还覆盖 1600×900，以及右侧全部展开后独立滚动且时间轴不位移。
+- 实际执行桌面与存储完整回归 `python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -v`，首次 `28/28 PASS`；随后为清理测试窗口焦点监听补充弱引用与关闭清理，桌面用例单独 `13/13 PASS`、新布局及快捷键用例单独 `2/2 PASS`。增补确认文本框中的 `Ctrl+Z` 只撤销文本、不撤销项目帧，单项 `1/1 PASS`；F1 离屏实际打开“快捷键”对话框。`python -m compileall -q tools/annotation_desktop` 和 `git diff --check` 通过。单独重复存储测试在导入用例耗时异常时中止，未记为通过；存储代码没有修改。真实 X11 桌面手感仍待用户验收，本次没有板端或模型结果。
+- **Handoff**：只涉及标注工具 UI 和操作说明，协调者的 `STATUS.md`、`integration-contract.yaml` 未改。下游算法评测契约与 v1.2 数据语义不因本次布局改变。

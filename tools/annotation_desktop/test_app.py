@@ -9,8 +9,9 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
-from PySide6.QtCore import QPoint, QRect
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox
 
 from .app import Canvas, EstimateDialog, Window
 from .store import Project
@@ -50,6 +51,13 @@ class NavigationTest(unittest.TestCase):
             os.environ["XDG_CONFIG_HOME"] = cls.previous_config
         cls.config_dir.cleanup()
 
+    def tearDown(self):
+        for widget in list(QApplication.topLevelWidgets()):
+            if isinstance(widget, Window):
+                widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        QApplication.processEvents()
+
     def test_sequential_and_cached_frames_avoid_random_seek(self):
         window = Window()
         capture = FakeCapture()
@@ -61,6 +69,97 @@ class NavigationTest(unittest.TestCase):
             self.assertEqual(int(window.canvas.frame[0, 0, 0]), fid)
         self.assertEqual(capture.set_calls, [9])
         self.assertEqual(capture.read_calls, [0, 1, 2, 3, 9, 10])
+
+    def test_compact_layout_keeps_all_timeline_lanes_visible(self):
+        for width, height in ((1280, 720), (1600, 900)):
+            with self.subTest(size=(width, height)):
+                window = Window()
+                window.resize(width, height)
+                window.show()
+                QApplication.processEvents()
+                self.assertEqual(window.tracks.height(), 94)
+                self.assertLessEqual(window.tracks.geometry().bottom(),
+                                     window.centralWidget().height())
+                self.assertGreaterEqual(window.canvas.width(), 480)
+                self.assertGreaterEqual(window.canvas.height(), 270)
+                timeline_y = window.tracks.y()
+                for group in window.advanced_groups.values():
+                    group.toggle.setChecked(True)
+                QApplication.processEvents()
+                self.assertGreater(window.action_scroll.verticalScrollBar().maximum(), 0)
+                window.action_scroll.verticalScrollBar().setValue(
+                    window.action_scroll.verticalScrollBar().maximum())
+                QApplication.processEvents()
+                self.assertEqual(window.tracks.y(), timeline_y)
+                self.assertTrue(window.action_buttons["confirm"].isVisible())
+                window.close()
+
+    def test_shortcuts_edit_frames_and_pause_inside_input_controls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "keys.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 20}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            window = Window(); window.project = project; window.info = info
+            window.cap = FakeCapture(); window.slider.setMaximum(19)
+            window.refresh_episodes(); window.show()
+            window.canvas.setFocus(); QApplication.processEvents()
+            QTest.keyClick(window.canvas, Qt.Key_Right)
+            self.assertEqual(window.fid, 1)
+            QTest.keyClick(window.canvas, Qt.Key_Right, Qt.ShiftModifier)
+            self.assertEqual(window.fid, 11)
+            QTest.keyClick(window.canvas, Qt.Key_Left, Qt.ShiftModifier)
+            self.assertEqual(window.fid, 1)
+            QTest.keyClick(window.canvas, Qt.Key_3)
+            self.assertEqual(window.draw_mode.currentText(), "估计框")
+            QTest.keyClick(window.canvas, Qt.Key_3, Qt.ControlModifier)
+            self.assertEqual(window.state.currentText(), "full_occlusion")
+            QTest.keyClick(window.canvas, Qt.Key_1, Qt.ControlModifier)
+            window.draw_mode.setCurrentText("目标框")
+            window.on_box([6, 5, 10, 10])
+            QTest.keyClick(window.canvas, Qt.Key_Return, Qt.ControlModifier)
+            self.assertEqual(project.frame(eid, 1)[0]["target_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            QTest.keyClick(window.canvas, Qt.Key_Z, Qt.ControlModifier)
+            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "needs_human_review")
+            QTest.keyClick(window.canvas, Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "manual_confirmed_visible")
+            window.on_box([7, 5, 10, 10])
+            QTest.keyClick(window.canvas, Qt.Key_Escape)
+            self.assertIsNone(window.drawn)
+            QTest.keyClick(window.canvas, Qt.Key_Right)
+            QTest.keyClick(window.canvas, Qt.Key_3, Qt.ControlModifier)
+            QTest.keyClick(window.canvas, Qt.Key_Return, Qt.ControlModifier | Qt.ShiftModifier)
+            self.assertEqual(project.frame(eid, 2)[0]["target_state"], "full_occlusion")
+            self.assertIsNone(project.frame(eid, 2)[0]["target_bbox_xywh"])
+            with patch("tools.annotation_desktop.app.QFileDialog.getExistingDirectory",
+                       return_value="") as choose_export:
+                QTest.keyClick(window.canvas, Qt.Key_E, Qt.ControlModifier)
+            choose_export.assert_called_once()
+
+            editor = QLineEdit(window)
+            editor.show(); editor.setFocus(); QApplication.processEvents()
+            QTest.keyClicks(editor, "12")
+            self.assertEqual(editor.text(), "12")
+            self.assertEqual(window.draw_mode.currentText(), "目标框")
+            before = window.fid
+            QTest.keyClick(editor, Qt.Key_Right)
+            self.assertEqual(window.fid, before)
+            saved = project.frame(eid, 2)[0]
+            QTest.keyClick(editor, Qt.Key_Z, Qt.ControlModifier)
+            self.assertNotEqual(editor.text(), "12")
+            self.assertEqual(project.frame(eid, 2)[0], saved)
+            window.state.setFocus(); QApplication.processEvents()
+            draw_before = window.draw_mode.currentText()
+            QTest.keyClick(window.state, Qt.Key_3)
+            self.assertEqual(window.draw_mode.currentText(), draw_before)
+            window.canvas.setFocus(); QApplication.processEvents()
+            QTest.keyClick(window.canvas, Qt.Key_Space)
+            self.assertTrue(window.play_timer.isActive())
+            QTest.keyClick(window.canvas, Qt.Key_Space)
+            self.assertFalse(window.play_timer.isActive())
+            window.close(); project.db.close()
 
     def test_pending_state_stays_selected_across_frames_and_saved_state_is_shown(self):
         with tempfile.TemporaryDirectory() as directory:
