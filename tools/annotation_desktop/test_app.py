@@ -112,11 +112,9 @@ class NavigationTest(unittest.TestCase):
 
             def fill_dialog(dialog):
                 dialog.method.setCurrentText("bidirectional_interpolation")
-                dialog.confidence.setCurrentText("medium")
-                dialog.uncertainty.setValue(7.5)
-                dialog.scale_uncertainty.setValue(0.2)
                 dialog.basis.setText("0, 2")
                 dialog.note.setPlainText("遮挡前后位置")
+                dialog.uses_future.setChecked(True)
                 dialog.validate_and_accept()
                 return dialog.result()
 
@@ -125,15 +123,54 @@ class NavigationTest(unittest.TestCase):
             row = project.frame(eid, 1)[0]
             self.assertEqual(row["estimated_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
             self.assertEqual(row["estimate_method"], "bidirectional_interpolation")
-            self.assertEqual(row["estimate_uncertainty_px"], 7.5)
+            self.assertIsNone(row["estimate_uncertainty_px"])
             self.assertEqual(row["estimate_basis_frames"], [0, 2])
+            self.assertTrue(row["estimate_review_uses_future_frames"])
             self.assertIsNone(row["target_bbox_xywh"])
             window.seek(2)
             window.seek(1)
-            self.assertIn("中心不确定半径：7.5 px", window.detail.text())
+            self.assertIn("估计方法：bidirectional_interpolation", window.detail.text())
             with patch.object(EstimateDialog, "exec", return_value=QDialog.Rejected):
                 window.confirm_empty()
             self.assertEqual(project.frame(eid, 1)[0], row)
+            project.db.close()
+
+    def test_forward_button_prefills_full_occlusion_and_manual_edit_keeps_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "forward.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 4}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            project.edit(eid, 1, state="visible", box=[6, 5, 10, 10])
+            for fid in (2, 3):
+                project.edit(eid, fid, state="full_occlusion")
+            window = Window(); window.project = project; window.info = info
+            window.cap = FakeCapture(); window.slider.setMaximum(3)
+            window.refresh_episodes(); window.seek(2); window.end.setValue(3)
+            with patch("tools.annotation_desktop.app.QMessageBox.question",
+                       return_value=QMessageBox.Yes):
+                window.forward_estimates()
+            self.assertEqual(project.frame(eid, 2)[0]["estimate_proposal_bbox_xywh"],
+                             [7.0, 5.0, 10.0, 10.0])
+            window.state.setCurrentText("full_occlusion")
+            window.draw_mode.setCurrentText("估计框")
+            window.on_box([8, 5, 10, 10])
+
+            def accept_generated(dialog):
+                self.assertEqual(dialog.method.currentText(), "forward_motion")
+                self.assertFalse(dialog.method.isEnabled())
+                self.assertEqual(dialog.basis.text(), "0, 1")
+                dialog.validate_and_accept()
+                return dialog.result()
+
+            with patch.object(EstimateDialog, "exec", accept_generated):
+                window.confirm_empty()
+            row = project.frame(eid, 2)[0]
+            self.assertEqual(row["estimated_bbox_xywh"], [8.0, 5.0, 10.0, 10.0])
+            self.assertEqual(row["estimate_initial_bbox_xywh"], [7.0, 5.0, 10.0, 10.0])
+            self.assertTrue(row["estimate_manual_adjusted"])
             project.db.close()
 
     def test_zoom_keeps_cursor_anchor_and_small_box_source_coordinates(self):
@@ -240,7 +277,8 @@ class NavigationTest(unittest.TestCase):
             window.refresh_episodes()
             window.seek(1)
             self.assertIsNone(window.canvas.boxes[0][0])
-            self.assertEqual(window.canvas.boxes[2][0], [7.0, 5.0, 10.0, 10.0])
+            self.assertEqual(next(box for box, _, label in window.canvas.boxes if label == "真值"),
+                             [7.0, 5.0, 10.0, 10.0])
             window.show_confirmed_candidates.setChecked(True)
             self.assertEqual(window.canvas.boxes[0][0], [6.0, 5.0, 10.0, 10.0])
             self.assertEqual(project.frame(eid, 1)[0]["candidate_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])

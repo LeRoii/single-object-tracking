@@ -1,6 +1,6 @@
 # 遮挡与重捕获视频数据标注要求
 
-> 2026-12-10 起新标注与评测采用[遮挡真值与评测口径修订 v1.1](ground-truth-evaluation-policy-v1.1.zh-CN.md)。本文保留作历史版本；两份文件冲突时以 v1.1 为准。
+> 新标注与评测先后采用[遮挡真值与评测口径修订 v1.1](ground-truth-evaluation-policy-v1.1.zh-CN.md) 和[辅助估计修订 v1.2](ground-truth-evaluation-policy-v1.2.zh-CN.md)。本文保留作历史版本；辅助估计字段和评测用途以 v1.2 为准，其余冲突以较新修订为准。
 
 **文档版本：** 1.0
 

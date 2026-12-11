@@ -32,7 +32,7 @@ class StoreTest(unittest.TestCase):
         details = {"estimate_method": "bidirectional_interpolation", "estimate_confidence": "medium",
                    "estimate_uncertainty_px": 12, "estimate_scale_uncertainty_ratio": 0.2,
                    "estimate_basis_frames": [0, 3], "estimate_reviewer_note": "前后可见帧插值"}
-        with self.assertRaisesRegex(ValueError, "估计依据"):
+        with self.assertRaisesRegex(ValueError, "依据帧"):
             self.project.edit(self.eid, 1, state="full_occlusion", estimate=[18, 18, 20, 20])
         self.project.edit(self.eid, 1, state="full_occlusion", estimate=[18, 18, 20, 20],
                           estimate_details=details)
@@ -77,6 +77,65 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(metadata["incomplete_estimate_count"], 1)
         self.assertTrue(metadata["draft"])
 
+    def test_forward_proposal_uses_only_full_visible_truth_and_keeps_raw_box(self):
+        self.project.edit(self.eid, 1, state="visible", box=[20, 10, 20, 20])
+        self.project.edit(self.eid, 2, state="partial_occlusion", visible_box=[80, 10, 10, 10])
+        self.project.edit(self.eid, 3, state="full_occlusion")
+        plan = self.project.plan_forward_estimates(self.eid, 3, 3)
+        self.assertEqual(plan.basis_frames, (0, 1))
+        self.assertEqual(plan.proposals[0][2], (40.0, 10.0, 20.0, 20.0))
+        self.assertEqual(self.project.apply_forward_estimates(plan), 1)
+        row = self.project.frame(self.eid, 3)[0]
+        self.assertEqual(row["estimate_proposal_bbox_xywh"], [40.0, 10.0, 20.0, 20.0])
+        self.assertIsNone(row["estimated_bbox_xywh"])
+        self.assertIsNone(row["target_bbox_xywh"])
+        pending_meta = json.loads((self.project.export(Path(self.tmp.name) / "pending-forward", self.eid) /
+                                   "annotation_metadata.json").read_text())
+        self.assertEqual(pending_meta["pending_estimate_proposal_count"], 1)
+        self.assertTrue(pending_meta["draft"])
+        self.project.edit(self.eid, 3, state="full_occlusion", estimate=[43, 12, 22, 20],
+                          estimate_details={"estimate_method": "forward_motion",
+                                            "estimate_basis_frames": [0, 1],
+                                            "estimate_review_uses_future_frames": False})
+        saved = self.project.frame(self.eid, 3)[0]
+        self.assertTrue(saved["estimate_manual_adjusted"])
+        self.assertEqual(saved["estimate_initial_bbox_xywh"], [40.0, 10.0, 20.0, 20.0])
+        self.assertEqual(saved["estimate_generation_version"], "forward_truth_linear_v1")
+        self.assertIsNone(saved["estimate_proposal_bbox_xywh"])
+        self.assertIsNone(saved["estimate_uncertainty_px"])
+        self.assertTrue(self.project.undo(self.eid, 3))
+        self.assertEqual(self.project.frame(self.eid, 3)[0]["estimate_proposal_bbox_xywh"],
+                         [40.0, 10.0, 20.0, 20.0])
+        self.assertTrue(self.project.redo(self.eid, 3))
+        output = self.project.export(Path(self.tmp.name) / "forward-export", self.eid)
+        exported = [json.loads(line) for line in (output / "frames.jsonl").read_text().splitlines()][3]
+        self.assertEqual(exported["estimate_initial_bbox_xywh"], [40.0, 10.0, 20.0, 20.0])
+        self.assertTrue(exported["estimate_manual_adjusted"])
+        self.assertEqual(json.loads((output / "annotation_metadata.json").read_text())[
+            "incomplete_estimate_count"], 0)
+        self.assertEqual(json.loads((output / "annotation_metadata.json").read_text())[
+            "pending_estimate_proposal_count"], 0)
+        self.project.edit(self.eid, 1, state="visible", box=[22, 10, 20, 20])
+        stale = json.loads((self.project.export(Path(self.tmp.name) / "stale-forward", self.eid) /
+                            "annotation_metadata.json").read_text())
+        self.assertEqual(stale["stale_estimate_source_count"], 1)
+        self.assertTrue(stale["draft"])
+
+    def test_forward_plan_rejects_legacy_truth_and_stale_anchors(self):
+        self.project.edit(self.eid, 1, state="visible", box=[20, 10, 20, 20])
+        self.project.edit(self.eid, 2, state="full_occlusion")
+        plan = self.project.plan_forward_estimates(self.eid, 2, 2)
+        self.project.edit(self.eid, 1, state="visible", box=[21, 10, 20, 20])
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            self.project.apply_forward_estimates(plan)
+        row, _ = self.project.frame(self.eid, 1)
+        row.pop("annotation_policy_version")
+        with self.project.db:
+            self.project.db.execute("UPDATE frames SET data=? WHERE episode_id=? AND frame_id=?",
+                                    (json.dumps(row), self.eid, 1))
+        with self.assertRaisesRegex(ValueError, "连续两帧"):
+            self.project.plan_forward_estimates(self.eid, 2, 2)
+
     def test_partial_occlusion_uses_visible_box_without_full_target_box(self):
         self.project.candidate(self.eid, 1, [11, 10, 20, 20], 0, source="siamabc")
         self.project.edit(self.eid, 1, state="partial_occlusion")
@@ -96,7 +155,7 @@ class StoreTest(unittest.TestCase):
         meta = json.loads((exported / "annotation_metadata.json").read_text())
         self.assertFalse(meta["draft"])
         self.assertEqual(meta["incomplete_partial_bbox_count"], 0)
-        self.assertEqual(meta["ground_truth_schema_version"], "1.1")
+        self.assertEqual(meta["ground_truth_schema_version"], "1.2")
 
     def test_legacy_policy_frame_requires_re_review_for_v11_export(self):
         for fid in (1, 2, 3):

@@ -12,23 +12,31 @@ STATES = {"visible", "partial_occlusion", "full_occlusion", "out_of_view", "ambi
 ESTIMATE_METHODS = {"forward_motion", "bidirectional_interpolation", "scene_constrained", "manual_judgement"}
 ESTIMATE_CONFIDENCE = {"high", "medium", "low"}
 ESTIMATE_FIELDS = ("estimate_method", "estimate_confidence", "estimate_uncertainty_px",
-                   "estimate_scale_uncertainty_ratio", "estimate_basis_frames", "estimate_reviewer_note")
+                   "estimate_scale_uncertainty_ratio", "estimate_basis_frames", "estimate_reviewer_note",
+                   "estimate_initial_bbox_xywh", "estimate_generation_version",
+                   "estimate_manual_adjusted", "estimate_review_uses_future_frames",
+                   "estimate_basis_truth_sha256")
+FORWARD_ESTIMATE_VERSION = "forward_truth_linear_v1"
 
 
 def validate_estimate_details(details, frame_id, frame_count):
     if not isinstance(details, dict):
-        raise ValueError("有估计框时须填写估计依据和不确定范围")
+        raise ValueError("有估计框时须记录估计方法和依据帧")
     method = details.get("estimate_method")
     confidence = details.get("estimate_confidence")
-    if method not in ESTIMATE_METHODS or confidence not in ESTIMATE_CONFIDENCE:
+    if method not in ESTIMATE_METHODS or confidence not in ESTIMATE_CONFIDENCE | {None}:
         raise ValueError("估计方法或置信等级无效")
-    try:
-        uncertainty = float(details["estimate_uncertainty_px"])
-        scale = float(details["estimate_scale_uncertainty_ratio"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError("请填写中心不确定半径和尺度不确定比例") from exc
-    if not math.isfinite(uncertainty) or uncertainty <= 0 or not math.isfinite(scale) or scale <= 0:
-        raise ValueError("不确定范围必须是大于 0 的有限数值")
+    numeric = {}
+    for key in ("estimate_uncertainty_px", "estimate_scale_uncertainty_ratio"):
+        value = details.get(key)
+        if value is not None:
+            try:
+                value = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"{key} 须为数值") from exc
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{key} 须为大于 0 的有限数值")
+        numeric[key] = value
     basis = details.get("estimate_basis_frames")
     if not isinstance(basis, list) or not basis or any(type(i) is not int or not 0 <= i < frame_count for i in basis):
         raise ValueError("依据帧须为视频内的帧号列表（从 0 开始）")
@@ -42,9 +50,30 @@ def validate_estimate_details(details, frame_id, frame_count):
     note = details.get("estimate_reviewer_note", "")
     if not isinstance(note, str):
         raise ValueError("估计说明须为文本")
+    uses_future = details.get("estimate_review_uses_future_frames", False)
+    if type(uses_future) is not bool:
+        raise ValueError("是否参考后续帧须为布尔值")
+    initial = details.get("estimate_initial_bbox_xywh")
+    if initial is not None and (not isinstance(initial, (list, tuple)) or len(initial) != 4 or
+                                not all(math.isfinite(float(v)) for v in initial) or
+                                initial[2] <= 0 or initial[3] <= 0):
+        raise ValueError("原始前向预测框无效")
+    version = details.get("estimate_generation_version")
+    if version is not None and (initial is None or version != FORWARD_ESTIMATE_VERSION or method != "forward_motion"):
+        raise ValueError("原始预测框与生成方法不一致")
+    source_hash = details.get("estimate_basis_truth_sha256")
+    if version is not None and (not isinstance(source_hash, str) or len(source_hash) != 64 or
+                                any(char not in "0123456789abcdef" for char in source_hash)):
+        raise ValueError("自动外推缺少依据真值哈希")
+    adjusted = details.get("estimate_manual_adjusted", False)
+    if type(adjusted) is not bool:
+        raise ValueError("人工调整标记须为布尔值")
     return {"estimate_method": method, "estimate_confidence": confidence,
-            "estimate_uncertainty_px": uncertainty, "estimate_scale_uncertainty_ratio": scale,
-            "estimate_basis_frames": sorted(basis), "estimate_reviewer_note": note.strip()}
+            **numeric, "estimate_basis_frames": sorted(basis), "estimate_reviewer_note": note.strip(),
+            "estimate_initial_bbox_xywh": list(map(float, initial)) if initial is not None else None,
+            "estimate_generation_version": version, "estimate_manual_adjusted": adjusted,
+            "estimate_review_uses_future_frames": uses_future,
+            "estimate_basis_truth_sha256": source_hash}
 
 
 @dataclass(frozen=True)
@@ -55,6 +84,18 @@ class BatchConfirmPlan:
     candidates: tuple
     preserved: tuple
     target_state: str = "visible"
+
+
+@dataclass(frozen=True)
+class ForwardEstimatePlan:
+    episode_id: str
+    start_frame: int
+    end_frame: int
+    basis_frames: tuple
+    basis_revisions: tuple
+    basis_truth_sha256: str
+    proposals: tuple
+    preserved: tuple
 
 
 def video_info(path):
@@ -196,16 +237,31 @@ class Project:
         elif state == "partial_occlusion":
             visible_box = visible_box or box
             box = None
+        data, rev = self.frame(eid, fid)
         if estimate is not None:
             if state not in ("full_occlusion", "out_of_view", "ambiguous"):
                 raise ValueError("只有不可观测帧可以保存估计框")
             if len(estimate) != 4 or not all(math.isfinite(float(v)) for v in estimate) or estimate[2] <= 0 or estimate[3] <= 0:
                 raise ValueError("估计框无效")
             estimate = list(map(float, estimate))
+            if isinstance(estimate_details, dict):
+                estimate_details = dict(estimate_details)
+                initial = (data.get("estimate_proposal_bbox_xywh") or
+                           data.get("estimate_initial_bbox_xywh"))
+                if initial is not None:
+                    estimate_details["estimate_initial_bbox_xywh"] = initial
+                    estimate_details["estimate_generation_version"] = (
+                        data.get("estimate_proposal_version") or data.get("estimate_generation_version"))
+                    estimate_details["estimate_basis_truth_sha256"] = (
+                        data.get("estimate_proposal_basis_sha256") or data.get("estimate_basis_truth_sha256"))
+                    estimate_details["estimate_method"] = "forward_motion"
+                    estimate_details["estimate_basis_frames"] = (
+                        data.get("estimate_proposal_basis_frames") or data.get("estimate_basis_frames"))
+                    estimate_details["estimate_manual_adjusted"] = any(
+                        abs(a - b) > 1e-6 for a, b in zip(estimate, initial))
             estimate_details = validate_estimate_details(estimate_details, fid, info["frame_count"])
         elif estimate_details is not None:
             raise ValueError("没有估计框时不能保存估计说明")
-        data, rev = self.frame(eid, fid)
         prev = json.dumps(data, ensure_ascii=False)
         review_status = ("manual_confirmed_partial_visible" if state == "partial_occlusion" and visible_box
                          else "needs_human_review" if state == "partial_occlusion"
@@ -214,6 +270,9 @@ class Project:
                     bbox_valid=box is not None, visible_bbox_valid=visible_box is not None,
                     estimated_bbox_xywh=estimate, estimate_available=estimate is not None,
                     **(estimate_details or {key: None for key in ESTIMATE_FIELDS}),
+                    estimate_proposal_bbox_xywh=None, estimate_proposal_method=None,
+                    estimate_proposal_basis_frames=None, estimate_proposal_version=None,
+                    estimate_proposal_basis_sha256=None,
                     annotation_policy_version="1.1",
                     identity_status=identity,
                     review_status=review_status,
@@ -230,6 +289,101 @@ class Project:
         data["candidate_model_sha256"] = model_sha256
         self._put(eid, fid, data, rev, json.dumps(self.frame(eid, fid)[0]))
         return True
+
+    def plan_forward_estimates(self, eid, start, end):
+        """Extrapolate full-object centers from prior reviewed full-visible truth only."""
+        info = self.info()
+        if not info or not 0 <= start <= end < info["frame_count"]:
+            raise ValueError("前向外推帧范围无效")
+        if not any(item["id"] == eid for item in self.episodes()):
+            raise ValueError("目标不存在")
+
+        def reliable(fid):
+            row, revision = self.frame(eid, fid)
+            valid = (row.get("target_state") == "visible" and row.get("bbox_valid") is True and
+                     row.get("target_bbox_xywh") is not None and
+                     row.get("review_status") == "manual_confirmed_visible" and
+                     row.get("annotation_policy_version") == "1.1" and
+                     row.get("identity_status") == "certain")
+            return (row, revision) if valid else None
+
+        last = next((fid for fid in range(start - 1, -1, -1) if reliable(fid)), None)
+        if last is None:
+            raise ValueError("起点之前缺少按当前口径确认的完整可见真值框")
+        anchors = []
+        for fid in range(last, max(-1, last - 5), -1):
+            value = reliable(fid)
+            if value is None:
+                break
+            row, revision = value
+            anchors.append((fid, revision, row["target_bbox_xywh"]))
+        anchors.reverse()
+        if len(anchors) < 2:
+            raise ValueError("前向外推至少需要连续两帧已确认的完整可见真值框")
+        basis_hash = self._truth_basis_hash(eid, [item[0] for item in anchors])
+        mean_t = sum(item[0] for item in anchors) / len(anchors)
+        denominator = sum((item[0] - mean_t) ** 2 for item in anchors)
+        centers = [(box[0] + box[2] / 2, box[1] + box[3] / 2) for _, _, box in anchors]
+        mean_x = sum(center[0] for center in centers) / len(centers)
+        mean_y = sum(center[1] for center in centers) / len(centers)
+        vx = sum((item[0] - mean_t) * center[0] for item, center in zip(anchors, centers)) / denominator
+        vy = sum((item[0] - mean_t) * center[1] for item, center in zip(anchors, centers)) / denominator
+        anchor_fid, _, anchor_box = anchors[-1]
+        anchor_cx, anchor_cy = centers[-1]
+        width, height = anchor_box[2:]
+        proposals, preserved = [], []
+        for fid in range(start, end + 1):
+            row, revision = self.frame(eid, fid)
+            if row.get("target_state") != "full_occlusion":
+                raise ValueError(f"第 {fid+1} 帧尚未标为 full_occlusion；请分段外推")
+            if row.get("estimated_bbox_xywh") is not None:
+                preserved.append(fid)
+                continue
+            cx = anchor_cx + vx * (fid - anchor_fid)
+            cy = anchor_cy + vy * (fid - anchor_fid)
+            if not 0 <= cx < info["width"] or not 0 <= cy < info["height"]:
+                raise ValueError(f"第 {fid+1} 帧预测中心已出画；请检查状态或手动估计")
+            proposals.append((fid, revision, (cx - width / 2, cy - height / 2, width, height)))
+        return ForwardEstimatePlan(eid, start, end, tuple(item[0] for item in anchors),
+                                   tuple(item[1] for item in anchors), basis_hash,
+                                   tuple(proposals), tuple(preserved))
+
+    def _truth_basis_hash(self, eid, frame_ids):
+        data = []
+        for fid in frame_ids:
+            row, _ = self.frame(eid, fid)
+            data.append((fid, row.get("target_state"), row.get("target_bbox_xywh"),
+                         row.get("annotation_policy_version"), row.get("identity_status")))
+        return hashlib.sha256(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+    def apply_forward_estimates(self, plan):
+        if self.plan_forward_estimates(plan.episode_id, plan.start_frame, plan.end_frame) != plan:
+            raise ValueError("真值或区间标注已变化，请重新生成外推")
+        with self.db:
+            for fid, revision, box in plan.proposals:
+                row, current_revision = self.frame(plan.episode_id, fid)
+                if revision != current_revision:
+                    raise ValueError("区间标注已变化，请重新生成外推")
+                previous = json.dumps(row, ensure_ascii=False)
+                row.update(estimate_proposal_bbox_xywh=list(box),
+                           estimate_proposal_method="forward_motion",
+                           estimate_proposal_basis_frames=list(plan.basis_frames),
+                           estimate_proposal_version=FORWARD_ESTIMATE_VERSION,
+                           estimate_proposal_basis_sha256=plan.basis_truth_sha256)
+                current = json.dumps(row, ensure_ascii=False)
+                updated = self.db.execute(
+                    "UPDATE frames SET data=?,revision=? WHERE episode_id=? AND frame_id=? AND revision=?",
+                    (current, revision + 1, plan.episode_id, fid, revision))
+                if updated.rowcount != 1:
+                    if revision != 0:
+                        raise ValueError("区间标注已变化，请重新生成外推")
+                    self.db.execute("INSERT INTO frames VALUES(?,?,?,?)",
+                                    (plan.episode_id, fid, current, 1))
+                self.db.execute("DELETE FROM history WHERE episode_id=? AND frame_id=? AND undone=1",
+                                (plan.episode_id, fid))
+                self.db.execute("INSERT INTO history(episode_id,frame_id,previous,current) VALUES(?,?,?,?)",
+                                (plan.episode_id, fid, previous, current))
+        return len(plan.proposals)
 
     def plan_batch_confirm(self, eid, start, end, target_state="visible"):
         """Prepare a reviewed candidate interval; reject uncertain boundaries."""
@@ -466,13 +620,20 @@ class Project:
                           row["visible_bbox_xywh"] is None)
                          for row in rows)
         legacy_policy = sum(row.get("annotation_policy_version") != "1.1" for row in rows)
+        pending_estimate_proposals = sum(row.get("estimate_proposal_bbox_xywh") is not None for row in rows)
         incomplete_estimate = 0
+        stale_estimate_source = 0
         for row in rows:
             if row.get("estimated_bbox_xywh") is not None:
                 try:
                     validate_estimate_details(row, row["frame_id"], info["frame_count"])
                 except ValueError:
                     incomplete_estimate += 1
+                    continue
+                if (row.get("estimate_generation_version") == FORWARD_ESTIMATE_VERSION and
+                    row.get("estimate_basis_truth_sha256") !=
+                        self._truth_basis_hash(eid, row["estimate_basis_frames"])):
+                    stale_estimate_source += 1
         events = [json.loads(r[0]) for r in self.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,))]
         has_unobservable = any(self.frame(eid, fid)[0]["target_state"] in ("full_occlusion", "out_of_view")
                                for fid in range(info["frame_count"]))
@@ -488,14 +649,18 @@ class Project:
         event_complete = not has_unobservable or all(
             fid in covered for fid in range(info["frame_count"])
             if self.frame(eid, fid)[0]["target_state"] in ("full_occlusion", "out_of_view"))
-        formal = not unresolved and not legacy_policy and not incomplete_estimate and event_complete
-        metadata = {"ground_truth_schema_version": "1.1", "video": info,
-                    "evaluation_policy_version": "full-visible-iou-other-center-v1",
+        formal = (not unresolved and not legacy_policy and not incomplete_estimate and
+                  not stale_estimate_source and not pending_estimate_proposals and event_complete)
+        metadata = {"ground_truth_schema_version": "1.2", "video": info,
+                    "evaluation_policy_version": "full-visible-iou-reappearance-v2",
+                    "occlusion_estimate_scoring": "qualitative_only",
                     "draft": not formal, "formal_evaluation_authorized": formal,
                     "unresolved_review_count": unresolved,
                     "unreviewed_frame_count": unreviewed,
                     "incomplete_partial_bbox_count": incomplete_partial,
                     "incomplete_estimate_count": incomplete_estimate,
+                    "stale_estimate_source_count": stale_estimate_source,
+                    "pending_estimate_proposal_count": pending_estimate_proposals,
                     "legacy_policy_frame_count": legacy_policy,
                     "episode": {**episode, "init_box": json.loads(episode["init_box"])}}
         (out / "annotation_metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n")
@@ -503,9 +668,9 @@ class Project:
             for fid in range(info["frame_count"]):
                 data, _ = self.frame(eid, fid)
                 data["estimate_available"] = data.get("estimated_bbox_xywh") is not None
-                data["ground_truth_schema_version"] = "1.1"
+                data["ground_truth_schema_version"] = "1.2"
                 f.write(json.dumps(data, ensure_ascii=False) + "\n")
-        (out / "events.json").write_text(json.dumps({"ground_truth_schema_version": "1.1", "events": events}, ensure_ascii=False, indent=2) + "\n")
+        (out / "events.json").write_text(json.dumps({"ground_truth_schema_version": "1.2", "events": events}, ensure_ascii=False, indent=2) + "\n")
         with (out / "checksums.sha256").open("w") as f:
             for name in ("annotation_metadata.json", "frames.jsonl", "events.json"):
                 f.write(f"{hashlib.sha256((out / name).read_bytes()).hexdigest()}  {name}\n")

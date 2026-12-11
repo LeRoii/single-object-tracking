@@ -94,3 +94,11 @@
 - 项目数据库沿用逐帧 JSON 和原有撤销历史，未做破坏性数据库迁移；导出 `frames.jsonl` 包含全部估计字段和 `estimate_available`。旧项目若有估计框而缺少完整溯源，导出 `annotation_metadata.json` 的 `incomplete_estimate_count` 增加，保持 `draft=true`，不得用于正式估计中心误差。辅助估计不写入可观测真值框，不改变控制授权。用户手册补充操作步骤。
 - 实际执行 `/home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -v`，`23/23 PASS`，覆盖窗体保存与跨帧回显、导出字段、旧记录草稿门和撤销重做；`python -m compileall -q tools/annotation_desktop` 与 `git diff --check` 通过。测试使用临时 SQLite 和模拟画面，尚未取得用户真实桌面的人工操作验收；无模型或二进制产物。
 - **Handoff / 待协调**：评测程序消费这批估计框时，须读取估计方法、依据帧和不确定范围，单列为相对人工辅助估计的中心误差；尤其不能用引用未来帧的离线估计证明在线预测能力。新评测器的实现与验证仍由下游负责。
+
+## 2026-12-11T11:27:00+08:00 完全遮挡真值前向外推与评测口径 v1.2
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`；起始提交 `abb4f9625b80bb44a9064755735cda9029f9216c`，起始工作树干净。用户决定：完全遮挡期的外推只使用此前完整可见的已确认真值框，不使用部分遮挡的可见部分框；不再要求人工填写中心或尺寸不确定范围，遮挡期只定性检查轨迹是否明显失常。
+- 工具新增“真值前向外推估计框（至终点）”：至少两帧连续、当前口径确认且身份确定的完整可见真值；最近最多五帧中心线性拟合速度，最后一帧真值框尺寸保持不变。批量结果只写 `estimate_proposal_bbox_xywh`，已有人工估计不被覆盖；出画中心、状态不符、缺少可靠锚点或预览后数据变化会阻止生成。逐帧确认时可直接接受或重画位置和大小，原始自动框与最终估计分开存储，记录生成版本、依据帧及其真值哈希、人工调整和是否参考后续帧。后续若修改依据真值，导出会以 `stale_estimate_source_count` 保持草稿。
+- 新 [v1.2 口径](../../rk3566/nanotrack_v3/docs/ground-truth-evaluation-policy-v1.2.zh-CN.md) 覆盖旧版辅助估计字段要求及评分用途：有估计框时仍需方法和依据帧，主观置信/中心半径/尺寸比例改为选填；完全遮挡/出画辅助框只供定性复核，不再给出相对人工估计的正式中心准确率。导出标记 `ground_truth_schema_version=1.2`、`evaluation_policy_version=full-visible-iou-reappearance-v2`、`occlusion_estimate_scoring=qualitative_only`；待确认候选和缺方法/依据帧的旧估计会保持草稿。可观测真值的 v1.1 语义不变，旧文档增加 v1.2 指针，不重写历史条款。
+- 实际执行 `/home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_store tools.annotation_desktop.test_app -q`，`26/26 PASS`；覆盖部分遮挡框不参与外推、原始与人工框分层、撤销重做、旧口径锚点拒绝、过期计划拒绝、待确认候选和依据真值变化后的草稿门。`python -m compileall -q tools/annotation_desktop` 与 `git diff --check` 通过。测试使用临时 SQLite 与模拟图像，没有修改用户项目或统一测试数据；真实桌面逐帧操作尚待用户验收，无板端、模型或二进制结果。
+- **Handoff / 待协调**：协调对话需采纳 v1.2 估计口径并同步集成契约；评测负责人需更新消费者，停止把人工辅助估计中心误差当正式评分，增加重现后可观测定位、找回时间和定性轨迹复核。当前 `scripts/evaluate_occ_video_1.py` 未消费 v1.2 桌面导出，不能宣称评测器已迁移。
