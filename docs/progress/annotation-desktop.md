@@ -110,3 +110,12 @@
 - 离屏 Qt 使用实际视频 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4`（SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`）第 171 帧生成 `/tmp/annotation-layout-1280x720.png`（SHA-256 `c33ffa204a9a828bea822fa50a17d46037b2bde7550ba0d1ac36caa5b270ad32`）；窗口 1280×720 时画布 749×484、三轨区域 y=595、高 94、完整位于窗口内。布局回归还覆盖 1600×900，以及右侧全部展开后独立滚动且时间轴不位移。
 - 实际执行桌面与存储完整回归 `python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -v`，首次 `28/28 PASS`；随后为清理测试窗口焦点监听补充弱引用与关闭清理，桌面用例单独 `13/13 PASS`、新布局及快捷键用例单独 `2/2 PASS`。增补确认文本框中的 `Ctrl+Z` 只撤销文本、不撤销项目帧，单项 `1/1 PASS`；F1 离屏实际打开“快捷键”对话框。`python -m compileall -q tools/annotation_desktop` 和 `git diff --check` 通过。单独重复存储测试在导入用例耗时异常时中止，未记为通过；存储代码没有修改。真实 X11 桌面手感仍待用户验收，本次没有板端或模型结果。
 - **Handoff**：只涉及标注工具 UI 和操作说明，协调者的 `STATUS.md`、`integration-contract.yaml` 未改。下游算法评测契约与 v1.2 数据语义不因本次布局改变。
+
+## 2026-12-11T14:03:34+08:00 逐帧快捷键与倒退卡顿修复
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，起始提交 `9ce14343ec9be34d0718a3380425010fe9cd5bb1`，起始工作树干净。仅修改桌面标注工具与本任务文档，未改用户 SQLite、协调者 `STATUS.md` 或 `integration-contract.yaml`。
+- 复现：在状态下拉框获取焦点后，窗口级左右方向键被禁用；画布回看超过 12 帧缓存后，每帧反向随机定位 MP4。真实视频 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4`，SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`，1920×1080、30 FPS、271 帧。修复前离屏回看 179→140 帧中位 `690.7 ms`、95 分位 `893.9 ms`、最大 `931.0 ms`。
+- 下拉框完成选择、滑块释放、时间轴点击后恢复画布键盘焦点；文本与数字编辑期间仍保护其方向键。反向缓存未命中时顺序解码一小段先前帧，按 256 MiB 上限和实际帧大小限制预读数量，避免每帧随机定位。视频解码与真值/候选分层未变。
+- 实际离屏测量：前进 140→180 帧中位 `27.5 ms`，倒退 179→100 帧中位 `8.9 ms`、95 分位 `20.0 ms`、最大 `660.4 ms`，80 次中 2 次超过 100 ms；再前进 101→180 帧中位 `9.7 ms`。仍有缓存边界的偶发解码等待，真实 X11 键盘手感待用户复测。
+- 实际运行 `QT_QPA_PLATFORM=offscreen /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app.NavigationTest.test_backward_navigation_reads_a_block_instead_of_seeking_each_frame tools.annotation_desktop.test_app.NavigationTest.test_shortcuts_edit_frames_and_pause_inside_input_controls tools.annotation_desktop.test_app.NavigationTest.test_sequential_and_cached_frames_avoid_random_seek -v`，`3/3 PASS`，覆盖反向成块读取、下拉框选择后快捷键恢复及顺序播放/缓存帧身份。完整套件曾开始运行，已通过前 7 项；因临时 SQLite 初始化异常缓慢而中止，未计为完整通过。存储层未改，无板端或模型结果。
+- **Handoff**：仅桌面交互性能修复，评测与 v1.2 数据语义不变，无需更新协调契约。

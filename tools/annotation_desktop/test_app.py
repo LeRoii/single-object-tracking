@@ -70,6 +70,23 @@ class NavigationTest(unittest.TestCase):
         self.assertEqual(capture.set_calls, [9])
         self.assertEqual(capture.read_calls, [0, 1, 2, 3, 9, 10])
 
+    def test_backward_navigation_reads_a_block_instead_of_seeking_each_frame(self):
+        window = Window()
+        capture = FakeCapture()
+        window.cap = capture
+        window.info = {"frame_count": 80, "fps": 30}
+        window.slider.setMaximum(79)
+        frame_bytes = 32 * 48 * 3
+        with patch("tools.annotation_desktop.app.FRAME_CACHE_BYTES", frame_bytes * 30):
+            for fid in range(61):
+                window.seek(fid)
+            for fid in range(59, 9, -1):
+                window.seek(fid)
+                self.assertEqual(int(window.canvas.frame[0, 0, 0]), fid)
+        self.assertLessEqual(len(capture.set_calls), 2)
+        self.assertIn(7, capture.read_calls)
+        self.assertIn(30, capture.read_calls)
+
     def test_compact_layout_keeps_all_timeline_lanes_visible(self):
         for width, height in ((1280, 720), (1600, 900)):
             with self.subTest(size=(width, height)):
@@ -154,6 +171,12 @@ class NavigationTest(unittest.TestCase):
             draw_before = window.draw_mode.currentText()
             QTest.keyClick(window.state, Qt.Key_3)
             self.assertEqual(window.draw_mode.currentText(), draw_before)
+            before = window.fid
+            window.state.activated.emit(window.state.currentIndex())
+            QApplication.processEvents()
+            self.assertIs(QApplication.focusWidget(), window.canvas)
+            QTest.keyClick(window.canvas, Qt.Key_Right)
+            self.assertEqual(window.fid, before + 1)
             window.canvas.setFocus(); QApplication.processEvents()
             QTest.keyClick(window.canvas, Qt.Key_Space)
             self.assertTrue(window.play_timer.isActive())

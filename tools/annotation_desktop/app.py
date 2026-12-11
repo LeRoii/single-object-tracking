@@ -21,6 +21,8 @@ from .store import Project, STATES, ESTIMATE_METHODS, validate_estimate_details
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = ROOT if (ROOT / "repos/fear").exists() else ROOT.parents[1]
+FRAME_CACHE_BYTES = 256 * 1024 * 1024
+REVERSE_READ_AHEAD = 24
 
 
 class EstimateDialog(QDialog):
@@ -383,6 +385,7 @@ class Tracks(QWidget):
 
     def mousePressEvent(self, event):
         if self.owner.info and self.width() > 98:
+            self.owner.canvas.setFocus(Qt.MouseFocusReason)
             fid = int((event.position().x()-90)*self.owner.info["frame_count"]/(self.width()-98))
             self.selected.emit(max(0,min(self.owner.info["frame_count"]-1,fid)))
 
@@ -553,6 +556,7 @@ class Window(QMainWindow):
         self.play_btn=QPushButton("播放"); self.play_btn.clicked.connect(self.toggle_play); controls.addWidget(self.play_btn)
         self.slider=QSlider(Qt.Horizontal); self.slider.setTracking(False)
         self.slider.valueChanged.connect(self.seek); controls.addWidget(self.slider,1)
+        self.slider.sliderReleased.connect(lambda: self.canvas.setFocus(Qt.MouseFocusReason))
         next_=QPushButton("▶"); next_.clicked.connect(lambda:self.seek(self.fid+1)); controls.addWidget(next_)
         prev.setToolTip("上一帧（←；Shift+← 前移 10 帧）")
         next_.setToolTip("下一帧（→；Shift+→ 后移 10 帧）")
@@ -561,6 +565,10 @@ class Window(QMainWindow):
         self.tracks=Tracks(self); self.tracks.selected.connect(self.seek); base.addWidget(self.tracks)
         self.statusBar().showMessage("就绪")
         self.install_shortcuts()
+        for combo in (self.episode, self.scope, self.draw_mode, self.state,
+                      self.event_type, self.event_list, self.engine):
+            combo.activated.connect(
+                lambda _index: QTimer.singleShot(0, lambda: self.canvas.setFocus(Qt.OtherFocusReason)))
 
     def install_shortcuts(self):
         """Central shortcut map; disabled while the user edits a control."""
@@ -948,14 +956,24 @@ class Window(QMainWindow):
         if not self.cap or not self.info: return
         image = self.frame_cache.get(self.fid)
         if image is None:
-            if self.fid != self.decode_next:
-                self.cap.set(cv2.CAP_PROP_POS_FRAMES,self.fid)
-            ok, image = self.cap.read()
-            if not ok: return
+            # Video codecs decode forward from a keyframe. Read a short block on
+            # reverse cache misses so holding Left does not seek for every frame.
+            frame_bytes = (next(iter(self.frame_cache.values())).nbytes if self.frame_cache else
+                           max(1, self.info.get("width", 0) * self.info.get("height", 0) * 3))
+            reverse_count = min(REVERSE_READ_AHEAD, max(1, FRAME_CACHE_BYTES // frame_bytes))
+            first = max(0, self.fid - reverse_count + 1) if self.fid < self.decode_next - 1 else self.fid
+            if first != self.decode_next:
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+            for frame_id in range(first, self.fid + 1):
+                ok, decoded = self.cap.read()
+                if not ok: return
+                self.frame_cache[frame_id] = decoded
+                self.frame_cache.move_to_end(frame_id)
+                while (len(self.frame_cache) > 1 and
+                       sum(frame.nbytes for frame in self.frame_cache.values()) > FRAME_CACHE_BYTES):
+                    self.frame_cache.popitem(last=False)
             self.decode_next = self.fid + 1
-            self.frame_cache[self.fid] = image
-            if len(self.frame_cache) > 12:
-                self.frame_cache.popitem(last=False)
+            image = self.frame_cache[self.fid]
         else:
             self.frame_cache.move_to_end(self.fid)
         boxes=[]; eid=self.episode.currentData()
