@@ -56,6 +56,35 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.project.edit(self.eid, 2, state="full_occlusion", box=[1, 1, 4, 4])
 
+    def test_delete_estimate_preserves_occlusion_state_and_can_be_undone(self):
+        self.project.edit(self.eid, 1, state="full_occlusion", estimate=[18, 18, 20, 20],
+                          estimate_details={"estimate_method": "forward_motion",
+                                            "estimate_basis_frames": [0]})
+        before, _ = self.project.frame(self.eid, 1)
+        self.assertTrue(self.project.delete_estimate(self.eid, 1))
+        cleared, _ = self.project.frame(self.eid, 1)
+        self.assertEqual(cleared["target_state"], "full_occlusion")
+        self.assertEqual(cleared["review_status"], before["review_status"])
+        self.assertIsNone(cleared["target_bbox_xywh"])
+        self.assertIsNone(cleared["estimated_bbox_xywh"])
+        self.assertIsNone(cleared["estimate_method"])
+        self.assertFalse(cleared["estimate_available"])
+        self.assertFalse(self.project.delete_estimate(self.eid, 1))
+        self.assertTrue(self.project.undo(self.eid, 1))
+        self.assertEqual(self.project.frame(self.eid, 1)[0], before)
+        self.assertTrue(self.project.redo(self.eid, 1))
+        self.assertEqual(self.project.frame(self.eid, 1)[0], cleared)
+
+        self.project.edit(self.eid, 2, state="full_occlusion")
+        proposal, revision = self.project.frame(self.eid, 2)
+        proposal["estimate_proposal_bbox_xywh"] = [19, 18, 20, 20]
+        proposal["estimate_proposal_method"] = "forward_motion"
+        self.project._put(self.eid, 2, proposal, revision,
+                          json.dumps(self.project.frame(self.eid, 2)[0]))
+        self.assertTrue(self.project.delete_estimate(self.eid, 2))
+        self.assertIsNone(self.project.frame(self.eid, 2)[0]["estimate_proposal_bbox_xywh"])
+        self.assertEqual(self.project.frame(self.eid, 2)[0]["target_state"], "full_occlusion")
+
     def test_estimate_basis_validation_and_legacy_export_gate(self):
         details = {"estimate_method": "forward_motion", "estimate_confidence": "low",
                    "estimate_uncertainty_px": 8, "estimate_scale_uncertainty_ratio": 0.1,
@@ -120,6 +149,11 @@ class StoreTest(unittest.TestCase):
                             "annotation_metadata.json").read_text())
         self.assertEqual(stale["stale_estimate_source_count"], 1)
         self.assertTrue(stale["draft"])
+        self.assertTrue(self.project.delete_estimate(self.eid, 3))
+        replacement = self.project.plan_forward_estimates(self.eid, 3, 3)
+        self.assertEqual(len(replacement.proposals), 1)
+        self.assertEqual(self.project.apply_forward_estimates(replacement), 1)
+        self.assertIsNotNone(self.project.frame(self.eid, 3)[0]["estimate_proposal_bbox_xywh"])
 
     def test_forward_plan_rejects_legacy_truth_and_stale_anchors(self):
         self.project.edit(self.eid, 1, state="visible", box=[20, 10, 20, 20])

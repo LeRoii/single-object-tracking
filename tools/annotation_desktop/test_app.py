@@ -405,6 +405,16 @@ class NavigationTest(unittest.TestCase):
                 self.assertAlmostEqual(actual, expected, delta=0.03)
             self.assertEqual(saved["estimate_initial_bbox_xywh"], box)
             self.assertTrue(saved["estimate_manual_adjusted"])
+            window.on_box([10, 5, 10, 10])
+            window.canvas.setFocus(); QApplication.processEvents()
+            QTest.keyClick(window.canvas, Qt.Key_Delete, Qt.ControlModifier)
+            self.assertIsNone(window.estimate_drawn)
+            cleared = project.frame(eid, 2)[0]
+            self.assertEqual(cleared["target_state"], "full_occlusion")
+            self.assertIsNone(cleared["estimated_bbox_xywh"])
+            self.assertIsNone(cleared["estimate_initial_bbox_xywh"])
+            window.undo()
+            self.assertEqual(project.frame(eid, 2)[0], saved)
             window.close(); project.db.close()
 
     def test_dragging_saved_truth_and_visible_part_requires_explicit_confirmation(self):

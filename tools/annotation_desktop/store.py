@@ -279,6 +279,24 @@ class Project:
                     bbox_source="human_confirmed" if box or visible_box else "not_available")
         self._put(eid, fid, data, rev, prev)
 
+    def delete_estimate(self, eid, fid):
+        """Remove only the current frame's estimate and proposal, preserving its state."""
+        data, rev = self.frame(eid, fid)
+        if (data.get("estimated_bbox_xywh") is None and
+                data.get("estimate_proposal_bbox_xywh") is None):
+            return False
+        previous = json.dumps(data, ensure_ascii=False)
+        data["estimated_bbox_xywh"] = None
+        data["estimate_available"] = False
+        for key in ESTIMATE_FIELDS:
+            data[key] = None
+        for key in ("estimate_proposal_bbox_xywh", "estimate_proposal_method",
+                    "estimate_proposal_basis_frames", "estimate_proposal_version",
+                    "estimate_proposal_basis_sha256"):
+            data[key] = None
+        self._put(eid, fid, data, rev, previous)
+        return True
+
     def candidate(self, eid, fid, box, expected_revision, source="unknown", model_sha256=None):
         data, rev = self.frame(eid, fid)
         if rev != expected_revision or data["review_status"] != "needs_human_review":

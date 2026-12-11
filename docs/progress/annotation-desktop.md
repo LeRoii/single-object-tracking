@@ -127,3 +127,10 @@
 - 外推候选经人工拖动或缩放后，保存时仍将原始自动候选留在 `estimate_initial_bbox_xywh`，并计算 `estimate_manual_adjusted`；不得把移动后的估计框变为可观测真值。旧真值/可见框在确认前不会写入 SQLite。框类型与 v1.2 评测语义保持一致。
 - 实际运行 `QT_QPA_PLATFORM=offscreen /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，`32/32 PASS`，耗时 `138.128 s`。新回归覆盖放大后拖动与角点缩放坐标、拖动中取消、外推候选确认前数据库不变、确认后原始候选溯源和人工调整标记，以及真值/部分可见框确认门。随后补充切换画框类型时取消正在进行的拖动、保留原候选颜色与标签，定向交互回归 `3/3 PASS`；`compileall` 和 `git diff --check` 通过。以统一视频 `data/occ_video_1/frame_000175.png` 做离屏放大视觉检查，截图 `/tmp/annotation-drag-handles.png` SHA-256 `1d5cfa777ffd604aa72bf428526121f14ee9e62678d96a4b97fef005d7cfaba3`，可见外推候选蓝框及白色编辑角点。测试使用模拟图像和临时 SQLite；真实 X11 桌面鼠标手感待用户复测，无开发板或模型结果。
 - **Handoff**：标注交互变化不影响已有导出字段或协调契约；仍要求估计框与可观测真值分开消费。
+
+## 2026-12-11T21:01:20+08:00 删除当前帧估计与外推候选
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，起始提交 `c13533112ea1b204ae0b32ef4335d9dc3da8eb17`，起始工作树干净。此前只能在估计保存恰为本帧最后一步时用“撤销本帧”删去，重新执行“标为无可观测框”又会沿用旧估计；用户要求能删除当前估计框。
+- 新增“删除估计/外推框”与 `Ctrl+Delete`：清除当前帧未保存估计编辑、已保存 `estimated_bbox_xywh`、待确认 `estimate_proposal_bbox_xywh` 及对应方法/依据/原始外推框元数据。保持 `target_state`、`review_status`、身份、可观测真值和跟踪候选不变；已保存修改经同帧历史记录可撤销/重做。完全遮挡帧允许无辅助估计，导出仍独立标记 `estimate_available=false`。
+- 实际执行 `timeout 180s env QT_QPA_PLATFORM=offscreen /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，`33/33 PASS`，耗时 `50.410 s`。新增测试覆盖已保存估计、外推候选、无框重复删除、状态与真值保持、撤销重做及窗口快捷键；随后增补“删除后可按新真值重新外推”的回归，定向 `1/1 PASS`。在 1100×720 和 1280×720 离屏窗口检查新按钮文字宽度均有余量。使用临时 SQLite 与模拟图像；未触碰用户现有 SQLite 项目或统一视频。真实桌面操作仍待用户复测，无模型/板端/二进制产物。
+- **Handoff**：仅工具交互和同一估计字段清理，不更改 v1.2 真值/评测契约。

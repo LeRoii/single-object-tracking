@@ -581,7 +581,11 @@ class Window(QMainWindow):
         self.state.setToolTip("切换帧时保持选择；Ctrl+1～5 选择状态，当前帧已存状态显示在详情中")
         state_row.addWidget(self.state)
         add_action(right, "confirm", "确认当前框", self.confirm, "Ctrl+Enter")
-        add_action(right, "confirm_empty", "标为无可观测框", self.confirm_empty, "Ctrl+Shift+Enter")
+        estimate_row = QHBoxLayout(); right.addLayout(estimate_row)
+        add_action(estimate_row, "confirm_empty", "标为无可观测框", self.confirm_empty,
+                   "Ctrl+Shift+Enter")
+        add_action(estimate_row, "delete_estimate", "删除估计/外推框", self.delete_estimate,
+                   "Ctrl+Delete")
         add_action(right, "undo_pending", "撤销刚画的框", self.undo_pending_box, "Esc")
         history_row = QHBoxLayout(); right.addLayout(history_row)
         add_action(history_row, "undo", "撤销本帧", self.undo, "Ctrl+Z")
@@ -704,6 +708,7 @@ class Window(QMainWindow):
         bind("confirm", "确认当前框", ("Ctrl+Return", "Ctrl+Enter"), self.confirm)
         bind("confirm_empty", "标为无可观测框",
              ("Ctrl+Shift+Return", "Ctrl+Shift+Enter"), self.confirm_empty)
+        bind("delete_estimate", "删除当前估计/外推框", "Ctrl+Delete", self.delete_estimate)
         self.undo_pending_shortcut = bind("undo_pending", "撤销未确认画框", "Esc", self.undo_pending_box)
         bind("undo", "撤销本帧", "Ctrl+Z", self.undo)
         bind("redo", "重做本帧", "Ctrl+Shift+Z", self.redo)
@@ -1215,6 +1220,26 @@ class Window(QMainWindow):
             self.tracks.invalidate()
             self.show_frame()
         except Exception as e: self.error(e)
+
+    def delete_estimate(self):
+        eid = self.episode.currentData()
+        if not eid or not self.project or not self.info:
+            return self.error("请先打开项目并选择目标")
+        self.canvas.cancel_drag()
+        had_pending = self.estimate_drawn is not None
+        self.estimate_drawn = None
+        self.forget_pending_boxes("estimate_drawn")
+        try:
+            had_saved = self.project.delete_estimate(eid, self.fid)
+        except Exception as exc:
+            return self.error(exc)
+        self.show_frame()
+        if had_saved:
+            self.statusBar().showMessage("已删除当前帧估计框和外推候选；遮挡状态未变，可用“撤销本帧”恢复")
+        elif had_pending:
+            self.statusBar().showMessage("已删除当前帧未保存的估计框")
+        else:
+            self.statusBar().showMessage("当前帧没有估计框或外推候选")
 
     def undo(self):
         eid=self.episode.currentData()
