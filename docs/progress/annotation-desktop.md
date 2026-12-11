@@ -80,3 +80,9 @@
 - 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `79d2ffa0e7b16cd7000f7bfe5a96ad987e22d6aa`，起始工作树干净。用户询问误画框如何删除；现有未确认框仅能切帧清除，已保存框可用“撤销本帧”。
 - 新增“撤销刚画的框（Esc）”按钮和 Escape 快捷键。拖拽中按 Esc 先取消当前拖拽；已画未确认时撤销最近一次画框并恢复同类型上一次临时框，其他类型临时框保持；保存、切帧或换项目时只清理对应临时历史。该功能不写 SQLite，已保存标注仍由原“撤销本帧”处理。
 - 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`20/20 PASS`；随后针对拖拽取消补充断言，单项回归 `1/1 PASS`。Qt offscreen 中实际打开窗口并以 `QTest.keyClick(window, Qt.Key_Escape)` 验证临时框被清除；`compileall` 与 `git diff --check` 通过。未修改用户项目或任何数据集；真实桌面 Esc 交互待用户复测。
+
+## 2026-12-11T10:21:35+08:00 目标状态下拉框跨帧保持
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `24fe2b63c4dde701958ce7c87461f78abc719651`，起始工作树干净。用户要求右上角目标状态下拉框切换到下一帧时维持上一帧选择；旧行为在每次 `show_frame()` 时读取该帧已存状态并覆盖选择，连续标同类状态需要反复选择。
+- 下拉框明确标为“待确认状态”，切帧和画面重绘不覆盖用户选择；详情区新增“已存状态”单独展示数据库里的当前帧值。打开项目或切换目标时重新读取当前目标状态，避免沿用另一目标的待确认选择。只改变下拉框或切帧不写项目数据库；单帧确认、状态区间与批量确认继续使用当前待确认选择。
+- 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`21/21 PASS`；新测试验证跨帧保持、已存状态显示、目标切换重置及数据库不变。`python -m compileall -q tools/annotation_desktop`、`git diff --check` 通过。未修改用户 SQLite；真实桌面连续标注体验待用户复测。

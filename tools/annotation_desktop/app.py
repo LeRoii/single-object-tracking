@@ -346,7 +346,12 @@ class Window(QMainWindow):
         left.addStretch()
         self.canvas = Canvas(); self.canvas.box_drawn.connect(self.on_box); main.addWidget(self.canvas, 1)
         right = QVBoxLayout(); main.addLayout(right)
-        self.state = QComboBox(); self.state.addItems(sorted(STATES)); right.addWidget(self.state)
+        state_row = QHBoxLayout(); right.addLayout(state_row)
+        state_row.addWidget(QLabel("待确认状态"))
+        self.state = QComboBox(); self.state.addItems(sorted(STATES))
+        self.state.setCurrentText("visible")
+        self.state.setToolTip("切换帧时保持选择；当前帧已存状态显示在下方详情中")
+        state_row.addWidget(self.state)
         for label, action in (("确认当前框", self.confirm),
                               ("撤销刚画的框（Esc）", self.undo_pending_box),
                               ("批量确认候选框（至终点）", self.batch_confirm),
@@ -482,14 +487,22 @@ class Window(QMainWindow):
         self.episode.blockSignals(True); self.episode.clear()
         if self.project:
             for e in self.project.episodes(): self.episode.addItem(e["id"], e["id"])
-        self.episode.blockSignals(False); self.show_frame()
+        self.episode.blockSignals(False)
+        self.sync_state_from_current_frame()
+        self.show_frame()
         self.refresh_event_list()
         self.tracks.invalidate()
 
     def on_episode_changed(self):
+        self.sync_state_from_current_frame()
         self.refresh_event_list()
         self.tracks.invalidate()
         self.show_frame()
+
+    def sync_state_from_current_frame(self):
+        eid = self.episode.currentData()
+        state = self.project.frame(eid, self.fid)[0]["target_state"] if self.project and self.info and eid else "visible"
+        self.state.setCurrentText(state)
 
     def refresh_event_list(self):
         self.event_list.clear()
@@ -662,13 +675,13 @@ class Window(QMainWindow):
                 boxes.append((row["visible_bbox_xywh"], "#f7a8e5", "可见部分"))
             boxes.extend((d.get("bbox_xywh"),"#fa8d69",d.get("distractor_id","干扰"))
                          for d in row.get("distractors", []))
-            self.state.blockSignals(True); self.state.setCurrentText(row["target_state"]); self.state.blockSignals(False)
             note = ("\n可见部分框未填；导出仍为草稿" if
                     row["review_status"] == "manual_confirmed_partial_target_only" else
                     "\n已保存可见部分框；部分遮挡按可见部分中心评测" if
                     row["target_state"] == "partial_occlusion" and
                     row["visible_bbox_xywh"] is not None and row["target_bbox_xywh"] is None else "")
-            self.detail.setText(f"审核：{row['review_status']}\n身份：{row['identity_status']}\n画框后点确认{note}")
+            self.detail.setText(f"已存状态：{row['target_state']}\n审核：{row['review_status']}\n"
+                                f"身份：{row['identity_status']}\n画框后点确认{note}")
         if self.drawn: boxes.append((self.drawn,"#00e5ff","当前编辑"))
         if self.visible_drawn: boxes.append((self.visible_drawn,"#f7a8e5","可见部分"))
         if self.estimate_drawn: boxes.append((self.estimate_drawn,"#8cabf5","当前估计"))

@@ -62,6 +62,35 @@ class NavigationTest(unittest.TestCase):
         self.assertEqual(capture.set_calls, [9])
         self.assertEqual(capture.read_calls, [0, 1, 2, 3, 9, 10])
 
+    def test_pending_state_stays_selected_across_frames_and_saved_state_is_shown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "sticky-state.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 3}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            project.edit(eid, 2, state="full_occlusion")
+            project.add_episode("person", 0, [20, 5, 10, 10])
+            window = Window()
+            window.project = project
+            window.info = info
+            window.cap = FakeCapture()
+            window.slider.setMaximum(2)
+            window.refresh_episodes()
+            window.state.setCurrentText("partial_occlusion")
+            saved = project.frame(eid, 2)[0]
+            window.seek(1)
+            window.seek(2)
+            self.assertEqual(window.state.currentText(), "partial_occlusion")
+            self.assertIn("已存状态：full_occlusion", window.detail.text())
+            self.assertEqual(project.frame(eid, 2)[0], saved)
+            window.show_frame()
+            self.assertEqual(window.state.currentText(), "partial_occlusion")
+            window.episode.setCurrentIndex(1)
+            self.assertEqual(window.state.currentText(), "ambiguous")
+            project.db.close()
+
     def test_zoom_keeps_cursor_anchor_and_small_box_source_coordinates(self):
         canvas = Canvas()
         canvas.resize(640, 400)
