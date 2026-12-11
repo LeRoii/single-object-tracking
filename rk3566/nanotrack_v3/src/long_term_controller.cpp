@@ -418,6 +418,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
     const auto& visual = tentative_control_->observation_bbox;
     BBox extent = current_bbox_;
     BBox crop_center = visual;
+    if (tentative_control_->response_continuity_crop) extent = visual;
     if (config_.suspected_tracklet_hold_enabled &&
         tentative_control_->paired_extent_verified) {
       // Two independent heads agreed on this provisional size. Let the next
@@ -444,6 +445,8 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
         crop_center.x + 0.5F * crop_center.width,
         crop_center.y + 0.5F * crop_center.height,
         extent, frame_size_);
+    plan.response_continuity_crop =
+        tentative_control_->response_continuity_crop;
   }
   const bool can_plan_probe = unified && loss_start_ms_ &&
       (config_.detector_target_mode != DetectorTargetMode::kSubtarget ||
@@ -865,19 +868,47 @@ LongTermController::EvaluatedObservation LongTermController::evaluate(
       normalized_center_distance(observation.bbox, plan.predicted_bbox);
   result.area_log_change = area_log_delta(observation.bbox, plan.predicted_bbox);
   result.aspect_log_change = aspect_log_delta(observation.bbox, plan.predicted_bbox);
-  result.center_gate = result.center_residual <= config_.max_center_distance * plan.search_scale;
-  result.area_gate = result.area_log_change <= config_.max_area_log_change;
-  result.aspect_gate = result.aspect_log_change <= config_.max_aspect_log_change;
+  // The motion checkpoint is deliberately frozen during a response dip. Its
+  // geometry can become stale even while the provisional visual tracklet is
+  // continuous. Judge only the quality gate against that adjacent visual
+  // reference; retain the real motion residual above for conflict checks.
+  const bool visual_geometry_reference =
+      config_.recognized_response_continuity_grace_enabled &&
+      observation.template_kind == TemplateKind::kRecent &&
+      plan.tracking_phase == TrackingPhase::kSuspected &&
+      plan.response_continuity_crop &&
+      !plan.visual_occlusion_search && !recent_probation_ &&
+      !recovery_probation_ && tentative_control_ &&
+      tentative_control_->response_continuity_crop &&
+      tentative_control_->crop_eligible &&
+      tentative_control_->frame_id + 1 == plan.frame_id &&
+      plan.timestamp_ms - tentative_control_->timestamp_ms <=
+          config_.motion_max_dt_ms;
+  const BBox& quality_reference = visual_geometry_reference
+      ? tentative_control_->observation_bbox : plan.predicted_bbox;
+  result.center_gate =
+      normalized_center_distance(observation.bbox, quality_reference) <=
+      (visual_geometry_reference ? 0.20F :
+       config_.max_center_distance * plan.search_scale);
+  result.area_gate = area_log_delta(observation.bbox, quality_reference) <=
+      (visual_geometry_reference ? 0.20F : config_.max_area_log_change);
+  result.aspect_gate = aspect_log_delta(observation.bbox, quality_reference) <=
+      (visual_geometry_reference ? 0.15F : config_.max_aspect_log_change);
   result.score_gate = metrics.raw_score >= config_.reliable_score &&
                       metrics.psr >= config_.reliable_psr &&
                       metrics.apce >= config_.reliable_apce &&
                       metrics.peak_margin >= config_.reliable_peak_margin;
-  const bool hard_gate = result.center_gate && result.area_gate && result.aspect_gate;
+  const bool hard_gate = result.center_gate && result.area_gate &&
+      result.aspect_gate &&
+      (!visual_geometry_reference ||
+       bbox_iou(observation.bbox, quality_reference) >= 0.60F);
   bool decoded_collapse = false;
   if (observation.decoded_bbox) {
     const auto& decoded = *observation.decoded_bbox;
-    const auto bounded =
-        constrain_tracker_observation_dimensions(decoded, current_bbox_, frame_size_);
+    const BBox& decoded_size_reference = visual_geometry_reference
+        ? tentative_control_->observation_bbox : current_bbox_;
+    const auto bounded = constrain_tracker_observation_dimensions(
+        decoded, decoded_size_reference, frame_size_);
     decoded_collapse = decoded.width < bounded.width || decoded.height < bounded.height;
   }
   if (!hard_gate || decoded_collapse) {
@@ -1280,8 +1311,10 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
   if (plan.visual_occlusion_search) return RecentDisposition::kSearch;
   const auto& observation = recent.observation;
   const auto& metrics = observation.metrics;
-  const auto bounded =
-      constrain_tracker_observation_dimensions(observation.bbox, current_bbox_, frame_size_);
+  const BBox& size_reference = plan.response_continuity_crop &&
+      tentative_control_ ? tentative_control_->observation_bbox : current_bbox_;
+  const auto bounded = constrain_tracker_observation_dimensions(
+      observation.bbox, size_reference, frame_size_);
   if (observation.bbox.width < bounded.width ||
       observation.bbox.height < bounded.height) {
     return RecentDisposition::kSearch;
@@ -1393,6 +1426,51 @@ LongTermController::RecentDisposition LongTermController::assess_recent(
     if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
     if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
     output.motion_gate_reason = "SINGLE_METRIC_ENTRY_HOLD";
+    return RecentDisposition::kTentative;
+  }
+  // A single response collapse is not enough to move the next search crop
+  // away from a geometrically continuous Recent observation. This is only a
+  // provisional crop seed: it cannot authorize control, motion, or learning.
+  const bool continuous_provisional =
+      config_.recognized_response_continuity_grace_enabled && recognized &&
+      (recent.quality == QualityLevel::kRejected ||
+       (plan.tracking_phase == TrackingPhase::kSuspected &&
+        tentative_control_ && tentative_control_->response_continuity_crop)) &&
+      (plan.tracking_phase == TrackingPhase::kTracking ||
+       plan.tracking_phase == TrackingPhase::kSuspected) &&
+      !recent_probation_ && !recovery_probation_ &&
+      !output.recovery_probation_geometry_conflict &&
+      [&] {
+        const bool adjacent_visual = tentative_control_ &&
+            tentative_control_->crop_eligible &&
+            tentative_control_->frame_id + 1 == plan.frame_id &&
+            plan.timestamp_ms - tentative_control_->timestamp_ms <=
+                config_.motion_max_dt_ms;
+        const BBox& reference = adjacent_visual
+            ? tentative_control_->observation_bbox : current_bbox_;
+        return bbox_iou(reference, observation.bbox) >= 0.60F &&
+            normalized_center_distance(reference, observation.bbox) <= 0.20F &&
+            area_log_delta(reference, observation.bbox) <= 0.20F &&
+            aspect_log_delta(reference, observation.bbox) <= 0.15F;
+      }();
+  // The time budget admits a deep initial dip. Once it expires, keep the
+  // provisional crop only while a non-noise response and adjacent geometry
+  // continue to support it. Response alone must not replace a still visible
+  // tracklet with an unrelated motion-search crop.
+  const bool response_after_grace =
+      metrics.raw_score >= 0.5F * config_.weak_score &&
+      metrics.psr >= 0.75F * config_.weak_psr &&
+      metrics.apce >= config_.reliable_apce &&
+      metrics.peak_margin > 0.0F;
+  if (continuous_provisional &&
+      (!suspected_since_ms_ ||
+       plan.timestamp_ms - *suspected_since_ms_ <
+           config_.recognized_response_continuity_grace_ms ||
+       response_after_grace)) {
+    response_clean_since_ms_.reset();
+    if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+    if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+    output.motion_gate_reason = "RESPONSE_CONTINUITY_GRACE";
     return RecentDisposition::kTentative;
   }
   if (recent.quality == QualityLevel::kRejected && !acute_isolated_dip) {
@@ -1810,16 +1888,24 @@ void LongTermController::publish_tentative(
       plan.timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms;
   const auto& crop_reference = continues_episode && tentative_control_->crop_eligible
       ? tentative_control_->observation_bbox : current_bbox_;
+  const bool response_continuity_crop =
+      config_.recognized_response_continuity_grace_enabled &&
+      recent.observation.template_kind == TemplateKind::kRecent &&
+      (std::string(output.motion_gate_reason) == "RESPONSE_CONTINUITY_GRACE" ||
+       (continues_episode && tentative_control_->response_continuity_crop &&
+        bbox_iou(tentative_control_->observation_bbox, bbox) >= 0.60F));
   const bool crop_eligible = !recent_probation_ &&
       (recent.observation.template_kind == TemplateKind::kRecent ||
        (corroborated_visual_crop &&
         recent.observation.template_kind == TemplateKind::kSafe)) &&
       (recent.quality == QualityLevel::kReliable ||
        corroborated_visual_crop ||
+       response_continuity_crop ||
        (plan.suspected_detector_guard && recent.center_gate &&
         recent.area_gate && recent.aspect_gate)) &&
       (recovery_candidates_.temporally_consistent(crop_reference, bbox) ||
-       paired_extent_verified || paired_tracklet_crop);
+       paired_extent_verified || paired_tracklet_crop ||
+       response_continuity_crop);
   std::vector<TentativeMotionSample> motion_trace;
   if (continues_episode) motion_trace = tentative_control_->motion_trace;
   motion_trace.erase(motion_trace.begin(), std::find_if(
@@ -1833,6 +1919,17 @@ void LongTermController::publish_tentative(
                       *paired_decoded_crop) >= 0.50F
              ? tentative_control_->paired_decoded_streak : 0)
       : 0;
+  const auto& metrics = recent.observation.metrics;
+  const bool recovery_response = response_continuity_crop &&
+      recent.quality != QualityLevel::kRejected &&
+      metrics.raw_score >= config_.weak_score &&
+      metrics.psr >= config_.weak_psr &&
+      metrics.apce >= config_.reliable_apce &&
+      metrics.peak_margin >= config_.weak_peak_margin;
+  const std::size_t recovery_streak = recovery_response
+      ? 1 + (continues_episode && tentative_control_->response_continuity_crop
+                 ? tentative_control_->response_continuity_recovery_streak : 0)
+      : 0;
   tentative_control_ = TentativeControl{output.control_bbox, plan.timestamp_ms,
                                         bbox, plan.frame_id, std::move(motion_trace),
                                         crop_eligible, paired_extent_verified,
@@ -1840,13 +1937,15 @@ void LongTermController::publish_tentative(
                                             ? 1 + (continues_episode
                                                 ? tentative_control_->paired_strong_streak : 0)
                                             : 0,
-                                        paired_decoded_crop, decoded_streak};
+                                        paired_decoded_crop, decoded_streak,
+                                        response_continuity_crop, recovery_streak};
   output.display_bbox = stabilize_accepted_center(
       plan, bbox, output.control_bbox, false, output);
   output.bbox = output.display_bbox;
   output.observation_present = true;
   output.control_valid = config_.motion_search_enabled ||
                          trusted_control_live(plan.timestamp_ms);
+  if (response_continuity_crop) output.control_valid = false;
   mode_ = mode_for_timestamp(plan.timestamp_ms);
   output.mode = mode_;
   if (recent_probation_ && !recovery_probation_) {
@@ -2812,7 +2911,8 @@ bool LongTermController::motion_input_allows_correction(
 void LongTermController::accept_observation(
     const SearchPlan& plan, const EvaluatedObservation& selected,
     AcceptedObservationPath acceptance_path, ControllerOutput& output,
-    const ResponseBaselineEvaluation& response) {
+    const ResponseBaselineEvaluation& response,
+    bool response_continuity_reanchor) {
   const bool paired_reanchor =
       acceptance_path == AcceptedObservationPath::kPairedTrackletReanchor;
   const bool full_object_reanchor =
@@ -2846,7 +2946,11 @@ void LongTermController::accept_observation(
       selected.observation.bbox, next_width, next_height);
   if (!legacy_anchor_observations_ &&
       selected.observation.template_kind == TemplateKind::kRecent) {
-    scaled_bbox = bound_recent_scale(scaled_bbox, plan.timestamp_ms);
+    const bool verified_response_reanchor = paired_reanchor &&
+        response_continuity_reanchor &&
+        config_.response_continuity_reanchor_raw_size_enabled;
+    if (!verified_response_reanchor)
+      scaled_bbox = bound_recent_scale(scaled_bbox, plan.timestamp_ms);
     next_width.emitted = scaled_bbox.width;
     next_height.emitted = scaled_bbox.height;
   }
@@ -3477,6 +3581,7 @@ ControllerOutput LongTermController::finish_frame(
   bool recognized_learning_paused = false;
   bool force_confirmation = false;
   bool paired_tracklet_reanchor = false;
+  bool response_continuity_reanchor = false;
   bool detector_paired_safe_reanchor = false;
   if (ordinary_recent) {
     selected = recent;
@@ -3852,8 +3957,41 @@ ControllerOutput LongTermController::finish_frame(
           recent->observation.metrics.apce >= config_.reliable_apce &&
           recent->observation.metrics.peak_margin >=
               config_.reliable_peak_margin;
+      // A response-continuity episode already established adjacent visual
+      // geometry through the dip. Two consecutive strong paired frames can
+      // then reanchor the stale motion checkpoint; ordinary episodes still
+      // require three.
       paired_tracklet_reanchor = paired_strong_verified &&
-          tentative_control_->paired_strong_streak >= 2;
+          tentative_control_->paired_strong_streak >=
+              (tentative_control_->response_continuity_crop ? 1 : 2);
+      // The frozen motion checkpoint must not force search after a sustained
+      // appearance change if five adjacent, spatially continuous frames have
+      // recovered the weak response floors and the requested template outputs
+      // agree. Safe may reuse Recent, so the temporal sequence is the binding
+      // evidence here. Available only after the control-invalid episode.
+      const auto& recent_metrics = recent->observation.metrics;
+      const auto& safe_metrics = safe->observation.metrics;
+      response_continuity_reanchor =
+          config_.recognized_response_continuity_grace_enabled &&
+          tentative_control_->response_continuity_crop &&
+          tentative_control_->response_continuity_recovery_streak >= 4 &&
+          selected && selected->observation.template_kind == TemplateKind::kRecent &&
+          recent->quality != QualityLevel::kRejected &&
+          !plan.visual_occlusion_search &&
+          bbox_iou(tentative_control_->observation_bbox,
+                   recent->observation.bbox) >= 0.60F &&
+          bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.75F &&
+          recent->center_gate && recent->area_gate && recent->aspect_gate &&
+          recent_metrics.raw_score >= config_.weak_score &&
+          recent_metrics.psr >= config_.weak_psr &&
+          recent_metrics.apce >= config_.reliable_apce &&
+          recent_metrics.peak_margin >= config_.weak_peak_margin &&
+          safe_metrics.raw_score >= config_.weak_score &&
+          safe_metrics.psr >= config_.weak_psr &&
+          safe_metrics.apce >= config_.reliable_apce &&
+          safe_metrics.peak_margin >= config_.weak_peak_margin;
+      paired_tracklet_reanchor = paired_tracklet_reanchor ||
+          response_continuity_reanchor;
       if (!paired_tracklet_reanchor) {
         std::optional<BBox> paired_decoded_crop;
         if (paired_tracklet_crop && recent && safe &&
@@ -4146,6 +4284,7 @@ ControllerOutput LongTermController::finish_frame(
     output.aspect_log_change = selected->aspect_log_change;
     if (ordinary_recent) {
       accepted = selected->quality == QualityLevel::kReliable ||
+                 response_continuity_reanchor ||
                  output.unknown_learning_paused || recognized_learning_paused;
       if (paired_tracklet_reanchor && accepted)
         acceptance_path = AcceptedObservationPath::kPairedTrackletReanchor;
@@ -4229,11 +4368,14 @@ ControllerOutput LongTermController::finish_frame(
   if (accepted && acceptance_path == AcceptedObservationPath::kSearchReacquisition) {
     defer_recovery_acceptance(plan, *selected, output);
   } else if (accepted) {
-    accept_observation(plan, *selected, acceptance_path, output, response);
+    accept_observation(plan, *selected, acceptance_path, output, response,
+                       response_continuity_reanchor);
     if (detector_paired_safe_reanchor)
       output.motion_gate_reason = "DETECTOR_PAIRED_SAFE_REANCHOR";
     if (paired_tracklet_reanchor)
-      output.motion_gate_reason = plan.full_object_tracker_reanchor_bbox
+      output.motion_gate_reason = response_continuity_reanchor
+          ? "RESPONSE_CONTINUITY_REANCHOR"
+          : plan.full_object_tracker_reanchor_bbox
           ? "SUSPECTED_PAIRED_FULL_OBJECT_REANCHOR"
           : "SUSPECTED_PAIRED_REANCHOR";
     if (recognized_learning_paused) stable_frames_ = 0;

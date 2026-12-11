@@ -29,6 +29,9 @@ struct SearchPlan {
   // Provisional visual crop only; predicted_bbox remains the geometry-gate
   // reference and motion_predicted_bbox remains the independent coast.
   std::optional<BBox> tentative_visual_crop;
+  // The rejected-response carrier follows its own adjacent visual extent;
+  // the trusted committed size remains frozen for motion and control.
+  bool response_continuity_crop = false;
   float search_scale = 1.0F;
   HypothesisSource hypothesis_source = HypothesisSource::kMotion;
   DetectorTargetMode detector_target_mode = DetectorTargetMode::kFullObject;
@@ -459,7 +462,8 @@ class LongTermController {
                           const EvaluatedObservation& selected,
                           AcceptedObservationPath acceptance_path,
                           ControllerOutput& output,
-                          const ResponseBaselineEvaluation& response);
+                          const ResponseBaselineEvaluation& response,
+                          bool response_continuity_reanchor = false);
   bool motion_input_allows_correction(const SearchPlan& plan,
                                       const EvaluatedObservation& selected,
                                       const ResponseBaselineEvaluation& response,
@@ -489,6 +493,8 @@ class LongTermController {
     std::size_t paired_strong_streak = 0;
     std::optional<BBox> paired_decoded_crop = std::nullopt;
     std::size_t paired_decoded_streak = 0;
+    bool response_continuity_crop = false;
+    std::size_t response_continuity_recovery_streak = 0;
   };
 
   struct UnknownGraceTrace {

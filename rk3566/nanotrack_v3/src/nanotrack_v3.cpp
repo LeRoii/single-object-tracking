@@ -237,10 +237,13 @@ std::vector<TrackerObservation> NanoTrackV3::infer(const ImageView& image,
           case TemplateKind::kAnchor: break;
         }
         if (decoded) {
+          const BBox& size_reference = plan.response_continuity_crop &&
+              plan.tentative_visual_crop ? *plan.tentative_visual_crop
+                                         : committed_bbox_;
           observations.push_back(constrain_tracker_observation(
               TrackerObservation{plan.frame_id, plan.timestamp_ms, decoded->bbox,
                                  decoded->metrics, kind, token},
-              committed_bbox_, FrameSize{frame_width_, frame_height_}));
+              size_reference, FrameSize{frame_width_, frame_height_}));
         }
       });
   search_token_ = token;

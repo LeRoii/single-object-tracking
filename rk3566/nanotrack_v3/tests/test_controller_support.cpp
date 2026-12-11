@@ -259,6 +259,11 @@ int main() {
                     historical.fingerprint,
                 std::string(historical.name) + " retains its original bytes");
   }
+  const auto continuity = load_controller_config(config_dir + "visible-core-continuity.conf");
+  expect_true(continuity.recognized_response_continuity_grace_enabled &&
+                  continuity.recognized_response_continuity_grace_ms == 1000 &&
+                  continuity.response_continuity_reanchor_raw_size_enabled,
+              "delivery profile enables continuity and current-extent reanchor");
   expect_config_error(config_dir + "visible-default.conf",
                       "template_policy", profile);
   expect_config_error(config_dir + "infrared-default.conf",

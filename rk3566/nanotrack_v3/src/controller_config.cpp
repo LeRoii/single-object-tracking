@@ -153,6 +153,9 @@ void set_value(ControllerConfig& config,
   else if (key == "visual_suspect_consecutive_frames") config.visual_suspect_consecutive_frames = parse_int(key, value);
   else if (key == "suspected_detector_guard_enabled") config.suspected_detector_guard_enabled = parse_bool(key, value);
   else if (key == "suspected_tracklet_hold_enabled") config.suspected_tracklet_hold_enabled = parse_bool(key, value);
+  else if (key == "response_continuity_reanchor_raw_size_enabled") config.response_continuity_reanchor_raw_size_enabled = parse_bool(key, value);
+  else if (key == "recognized_response_continuity_grace_enabled") config.recognized_response_continuity_grace_enabled = parse_bool(key, value);
+  else if (key == "recognized_response_continuity_grace_ms") config.recognized_response_continuity_grace_ms = parse_integer(key, value);
   else if (key == "tracking_safe_retry_enabled") config.tracking_safe_retry_enabled = parse_bool(key, value);
   else if (key == "visual_probe_tracker_diagnostic_enabled") config.visual_probe_tracker_diagnostic_enabled = parse_bool(key, value);
   else if (key == "visual_probe_tracker_recovery_enabled") config.visual_probe_tracker_recovery_enabled = parse_bool(key, value);
@@ -429,6 +432,10 @@ void validate_controller_config(const ControllerConfig& config) {
   }
   if (config.suspicion_clear_ms <= 0) {
     throw std::invalid_argument("suspicion_clear_ms must be positive");
+  }
+  if (config.recognized_response_continuity_grace_ms <= 0 ||
+      config.recognized_response_continuity_grace_ms > 1000) {
+    throw std::invalid_argument("recognized response continuity grace must be in (0,1000] ms");
   }
   if (config.recognized_suspect_min_failed_metrics < 1 ||
       config.recognized_suspect_min_failed_metrics > 3) {
@@ -745,6 +752,9 @@ std::string controller_config_identity(const ControllerConfig& config) {
          << config.visual_suspect_min_confidence << '|'
          << config.suspected_detector_guard_enabled << '|'
          << config.suspected_tracklet_hold_enabled << '|'
+         << config.recognized_response_continuity_grace_enabled << '|'
+         << config.recognized_response_continuity_grace_ms << '|'
+         << config.response_continuity_reanchor_raw_size_enabled << '|'
          << config.tracking_safe_retry_enabled << '|'
          << config.visual_probe_tracker_diagnostic_enabled << '|'
          << config.visual_probe_tracker_recovery_enabled << '|'

@@ -6477,7 +6477,203 @@ void test_detector_focus_preserves_verified_pair() {
   }
 }
 
+void test_recognized_response_continuity_grace() {
+  using namespace nanotrack;
+  const BBox initial{100, 80, 80, 60};
+  ControllerConfig config;
+  config.recognized_response_continuity_grace_enabled = true;
+  config.motion_search_enabled = true;
+  config.suspicion_enter_ms = 100;
+  config.uncertain_ms = 200;
+  config.stable_frames_for_update = 50;
+  ResolvedControllerFixture controller(config);
+  controller.initialize(initial, 0, 0, {400, 300},
+                        make_fixed_target_class(2, false));
+  const auto first = controller.begin_frame(1, 40, false);
+  const BBox continuous{102, 81, 78, 58};
+  const auto held = controller.finish_frame(first,
+      {rejected_observation(first, TemplateKind::kRecent, continuous, 1)},
+      std::nullopt);
+  expect_true(held.tracking_phase == TrackingPhase::kSuspected &&
+                  !held.accepted && !held.control_valid &&
+                  std::string(held.motion_gate_reason) ==
+                      "RESPONSE_CONTINUITY_GRACE",
+              "continuous rejected response remains provisional without control");
+  const auto second = controller.begin_frame(2, 80, false);
+  expect_true(second.tentative_visual_crop.has_value() &&
+                  std::fabs(second.tentative_visual_crop->width -
+                            continuous.width) < 0.01F,
+              "grace follows the continuous visual crop and extent");
+  const auto recovered = controller.finish_frame(second,
+      {reliable_observation(second, TemplateKind::kRecent, continuous, 2),
+       reliable_observation(second, TemplateKind::kSafe, continuous, 2)},
+      std::nullopt);
+  expect_true(recovered.tracking_phase != TrackingPhase::kSearching,
+              "recovered response does not enter search after one provisional frame");
+
+  ResolvedControllerFixture weak_recovery(config);
+  weak_recovery.initialize(initial, 0, 0, {400, 300},
+                           make_fixed_target_class(2, false));
+  auto weak_plan = weak_recovery.begin_frame(1, 40, false);
+  weak_recovery.finish_frame(weak_plan,
+      {rejected_observation(weak_plan, TemplateKind::kRecent, continuous, 1)},
+      std::nullopt);
+  ControllerOutput reanchored;
+  for (std::uint64_t id = 2; id <= 6; ++id) {
+    weak_plan = weak_recovery.begin_frame(id, id * 40, false);
+    weak_plan.predicted_bbox = {300, 80, 80, 60};
+    auto recent = weak_observation(weak_plan, TemplateKind::kRecent,
+                                   continuous, id);
+    auto safe = weak_observation(weak_plan, TemplateKind::kSafe,
+                                 continuous, id);
+    recent.metrics.apce = safe.metrics.apce = 12.0F;
+    reanchored = weak_recovery.finish_frame(weak_plan, {recent, safe},
+                                             std::nullopt);
+    if (id < 6) {
+      expect_true(reanchored.tracking_phase == TrackingPhase::kSuspected &&
+                      !reanchored.accepted && !reanchored.control_valid,
+                  "weak recovery remains provisional before five frames");
+    }
+  }
+  expect_true(reanchored.accepted && reanchored.control_valid &&
+                  std::string(reanchored.motion_gate_reason) ==
+                      "RESPONSE_CONTINUITY_REANCHOR",
+              "five continuous weak responses reanchor frozen motion");
+  weak_plan = weak_recovery.begin_frame(7, 280, false);
+  auto post_reanchor = weak_observation(weak_plan, TemplateKind::kRecent,
+                                         continuous, 7);
+  post_reanchor.metrics.apce = 12.0F;
+  post_reanchor.metrics.psr = 10.0F;
+  post_reanchor.metrics.peak_margin = 0.20F;
+  const auto resumed = weak_recovery.finish_frame(weak_plan,
+      {post_reanchor}, std::nullopt);
+  expect_true(resumed.accepted && resumed.control_valid &&
+                  resumed.tracking_phase == TrackingPhase::kTracking,
+              "weak response after reanchor follows ordinary tracking policy"
+              " accepted=" + std::to_string(resumed.accepted) +
+              " phase=" + std::to_string(static_cast<int>(resumed.tracking_phase)) +
+              " quality=" + std::to_string(static_cast<int>(resumed.quality)) +
+              " reason=" + resumed.motion_gate_reason);
+
+  const auto run_size_reanchor = [&](bool use_raw_size) {
+    ControllerConfig size_config = config;
+    size_config.motion_scale_rate_limit_per_s = 0.1F;
+    size_config.response_continuity_reanchor_raw_size_enabled = use_raw_size;
+    ResolvedControllerFixture size_controller(size_config);
+    const BBox large_initial{100, 80, 120, 90};
+    const BBox smaller_visible{105, 83.75F, 110, 82.5F};
+    size_controller.initialize(large_initial, 0, 0, {400, 300},
+                               make_fixed_target_class(2, false));
+    auto size_plan = size_controller.begin_frame(1, 40, false);
+    size_controller.finish_frame(size_plan,
+        {rejected_observation(size_plan, TemplateKind::kRecent,
+                              smaller_visible, 1)}, std::nullopt);
+    ControllerOutput result;
+    for (std::uint64_t id = 2; id <= 6; ++id) {
+      size_plan = size_controller.begin_frame(id, id * 40, false);
+      size_plan.predicted_bbox = {300, 80, 80, 60};
+      auto recent = weak_observation(size_plan, TemplateKind::kRecent,
+                                     smaller_visible, id);
+      auto safe = weak_observation(size_plan, TemplateKind::kSafe,
+                                   smaller_visible, id);
+      recent.metrics.apce = safe.metrics.apce = 12.0F;
+      result = size_controller.finish_frame(size_plan, {recent, safe},
+                                            std::nullopt);
+    }
+    expect_true(result.accepted && std::string(result.motion_gate_reason) ==
+                                   "RESPONSE_CONTINUITY_REANCHOR",
+                "size test reaches the response-continuity reanchor: accepted=" +
+                std::to_string(result.accepted) + " reason=" +
+                result.motion_gate_reason + " width=" +
+                std::to_string(result.tracking_bbox.width));
+    return result.tracking_bbox.width;
+  };
+  const float clamped_width = run_size_reanchor(false);
+  const float raw_width = run_size_reanchor(true);
+  expect_true(clamped_width > 112.0F && std::fabs(raw_width - 110.0F) < 0.01F,
+              "opt-in response reanchor uses the confirmed visual extent"
+              " while the default retains the trusted-size clamp: clamped=" +
+              std::to_string(clamped_width) + " raw=" +
+              std::to_string(raw_width));
+
+  ControllerConfig moderate_config = config;
+  moderate_config.recognized_response_continuity_grace_ms = 60;
+  ResolvedControllerFixture moderate(moderate_config);
+  moderate.initialize(initial, 0, 0, {400, 300},
+                      make_fixed_target_class(2, false));
+  auto moderate_plan = moderate.begin_frame(1, 40, false);
+  moderate.finish_frame(moderate_plan,
+      {rejected_observation(moderate_plan, TemplateKind::kRecent,
+                            continuous, 1)}, std::nullopt);
+  moderate_plan = moderate.begin_frame(2, 120, false);
+  auto moderate_recent = weak_observation(moderate_plan,
+      TemplateKind::kRecent, continuous, 2);
+  moderate_recent.metrics.apce = 12.0F;
+  const auto held_after_grace = moderate.finish_frame(moderate_plan,
+      {moderate_recent}, std::nullopt);
+  expect_true(held_after_grace.tracking_phase == TrackingPhase::kSuspected &&
+                  !held_after_grace.accepted &&
+                  !held_after_grace.control_valid,
+              "moderate continuous response keeps only the visual crop after grace");
+  moderate_plan = moderate.begin_frame(3, 160, false);
+  auto shifted_recent = rejected_observation(moderate_plan,
+      TemplateKind::kRecent, BBox{102, 91, 78, 58}, 3);
+  shifted_recent.metrics.raw_score = 0.40F;
+  shifted_recent.metrics.psr = 4.0F;
+  shifted_recent.metrics.apce = 12.0F;
+  shifted_recent.metrics.peak_margin = 0.03F;
+  const auto shifted = moderate.finish_frame(moderate_plan,
+      {shifted_recent}, std::nullopt);
+  expect_true(shifted.tracking_phase == TrackingPhase::kSuspected &&
+                  !shifted.control_valid,
+              "a moderate adjacent visual step does not force motion search"
+              " phase=" + std::to_string(static_cast<int>(shifted.tracking_phase)) +
+              " reason=" + shifted.motion_gate_reason);
+
+  ResolvedControllerFixture occluded(config);
+  occluded.initialize(initial, 0, 0, {400, 300},
+                      make_fixed_target_class(2, false));
+  auto plan = occluded.begin_frame(1, 40, false);
+  plan.visual_occlusion_search = true;
+  const auto veto = occluded.finish_frame(plan,
+      {rejected_observation(plan, TemplateKind::kRecent, continuous, 1)},
+      std::nullopt);
+  expect_true(veto.tracking_phase == TrackingPhase::kSearching,
+              "visual occlusion evidence vetoes response continuity grace");
+
+  ResolvedControllerFixture sustained(config);
+  sustained.initialize(initial, 0, 0, {400, 300},
+                       make_fixed_target_class(2, false));
+  ControllerOutput prolonged;
+  for (std::uint64_t id = 1; id <= 8; ++id) {
+    const auto next = sustained.begin_frame(id, id * 40, false);
+    prolonged = sustained.finish_frame(next,
+        {rejected_observation(next, TemplateKind::kRecent, continuous, id),
+         rejected_observation(next, TemplateKind::kSafe, continuous, id)},
+        std::nullopt);
+    if (id < 8) {
+      expect_true(prolonged.tracking_phase == TrackingPhase::kSuspected &&
+                      !prolonged.control_valid,
+                  "bounded grace keeps prolonged rejection control-invalid");
+    }
+  }
+  expect_true(prolonged.tracking_phase == TrackingPhase::kSearching,
+              "prolonged rejected response exhausts continuity grace");
+
+  ResolvedControllerFixture jumped(config);
+  jumped.initialize(initial, 0, 0, {400, 300},
+                    make_fixed_target_class(2, false));
+  const auto jump_plan = jumped.begin_frame(1, 40, false);
+  const auto jump = jumped.finish_frame(jump_plan,
+      {rejected_observation(jump_plan, TemplateKind::kRecent,
+                            BBox{280, 80, 80, 60}, 1)},
+      std::nullopt);
+  expect_true(jump.tracking_phase == TrackingPhase::kSearching,
+              "a spatially separate response cannot borrow continuity grace");
+}
+
 int main() {
+  test_recognized_response_continuity_grace();
   test_detector_focus_preserves_verified_pair();
   test_search_wait_includes_continuous_unaccepted_frames();
   test_camera_search_hint_is_provisional_and_consistent();

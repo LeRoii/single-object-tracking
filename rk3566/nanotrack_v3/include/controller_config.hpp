@@ -114,6 +114,12 @@ struct ControllerConfig {
   // Experimental detector corroboration of a reliable NanoTrack observation.
   bool suspected_detector_guard_enabled = false;
   bool suspected_tracklet_hold_enabled = false;
+  // Follow a continuous, control-invalid Recent crop through
+  // a response dip while trusted motion and learning remain frozen.
+  bool recognized_response_continuity_grace_enabled = false;
+  std::int64_t recognized_response_continuity_grace_ms = 250;
+  // Adopt the verified current extent at response-continuity reanchor.
+  bool response_continuity_reanchor_raw_size_enabled = false;
   // Trial: retry a visibly degraded ordinary Recent inference with Safe on
   // the same frame; healthy frames keep the existing single-head schedule.
   bool tracking_safe_retry_enabled = false;
