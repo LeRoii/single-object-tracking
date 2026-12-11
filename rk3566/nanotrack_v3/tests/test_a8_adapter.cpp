@@ -39,16 +39,24 @@ class FixtureDetector final : public nanotrack::DetectorAdapter {
  public:
   bool recognized = true;
   bool available() const override { return true; }
-  bool can_submit() const override { return true; }
-  void submit(const nanotrack::ImageView&, const nanotrack::DetectorRequest&) override {}
-  std::optional<nanotrack::DetectorBatch> poll() override { return {}; }
-  std::optional<nanotrack::DetectorBlockingResult> detect_blocking(
+  bool can_submit() const override { return !pending; }
+  std::optional<nanotrack::DetectorBatch> pending;
+  int initialization_submissions = 0;
+  void submit(
       const nanotrack::ImageView&, const nanotrack::DetectorRequest& request) override {
+    if (pending) throw std::logic_error("fixture detector busy");
+    if (request.purpose == nanotrack::DetectorRequestPurpose::kInitialization)
+      ++initialization_submissions;
     nanotrack::DetectorBatch b;
     b.source_frame_id = request.frame_id; b.source_timestamp_ms = request.timestamp_ms;
     b.request_id = 1; b.generation = request.generation; b.purpose = request.purpose;
     if (recognized) b.candidates = {{{40,30,20,20}, .95F, 2}};
-    return nanotrack::DetectorBlockingResult{1,b};
+    pending = b;
+  }
+  std::optional<nanotrack::DetectorBatch> poll() override {
+    auto result = pending;
+    pending.reset();
+    return result;
   }
 };
 
@@ -114,7 +122,7 @@ void status_and_output_tests() {
     }
   }
 }
-void callback_tests(cv::Mat& rgb) {
+void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
   auto context=std::make_unique<AlgorithmContext>();
   auto tracker=std::make_unique<FixtureTracker>(); auto* tracker_ptr=tracker.get();
   auto detector=std::make_unique<FixtureDetector>(); auto* detector_ptr=detector.get();
@@ -126,6 +134,7 @@ void callback_tests(cv::Mat& rgb) {
   config.stable_frames_for_update=999;
   context->runtime=std::make_unique<nanotrack::LongTermRuntime>(config,
       *context->tracker,*context->detector,nanotrack::TargetClassRuntimeConfig{-1,9,{}});
+  context->camera_fused_enabled=fused_enabled;
   context->frame_width=rgb.cols; context->frame_height=rgb.rows;
   context->frame_stride=rgb.step;
   context->camera_input.configure(true,200);
@@ -137,13 +146,20 @@ void callback_tests(cv::Mat& rgb) {
   info.platform_type=RK_A8; info.rgb_img_size={rgb.cols,rgb.rows};
   info.init_track_box={40,30,20,20}; info.cmd=STATE_INIT_TRACK;
   check(do_tracker_detector(rgb.data,&info,&display), "INIT success keeps true acknowledgement");
+  check(detector_ptr->initialization_submissions == 1 && !detector_ptr->pending,
+        "A8 initialization consumes exactly one asynchronously submitted detection");
   check(g_context->runtime->last_initialization().detector_aligned_seed,
         "callback really takes the detector-defined seed path");
   check(display.width>0, "initial display remains available");
   info.cmd=STATE_DO_TRACK;
-  auto moved=shift(rgb,10,0);
+  check(g_context->frame_preprocessor.fused_used()==(fused_enabled && rgb.cols==3840),
+        "actual callback selects configured fused path");
+  cv::Mat expected;cv::cvtColor(rgb,expected,cv::COLOR_RGB2BGR);
+  check(cv::norm(expected,g_context->bgr_frame,cv::NORM_INF)==0,"actual callback BGR pixels unchanged");
+  const int delta=rgb.cols==3840 ? 12 : 10;
+  auto moved=shift(rgb,delta,0);
   check(do_tracker_detector(moved.data,&info,&display), "first accepted tracking frame returns true");
-  check(std::abs(tracker_ptr->last_plan.predicted_bbox.x-50)<1.,
+  check(std::abs(tracker_ptr->last_plan.predicted_bbox.x-(40+delta))<1.,
         "actual callback supplies initial and per-frame motion to instance crop guidance");
   check(info.track_box_result.rect[0].width>0, "accepted callback emits control box");
   tracker_ptr->fail_infer=true;
@@ -189,8 +205,39 @@ int main() {
   cv::setNumThreads(1);
   cv::Mat base(180,320,CV_8UC3); cv::RNG rng(143);
   rng.fill(base,cv::RNG::UNIFORM,0,255);
+  {
+    nanotrack_adapter::SynchronousCameraWorker worker;
+    int calls=0;bool threw=false;
+    worker.run([&] { ++calls; });
+    try { worker.run([] { throw std::runtime_error("probe"); }); }
+    catch(const std::runtime_error&) { threw=true; }
+    for(int i=0;i<200;++i) worker.run([&] { ++calls; });
+    check(threw && calls==201,"camera worker waits, propagates errors and remains reusable");
+  }
+  {
+    nanotrack_adapter::CameraInput serial,overlap;
+    serial.configure(true,200,true,false);overlap.configure(true,200,true,true);
+    serial.begin(base,0);overlap.begin(base,0);
+    cv::Mat rgb;cv::cvtColor(base,rgb,cv::COLOR_BGR2RGB);
+    check(overlap.prepare_rgb(rgb,33,false),"camera overlaps only within the same callback");
+    bool rejected=false;
+    try { overlap.prepare_rgb(rgb,34,false); } catch(const std::logic_error&) { rejected=true; }
+    auto a=serial.update(base,33),b=overlap.finish_rgb();
+    check(rejected && a->valid==b->valid && std::abs(a->x-b->x)<1e-9 &&
+          std::abs(a->y-b->y)<1e-9 && serial.response()==overlap.response(),
+          "RGB overlap is equivalent and never queues another frame");
+    overlap.prepare_rgb(rgb,66,false);overlap.clear();
+    rgb.setTo(cv::Scalar::all(0));
+    check(std::string(overlap.reason())=="CLEARED",
+          "cancel/exception cleanup drains borrowed input before return");
+    check(overlap.prepare_rgb(rgb,99,true) && overlap.finish_rgb().has_value(),
+          "camera remains reusable after pending-frame cancellation");
+  }
   camera_tests(base);
   status_and_output_tests();
   callback_tests(base);
+  cv::Mat large;cv::resize(base,large,{3840,2160},0,0,cv::INTER_NEAREST);
+  callback_tests(large,true);
+  callback_tests(large,false);
   return failures?1:0;
 }

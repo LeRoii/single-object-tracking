@@ -1,0 +1,51 @@
+{
+  "recorded_at": "2026-12-08T19:39:03+08:00",
+  "target_main": "3eef0b599782bc428dc91161f470824744635f5a",
+  "remote_confirmation": "git ls-remote https://github.com/LeRoii/single-object-tracking.git refs/heads/main matched target; SSH failed, HTTPS read succeeded",
+  "branch": "codex/a8-latest-deploy-20261208",
+  "source_archive": {
+    "path": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/input/algorithm-3eef0b5.tar.gz",
+    "sha256": "80420f2b69c6ef8808b24184e454ef734181838ca0445dec23f2ad7d1a1c9208"
+  },
+  "test_fix": "Only tests/test_a8_adapter.cpp FixtureDetector updated to asynchronous submit/poll; add one-init-request assertion. Production algorithm/adapter/config unchanged.",
+  "test_source_sha256": "d25f2a307e91dc87e7ef22986306898b537c4a3831a9d688acc115b26a125c3a",
+  "result_before": "25/26 PASS; old A8 test fixture implemented detect_blocking only, so new asynchronous initialization timed out",
+  "result_after": "26/26 PASS, 8.54 seconds",
+  "logs": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/configure.log": "eec1b47053e48973c36bfaf07bb4c9455f222f3e266b6dd134333b5e3a2ec48f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/test-details.log": "2ad0d9e963a9e0642956bb1d897ba7d2c13d4b6b2062ccef1e25d79441090104",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/ctest-before-fixture-fix.log": "6823e77e831a77c619d326f93a311d7d3243899a00344487da6a48db9b0f9182",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/build-test-fixture-fixed.log": "ceb00db8e8bf912deaa2a1afe92e0842e8bbfa8a53b574c98f91aa748db21e1d",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/build-original.log": "dc13a165f110ce601da1216fd84eda2b7563c6497b15687a414a7378473455e6",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/ctest-fixed.log": "13c3a2903b9b6042a606f84f0fbe21ae4cc502dc2ef107d8bd441039e8ce33a4"
+  },
+  "host_test_binary": {
+    "path": "/tmp/nt-a8-latest-20261208-host/test_a8_adapter",
+    "sha256": "80445c04b7ba388b1afca8291dcd2363a5a45d1f23cae587e8424fdd1d8722b2"
+  },
+  "models_verified": {
+    "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/recognized-three-vote-a8-20261127/deploy/models/nanotrack/template_backbone.rknn": "eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55",
+    "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/recognized-three-vote-a8-20261127/deploy/models/nanotrack/search_backbone.rknn": "d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee",
+    "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/recognized-three-vote-a8-20261127/deploy/models/nanotrack/head.rknn": "4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5",
+    "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/recognized-three-vote-a8-20261127/deploy/models/nanotrack/manifest.json": "3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261",
+    "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/recognized-three-vote-a8-20261127/deploy/models/detector/yolov8n-visdrone9-rk3588-fp16.rknn": "8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c",
+    "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/recognized-three-vote-a8-20261127/deploy/models/detector/detector-manifest.json": "ac2b536c3a46761138ecc67a2be865890b8bc0bbe2fb7195c2bb8b12d34049c9",
+    "/home/u20/.codex/worktrees/rk3588-recognized-display/single-object-tracking/artifacts/recognized-three-vote-a8-20261127/deploy/models/detector/visdrone9.txt": "41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992"
+  },
+  "network_checks": {
+    "192.168.1.104:2222": "No route to host",
+    "192.168.1.105:2222": "No route to host",
+    "192.168.2.119:22": "TCP connection timed out"
+  },
+  "cross_compiled": false,
+  "deployed": false,
+  "program_started": false,
+  "blocker": "Await current reachable Windows/WSL IP and SSH port; user asked through async clarification",
+  "commands": [
+    "cmake -S rk3566/nanotrack_v3 -B /tmp/nt-a8-latest-20261208-host -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON -DBUILD_A8_ADAPTER_TESTS=ON -DA8_SDK_INCLUDE_DIR=/home/u20/.codex/worktrees/rk3588-a8-cross-compile/single-object-tracking/artifacts/direction-debug-20261119 -DRKNN_INCLUDE_DIR=/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122",
+    "cmake --build /tmp/nt-a8-latest-20261208-host -j4",
+    "ctest --test-dir /tmp/nt-a8-latest-20261208-host --output-on-failure",
+    "git archive --format=tar.gz -o artifacts/a8-main-3eef0b5-20261208/input/algorithm-3eef0b5.tar.gz 3eef0b599782bc428dc91161f470824744635f5a rk3566/nanotrack_v3",
+    "sha256sum -c models.sha256"
+  ]
+}

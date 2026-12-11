@@ -67,3 +67,48 @@ controller/runtime 和 OpenCV。未调用的 RKNN 模型加载函数由链接器
 `/app/nanotrack_rk3588_a8_camera_seed_20261129/`，尚未创建。生成实际交付包前须
 统一配置、日志及模型路径，核对 SDK/库身份，完成对应构建和验证。
 本轮未交叉编译生产程序、未安装、未启动吊舱程序，也未自动合入 main。
+
+## 相机耗时优化候选（2026-12-08）
+
+`AI_CAMERA_FAST_RESIZE=1` 默认使用 3840×2160 BGR 的精确 12×12 面积平均实现，
+保留所有像素及原有舍入、灰度转换、相位相关窗口和有效性门限。其他尺寸/类型
+沿用 OpenCV AREA；设为 0 可对照原路径。没有隔帧配准或沿用旧位移。
+
+`AI_CAMERA_WORKER=1` 默认将相机计算放在一个专用线程，RK3588 上只给这个线程
+设置 CPU4–7 亲和性。调用线程等待本帧计算完成，宿主线程的亲和性不变；不排队、
+不在返回后借用输入缓冲。若亲和性设置失败则沿用继承的限制，并在日志中报告
+错误，不能据此声称实时性达标。设为 0 使用原同步调用线程。
+
+`AI_CAMERA` 追加 `resize_ms`、`gray_ms`、`prepare_ms`、`phase_ms`、
+`fast_resize`、`cpu`、`cv_threads`、`worker`、`worker_cpu`、`affinity_error`、
+`dispatch_ms`。elapsed_ms 覆盖相机内部总工作，dispatch_ms 还包含任务派发与等待；
+两者都不包含 NanoTrack。重建参考也报告实际缩图耗时，不再记作零。
+这是文本诊断字段的向后兼容追加；tracking CSV schema 17 未改变。
+
+`AI_CAMERA_OVERLAP=1` 默认在 RGB→BGR 转换前提交当前 RGB 帧的相机任务，
+颜色转换完成后等待配准结果，再进入跟踪核心。灰度公式按 RGB 通道顺序计算，
+与原先先转 BGR 再缩图/灰度结果一致。异常、取消和析构均等待在途工作结束；
+不跨回调借用输入、不排队。设为 0 恢复颜色转换后同步提交相机任务，便于对照。
+AI_CAMERA 追加 overlap 字段，dispatch_ms 为提交到取回的墙钟时间，包含与颜色
+转换重叠的部分，不能再与颜色转换耗时直接相加。
+
+精确4K缩图将上下两半输出行分给相机线程和一个辅助线程；两者均在大核上计算，
+全部像素与原面积平均保持一致。辅助线程只在4K优化路径首次使用时创建，任务
+完成后才返回，不影响相位相关的时序或累计位移。非4K输入仍用原OpenCV路径。
+
+## 整幅合并预处理候选（2026-12-09）
+
+`AI_CAMERA_FUSED_PREPROCESS=1`默认选择已验证的streamed四线程算子，一次读取
+完整RGB同时生成原尺寸BGR及320x180整幅AREA小图，再执行原灰度与相位相关。
+小图位移始终按原始图像尺寸换算；取消、断帧、重新点选、异常的连续性处理不变。
+`frame_preprocessor.hpp`与`camera_fused_preprocess.hpp`必须和其余源文件同提交。
+
+设为0即可恢复上节原同帧重叠路径，相机补偿仍开启。禁用相机/worker/fast resize
+或输入不是3840x2160时自动使用旧路径。OVERLAP仅控制旧路径，不能用它单独关闭
+合并处理。新路径不跨帧复用输入，不改变完整BGR像素、返回值或伺服框。
+
+`AI_CAMERA preprocess_schema=1`增加`fused_requested/used/workers/ms`、
+`preprocessing_ms`和`fused_affinity_error`。比较两条路径应看`preprocessing_ms`
+及外层`callback_us`，因为合并路径缩图计入`fused_ms`，不在相机`elapsed_ms`内。
+跟踪CSV仍为17。该候选已交叉编译并独立安装但尚未人工运行；精确路径、配置、
+测试及哈希见`docs/deployments/rk3588-a8-fused4-20261209/`，不自动构成生产验收。

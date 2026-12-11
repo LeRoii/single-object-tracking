@@ -1,0 +1,1170 @@
+{
+  "schema": 1,
+  "recorded_at": "2026-12-09T22:15:30+08:00",
+  "branch": "codex/a8-fused-preprocess-20261209",
+  "worktree": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking",
+  "base_commit": "a32ab135c4b31c5646c563d785eee5323ab61ca7",
+  "tracking_application_deployed": false,
+  "adapter_modified": false,
+  "production_handoff": false,
+  "environment": {
+    "board": "RK3588 pod 192.168.2.119 via Windows/WSL 192.168.1.101:2222",
+    "kernel": "Linux ok3588 5.10.66 #10 SMP Mon Aug 19 17:01:40 CST 2024 aarch64",
+    "opencv": "A8 SDK static OpenCV 3.4.15",
+    "compiler": "aarch64-buildroot-linux-gnu-g++ 10.3.0",
+    "options": "-std=c++17 -O2 -Wall -Wextra",
+    "cv_threads": 8,
+    "caller_cpu": 2,
+    "worker_allowed_cpus": [
+      4,
+      5,
+      6,
+      7
+    ],
+    "governor": "performance",
+    "frequencies_khz": [
+      1800000,
+      2304000,
+      2352000
+    ],
+    "models_and_rknn": "not loaded; CPU-only experiment",
+    "host_opencv": "4.5.5",
+    "library_sha256": {
+      "libopencv_core.a": "b3fec270c2359d49b25cb2cb496806ef7acb0506a2d51285b66c421301c448ba",
+      "libopencv_imgproc.a": "a024c8ebb0537ac75bd9f55fa1141e3b6dbd2bda5b33c737c131b7a8844e0eda"
+    }
+  },
+  "input": {
+    "path": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-fused-preprocess-20261209/input.ppm",
+    "pod_path": "/tmp/nt-camera-white-gray.ppm",
+    "sha256": "19244ab89bc7dae0c1db9d03b9257af0be8d8c0cd46d1489eb12e0d7caa548d6",
+    "origin": "User-approved single frame at 2:38 from 20261129_155146.mp4; viewport 2216x1248 enlarged to 3840x2160, historical P6 BGR payload converted to RGB",
+    "sequence": "Synthetic translations of that single frame, sin/cos shifts with INTER_NEAREST and BORDER_REFLECT_101; not sensor sequence"
+  },
+  "boundary": {
+    "included": [
+      "thread dispatch and wait",
+      "full 4K BGR write",
+      "exact 12x12 full-frame AREA",
+      "grayscale",
+      "unchanged full-frame phase registration"
+    ],
+    "excluded": [
+      "input read and synthetic generation",
+      "validation and CSV output",
+      "tracker/NPU",
+      "detector",
+      "camera/host callback",
+      "display/control",
+      "capture IO"
+    ],
+    "note": "Cases rotate order each frame. Six warmups per round, sixty timed frames per round, three rounds. No timing samples filtered. Standalone without tracking contention; cannot substitute for full callback FPS."
+  },
+  "versions": {
+    "v1_streamed": {
+      "source_commit": "e5d3d44c00d9af574843c6693bfa4e75acd23cc5",
+      "summary": {
+        "current_overlap": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.466803488888889,
+            "median": 7.3887925,
+            "p95": 7.531709,
+            "max": 9.663209
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 3.68927905,
+            "median": 3.6939585,
+            "p95": 3.82375,
+            "max": 4.857417
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 7.419828994444445,
+            "median": 7.343292999999999,
+            "p95": 7.489125,
+            "max": 9.602251
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 4.889523161111111,
+            "median": 4.817021,
+            "p95": 4.932959,
+            "max": 7.070293
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3537939944444446,
+            "median": 2.352876,
+            "p95": 2.379125,
+            "max": 2.387
+          },
+          "round_means_ms": [
+            7.539477066666667,
+            7.459526416666667,
+            7.401406983333334
+          ]
+        },
+        "color_on_big_worker": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.557362805555556,
+            "median": 7.2915215,
+            "p95": 9.684209,
+            "max": 12.744376
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 3.531062866666667,
+            "median": 3.5670835,
+            "p95": 3.696292,
+            "max": 4.407958
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 7.374199333333333,
+            "median": 7.225896,
+            "p95": 9.57571,
+            "max": 9.82246
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 4.826562038888889,
+            "median": 4.6628755,
+            "p95": 7.017792,
+            "max": 7.281459
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3701823833333333,
+            "median": 2.37125,
+            "p95": 2.388751,
+            "max": 2.440376
+          },
+          "round_means_ms": [
+            7.234476466666667,
+            7.55082295,
+            7.886789
+          ]
+        },
+        "fused_1_worker": {
+          "total_ms": {
+            "n": 180,
+            "mean": 10.947385355555555,
+            "median": 10.952376,
+            "p95": 11.01771,
+            "max": 11.043667
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 8.341330477777777,
+            "median": 8.343126,
+            "p95": 8.416918,
+            "max": 8.442293
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.5726071722222223,
+            "median": 2.567542,
+            "p95": 2.604292,
+            "max": 2.678375
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.026418538888888888,
+            "median": 0.02625,
+            "p95": 0.028292,
+            "max": 0.037625
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.367226838888889,
+            "median": 2.362792,
+            "p95": 2.396917,
+            "max": 2.472459
+          },
+          "round_means_ms": [
+            10.981795533333333,
+            10.902452516666667,
+            10.957908016666666
+          ]
+        },
+        "fused_2_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.635996072222222,
+            "median": 7.637584,
+            "p95": 7.678126,
+            "max": 7.712542
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 5.017329916666666,
+            "median": 5.015792,
+            "p95": 5.054875,
+            "max": 5.080834
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.587237516666667,
+            "median": 2.588396,
+            "p95": 2.601958,
+            "max": 2.6075
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.026959744444444444,
+            "median": 0.026542,
+            "p95": 0.029167,
+            "max": 0.035875
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.382022411111111,
+            "median": 2.383208,
+            "p95": 2.395167,
+            "max": 2.401292
+          },
+          "round_means_ms": [
+            7.65541465,
+            7.624230566666666,
+            7.628343
+          ]
+        },
+        "fused_3_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 6.851693016666666,
+            "median": 6.8484795,
+            "p95": 6.900542,
+            "max": 6.940209
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 4.22057915,
+            "median": 4.218229,
+            "p95": 4.271167,
+            "max": 4.304417
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.597531733333333,
+            "median": 2.598896,
+            "p95": 2.606917,
+            "max": 2.611583
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.0277618,
+            "median": 0.027708,
+            "p95": 0.030334,
+            "max": 0.038208
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3876856388888887,
+            "median": 2.389042,
+            "p95": 2.3975,
+            "max": 2.401875
+          },
+          "round_means_ms": [
+            6.884150733333334,
+            6.843808233333333,
+            6.827120083333333
+          ]
+        },
+        "fused_4_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 6.739949033333334,
+            "median": 6.6947715,
+            "p95": 6.785334,
+            "max": 7.922543
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 4.135268233333333,
+            "median": 4.083334,
+            "p95": 4.180751,
+            "max": 5.339834
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.5722231611111113,
+            "median": 2.569,
+            "p95": 2.601666,
+            "max": 2.605459
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.029048383333333334,
+            "median": 0.028875,
+            "p95": 0.030625,
+            "max": 0.0385
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.365217577777778,
+            "median": 2.360896,
+            "p95": 2.391958,
+            "max": 2.394001
+          },
+          "round_means_ms": [
+            6.767216583333333,
+            6.708368066666667,
+            6.74426245
+          ]
+        }
+      },
+      "registration_max_diff": {
+        "x": 0.0,
+        "y": 0.0,
+        "response": 0.0
+      },
+      "all_pixel_diffs_zero": true,
+      "frames_including_warmups_per_case": 198,
+      "unit_pass": true,
+      "commands": {
+        "build_script": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-fused-preprocess-20261209/build-wsl.sh",
+        "unit": "/tmp/nt-fused-unit-e5d3d44",
+        "benchmark": "/tmp/nt-fused-bench-e5d3d44 /tmp/nt-camera-white-gray.ppm 60 3 8"
+      },
+      "local_artifacts": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-fused-preprocess-20261209"
+    },
+    "v2_tiled": {
+      "source_commit": "7a4662460789319d8908181ae7fc9ce19c7d0b50",
+      "summary": {
+        "current_overlap": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.4044306055555555,
+            "median": 7.3728964999999995,
+            "p95": 7.584792,
+            "max": 10.025168
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 3.647710083333333,
+            "median": 3.6189999999999998,
+            "p95": 3.836876,
+            "max": 4.710417
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 7.355710916666666,
+            "median": 7.305522,
+            "p95": 7.540459,
+            "max": 9.963334
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 4.811372733333333,
+            "median": 4.7740005,
+            "p95": 4.979042,
+            "max": 7.406875
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3669546388888887,
+            "median": 2.3646875,
+            "p95": 2.389334,
+            "max": 2.399834
+          },
+          "round_means_ms": [
+            7.502270183333334,
+            7.500704916666667,
+            7.210316716666667
+          ]
+        },
+        "color_on_big_worker": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.380658088888889,
+            "median": 7.218167,
+            "p95": 8.467084,
+            "max": 12.556835
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 3.6383054388888887,
+            "median": 3.6153545,
+            "p95": 3.860792,
+            "max": 5.528542
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 7.29313385,
+            "median": 7.1628965,
+            "p95": 8.185918,
+            "max": 9.968001
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 4.758179222222222,
+            "median": 4.628458999999999,
+            "p95": 5.653667,
+            "max": 7.416792
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3575159333333335,
+            "median": 2.356521,
+            "p95": 2.384667,
+            "max": 2.427542
+          },
+          "round_means_ms": [
+            7.255398583333333,
+            7.1999625,
+            7.686613183333334
+          ]
+        },
+        "fused_1_worker": {
+          "total_ms": {
+            "n": 180,
+            "mean": 9.586893094444445,
+            "median": 9.589709500000001,
+            "p95": 9.651834,
+            "max": 9.698501
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 6.97173335,
+            "median": 6.969813,
+            "p95": 7.047834,
+            "max": 7.107625
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.5817736055555556,
+            "median": 2.582855,
+            "p95": 2.599917,
+            "max": 2.643667
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.02681227777777778,
+            "median": 0.026541,
+            "p95": 0.028875,
+            "max": 0.035292
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.376151827777778,
+            "median": 2.3763544999999997,
+            "p95": 2.394292,
+            "max": 2.43075
+          },
+          "round_means_ms": [
+            9.59322875,
+            9.5584864,
+            9.608964133333334
+          ]
+        },
+        "fused_2_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.1734581111111115,
+            "median": 7.173833500000001,
+            "p95": 7.223417,
+            "max": 7.241209
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 4.567270361111111,
+            "median": 4.567501,
+            "p95": 4.61475,
+            "max": 4.634584
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.571361138888889,
+            "median": 2.5726459999999998,
+            "p95": 2.588834,
+            "max": 2.595542
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.02769858888888889,
+            "median": 0.027125,
+            "p95": 0.030334,
+            "max": 0.038208
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.364998838888889,
+            "median": 2.366,
+            "p95": 2.384083,
+            "max": 2.388167
+          },
+          "round_means_ms": [
+            7.19886875,
+            7.1455326333333335,
+            7.17597295
+          ]
+        },
+        "fused_3_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.001651838888889,
+            "median": 7.001167,
+            "p95": 7.053376,
+            "max": 7.122792
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 4.385993088888889,
+            "median": 4.3770425,
+            "p95": 4.44325,
+            "max": 4.539792
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.579971788888889,
+            "median": 2.575125,
+            "p95": 2.60925,
+            "max": 2.617125
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.028265738888888888,
+            "median": 0.028875,
+            "p95": 0.030042,
+            "max": 0.039958
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.370945611111111,
+            "median": 2.367021,
+            "p95": 2.400708,
+            "max": 2.406541
+          },
+          "round_means_ms": [
+            7.031549333333333,
+            6.968257583333333,
+            7.0051486
+          ]
+        },
+        "fused_4_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.029355383333334,
+            "median": 7.0002925000000005,
+            "p95": 7.562918,
+            "max": 7.653042
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 4.419537916666667,
+            "median": 4.386084,
+            "p95": 4.964167,
+            "max": 5.043501
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.5725505277777776,
+            "median": 2.575125,
+            "p95": 2.586792,
+            "max": 2.59
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.029842372222222222,
+            "median": 0.029458,
+            "p95": 0.031208,
+            "max": 0.047542
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3639958,
+            "median": 2.3655625000000002,
+            "p95": 2.376208,
+            "max": 2.378833
+          },
+          "round_means_ms": [
+            7.0479313333333335,
+            7.017398666666667,
+            7.02273615
+          ]
+        }
+      },
+      "registration_max_diff": {
+        "x": 0.0,
+        "y": 0.0,
+        "response": 0.0
+      },
+      "all_pixel_diffs_zero": true,
+      "frames_including_warmups_per_case": 198,
+      "unit_pass": true,
+      "commands": {
+        "build_script": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-fused-preprocess-20261209/v2/build-wsl.sh",
+        "unit": "/tmp/nt-fused-unit-7a46624",
+        "benchmark": "/tmp/nt-fused-bench-7a46624 /tmp/nt-camera-white-gray.ppm 60 3 8"
+      },
+      "local_artifacts": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-fused-preprocess-20261209/v2"
+    },
+    "final_streamed": {
+      "source_commit": "e0786bd3059304b78613c14c977dac100422ec38",
+      "summary": {
+        "current_overlap": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.6587040222222225,
+            "median": 7.6018550000000005,
+            "p95": 8.514334,
+            "max": 9.96071
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 3.6363091444444446,
+            "median": 3.5939175,
+            "p95": 3.856418,
+            "max": 4.808709
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 7.61027605,
+            "median": 7.5518339999999995,
+            "p95": 8.455126,
+            "max": 9.884001
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 5.035982011111111,
+            "median": 4.9828335,
+            "p95": 5.896918,
+            "max": 7.257543
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3948234055555555,
+            "median": 2.385542,
+            "p95": 2.446792,
+            "max": 2.46925
+          },
+          "round_means_ms": [
+            7.7132619,
+            7.639008416666667,
+            7.62384175
+          ]
+        },
+        "color_on_big_worker": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.236537544444444,
+            "median": 7.187105,
+            "p95": 7.592667,
+            "max": 8.716751
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 3.5955746722222224,
+            "median": 3.595667,
+            "p95": 3.756959,
+            "max": 4.472417
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 7.118365483333333,
+            "median": 7.1171045,
+            "p95": 7.452959,
+            "max": 7.620084
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 4.5660275722222226,
+            "median": 4.5623965,
+            "p95": 4.890959,
+            "max": 4.979918
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.374460161111111,
+            "median": 2.3622085,
+            "p95": 2.452625,
+            "max": 2.514167
+          },
+          "round_means_ms": [
+            7.1074799833333335,
+            7.266195166666667,
+            7.335937483333334
+          ]
+        },
+        "fused_1_worker": {
+          "total_ms": {
+            "n": 180,
+            "mean": 11.313882383333333,
+            "median": 11.3155015,
+            "p95": 11.393668,
+            "max": 11.426043
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 8.688846455555556,
+            "median": 8.687438499999999,
+            "p95": 8.741835,
+            "max": 8.783251
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.592461638888889,
+            "median": 2.5882505,
+            "p95": 2.645708,
+            "max": 2.666125
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.025245411111111112,
+            "median": 0.025083,
+            "p95": 0.028,
+            "max": 0.034416
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3866632222222224,
+            "median": 2.382917,
+            "p95": 2.439792,
+            "max": 2.457001
+          },
+          "round_means_ms": [
+            11.31540395,
+            11.355843483333333,
+            11.270399716666667
+          ]
+        },
+        "fused_2_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 7.772138033333333,
+            "median": 7.770584,
+            "p95": 7.828918,
+            "max": 7.867125
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 5.158258355555556,
+            "median": 5.157105,
+            "p95": 5.191667,
+            "max": 5.216459
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.582327861111111,
+            "median": 2.5752715,
+            "p95": 2.625583,
+            "max": 2.635792
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.027311394444444446,
+            "median": 0.027417,
+            "p95": 0.02975,
+            "max": 0.040541
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3759056,
+            "median": 2.367458,
+            "p95": 2.423167,
+            "max": 2.432209
+          },
+          "round_means_ms": [
+            7.762135466666667,
+            7.7670792,
+            7.787199433333333
+          ]
+        },
+        "fused_3_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 6.905659522222222,
+            "median": 6.904334,
+            "p95": 6.948084,
+            "max": 7.135626
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 4.273012666666666,
+            "median": 4.271167,
+            "p95": 4.311709,
+            "max": 4.487
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.5989625277777777,
+            "median": 2.600792,
+            "p95": 2.651542,
+            "max": 2.683625
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.026381272222222224,
+            "median": 0.02625,
+            "p95": 0.028584,
+            "max": 0.03675
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3915260333333332,
+            "median": 2.3944375,
+            "p95": 2.445333,
+            "max": 2.470709
+          },
+          "round_means_ms": [
+            6.886328483333333,
+            6.901072283333333,
+            6.9295778
+          ]
+        },
+        "fused_4_workers": {
+          "total_ms": {
+            "n": 180,
+            "mean": 6.745445372222222,
+            "median": 6.7299175,
+            "p95": 6.803125,
+            "max": 8.023751
+          },
+          "color_ms": {
+            "n": 180,
+            "mean": 0.0,
+            "median": 0.0,
+            "p95": 0.0,
+            "max": 0.0
+          },
+          "fused_ms": {
+            "n": 180,
+            "mean": 4.110392311111111,
+            "median": 4.06423,
+            "p95": 4.154793,
+            "max": 5.387084
+          },
+          "camera_ms": {
+            "n": 180,
+            "mean": 2.601751211111111,
+            "median": 2.600938,
+            "p95": 2.648917,
+            "max": 2.661459
+          },
+          "resize_ms": {
+            "n": 180,
+            "mean": 0.028636838888888887,
+            "median": 0.028583,
+            "p95": 0.030334,
+            "max": 0.0385
+          },
+          "phase_ms": {
+            "n": 180,
+            "mean": 2.3932938166666666,
+            "median": 2.391667,
+            "p95": 2.445042,
+            "max": 2.452042
+          },
+          "round_means_ms": [
+            6.771630616666667,
+            6.78637435,
+            6.67833115
+          ]
+        }
+      },
+      "registration_max_diff": {
+        "x": 0.0,
+        "y": 0.0,
+        "response": 0.0
+      },
+      "all_pixel_diffs_zero": true,
+      "frames_including_warmups_per_case": 198,
+      "unit_pass": true,
+      "commands": {
+        "build_script": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-fused-preprocess-20261209/final/build-wsl.sh",
+        "unit": "/tmp/nt-fused-unit-e0786bd",
+        "benchmark": "/tmp/nt-fused-bench-e0786bd /tmp/nt-camera-white-gray.ppm 60 3 8 streamed"
+      },
+      "local_artifacts": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-fused-preprocess-20261209/final"
+    }
+  },
+  "artifacts": {
+    "artifacts/a8-fused-preprocess-20261209/analyze.py": {
+      "sha256": "eb8daaaaf817af84276235eaaa406f03579e14722a89f2bcb371da23c9eec79d",
+      "bytes": 1080
+    },
+    "artifacts/a8-fused-preprocess-20261209/benchmark_fused_preprocess": {
+      "sha256": "f58da902c3f109c45e58feb3129b20609adba4ef083a6c1bebc9520f29da114e",
+      "bytes": 5005016
+    },
+    "artifacts/a8-fused-preprocess-20261209/build-wsl.sh": {
+      "sha256": "f55c405607c6eac4c236e794507c2b9e415b8a6cf010ad6a4d1d832a83783ac2",
+      "bytes": 1205
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/benchmark_fused_preprocess": {
+      "sha256": "8bbd984caf4f624b1b535569acce560452fbf9958db905ed32558829ca35a204",
+      "bytes": 5009256
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/build-wsl.sh": {
+      "sha256": "e0311e10afcf9c7eac8ab991320befac2761d0a50195f6f56fb7b0e97247973c",
+      "bytes": 1205
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/pod-final-state.log": {
+      "sha256": "f178c4b2a39f11fcd90f4f21836a882a28b46bac58ba220560ed687cc3a485e4",
+      "bytes": 204
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/pod-run.log": {
+      "sha256": "35369814b41fb755184e33c61b89c1a3e8460feef89eb31da41608e48be67053",
+      "bytes": 815
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/pod-unit.log": {
+      "sha256": "8715f19b2f2800fbc9a5aaa2fa2da953729ca5d8e19f50bd01119be657b1c90b",
+      "bytes": 307
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/pod.csv": {
+      "sha256": "f051d271412d19f3335c12cb471a5c1e93d646cf7a77e95e54d14f9800be5a2b",
+      "bytes": 113709
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/pod.stderr": {
+      "sha256": "526d522f2e16a7f29352e447dcdeb412ae2ee815ed516de13a49d4a7080e9387",
+      "bytes": 586
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/source.tar": {
+      "sha256": "ef77e13c3e3a375cb618cebafe23fc3da3fd528c9c7baa04a67cd0a32227b53b",
+      "bytes": 215040
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/test_fused_preprocess": {
+      "sha256": "6a532c1dd84a2fe3db8216f69ccca834c6e09d1d6265140762538a4ad504cee5",
+      "bytes": 4131648
+    },
+    "artifacts/a8-fused-preprocess-20261209/final/wsl-build.log": {
+      "sha256": "293ee87e70b055038bd95d57a8535335b380a42ec0cc4431f907cbd344769d24",
+      "bytes": 853
+    },
+    "artifacts/a8-fused-preprocess-20261209/host-final-tests.log": {
+      "sha256": "cad59083e5679cbef99a1fb8feb4dcf73848c683097cbcabf1d1bfb11c5b33dc",
+      "bytes": 297
+    },
+    "artifacts/a8-fused-preprocess-20261209/host-tests.log": {
+      "sha256": "6f44e81cb53ab76dbaf0f0b1af0e027bb8344c3175b1c890cfd4b4288a65ec13",
+      "bytes": 493
+    },
+    "artifacts/a8-fused-preprocess-20261209/host-v2-tests.log": {
+      "sha256": "6ec360473f5b53298e4f033f9d9f7d877f7d05d0314befbb726ce9552ace4dc8",
+      "bytes": 297
+    },
+    "artifacts/a8-fused-preprocess-20261209/host.csv": {
+      "sha256": "08ac6e8370b6b3e3ff6b2399a7c755fea0ec635c734781084309c0c4090ddc2d",
+      "bytes": 7800
+    },
+    "artifacts/a8-fused-preprocess-20261209/host.stderr": {
+      "sha256": "3900ce2dba50d1e67f292582b4c9722b910d9096fa7034592f39d649c277358f",
+      "bytes": 329
+    },
+    "artifacts/a8-fused-preprocess-20261209/input.ppm": {
+      "sha256": "19244ab89bc7dae0c1db9d03b9257af0be8d8c0cd46d1489eb12e0d7caa548d6",
+      "bytes": 24883217
+    },
+    "artifacts/a8-fused-preprocess-20261209/make_manifest.py": {
+      "sha256": "ff6f72a3d282cf581869f159997926f97b07f2e6a9b2ece63fdd71eb359162f3",
+      "bytes": 4982
+    },
+    "artifacts/a8-fused-preprocess-20261209/pod-run.log": {
+      "sha256": "a107370c2c4b206d5846a5ef5729fa284f7f7d2b8996ecaf5d722c8471b3386e",
+      "bytes": 799
+    },
+    "artifacts/a8-fused-preprocess-20261209/pod-unit.log": {
+      "sha256": "37316abedeab11e2823ce50ae89b6ab7ed6e95bdcbdd98cb1d87454675bbc5d1",
+      "bytes": 558
+    },
+    "artifacts/a8-fused-preprocess-20261209/pod.csv": {
+      "sha256": "29293567d2e77ebee3ef0de60cd29921eb47323514af0762e69d56505a7e6109",
+      "bytes": 113759
+    },
+    "artifacts/a8-fused-preprocess-20261209/pod.stderr": {
+      "sha256": "2e1ea1ceda3771907ba5d48dac6ff2aaaeed9186392ed0705fba600fdb6f276f",
+      "bytes": 570
+    },
+    "artifacts/a8-fused-preprocess-20261209/source.tar": {
+      "sha256": "67b54232395fa3b7f14b937cde67395a9530abd4e9533a9de31bfaba9f6c7c3e",
+      "bytes": 215040
+    },
+    "artifacts/a8-fused-preprocess-20261209/summary.json": {
+      "sha256": "f1d1293147afc4d01117763a7791d0c472af54a044e8ea5347c1a3b769f2465c",
+      "bytes": 5815
+    },
+    "artifacts/a8-fused-preprocess-20261209/test_fused_preprocess": {
+      "sha256": "401b5ef59edf8b18600824fd332ab8e52ba8f6260cc5b9d64fdb0c75cf6d3a57",
+      "bytes": 4131504
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/analyze.py": {
+      "sha256": "eb8daaaaf817af84276235eaaa406f03579e14722a89f2bcb371da23c9eec79d",
+      "bytes": 1080
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/benchmark_fused_preprocess": {
+      "sha256": "425d95c2e761a87b59eb3234928ded15b592b866c421aae0dd191b6ec2714251",
+      "bytes": 5009120
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/build-wsl.sh": {
+      "sha256": "93794ac302a3ad4e6a5e8b0202514a0be1aad692402faf117c7651cba45e4387",
+      "bytes": 1205
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/pod-run.log": {
+      "sha256": "0cfdedd9b19d9485b53d80bbd4128ca80296f02ee04d532366d4ecd4c5898832",
+      "bytes": 823
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/pod-unit.log": {
+      "sha256": "fc8bd279567277c8fead4e0321a5285b089d700d5d5418ea44e5ad44928b1359",
+      "bytes": 284
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/pod.csv": {
+      "sha256": "61291ca474cf4bd0b0a4333460b82a9ebd33968e1843c52b6a9159f09c699c6e",
+      "bytes": 113557
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/pod.stderr": {
+      "sha256": "fb40b9a9a068a454e843c0d510703423c1df67f67ab92f4beb62bfd11d853a01",
+      "bytes": 570
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/source.tar": {
+      "sha256": "ee324a966bcfe5e1b24650df5eefe7cefafd83c5f46efd092ca5c53bdf3019af",
+      "bytes": 215040
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/summary.json": {
+      "sha256": "c833feefc51b8a7dfc632d21b088ed7440950a52efcbcb6498c1e116deea8362",
+      "bytes": 5884
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/test_fused_preprocess": {
+      "sha256": "b6765cbe4927eddcd20093de0aec6f91ad72f2c8aaf4aff8652706cc18cb7cec",
+      "bytes": 4131512
+    },
+    "artifacts/a8-fused-preprocess-20261209/v2/wsl-build.log": {
+      "sha256": "22f8c9ff472f19467af2a2c005b8a07237d05c118ca5bd9251f5da65a3dd2e4b",
+      "bytes": 853
+    },
+    "artifacts/a8-fused-preprocess-20261209/wsl-build.log": {
+      "sha256": "d0817205100f233a2c005d6750d6502331ea45e16d5651c0e93b2f9919eaa6ec",
+      "bytes": 853
+    }
+  },
+  "decision": {
+    "default_kernel": "streamed",
+    "best_final_case": "fused_4_workers",
+    "saved_mean_ms": 0.9132586500000004,
+    "saved_percent": 11.924454155038784,
+    "thirty_fps_proven": false,
+    "reason": "Maintain pixel-identical independent candidate only; no stable gain from color-only relocation, tiled kernel did not improve 3/4 workers. Actual tracking callback remains untested."
+  }
+}

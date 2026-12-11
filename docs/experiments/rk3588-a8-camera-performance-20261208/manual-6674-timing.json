@@ -1,0 +1,124 @@
+{
+  "camera": {
+    "elapsed_ms": {
+      "n": 634,
+      "mean": 8.13331545741325,
+      "p50": 8.183,
+      "p95": 8.561,
+      "p99": 8.685,
+      "max": 12.476
+    },
+    "resize_ms": {
+      "n": 634,
+      "mean": 5.345099369085173,
+      "p50": 5.198,
+      "p95": 5.804,
+      "p99": 5.892,
+      "max": 9.402
+    },
+    "gray_ms": {
+      "n": 634,
+      "mean": 0.08298422712933753,
+      "p50": 0.08,
+      "p95": 0.098,
+      "p99": 0.107,
+      "max": 0.583
+    },
+    "prepare_ms": {
+      "n": 634,
+      "mean": 0.11527917981072555,
+      "p50": 0.108,
+      "p95": 0.155,
+      "p99": 0.167,
+      "max": 0.631
+    },
+    "phase_ms": {
+      "n": 634,
+      "mean": 2.585552050473186,
+      "p50": 2.519,
+      "p95": 3.01,
+      "p99": 3.073,
+      "max": 3.13
+    },
+    "dispatch_ms": {
+      "n": 634,
+      "mean": 8.389515772870663,
+      "p50": 8.325,
+      "p95": 8.963,
+      "p99": 9.227,
+      "max": 12.515
+    }
+  },
+  "episodes": [
+    {
+      "episode": "1",
+      "tracking_frames": 282,
+      "duration_s": 11.228695,
+      "fps": 25.02516988839754,
+      "callback_ms": {
+        "n": 282,
+        "mean": 31.952606382978722,
+        "p50": 32.068,
+        "p95": 33.309,
+        "p99": 33.87,
+        "max": 36.445
+      },
+      "interval_ms": {
+        "n": 281,
+        "mean": 39.95976868327402,
+        "p50": 39.403,
+        "p95": 41.943,
+        "p99": 52.744,
+        "max": 53.103
+      },
+      "interval_over50ms": 11,
+      "interval_over100ms": 0,
+      "returns": {
+        "1": 282
+      },
+      "init_ms": 178.709
+    },
+    {
+      "episode": "2",
+      "tracking_frames": 352,
+      "duration_s": 13.879625,
+      "fps": 25.288867674739052,
+      "callback_ms": {
+        "n": 352,
+        "mean": 31.590147727272726,
+        "p50": 31.671,
+        "p95": 33.036,
+        "p99": 34.248,
+        "max": 39.007
+      },
+      "interval_ms": {
+        "n": 351,
+        "mean": 39.543091168091166,
+        "p50": 38.948,
+        "p95": 41.994,
+        "p99": 52.464,
+        "max": 53.753
+      },
+      "interval_over50ms": 13,
+      "interval_over100ms": 0,
+      "returns": {
+        "1": 352
+      },
+      "init_ms": 158.672
+    }
+  ],
+  "files_sha256": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/manual-6674-snapshot/stderr.log": "19cd56a707cd5abbb9fa97e1435e0110f5adec8faddc79d7610eaefe02cb8f97",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/manual-6674-snapshot/inputs.sha256": "f07349a8938eac29356f778159a28c7c798613f4ccbad02bb9e886612fcb7e90",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/manual-6674-snapshot/runtime.txt": "a0f5291b0120a3311c31e80124805a2c9d607fd424eacfe32b7c658e9c23843b",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/manual-6674-snapshot/parameters.txt": "fd715b929e98c57ecce1662882a5dec604bfa3a1325b32aff20873f497f82c80",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/manual-6674-snapshot/stdout.log": "dc130048815116105831c870db4c8d06d6bc9dee9844dae8f0b232f4a4a4116d",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/manual-6674-snapshot/input-check.log": "1dd05fb446d9a5c7b01da0de760ad046c4b97250bea709aee42bc21088c191f9",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/manual-6674-snapshot/frames.csv": "24b77920ee6bddbe56b6a52ccc99aba61a859fdb302750a7fa76e17b4802fd06",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/manual-6674-snapshot/debug/events.log": "4b5556d92688139e938d2feffeae5fc42348dfe6f521f357f6443c0434c80fd0"
+  },
+  "boundary": "Snapshot after user reported test complete; app can continue idle UART logs. Tracking sample only; fps is callback begin cadence, no sensor frame IDs and no proof every unique sensor frame was consumed.",
+  "source_commit": "0db81a8124e771125d5e616d095029116b9c08c5",
+  "manual_user_feedback": "已测",
+  "effect_acceptance": "not reported"
+}

@@ -1,0 +1,266 @@
+{
+  "recorded_at": "2026-12-09T22:32:27+08:00",
+  "source_commit": "7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4",
+  "base_commit": "23199755d7fda819900405faf4369748f61c6e2a",
+  "consumed_experiment_source": "e0786bd3059304b78613c14c977dac100422ec38",
+  "branch": "codex/a8-fused-integrate-20261209",
+  "worktree": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking",
+  "pod_root": "/app/nanotrack_rk3588_fused4_20261209",
+  "wsl_root": "/home/wjm/a8-fused4-20261209",
+  "pod": "root@192.168.2.119 via wjm@192.168.1.101:2222",
+  "library_sha256": "fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040",
+  "program_sha256": "63468cbeaf44e555c9f73eb9d34c0dd2cb5d498df89e99f48feda2986a723c76",
+  "package_sha256": "b3aa17982b05343b0c052fc95150cf86a7b2f94a49a0a982317e3b1d8c063641",
+  "source_archive_sha256": "e3a5ae61d419dde63dbab62fa1c898cfadaed5b1308294aa23b3cc193cf8110c",
+  "model_baseline": "/app/nanotrack_rk3588_camera_overlap_ad50710_20261208 source ad507104acac99313f650db02ecd7b4055bc40b2 program 93694ed10c68e377294ee4a01aca88603615b6cf988b4bdab7622a9c0cfd9218",
+  "models_sha256": {
+    "models/nanotrack/template_backbone.rknn": "eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55",
+    "models/nanotrack/search_backbone.rknn": "d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee",
+    "models/nanotrack/head.rknn": "4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5",
+    "models/nanotrack/manifest.json": "3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261",
+    "models/detector/yolov8n-visdrone9-rk3588-fp16.rknn": "8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c",
+    "models/detector/detector-manifest.json": "ac2b536c3a46761138ecc67a2be865890b8bc0bbe2fb7195c2bb8b12d34049c9",
+    "models/detector/visdrone9.txt": "41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992"
+  },
+  "defaults": {
+    "AI_CAMERA_FUSED_PREPROCESS": 1,
+    "AI_CAMERA_MOTION": 1,
+    "AI_CAMERA_FAST_RESIZE": 1,
+    "AI_CAMERA_WORKER": 1,
+    "AI_CAMERA_OVERLAP": 1,
+    "AI_CONTROL_LIMIT": 0,
+    "AI_DEBUG_IMAGES": 0,
+    "AI_CORNER_CAPTURE": 0
+  },
+  "algorithm_pixels": "Full BGR8 and full-frame RGB/gray thumbnail exactly identical in tested cases; all 144 pixels retained per AREA cell; original registration windows/gates/units preserved",
+  "compiled_adapter_substitutions": "prepare-input.py reproduces only deployment config/log paths, version and source banner; cmp with actual compiled input passed",
+  "build": {
+    "command": "BUILD_JOBS=4 ./run.sh --platform A8 --no-install",
+    "script": "docs/deployments/rk3588-a8-fused4-20261209/build-wsl.sh",
+    "original_sdk_unchanged": true,
+    "compiler": "aarch64-buildroot-linux-gnu-g++ 10.3.0",
+    "opencv": "A8 SDK static OpenCV 3.4.15",
+    "warnings": "Existing enum-to-log-name and aggregate missing-field warnings retained; no new preprocessing warning reported"
+  },
+  "host_validation": {
+    "command": "cmake --build /tmp/nt-a8-latest-20261208-host -j4; ctest --test-dir /tmp/nt-a8-latest-20261208-host --output-on-failure",
+    "result": "31/31 PASS 10.86 s",
+    "actual_callback": "4K fused on/off INIT/DO/SEARCH/CANCEL/exception/reinit/IR contract exercised using fixture tracker/detector, not RKNN inference"
+  },
+  "pod_units": {
+    "command": "/tmp/nt-fused4-unit-7f9f559 && /tmp/nt-a8-preprocess-unit-7f9f559",
+    "result": "both PASS; synthetic input only, no camera or serial",
+    "binaries": {
+      "test_fused_preprocess": "b904c2b59c1fe82bb31c3376626fe40d90e6c5f76f2830efe4f2f2a1a4417c2f",
+      "test_a8_preprocess": "cf0ef4f6e340e43e8b52690c7bb5857850f3bbb6bf756751d48f12604a86f214"
+    }
+  },
+  "preflight": {
+    "result": "payload and models hashes PASS; ldd with launch LD_LIBRARY_PATH resolves all; loader --verify succeeded; fused=1 and fused=0 start-test --check CHECK OK; invalid fused setting rejected",
+    "first_attempt": "Initial ldd without launch LD_LIBRARY_PATH could not resolve librk_encoder/decoder; retained initial log and rechecked using /app/lib:/usr/lib matching launch environment. App was never started.",
+    "logs": [
+      "/app/nanotrack_rk3588_fused4_20261209/log/preflight-fused-1-limit-0-4790-10174",
+      "/app/nanotrack_rk3588_fused4_20261209/log/preflight-fused-0-limit-0-4790-10204"
+    ]
+  },
+  "runtime": {
+    "uname": "Linux ok3588 5.10.66 #10 SMP Mon Aug 19 17:01:40 CST 2024 aarch64",
+    "rknn_runtime_sha256": "9c5e43179e83f82b3ec1f2c2f9b520559af23ab76327aca63500db30d63d6910",
+    "driver_version": "not observed this turn; /sys/kernel/debug/rknpu/version unavailable; model startup pending human launch",
+    "stock_program_sha256": "46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70"
+  },
+  "tracking_program_started": false,
+  "stock_stopped_by_agent": false,
+  "production_handoff": false,
+  "human_acceptance": "pending; actual frame rate and tracking behavior not measured in this turn",
+  "logs_schema": {
+    "tracking_csv": 17,
+    "AI_CAMERA_preprocess_schema": 1
+  },
+  "artifacts": {
+    "artifacts/a8-fused4-20261209/app-input/build-wsl.sh": {
+      "sha256": "eae42e17e1dc1654b76eee8526d0a81fba6212821c3da6ab0bd8daac6a460a67",
+      "bytes": 1977
+    },
+    "artifacts/a8-fused4-20261209/app-input/diagnostic_trace.cpp": {
+      "sha256": "2e10606d5e565afc7522b30a1c984d642a8cb2f85f46d07f5bc57b76dbbbce98",
+      "bytes": 14263
+    },
+    "artifacts/a8-fused4-20261209/app-input/inputs.sha256": {
+      "sha256": "98ba4aa87abccbed5d8e87947d6345705522252b8924b455c350e549b98e741d",
+      "bytes": 332
+    },
+    "artifacts/a8-fused4-20261209/app-input/native-lib_impl.cpp": {
+      "sha256": "f4c751e80557d1295dd5d8f4de5a5093ac603e785082d367f0c01307ae1c6bea",
+      "bytes": 28149
+    },
+    "artifacts/a8-fused4-20261209/app-input/source.tar.gz": {
+      "sha256": "e3a5ae61d419dde63dbab62fa1c898cfadaed5b1308294aa23b3cc193cf8110c",
+      "bytes": 588935
+    },
+    "artifacts/a8-fused4-20261209/build.log": {
+      "sha256": "8ba2d02353854014e714334f7aae26182cb7d2d3f7252eae1625010685f6f148",
+      "bytes": 5707
+    },
+    "artifacts/a8-fused4-20261209/build.sha256": {
+      "sha256": "7034e3f185f6a06a5c2768cba8972d918426a8c268bd4c1e0abf523a7b150ff4",
+      "bytes": 213
+    },
+    "artifacts/a8-fused4-20261209/deploy/VERSION.txt": {
+      "sha256": "4ff360101d784bef9a03f035271d9f2cb95e3e118ae99384dfdf16e8c144f835",
+      "bytes": 254
+    },
+    "artifacts/a8-fused4-20261209/deploy/bin/viewlink_app": {
+      "sha256": "63468cbeaf44e555c9f73eb9d34c0dd2cb5d498df89e99f48feda2986a723c76",
+      "bytes": 18620280
+    },
+    "artifacts/a8-fused4-20261209/deploy/config/controller.conf": {
+      "sha256": "b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b",
+      "bytes": 5911
+    },
+    "artifacts/a8-fused4-20261209/deploy/config/production-deployment.conf": {
+      "sha256": "3f787c4f6e7eddcd8867410d7ddc4962e1bd0f210cb0d83cb7805eefaec34812",
+      "bytes": 455
+    },
+    "artifacts/a8-fused4-20261209/deploy/models.sha256": {
+      "sha256": "1ff2ad62b3ac7090bc650ff66d677b19a6d5249b89da4c6007abd71caabf5508",
+      "bytes": 718
+    },
+    "artifacts/a8-fused4-20261209/deploy/payload.sha256": {
+      "sha256": "48e02f920e757c126014fb2a9fec88a7d6cd7e65edcde2eea5550eb6b8f28f26",
+      "bytes": 759
+    },
+    "artifacts/a8-fused4-20261209/deploy/start-test.sh": {
+      "sha256": "d5a43d2dcf042ec35bf9bff3cd63ea51dc28a4e339dcae59258bbdf756cb1292",
+      "bytes": 8204
+    },
+    "artifacts/a8-fused4-20261209/deploy/stop-stock.sh": {
+      "sha256": "78a56b173e58df19c060103ea292f400db262b91286308edc3a78f746ad2dd6c",
+      "bytes": 954
+    },
+    "artifacts/a8-fused4-20261209/deploy/stop-test.sh": {
+      "sha256": "ed8d56382cda4666ea50976b6afa4d895456085d867ffdcbc727e49bdd5503d5",
+      "bytes": 559
+    },
+    "artifacts/a8-fused4-20261209/deploy/systemconf.seed.ini": {
+      "sha256": "48f90901238f46ceaa5dd7f60790ff41e37e33ded4996f25350fe75054b63803",
+      "bytes": 2891
+    },
+    "artifacts/a8-fused4-20261209/deploy/with-video-config": {
+      "sha256": "e060e6aa0f774ca50a2574a856c38cd1f400f904befe0e551ff02533cd612ec4",
+      "bytes": 13528
+    },
+    "artifacts/a8-fused4-20261209/fused4-package.tar.gz": {
+      "sha256": "b3aa17982b05343b0c052fc95150cf86a7b2f94a49a0a982317e3b1d8c063641",
+      "bytes": 5870323
+    },
+    "artifacts/a8-fused4-20261209/host-build.log": {
+      "sha256": "cafd73b721f3c9620fa3332990a94bd8ad4869d6977494bde70db8b1ece4de51",
+      "bytes": 6144
+    },
+    "artifacts/a8-fused4-20261209/host-ctest.log": {
+      "sha256": "1df36065eccc0d45da9c6d1dbfaacfb00a5386eb5e9cbddd152201a4e8b4d4a8",
+      "bytes": 3466
+    },
+    "artifacts/a8-fused4-20261209/install-pod-initial.sh": {
+      "sha256": "e6ed369edef9f94ea73fcb61e5317235f71a35e4d0daa27b632fbb140a8841e4",
+      "bytes": 1127
+    },
+    "artifacts/a8-fused4-20261209/install-pod.sh": {
+      "sha256": "85a7ae029508c919afa99e0657450620b9abcc2494df427451d6a4260f3d7f12",
+      "bytes": 1168
+    },
+    "artifacts/a8-fused4-20261209/original-before.sha256": {
+      "sha256": "6fcab9edc2630e594db70bd8acdf7e0b45cf8e6c4d2060bdc2f947475756e62a",
+      "bytes": 445
+    },
+    "artifacts/a8-fused4-20261209/original-unchanged.log": {
+      "sha256": "aa948378f8d0807f7309f19db72e67d95921c61537059eb2b25fb2003ff7c6e2",
+      "bytes": 135
+    },
+    "artifacts/a8-fused4-20261209/pod-final-identity.log": {
+      "sha256": "1e0366c4a0958aafbb9fc11262b1c25f956c95fa7159fc310d0b486bff8f4dba",
+      "bytes": 639
+    },
+    "artifacts/a8-fused4-20261209/pod-input-recheck.log": {
+      "sha256": "f170ee2b65c30256c4bae0b731e930a218ed43389e8ef09563e5491f48a5e9b8",
+      "bytes": 623
+    },
+    "artifacts/a8-fused4-20261209/pod-install-preflight.log": {
+      "sha256": "4c6630254ef4be3db7941f91088cee40cddf8a5df1aea6909310b92900866f00",
+      "bytes": 3204
+    },
+    "artifacts/a8-fused4-20261209/pod-preflight-launch-env.log": {
+      "sha256": "af96ae4fb430dd2634a1b9f13c048a74a8ff787b4dc06f9a505793974637368c",
+      "bytes": 4478
+    },
+    "artifacts/a8-fused4-20261209/pod-units.log": {
+      "sha256": "bbfdd24b2d9600b104f0d438d36dc9b378dbfbe5e014b7e04daad16967f520eb",
+      "bytes": 422
+    },
+    "artifacts/a8-fused4-20261209/preflight-pod.sh": {
+      "sha256": "f73c889f3f9169751a40561c62831cb6912f032a73a8fb2df5d79b45ba497ecc",
+      "bytes": 777
+    },
+    "artifacts/a8-fused4-20261209/test_a8_preprocess": {
+      "sha256": "cf0ef4f6e340e43e8b52690c7bb5857850f3bbb6bf756751d48f12604a86f214",
+      "bytes": 5011144
+    },
+    "artifacts/a8-fused4-20261209/test_fused_preprocess": {
+      "sha256": "b904c2b59c1fe82bb31c3376626fe40d90e6c5f76f2830efe4f2f2a1a4417c2f",
+      "bytes": 4131696
+    },
+    "artifacts/a8-fused4-20261209/viewlink_app": {
+      "sha256": "63468cbeaf44e555c9f73eb9d34c0dd2cb5d498df89e99f48feda2986a723c76",
+      "bytes": 18620280
+    },
+    "artifacts/a8-fused4-20261209/wsl-build-driver.log": {
+      "sha256": "385ed5e1494a8984ef15c27c4ae7a95cd005b5ab1825872e17108b0298ec3438",
+      "bytes": 305
+    },
+    "artifacts/a8-fused4-20261209/wsl-units.log": {
+      "sha256": "87cba61a43e8608a74c441e70c5508e21741631777fcf29d2ca754bdcfba8f7b",
+      "bytes": 231
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/README.md": {
+      "sha256": "85c09cefe795f69ccb63e39b58346e3a95e922a88dd0bdcd189dc123829d1b03",
+      "bytes": 2726
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/build-units-wsl.sh": {
+      "sha256": "6a6a532946d14e45f463aa950c07f2f630c2b90e898add2a76e78d6a8ac4df5d",
+      "bytes": 746
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/build-wsl.sh": {
+      "sha256": "eae42e17e1dc1654b76eee8526d0a81fba6212821c3da6ab0bd8daac6a460a67",
+      "bytes": 1977
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/controller.conf": {
+      "sha256": "b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b",
+      "bytes": 5911
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/prepare-input.py": {
+      "sha256": "61f6d4eaa311c24b0511c744f17b01ba4eb4491bac4e71cdede2d2eedd423950",
+      "bytes": 1163
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/production-deployment.conf": {
+      "sha256": "3f787c4f6e7eddcd8867410d7ddc4962e1bd0f210cb0d83cb7805eefaec34812",
+      "bytes": 455
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/start-test.sh": {
+      "sha256": "d5a43d2dcf042ec35bf9bff3cd63ea51dc28a4e339dcae59258bbdf756cb1292",
+      "bytes": 8204
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/start-test.sh.in": {
+      "sha256": "abcaeb7af62fc2d2f2259ec9a64d9bc50408656e861194523a5bf5d25876d0c5",
+      "bytes": 8166
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/stop-stock.sh": {
+      "sha256": "78a56b173e58df19c060103ea292f400db262b91286308edc3a78f746ad2dd6c",
+      "bytes": 954
+    },
+    "docs/deployments/rk3588-a8-fused4-20261209/stop-test.sh": {
+      "sha256": "ed8d56382cda4666ea50976b6afa4d895456085d867ffdcbc727e49bdd5503d5",
+      "bytes": 559
+    }
+  }
+}

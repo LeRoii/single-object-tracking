@@ -1,10 +1,233 @@
 # 生产交叉编译任务进度
 
-- 任务状态：`a8_camera_adapter_integrated_main_host_pass_not_deployed`
-- 最近核对：`2026-11-29T23:29:46+08:00`
-- 核对分支/工作树：`codex/a8-camera-seed-validity` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
-- 核对基线及实际消费：`main@69edd22b6e23ee42466729a013d58fae9d7da3df`；本节与源码/测试同一结果提交，提交身份由 Git 查询。
-- 责任边界：用户授权将 A8 源码接线合入本地 main，暂不部署；无新的生产 handoff。
+- 任务状态：`a8_fused4_human_timing_observed_main_integration_authorized`
+- 最近核对：`2026-12-09T22:40:49+08:00`
+- 核对分支/工作树：`codex/a8-fused-integrate-20261209` / `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking`
+- 实际部署/测试源码：`7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4`；用户本轮授权将当前改动合入main并推送，main整合目标为本记录所在提交，实际远端身份以推送后ls-remote为准。
+- 责任边界：11673人工短测观察到28.07FPS，尚未稳定30FPS；合并代码不等于正式生产或目标身份验收。未重新部署/启停吊舱程序，协调契约保持原裁决。
+
+## 2026-12-09T22:40:49+08:00 11673人工测试记录及main合并授权
+
+- 实际消费源码7f9f559、部署记录a009fc70285bb243adf7070c272cda5f3841cca0，程序SHA63468cbeaf44e555c9f73eb9d34c0dd2cb5d498df89e99f48feda2986a723c76。用户明确表示已测后要求合并并推送；不将状态日志当目标身份验收。原始13文件已从吊舱只读取回并逐项核对哈希，比较用7512八项日志身份再次匹配。
+- 测试目录/app/nanotrack_rk3588_fused4_20261209/log/manual-fused-1-limit-0-5034-11673，357 DO_TRACK及3 INIT，全部TRACKING/UNKNOWN，357次配准有效、fused_used=1、workers=4、亲和错误0。三段27.62/28.51/27.97FPS，按段内起点间隔汇总28.074FPS；回调均27.845ms，预处理8.523ms（合并5.598、后续配准派发2.925），runtime18.325ms。间隔均35.620ms，回调外7.772ms，2个间隔>50ms、0个>100ms。没有AI异常，宿主canvas告警与旧版本都存在；未由进程缺席推断异常退出。
+- 相较7512：26.370->28.074FPS（+6.46%），完整回调29.847->27.845ms（-2.002），预处理10.485->8.523ms（-1.962），runtime18.359->18.325ms基本不变。三个初始化172.114/157.315/142.011ms单列，不混入正常帧。每段仅约3.7~4.8秒、非同场景开关配对，不证明全部场景30FPS或身份保持。
+- 汇总与日志身份保存docs/deployments/rk3588-a8-fused4-20261209/manual-11673-timing.json；原始数据位于artifacts/a8-fused4-20261209/manual-11673。src跟踪核心相对main@3eef0b599782bc428dc91161f470824744635f5a无差异；当前改动为相机预处理、A8接线/默认关闭的取证设施、独立实验/回归和文档，裁剪一致性实验未接入运行路径。
+- main工作树/home/u20/single-object-tracking/.worktrees/occlusion-main-integration起始干净、HEAD3eef0b5；当前分支以其为祖先，可快进整合。主机31/31及同源ARM两项单测证据保持有效，7f9f559之后仅文档，合并后将再次核对源树身份，不把文档改动误报为新程序验证。远端核对/快进及非强制推送结果记录于本次终端证据。
+
+### Handoff
+
+- 协调/Debug接收本提交和7f9f559对应A8源码/测试身份。用户授权main合并与推送，不包含Debug同步；未修改STATUS/integration-contract。后续消费main时仍核对实际head、模型和已部署63468cbe程序，main代码同步不会自动替换板端程序。
+- 实际调用频率已升至约28FPS，剩余约2.3ms平均间隔缺口及波动仍待优化。性能分析使用preprocessing_ms而非合并模式的camera elapsed_ms，并结合完整callback_us；没有更改相位门限、跟踪阈值、控制输出或A8库。
+
+## 2026-12-09T22:33:10+08:00 四线程合并预处理A8候选安装完成，等待用户启动
+
+- 实际消费7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4；归档SHA e3a5ae61d419dde63dbab62fa1c898cfadaed5b1308294aa23b3cc193cf8110c。WSL1.101隔离目录/home/wjm/a8-fused4-20261209/sdk执行BUILD_JOBS=4 ./run.sh --platform A8 --no-install成功。宿主库fec1c432...，原SDK关键源码/旧构建/库五项前后校验全部OK。部署副本仅替换配置/日志路径及身份文本，prepare-input.py与实际编译输入cmp相同；诊断封装2e10606d...复用已核验版本。
+- 新viewlink_app SHA63468cbeaf44e555c9f73eb9d34c0dd2cb5d498df89e99f48feda2986a723c76，包SHAb3aa17982b05343b0c052fc95150cf86a7b2f94a49a0a982317e3b1d8c063641。安装根/app/nanotrack_rk3588_fused4_20261209。七项模型从逐项重新核验的ad50710目录复制，model清单1ff2ad62...一致；controller b02c85cd...不变，部署配置3f787c4f...仅改根目录。
+- 主机31/31通过；同源ARM test_fused_preprocess（b904c2b5...）及test_a8_preprocess（cf0ef4f6...）在吊舱执行均PASS，验证像素、位移、断帧、取消、异常重试、模式/分辨率切换和回退；仅合成输入，不调用摄像头/串口或RKNN。源程序保留原路径开关，AI_CAMERA_FUSED_PREPROCESS默认1，4个streamed worker；为0回原同帧重叠路径。CONTROL_LIMIT/DEBUG_IMAGES/CORNER_CAPTURE均0。
+- payload/models校验通过；初次裸ldd因未设置/app/lib显示两个编解码库缺失，保留初始记录，按启动相同LD_LIBRARY_PATH=/app/lib:/usr/lib复查后全部解析，loader --verify成功。开启/关闭合并的start-test --check均CHECK OK，日志分别preflight-fused-1-limit-0-4790-10174及preflight-fused-0-limit-0-4790-10204；非法开关拒绝。脚本SHAd5a43d2d...与本地一致，最终PREFLIGHT_EXIT=0。
+- /app/bin/viewlink_app仍46325de3...，rknn runtime仍9c5e4317...；预检前后无viewlink进程，未启动/停止应用或改自启动。RKNN驱动debug路径不存在，未将历史驱动版本当本次观测；模型实际加载和完整回调表现等待用户启动。
+- 完整源码、输入/输出路径、库/模型/程序/配置/脚本/日志哈希、命令、环境及边界见docs/deployments/rk3588-a8-fused4-20261209/deployment.json。原始构建和验证材料保留artifacts/a8-fused4-20261209。手动启动/停止和原路径对照命令见同目录README。
+
+### Handoff
+
+- 协调/Debug接收7f9f559及本部署记录。用户下一步运行候选并点选，之后应联合AI_CAMERA的fused_used/preprocessing_ms、events callback_us/起点间隔与跟踪CSV分析；合并阶段时间不再含于相机elapsed_ms，不能错算或重复相加。CSV17未改，文本preprocess_schema=1。
+- 本候选仅为人工实际帧率和跟踪测试；尚无30FPS或效果验收，不升级生产契约。STATUS/integration-contract未改，未合main或推送。若回归，停候选后AI_CAMERA_FUSED_PREPROCESS=0使用同一程序对照，无需替换宿主库。
+
+## 2026-12-09T22:26:56+08:00 用户授权合并4线程接入A8并部署独立候选
+
+- 基线23199755d7fda819900405faf4369748f61c6e2a干净，新分支codex/a8-fused-integrate-20261209，工作树同上。实际消费本任务e0786bd算子及2319975结果，原始工件39项哈希已复核；上游291e62d/6b927bc/742b1f2/23ec614未变，无新增上游算法消费。用户本轮明确授权编译部署供人工测试，延续此前免开发板验证范围；这是独立候选，不是正式生产handoff。
+- 精确合并算子迁至公共include；A8固定streamed四线程，新增AI_CAMERA_FUSED_PREPROCESS默认1、为0完全走原重叠路径。禁用相机/工作线程/精确缩图或非4K时走旧路径。预生成小图直接进入原灰度/相位，原始尺寸仍用于位移缩放/连续性；无新采样/降精度或跟踪门变化。
+- 主机cmake构建及完整CTest31/31 PASS 10.86s，实际C回调在4K合并开/关都覆盖初始化/跟踪/异常/取消/重选/搜索返回值。独立预处理回归覆盖逐像素/位移/epoch/断帧/时间逆序/分辨率切换/旧新路径切换/关闭前提/异常清理，全部通过。
+- AI_CAMERA文本新增preprocess_schema=1及fused_requested/used/workers/ms、preprocessing_ms、fused_affinity_error；CSV17不变。存图/四角取证默认关闭，算法限幅0。输入/模型/控制配置继续使用ad50710已部署候选，程序93694ed及模型清单已读取，部署前逐项重新验证。
+- 下一步以本提交精确源码在WSL1.101隔离交叉编译，ARM单测、库/模型/载荷/启动脚本静态预检，安装到/app/nanotrack_rk3588_fused4_20261209；用户手动启动，不代替用户测试。配置、脚本模板及日志约定在docs/deployments/rk3588-a8-fused4-20261209。
+
+### Handoff
+
+- 协调/Debug接收本接入提交及后续部署身份；保持状态/契约原裁决，不自动标生产交付。实际帧率/跟踪效果待人工测试，不能把独立算子0.7~0.9ms收益当完整回调收益。本轮不合main/push。
+
+## 2026-12-09T22:16:25+08:00 整幅合并预处理独立验证完成，4线程节省约0.7~0.9ms
+
+- 最终消费e0786bd3059304b78613c14c977dac100422ec38，源码包ef77e13c3e3a375cb618cebafe23fc3da3fd528c9c7baa04a67cd0a32227b53b。独立unit SHA6a532c1dd84a2fe3db8216f69ccca834c6e09d1d6265140762538a4ad504cee5，benchmark SHA8bbd984caf4f624b1b535569acce560452fbf9958db905ed32558829ca35a204。编译机1.101，吊舱2.119，OpenCV3.4.15、GCC10.3 -O2；未链接libviewlink/RKNN、未加载模型。
+- 主机相关3/3通过，最终扩展两种内核单测通过；ARM streamed/tiled×1..4线程，随机/极值/全部累加值/stride/回退/别名/输入保留/调用者亲和性全部通过。三版各198帧×6方案的BGR/小RGB/灰度逐像素一致，配准valid/epoch一致、CSV记录的累计x/y/response差0。输入是已获授权2:38单帧放大4K并生成平移序列，不能当真实传感器回放或跟踪效果证明。
+- 最终180计时帧/方案：原重叠7.659ms（P95 8.514）；仅颜色移大核7.237ms（P95 7.593）；合并1/2/3/4线程11.314/7.772/6.906/6.745ms，4线程P95 6.803。最终4线程节省0.913ms/11.9%，首版节省0.727ms/9.7%。仅移颜色在三组有快有慢，未见稳定收益；分块版多线程较慢，最终保留两种内核并默认streamed。
+- 计时包含完整4K BGR写出、整幅AREA/灰度/相位及线程等待；不含输入生成、校验/写日志、跟踪/NPU/宿主开销。当前独立基准不能直接代入现场10.485ms配准重叠区间；约0.9ms收益不足以证明现场约4.6ms缺口已消除，未宣称30FPS。
+- 原始数据路径artifacts/a8-fused-preprocess-20261209，最终CSV final/pod.csv SHA f051d271412d19f3335c12cb471a5c1e93d646cf7a77e95e54d14f9800be5a2b，stderr SHA526d522f2e16a7f29352e447dcdeb412ae2ee815ed516de13a49d4a7080e9387。全部提交/输入/编译/库/二进制/日志哈希、命令、分段统计和环境见docs/experiments/rk3588-a8-fused-preprocess-20261209/results.json及README。
+- 最后只读核对viewlink_app无进程，stock SHA46325de3...与原有证据一致。未改A8适配源码、宿主库、算法输入、配置/模型、跟踪门槛；未部署/启停跟踪程序、未合main/push。四上游头291e62d/6b927bc/742b1f2/23ec614复核未变，无新结果消费。
+
+### Handoff
+
+- 协调/Debug需接收e0786bd及本结果记录：独立合并4线程具备像素等价与小幅实测提速证据，但A8实际回调/NPU竞争和30FPS仍未验证；不得自动升级为生产交付或覆盖已部署程序。后续若用户授权接入，保留原路径开关，先测实际完整回调及分位耗时，不更改配准门或算法输入。STATUS与integration-contract不改。
+
+## 2026-12-09T22:13:09+08:00 第二版未胜出，保留两种独立内核并默认首版
+
+- 实际消费7a4662460789319d8908181ae7fc9ce19c7d0b50；ARM单测与198帧×6方案逐像素和配准一致性全部通过。第二版原路径7.404ms；颜色移大核7.381ms；合并1/2/3/4线程9.587/7.173/7.002/7.029ms。相比首版，寄存器分块只改善低线程数，3/4线程未改善，保留原始证据，不把理论读写减少当实测提速。
+- 最终实验代码保留streamed/tiled开关，默认较快的首版streamed；主机/ARM单测扩展为两种内核×1..4线程。新工具仅用于固定最终代码身份的复核，不接入A8或部署跟踪程序。结果CSV SHA61291ca474cf4bd0b0a4333460b82a9ebd33968e1843c52b6a9159f09c699c6e，见artifacts/a8-fused-preprocess-20261209/v2。
+
+### Handoff
+
+- 当前证据支持首版4线程约0.7ms独立提速，远未证明完整回调30FPS。协调/Debug应保留两版结果与测量边界；后续如授权接入，再验证跟踪/NPU竞争与宿主回调，不同时修改算法输入或配准规则。
+
+## 2026-12-09T22:09:30+08:00 首版实测后优化寄存器累加，准备同条件复测
+
+- 实际消费e5d3d44c00d9af574843c6693bfa4e75acd23cc5，归档67b54232...。吊舱NEON单测通过；198帧×6方案（含预热）完整BGR/小图/灰度一致，配准<=1e-8px；三轮180计时帧/方案。原有重叠7.467ms；仅颜色移大核7.557ms；合并1/2/3/4线程10.947/7.636/6.852/6.740ms。仅CPU独立工具，无跟踪/NPU竞争，不能替代现场10.485ms基准。
+- 首版工具unit401b5ef5...、benchmark f58da902...；结果CSV SHA29293567d2e77ebee3ef0de60cd29921eb47323514af0762e69d56505a7e6109，路径artifacts/a8-fused-preprocess-20261209/pod.csv。全部现有原始日志保留。
+- 因收益不足，第二版只把ARM内核的纵向累加从逐行缓存读写改为48x12分块寄存器累加；仍每144像素完整AREA、原舍入和原灰度/相位。主机再次验证后将重新编译、NEON像素验证和同条件测时。跟踪程序未修改/部署/启停。
+
+### Handoff
+
+- 继续保持独立实验身份；首版收益不足以宣称30FPS，不推荐单独移动颜色转换。第二版未完成ARM实测前不可作为候选交付。没有消费他任务新结果或修改协调文件。
+
+## 2026-12-09T22:05:01+08:00 整幅预处理合并与大核线程独立实验
+
+- 用户授权先做第1/2项，保持整幅配准及算法输入不变，先不部署跟踪程序。基线a32ab135c4b31c5646c563d785eee5323ab61ca7干净，新分支codex/a8-fused-preprocess-20261209，工作树同上；未消费新上游结果，生产handoff仍不可用。
+- 只增加独立fused预处理/benchmark/测试和CMake入口。完整4K RGB->BGR与12x12 AREA合并源图扫描，持久1..4大核线程对照；另保留仅把现有颜色转换移至大核的方案。A8适配与跟踪逻辑不改。
+- 主机像素单测通过，覆盖全部累加值/stride/极值/别名/回退/输入保留/亲和性；18帧6方案的完整BGR、RGB小图、灰度逐像素一致，配准结果<=1e-8px。主机结果不代表ARM NEON或吊舱性能。实测输入为已授权2:38帧的4K放大图，哈希19244ab8...，不是原生4K序列。
+- 下一步仅独立工具交叉编译、吊舱NEON单测与同输入六方案计时；不部署/启停viewlink，不访问摄像头/串口，不合main/推送。实验说明在docs/experiments/rk3588-a8-fused-preprocess-20261209/README.md。
+
+### Handoff
+
+- 协调/Debug接收本实验提交及随后测时记录；这是未接入A8的优化候选，不是板端交付。STATUS/契约保持原样；当前尚无30FPS证据，不把独立CPU提速直接当整机效果。
+
+## 2026-12-09T21:48:25+08:00 四角一致性离线实测完成：可挡误报，但未证明总体提速
+
+- 实际消费本任务9668e92d1e3f62e7320f0ca8d278b672c00438a3；源码包d32ee6106b83ff0ee4c1e0c1f4a3c3709c937ccf1772aef0af32cbba9debfb15。WSL1.101独立编译工具replay SHA546d2f7927203e9a0f6b69594eba7b554af40dec5bf5044f12e5d72d9610cc76，unit SHA c82f54c2fee152de6fdb1b176efa00174a5debf781812ea65b83b6881738f830。未修改A8适配源码、SDK、宿主库、viewlink或模型。
+- 主机4/4相关CTest、吊舱合成单测exit0。主机与吊舱对441张图像436连续帧对各3轮，两票采用226（51.8%）、三票103（23.6%），其余整幅回退；>=30px运动子集102对仅13/0对采用裁剪。各轮选择稳定，主机/吊舱无判定差；独立整幅重算与415条可比日志最大差<1e-8px。输入442项（图像+capture.csv）远端与本地哈希匹配，未跨缺帧/点选边界比较。
+- RK3588独立CPU4、OpenCV8线程、-O2：原整幅小图配准2.555ms；两票总5.003ms（纹理0.371、角落3.393、回退1.238），p95 8.380ms；三票总4.783ms、p95 10.749ms。全部是内存中已缩小灰度图，磁盘、原始4K取图/缩图/转灰度、回调/模型不在计时内，不宣称30FPS或端到端提速。设备无viewlink进程，未启动/停止应用或访问摄像头/串口。
+- frame34/441典型假零位移由纹理门触发整幅回退，546由无一致票回退。已采用帧单步相对整幅最大差两票16.04px、三票4.12px；累计相对差两票最高94.09px、三票10.27px。无人工真值，不能把接近整幅当真实准确率。回退越多当然越接近参照，当前两票累计漂移仍需处理；三票快速段全回退，性能收益不足以支持直接接入。
+- 数据与结果身份、程序/日志哈希、完整命令及边界见 `docs/experiments/rk3588-a8-corner-consensus-20261209/results.json`，原CSV留在artifacts/a8-corner-consensus-20261209。pod.csv SHA60e3c2607ee17e156d665db8ff946b3c56ca13761496e09552b32ba77dffba9f。未继续调参数凑通过结果。
+
+### Handoff
+
+- 协调/Debug接收9668e92及本结果记录，只作离线实验：误报防护有证据，累计位移和端到端性能尚不支持替换。没有A8接线/新viewlink部署、没有main合并/推送，STATUS/生产契约不改。若后续继续，需要解决累计位置漂移并取得原始4K预处理计时；不能把本轮灰度小图计时当整条链路收益。
+
+## 2026-12-09T21:43:11+08:00 四角多区域一致性离线候选
+
+- 用户授权先用本次保存图像试较大区域裁剪+纹理选择+多区域一致性+整幅回退，未授权新viewlink部署。基线45477ad干净，分支 `codex/a8-corner-consensus-offline-20261209`，工作树同上；上游291e62d/6b927bc/742b1f2/23ec614未变，未消费新上游结果。实际消费17d8b9b候选manual6074的441图像+9日志，450项与远端哈希重新一致。
+- 新增仅离线工具/测试，两票与三票固定对照：结构张量最小特征值>=4、方向比率>=0.05；候选response>=0.25、NCC>=0.85、相互差<=12原图像素，最多三角；不足时原整幅门回退。无整幅答案参与裁剪投票，不接A8/不改控制。具体规则/命令和局限见docs/experiments/rk3588-a8-corner-consensus-20261209/README.md。源码与本节同提交，结果身份从Git查询。
+- 主机相关4/4回归通过，合成平移/无纹理/冲突/全无效/输入保留通过；441图像436连续帧对×3轮，初步两票采用226帧、三票103帧，已采用裁剪相对整幅均无>20像素偏差；不是人工真值。最终-O2结果另存，不能混用默认优化级别历史计时。
+- 现有图像已是配准灰度输入，测时仅覆盖内存中小图纹理/配准/回退，不包含4K缩图/灰度/跟踪或取证IO。WSL1.101可达，库fec1c432校验一致，吊舱图像仍在且没有viewlink进程；下一步仅独立工具交叉构建和实际RK3588小图计时，不启动/停止跟踪程序，不部署算法候选。
+
+### Handoff
+
+- 协调/Debug接收本提交的离线实验及数据身份；参数是实验候选，不是生产批准。不得把主机相对整幅一致当真值准确率，也不得把预缩小灰度图耗时当4K端到端收益；保留生产契约/STATUS不变，不合main/推送。
+
+## 2026-12-09T21:25:56+08:00 四角取证候选独立安装完成，等待用户点选
+
+- 实际消费本任务提交17d8b9b2d2c9004e95311cbb76955fac1ff0a688，源码归档SHA-256 `07967c60b27ce3e315733147155c644e559c39f9f8d7378d59f1d38f556b7904`；WSL改为用户指定1.101:2222。独立目录 `/home/wjm/a8-corner-capture-17d8b9b-20261209/sdk` 执行 `BUILD_JOBS=4 ./run.sh --platform A8 --no-install` 成功。原SDK关键源码、库和旧构建哈希前后不变。
+- 新程序SHA-256 `c21ead0bc44c2cfb8370fad4897685a44c8278123003cb1e5144fbdaa8a391c5`，包 `db99a9ee722d5d30b556b4255476acadd0399c1c49a04dfd270fa4390bf5223f`。吊舱独立目录 `/app/nanotrack_rk3588_corner_capture_17d8b9b_20261209`；七项模型从逐项重新校验的第二版目录复制，控制配置b02c85cd不变。默认CORNER_CAPTURE1，原整幅相机/重叠/线程开启，CONTROL_LIMIT0、旧DEBUG_IMAGES0。
+- 同SDK编译的独立test_corner_capture哈希76bcfc4eb985612e20f98c6882e3c92ca0d1ce38c5c35b4a66b54aec1e9095be，吊舱运行exit0；验证合成输入拷贝/存图/限额，无摄像头/串口访问。终端单帧复制6.027ms不是稳态回调结果，未据此声称取证无开销；用户测试后必须比较频率及丢弃记录。完整日志在artifacts/a8-corner-capture-20261209/pod-unit.log（仅stdout，诊断stderr保留于工具输出）。
+- 上传包/payload/模型哈希全通过、ldd无缺失、loader --verify退出0、start-test --check为CHECK OK，预检目录log/preflight-limit-0-814-3897。stock PID1540及46325de3哈希保留，未启动候选或发送跟踪命令。全部输入/输出/模型/配置/日志路径和哈希见 `docs/deployments/rk3588-a8-corner-capture-17d8b9b-20261209/deployment.json`。
+
+### Handoff
+
+- 协调/Debug接收17d8b9b及本部署记录提交，独立取证候选静态预检和合成图单测通过，实际图像/帧率/快速回中共同内容待用户验证。按新README启动、四方向点选、取消后等2秒停止；新capture.csv schema1需与AI_CORNER丢弃标记和原tracking CSV17联合分析。没有更改STATUS/契约，没有合main或push。
+
+## 2026-12-09T21:21:40+08:00 四角裁剪旁路取证：主机28/28通过，准备独立编译
+
+- 用户授权添加四角两种尺寸测试日志/图像并编译安装，用户手动点选。基线本任务48b5743（源码ad50710），干净工作树切到 `codex/a8-corner-capture-20261209`；四上游头仍291e62d/6b927bc/742b1f2/23ec614，未消费新上游候选。当前源码与本节同提交；生产契约仍不可用。
+- 原整幅配准保持控制路径。为避免实时八次phase额外负载，改为同步只复制所需RGB区域/已有整幅小图，异步保存两种裁剪的灰度输入，离线计算八组位移。新增AI_CORNER_CAPTURE默认0，实验启动设1；6次点选×前6秒/180输入、3槽、640MiB字节上限。逐帧记录复制/漏存/时间，CSV只列完成文件，PGM不调用JPEG库，header时间不污染测量像素。具体布局、字段和测量边界见 `docs/experiments/rk3588-a8-corner-capture-20261209/README.md`。
+- 主机构建+CTest28/28 PASS 20.23s。覆盖缓冲所有权/非连续输入/四角像素和比例/限额/已知位移/共同区域NCC，无效或跨漏存帧不能当相邻帧比较。完整命令、程序和日志哈希在host-validation.json；不将主机测试当板端实测。
+- 用户提供新WSL地址1.101后已连通，核对吊舱基线程序93694ed一致；原版PID1540运行、/app可用4.2GiB。没有停止程序或启动候选，下一步独立SDK构建、哈希预检，再给人工命令。
+
+### Handoff
+
+- 协调/Debug接收本次源码提交及取证schema1约定；生产CSV仍17，未知/已知目标逻辑和控制不变，不合main/推送。候选只为判断裁剪的相邻帧共同内容；不能用整幅配准估算重叠比例充当真值，不能用点选画面边缘证明物理最大转速。
+
+## 2026-12-08T23:57:13+08:00 第二版人工回调验证完成：约26.4FPS，未达30FPS
+
+- 用户手动启动并回复已测，实际程序哈希与93694ed候选一致，参数OVERLAP/WORKER/FAST_RESIZE/CAMERA均1，CONTROL_LIMIT/DEBUG_IMAGES均0。日志 `manual-limit-0-1579-7512`；三次点选分别161/275/116跟踪回调，6.05/10.42/4.34秒，26.430/26.285/26.492FPS。552次回调均值29.85ms，间隔约37.9ms，最大51.85ms，无超过100ms间隔。第一版约25FPS、31.8ms，仅不同现场运行对比，不是同输入配对A/B。
+- 相机内部均值10.401ms（resize7.522、phase2.659），含派发/颜色转换重叠区间10.485ms；runtime18.359ms、tracker18.194ms。重叠期间资源竞争使相机单项比第一版8.13ms慢，完整回调仍约快2ms；两阶段已重叠，不能额外再叠加颜色转换时间。回调外约8ms仍存在，不能认为逐帧30FPS已经恢复。
+- 555行含3次初始化全部TRACKING/UNKNOWN；552次配准有效、REGISTERED、线程亲和错误0，全部返回true。实例关联guide全部未应用，本次不能验证可识别目标补偿效果或目标身份准确率。日志有宿主canvas/RGA_BLIT参数报错，未见算法异常，不能泛称整个宿主无报错。无传感器帧号，FPS仅回调起点统计。
+- 用户明确确认测试后手动停程序；最终日志和初次快照八项哈希一致，非意外退出。frames.csv SHA-256 `cb7c252fb37c41064ec6f73507a75512014b446ff186b0876e140afe6cba76db`，stderr `3073c4aa4b3698f5a2a204eeca829d8c6835983cd3acdd24cb1922dc2ec3d0da`。完整事件、环境、配置身份和测量边界见 `docs/deployments/rk3588-a8-camera-overlap-ad50710-20261208/manual-7512-timing.json`，原文件保留在本工作树artifacts同名目录manual-7512-final。
+
+### Handoff
+
+- 协调/Debug应接收源码ad50710与本提交的独立安装/实测记录：第二版实际小幅提速到26.4FPS，30FPS目标仍未达成；用户已手动停止。未合main/推送，不自动升级生产handoff。后续若继续优化，需区分颜色转换/配准内存竞争、18.4ms跟踪和约8ms宿主回调外间隔，避免仅看camera_ms。
+
+## 2026-12-08T23:54:31+08:00 用户确认手动重启；第二版恢复验证并独立安装
+
+- 实际消费本任务已提交源码 `ad507104acac99313f650db02ecd7b4055bc40b2`，工作树/分支同上。重新核对四上游头仍为291e62d/6b927bc/742b1f2/23ec614；未消费其他任务新候选，未改STATUS/契约。用户明确确认上次重启为手动，本轮恢复独立探针验证，不将其归因为程序崩溃。
+- 当前吊舱上同SDK相机单测exit0，45次变换位移/response/有效性差异0。预热5次后40次统计：专用线程并行缩图3.834ms、phase2.595ms、含派发7.438ms；RGB重叠模式联合区间9.874ms，其中resize6.315ms、phase2.697ms。后者包含正常颜色转换且存在资源竞争，不能直接与前者相减推断完整回调收益。单帧素材是此前用户已授权的158s截图放大4K，非传感器原始4K；完整视频未上传。
+- WSL独立SDK构建 `BUILD_JOBS=4 ./run.sh --platform A8 --no-install` 成功，原SDK源码/旧程序/库哈希不变。新程序SHA-256 `93694ed10c68e377294ee4a01aca88603615b6cf988b4bdab7622a9c0cfd9218`，包 `2ff6c7d3d337fefefe18997db3c3a2a1ef43ee8c0b292fde6930ded598ea8a41`。独立目录 `/app/nanotrack_rk3588_camera_overlap_ad50710_20261208`；配置/七项模型复用重新校验的既有main3eef0b5工件，A8库仍fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040。
+- 上传、payload/模型校验、ldd、loader verify、start-test --check均通过，预检目录 `log/preflight-limit-0-1324-5317`。保留原程序PID1537，没有启动候选或发送跟踪控制。已给用户手动切换和约10秒点选步骤，实际回调/FPS待验证。完整路径、输入和输出哈希见 `docs/deployments/rk3588-a8-camera-overlap-ad50710-20261208/deployment.json`。
+
+### Handoff
+
+- 协调/Debug接收ad50710及本记录提交：第二版独立组件通过、已编译安装、待用户闭环；上一版约25FPS不转借给本版。保留正式handoff不可用，未合main/推送。下一步读取本版实际回调频率/分段耗时/异常及日志身份，不能只凭独立探针宣称逐帧达标。
+
+## 2026-12-08T23:31:35+08:00 第二步候选主机通过；吊舱重启打断独立测时
+
+- 在f7ab83d基础上实现当前帧RGB颜色转换与相机计算重叠，并将精确4K面积平均上下半输出分给两个相机计算线程；每帧全部计算完成再交给runtime，像素、质量门、累计位移语义不变。AI_CAMERA_OVERLAP=0可关闭重叠；WORKER=0同时关闭专用线程和并行缩图。未修改宿主库或宿主线程亲和性。
+- 主机26/26 PASS 7.58秒；新增线程任务异常恢复、重复提交拒绝、在途取消先等待、RGB/BGR等效测试。最终并行缩图在白灰车149s起374帧的主机对比，缩略图、位移、response差异0，有效性完全一致。源码和本记录同一提交，结果身份从Git查询。这里只证实主机功能等效，不将0db81a8的25FPS实测算作新版性能。
+- 吊舱在独立probe执行期间断开并重启，现场 `/proc/uptime` 69.14秒、回到 `/app/bin/viewlink_app` PID1537，/tmp探针文件清空；本任务没有执行重启或停止命令。pstore无保留信息，当前日志无法归因。已请求用户确认是否手动重启；在答复前停止设备侧测试负载，终止本机旧断线SSH等待。该重叠/并行版尚未作为viewlink部署或启动，不能将重启归因于它；独立测时被中断、没有完整输出，不能当作通过。
+- 上一版用户两次测试日志已经完整保存关键跟踪段，634个DO_TRACK回调，约25FPS。相机阶段8.13ms、含派发8.39ms；尚未证明稳定30FPS，更不等于逐个传感器帧身份验证。保留此前performance.json及manual-6674-timing.json历史证据。
+
+### Handoff
+
+- 协调/Debug须区分0db81a8实测候选与本次仅主机验证的后续候选；main/Debug/生产契约不改。先确认这次重启是否人为，再恢复独立探针及人工完整回调测试。若非人为，需要保留启动/供电/内核证据，不仅凭突然截断的应用日志归因。
+
+## 2026-12-08T23:24:00+08:00 用户完成0db81a8测试，实际25FPS；继续同帧重叠优化
+
+- 用户手动启动并回复已测，程序仍为0db81a8的b6dc3528d19abdb2907cd4efafe6360bc13a8c37cd40ad0121462336e632e70f，日志manual-limit-0-1235-6674。两次282/352个跟踪回调，11.23/13.88秒，实际25.025/25.289FPS，回调均值31.953/31.590ms，间隔39.960/39.543ms；无超过100ms间隔。634帧全部TRACKING/UNKNOWN，返回true；这不是人工确认原目标身份。相机内部均值8.133ms，resize5.345ms、phase2.586ms，含派发8.390ms；CPU2宿主不变，工作线程CPU4/5/7，亲和性错误0。frameCSV/stderr快照哈希24b77920ee6bddbe56b6a52ccc99aba61a859fdb302750a7fa76e17b4802fd06 / 19cd56a707cd5abbb9fa97e1435e0110f5adec8faddc79d7610eaefe02cb8f97；完整统计见本轮artifacts/manual-6674-snapshot/summary.json。进程仍运行，UART日志快照不是整次最终文件。
+- 约8ms回调外间隔使32ms回调仍只有25FPS，因此没有宣称已逐帧30FPS。继续只优化适配层：在原RGB→BGR前提交本帧相机任务，颜色转换后等待结果，再进入runtime；灰度按RGB通道顺序等价计算。AI_CAMERA_OVERLAP默认1，可置0对照；不排队、不使用旧帧位移，不改宿主线程亲和性。异常/取消/析构先drain，之后才能释放宿主输入；重复提交被拒绝。
+- 主机测试增加RGB等效、重复提交拒绝、取消等待/缓冲失效后重用，26/26通过。相同SDK吊舱独立探针45次真实画面变换RGB重叠与原BGR路径位移/response/有效性差异0。重叠计算尚待新viewlink人工回调验证，不将原0db81a8测试结果归于本次修改。源码及本记录同一提交，结果身份从Git查询；不上main、不push、不修改生产handoff。
+
+### Handoff
+
+- 协调/Debug接收本次实际25FPS边界和后续重叠候选；虽然配准已大幅改善，0db81a8尚未达到约30FPS。下一步独立编译安装重叠候选，用户手动切换后比较同场景完整回调/间隔，而不是只比较camera_ms。
+
+## 2026-12-08T23:18:53+08:00 相机优化候选交叉编译、独立安装与静态预检
+
+- 实际消费本任务源码 `0db81a8124e771125d5e616d095029116b9c08c5`，算法基线 main3eef0b5；源码包 SHA-256 `8e224fcb1192d71e9e4bf5a1128b14b23b3d926a40294906bdcbe6e287f89a36`。在 `/home/wjm/a8-camera-fast-0db81a8-20261208/sdk` 独立构建，命令 `BUILD_JOBS=4 ./run.sh --platform A8 --no-install` 成功。原 SDK 关键源码、旧程序和 A8 库前后哈希一致，库仍 fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040。
+- 程序 SHA-256 `b6dc3528d19abdb2907cd4efafe6360bc13a8c37cd40ad0121462336e632e70f`；安装包 `75637865b48214331127bf1aa585a5b39eb09691f0792259144e5bdaa5b04ebe`。吊舱目录 `/app/nanotrack_rk3588_camera_fast_0db81a8_20261208`，从已重新逐项校验的main3eef0b5候选复制七项模型，配置controller保持原 b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b。默认相机补偿/精确缩图/专用线程开启，限幅/存图关闭；可用 FAST_RESIZE=0及WORKER=0同时恢复原计算路径。
+- 已执行新包及模型全哈希校验、ldd和动态加载器verify、`sh start-test.sh --check`，全部通过。预检 `log/preflight-limit-0-1158-5022`；原版PID1534及原bin哈希不变。未启动候选或发送跟踪/伺服命令；已请求用户手动切换并点选约10秒，待回报后核对完整回调和实际输入频率。
+- 独立组件的OpenCV8线程补充测量完成，优化后含派发等待均值9.254ms，输出保持一致。该结果仍不能代替真实回调30FPS验证。完整源码/模型/二进制/日志身份和边界见本目录 `docs/deployments/rk3588-a8-camera-fast-0db81a8-20261208/deployment.json`；进度和记录同一提交，结果身份从Git查询。
+
+### Handoff
+
+- 协调/Debug接收0db81a8及本安装记录提交；候选仅独立静态预检通过，等待用户闭环测试，保持生产handoff为false。未修改STATUS/契约，未合main或推送。
+- 后续使用本候选实际日志中的resize/phase/dispatch和CPU字段判断，不把历史106ms与独立9ms当成同环境A/B；必要时用户以两个开关同时置0跑原路径对照。日志目录按启动单独保存。
+
+## 2026-12-08T23:14:00+08:00 相机分段测时及保留面积平均的性能候选
+
+- 用户要求定位缩图/相位相关耗时并优化，尽量保留补偿、避免影响逐帧跟踪。从干净 `41782f7456d2dd7a17da76a26cb01fefa34678f6` 新建 `codex/a8-camera-performance-20261208`，实际消费算法 main `3eef0b599782bc428dc91161f470824744635f5a` 和本任务上一轮日志/SDK。四上游仍为 291e62d/6b927bc/742b1f2/23ec614，无其他新候选消费；未改 STATUS/契约。结果源码身份从本节同一 Git 提交查询。
+- WSL `.103:2222` 初次超时，用户联网后恢复；经已固定主机指纹连接 `.2.119`。仅运行独立相机测时/一致性程序，原 `/app/bin/viewlink_app` 保持运行，无摄像头/串口访问。明确获用户许可，将此前 155146 视频2:38单帧经既有视口裁剪及4K放大后传入吊舱；这不是原生4K传感器画面。完整原片只在主机读取。
+- 同一 SDK OpenCV3.4.15、原调用线程约束CPU2、线程数1、同一真实画面合成平移，预热5次后40次：原缩图149.03ms，相位相关13.11ms，总163.16ms；精确缩图且独立大核线程后缩图5.65ms，相位相关2.69ms，含派发等待总9.17ms，p95 11.48ms、最大14.19ms。普通不约束独立基线约20ms，说明计算环境会显著影响耗时；历史回调106ms没有CPU/分段信息，不能声称已复现其精确环境。可确定测得路径以缩图为主。
+- 新增精确4K BGR12×12面积平均NEON实现，保留所有输入像素和OpenCV原舍入；不采用先线性缩图/抽样。其他尺寸/类型回退原AREA。A8专用同步相机工作线程仅把自身绑定CPU4–7，调用方等本帧完成，无排队/返回后借用缓冲/改变宿主线程亲和性。默认 FAST_RESIZE/WORKER均1，可分别置0对照；失败亲和性有日志。NanoTrack/质量门/控制框/返回值/模型/配置保持原样。文本AI_CAMERA追加分段与线程日志，CSV schema17不变。
+- 吊舱45次同图变换，各模式像素、位移、response、有效性完全一致；主机白灰车149s起374帧放大4K序列逐像素/位移/response完全一致。主机26/26 PASS，9.86s；同SDK交叉构建的相机单测在吊舱PASS，覆盖4K非连续stride、常量/随机图/累计平移/失效恢复。相机工作线程201次调用及异常后重用通过，调用方亲和性不变。精确路径多种实现比较及落选日志均保留。
+- 全部输入、源码、程序、日志哈希及测量边界见 `docs/experiments/rk3588-a8-camera-performance-20261208/performance.json`。本节只证明独立组件性能与补偿输出一致；尚未运行新viewlink闭环，不能承诺已达30FPS或真实目标跟踪效果。
+
+### Handoff
+
+- 协调/Debug接收本节源码提交和performance.json；相机优化为候选，不改生产handoff、不合main、不推送。主机回放是像素/配准等效检查，不是真值评分或完整NanoTrack回放。
+- 下一步以本提交构建独立A8候选，保留原模型与控制配置、增加FAST_RESIZE/WORKER开关，交由用户手动点击验证CPU、分段耗时、完整回调及输入间隔。不要依据9ms独立结果宣称30FPS闭环达标。
+
+## 2026-12-08T20:02:26+08:00 最新 main 独立候选安装完成，等待手动测试
+
+- 分支 `codex/a8-latest-deploy-20261208`，工作树同上，基线及准备提交 `c8ebe9441976406e2c097250f5387825a8592a29`；再次 HTTPS 查询 GitHub main 仍为 `3eef0b599782bc428dc91161f470824744635f5a`，实际编译该 main 生产源码。本次提交只增加构建/启动脚本、配置副本和部署记录，不改生产算法。结果提交从 Git 查询。
+- 用户提供 `192.168.1.103` 后，使用现有 SSH 密钥登录 WSL `wjm@192.168.1.103:2222`；经该机转发连接 `root@192.168.2.119`，核对既有吊舱主机指纹一致。在 `/home/wjm/a8-main-3eef0b5-20261208/sdk` 独立复制 SDK，使用原 A8 库 `fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040` 构建；原 SDK 关键源码、原构建二进制及库哈希前后不变。
+- 执行 `BUILD_JOBS=4 ./run.sh --platform A8 --no-install` 成功。新程序 SHA-256 `a533f8c5cef4f847d4db132dc0e82f722f00383671942d2d94d60ec8c6854c47`；包 `7ed2f51245eb6bbb417c7a0d3148716963c288f413fa363bab763d80a67744bc`。本地输入、输出、模型、配置、编译日志和部署日志的绝对路径及全部 SHA-256 见 `docs/deployments/rk3588-a8-main-3eef0b5-20261208/deployment.json`；准备阶段主机回归 26/26 PASS。
+- 吊舱独立目录 `/app/nanotrack_rk3588_main_3eef0b5_20261208` 上传哈希及全部 payload/七项模型校验通过，ELF 依赖全部解析，动态加载器 `--verify` 返回 0，`sh start-test.sh --check` 返回 `CHECK OK; program not started`。预检日志位于 `log/preflight-limit-0-1649-6167`。BusyBox tar 不支持 -z，首次未解出文件；随后 `gzip -dc ... | tar xf -` 成功。没有运行模型初始化或跟踪，不能声称实机效果通过。
+- 保留 `/app/bin/viewlink_app` PID1534（start_ticks1256）和 watchdog PID1535，原版二进制哈希仍为 `46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70`。用户先手动 `sh /app/nanotrack_rk3588_main_3eef0b5_20261208/stop-stock.sh`，再 `sh /app/nanotrack_rk3588_main_3eef0b5_20261208/start-test.sh`；新停止脚本只针对原版进程及对应看护，不改开机配置，尚未执行。测试停止用同目录 `stop-test.sh`。
+- 默认 `AI_CONTROL_LIMIT=0`、`AI_CAMERA_MOTION=1`、`AI_DEBUG_IMAGES=0`；主配置是 main 原样 `rk3588-ten-car-identity.conf`。构建副本只重定向配置和日志路径及更新版本标识，保留初始化/跟踪/SUSPECTED 原返回值；日志通过原私有挂载包装器写入每次启动目录，保留此前视频配置。没有使用其他任务未提交改动。
+
+### Handoff
+
+- 协调/Debug 对话请接收本节同一提交及 deployment.json，登记“main 3eef0b5 A8 独立测试候选已安装、静态预检通过、人工启动与效果待验收”；生产契约仍 `available=false`，本任务未修改 STATUS/契约，也未合并或推送 main。
+- 下一次测试分析使用本次程序、配置和模型身份及对应 `log/manual-*` 日志，不将历史开发板/吊舱结果冒充此次验收。用户反馈启动输出及测试现象后再读日志。原看护会重启原程序，手动切换时需先运行 stop-stock；没有主动停止现有画面。
+
+## 2026-12-08T19:39:03+08:00 最新 main 部署准备与 A8 异步测试适配
+
+- 开始工作树仍为 `f882283`，已明确报告与最新 main 不一致；以干净 `3eef0b599782bc428dc91161f470824744635f5a` 新建本轮分支。读取最新 main 的 STATUS、共享契约和 board-validation，核对异步候选源码 `b69eb6c7c5e89568ad5195099ea0386e5ad73e6f`、记录 `07d54d2c514a2056bc6fb23ddb801c6c49b5a0e0` 已集成；不把此前候选板测当成本次程序验收。共享生产 handoff 仍 false，未修改其裁决。
+- 初次主机 **25/26 PASS**，A8 旧模拟 detector 只实现 detect_blocking，而最新核心通过 submit/poll 等待初始化，导致种子/相机提示两处断言失败。只修正 `tests/test_a8_adapter.cpp` 的模拟异步提交和消费，并增加初始化恰好提交一次且结果已消费断言；算法、配置和适配源码均未改。复测 **26/26 PASS，8.54 秒**，实际命令及源码、测试程序、前后日志哈希见 `docs/deployments/rk3588-a8-main-3eef0b5-20261208/preparation.json`。该记录与测试修复同一提交，结果身份从 Git 查询。
+- 已保存原 main 算法源码归档 `/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-main-3eef0b5-20261208/input/algorithm-3eef0b5.tar.gz`，SHA-256 `80420f2b69c6ef8808b24184e454ef734181838ca0445dec23f2ad7d1a1c9208`。本地原独立包七项 RK3588 官方 NanoTrack/VisDrone9 模型及清单逐个重新验证通过，输入绝对路径及哈希见 preparation.json。没有消费其他工作树未提交修改、没有新增模型或生产二进制。
+- 实测 `192.168.1.104:2222`、`192.168.1.105:2222` 均 No route to host，`192.168.2.119:22` 超时，已请求用户提供当前 Windows/WSL 地址或恢复网络。GitHub SSH 22 超时、443 公钥认证失败；HTTPS 只读确认 main 成功。没有连接到吊舱、没有更改其进程或文件，也未提供未经安装验证的启动命令。
+- 上游头仍为开发板 `291e62d1cb4211cf32b2dfc160ade78305774044`、数据 `6b927bc744a751a6b232f01ef6c8d0f119b924f2`、实验 `742b1f2de047ca02b7b783f3c58c9ca0cf67d33c`、A8 `23ec614b198380033ce21947970adbe922831968`。本轮未直接消费其新增工件；models 为本地既有交付缓存并重新哈希，未据此声称实机加载通过。
+
+### Handoff
+
+- 协调/Debug 可接收本节同一提交中的 A8 测试模拟器修复；保留旧同步测试失败证据，不把修复误报成算法修改或吊舱修复。共享 STATUS/契约由协调对话维护。
+- 等待可达的 WSL 编译机地址后，核对实际 A8 SDK/库、用锁定 main 源码交叉编译，统一独立包路径及启动脚本，验证上传哈希和静态预检后才给用户启动命令。用户自行启动和测试，不主动启动吊舱程序。本节不是部署完成或人工验收，未合并/推送 main。
 
 ## 2026-11-29T23:29:46+08:00 A8 适配层合入本地 main
 

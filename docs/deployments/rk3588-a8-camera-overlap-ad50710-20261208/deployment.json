@@ -1,0 +1,146 @@
+{
+  "recorded_at": "2026-12-08T23:57:13+08:00",
+  "source_commit": "ad507104acac99313f650db02ecd7b4055bc40b2",
+  "base_main": "3eef0b599782bc428dc91161f470824744635f5a",
+  "branch": "codex/a8-camera-performance-20261208",
+  "worktree": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking",
+  "pod_root": "/app/nanotrack_rk3588_camera_overlap_ad50710_20261208",
+  "wsl_root": "/home/wjm/a8-camera-overlap-ad50710-20261208",
+  "library_sha256": "fec1c4326051446a90890132b03834d89ba9763a73237f34adcb09904032c040",
+  "program_sha256": "93694ed10c68e377294ee4a01aca88603615b6cf988b4bdab7622a9c0cfd9218",
+  "source_archive_sha256": "e5b25c02553b48cd0a8f4c722651a509d6de1904a9355b00d0c6abe7982e956a",
+  "package_sha256": "2ff6c7d3d337fefefe18997db3c3a2a1ef43ee8c0b292fde6930ded598ea8a41",
+  "defaults": {
+    "AI_CONTROL_LIMIT": 0,
+    "AI_CAMERA_MOTION": 1,
+    "AI_CAMERA_FAST_RESIZE": 1,
+    "AI_CAMERA_WORKER": 1,
+    "AI_CAMERA_OVERLAP": 1,
+    "AI_DEBUG_IMAGES": 0
+  },
+  "build": "BUILD_JOBS=4 ./run.sh --platform A8 --no-install; isolated SDK; original SDK critical source/build/library hashes unchanged",
+  "preflight": "payload/models hashes PASS; ldd resolves all; loader --verify exit0; start-test.sh --check CHECK OK, preflight-limit-0-1324-5317; stock PID1537 unchanged; app not started",
+  "probe": {
+    "command": "/tmp/nt-camera-v2 8 /tmp/nt-camera-white-gray.ppm 2",
+    "unit_test": "/tmp/nt-camera-v2-test; exit0",
+    "fixture_sha256": "19244ab89bc7dae0c1db9d03b9257af0be8d8c0cd46d1489eb12e0d7caa548d6",
+    "fixture_boundary": "user-authorized single frame at158s, viewport cropped and upscaled to4K; not native4K sensor frame",
+    "stats": {
+      "0": {
+        "resize_ms": {
+          "mean": 152.591907,
+          "p95": 155.921807,
+          "max": 157.758141
+        },
+        "phase_ms": {
+          "mean": 12.782839775,
+          "p95": 16.898876,
+          "max": 17.54171
+        },
+        "total_ms": {
+          "mean": 166.417360425,
+          "p95": 170.327517,
+          "max": 172.301517
+        }
+      },
+      "1": {
+        "resize_ms": {
+          "mean": 112.389736275,
+          "p95": 116.624386,
+          "max": 119.050471
+        },
+        "phase_ms": {
+          "mean": 12.802396075,
+          "p95": 17.73596,
+          "max": 18.038127
+        },
+        "total_ms": {
+          "mean": 126.118305325,
+          "p95": 129.29293,
+          "max": 131.145013
+        }
+      },
+      "2": {
+        "resize_ms": {
+          "mean": 3.833951475,
+          "p95": 4.503043,
+          "max": 4.965042
+        },
+        "phase_ms": {
+          "mean": 2.594936825,
+          "p95": 2.816626,
+          "max": 2.999209
+        },
+        "total_ms": {
+          "mean": 7.43840505,
+          "p95": 11.220418,
+          "max": 11.574793
+        }
+      },
+      "3": {
+        "resize_ms": {
+          "mean": 6.31489755,
+          "p95": 8.507043,
+          "max": 9.391667
+        },
+        "phase_ms": {
+          "mean": 2.69715135,
+          "p95": 3.049083,
+          "max": 3.188209
+        },
+        "total_ms": {
+          "mean": 9.873734375,
+          "p95": 11.828543,
+          "max": 17.124627
+        }
+      },
+      "maximum_difference": 0.0
+    },
+    "boundary": "45 iterations per mode, first5 warmup excluded; mode2 camera-only dispatch, mode3 includes RGB-to-BGR conversion, not equal timing boundaries; outputs equal in all45 comparisons"
+  },
+  "reboot": "User confirmed previous reboot was manual; resumed independent tests",
+  "validation_boundary": "Actual callback cadence26.28–26.49FPS, not30FPS nor proof of every sensor frame. AlltargetsUNKNOWN, association guide disabled; known-target compensation benefit not exercised. Independent pixel/motion equivalence established separately. No production handoff approval.",
+  "payload": "dcc326e788f447c87b265240858628ef0d72998b21be958871e6c51789716c93  VERSION.txt\n93694ed10c68e377294ee4a01aca88603615b6cf988b4bdab7622a9c0cfd9218  bin/viewlink_app\nb02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b  config/controller.conf\n8e00f07897c4d5a9e047184ef9b3bec6746eb52e8277135dcb7332e75f8a4c1a  config/production-deployment.conf\nf6ce4ad3997de47267d85aa77f90cce462be35f1ea112f952f56026e2301295f  start-test.sh\n78a56b173e58df19c060103ea292f400db262b91286308edc3a78f746ad2dd6c  stop-stock.sh\nbf631607906583267599e52e77d5133e0347932dc006a791897f7b92fb6dfaf4  stop-test.sh\n48f90901238f46ceaa5dd7f60790ff41e37e33ded4996f25350fe75054b63803  systemconf.seed.ini\ne060e6aa0f774ca50a2574a856c38cd1f400f904befe0e551ff02533cd612ec4  with-video-config\n",
+  "models_sha256": "eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55  models/nanotrack/template_backbone.rknn\nd3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee  models/nanotrack/search_backbone.rknn\n4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5  models/nanotrack/head.rknn\n3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261  models/nanotrack/manifest.json\n8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c  models/detector/yolov8n-visdrone9-rk3588-fp16.rknn\nac2b536c3a46761138ecc67a2be865890b8bc0bbe2fb7195c2bb8b12d34049c9  models/detector/detector-manifest.json\n41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992  models/detector/visdrone9.txt\n",
+  "inputs_outputs_sha256": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/app-input/build-wsl.sh": "78fb9bebd2a26b6c8b80b51c68ebbe452c0509283e73657afdce14b8a05b7e47",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/app-input/diagnostic_trace.cpp": "2e10606d5e565afc7522b30a1c984d642a8cb2f85f46d07f5bc57b76dbbbce98",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/app-input/native-lib_impl.cpp": "8c19762c776437577754df13b359ee8faf8a420049961ef9a033a2208cc3eaf1",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/app-input/source-ad50710.tar.gz": "e5b25c02553b48cd0a8f4c722651a509d6de1904a9355b00d0c6abe7982e956a",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/benchmark_camera_stages.gz": "e79cc5437d5132fce9693e3b77ba89668bc40b4d8ab7b49b435e302fcea55580",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/build.log": "ce93da2ed316693d4a77a1398a5b4b557adfc6d3df5afc91b3e59a1951e1e912",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/build.sha256": "177c091054a28e63cd381b8af80ab5fe8006f9d1a0f249113d3b9be17dec81cf",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/camera-package.tar.gz": "2ff6c7d3d337fefefe18997db3c3a2a1ef43ee8c0b292fde6930ded598ea8a41",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/VERSION.txt": "dcc326e788f447c87b265240858628ef0d72998b21be958871e6c51789716c93",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/bin/viewlink_app": "93694ed10c68e377294ee4a01aca88603615b6cf988b4bdab7622a9c0cfd9218",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/config/controller.conf": "b02c85cd05b4120a688e4045331805d1525b495be41de21b32771dd2bcedbf6b",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/config/production-deployment.conf": "8e00f07897c4d5a9e047184ef9b3bec6746eb52e8277135dcb7332e75f8a4c1a",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/models.sha256": "1ff2ad62b3ac7090bc650ff66d677b19a6d5249b89da4c6007abd71caabf5508",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/payload.sha256": "3deda34bc1b56a2190fa63dd9fecbc2fa1974da8a3176f68a9427698a625e899",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/start-test.sh": "f6ce4ad3997de47267d85aa77f90cce462be35f1ea112f952f56026e2301295f",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/stop-stock.sh": "78a56b173e58df19c060103ea292f400db262b91286308edc3a78f746ad2dd6c",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/stop-test.sh": "bf631607906583267599e52e77d5133e0347932dc006a791897f7b92fb6dfaf4",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/systemconf.seed.ini": "48f90901238f46ceaa5dd7f60790ff41e37e33ded4996f25350fe75054b63803",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/deploy/with-video-config": "e060e6aa0f774ca50a2574a856c38cd1f400f904befe0e551ff02533cd612ec4",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/original-before.sha256": "6fcab9edc2630e594db70bd8acdf7e0b45cf8e6c4d2060bdc2f947475756e62a",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/original-unchanged.log": "aa948378f8d0807f7309f19db72e67d95921c61537059eb2b25fb2003ff7c6e2",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/pod-install-preflight.log": "58574e2b53e731daa1959e2d052d6e1fcd31d05d70c1af08c07c7eb2857a84d9",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/pod-stages.csv": "54ff37969882b6e7dabdf647bada7207531a76ba183a10048a0d873d1e5e327c",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/pod-stages.json": "aacffd6a4ff68cd359d24f01b3a99b1c94c319c31a28c0c4c74f55f93d39087d",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/pod-unit.log": "e64223fd061c599f5e0a345f04c32f5a0d16a78895a6d72ca79bb5d6835c0838",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/test_phase_camera_motion.gz": "98c5e8bcf49765dc4772ae8985480af08277b41cc07df8b8ee53de03b5b887a3",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-overlap-ad50710-20261208/viewlink_app": "93694ed10c68e377294ee4a01aca88603615b6cf988b4bdab7622a9c0cfd9218"
+  },
+  "handoff": "Coordinator/Debug consume ad50710 plus deployment and manual7512 records; second candidate improves actual cadence modestly over first25FPS, not30FPS. No main merge/push.",
+  "manual_test": {
+    "run": "manual-limit-0-1579-7512",
+    "result": "552 DO_TRACK in3 episodes, allTRACKING/UNKNOWN, true and valid camera;26.28–26.49FPS; manual stop confirmed",
+    "timing_record": "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/docs/deployments/rk3588-a8-camera-overlap-ad50710-20261208/manual-7512-timing.json",
+    "timing_sha256": "f6890b04d0af3defeda0a929e22b36634aa82904ae9eb049042aaa2dd107a3b8"
+  },
+  "runtime": {
+    "library_sha256": "9c5e43179e83f82b3ec1f2c2f9b520559af23ab76327aca63500db30d63d6910",
+    "kernel": "5.10.66 #10 SMP Mon Aug19 2024",
+    "driver_version": "not emitted in captured logs; debugfs version read returned no text, not independently version-confirmed"
+  }
+}

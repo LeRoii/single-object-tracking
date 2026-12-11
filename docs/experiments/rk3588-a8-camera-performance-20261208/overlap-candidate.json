@@ -1,0 +1,21 @@
+{
+  "recorded_at": "2026-12-08T23:31:35+08:00",
+  "base_commit": "f7ab83d",
+  "host_ctest": "26/26 PASS 7.58 seconds",
+  "host_sequence": {
+    "frames": 374,
+    "pixel_max_error": 0.0,
+    "shift_max_error": 0.0,
+    "response_max_error": 0.0,
+    "validity_all_equal": true,
+    "sha256": "84b806b7f086d9c4d1b41a019a028f727e09b38c52dba8a208bb7ce34821c6b6"
+  },
+  "pod_benchmark": "interrupted by device reboot, incomplete; user clarification pending",
+  "viewlink_deployed": false,
+  "viewlink_started": false,
+  "inputs_outputs_sha256": {
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-parallel-white-gray.csv": "84b806b7f086d9c4d1b41a019a028f727e09b38c52dba8a208bb7ce34821c6b6",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-parallel-build.log": "47ad95352a9cf6033e83640272915e231c4f36e17d5552e5a3d446d6be148a18",
+    "/home/u20/.codex/worktrees/rk3588-integrate-three-improvements/single-object-tracking/artifacts/a8-camera-performance-20261208/host-parallel-ctest.log": "ef3c44e86e3c8f98eac21997e8242f1bf227f13763d6c75999504ee5a28d20b4"
+  }
+}
