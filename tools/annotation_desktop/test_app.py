@@ -70,6 +70,47 @@ class NavigationTest(unittest.TestCase):
         self.assertEqual(capture.set_calls, [9])
         self.assertEqual(capture.read_calls, [0, 1, 2, 3, 9, 10])
 
+    def test_state_first_review_flow_preserves_confirmed_frames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "review-flow.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 4}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            original = project.frame(eid, 0)[0]
+            self.assertTrue(project.candidate(eid, 1, [6, 5, 10, 10], 0))
+            window = Window(); window.project = project; window.info = info
+            window.cap = FakeCapture(); window.slider.setMaximum(3)
+            window.refresh_episodes(); window.seek(1); window.end.setValue(2)
+            window.state.setCurrentText("visible")
+            window.mark_range()
+            self.assertEqual(project.frame(eid, 0)[0], original)
+            self.assertEqual(project.frame(eid, 1)[0]["review_status"], "needs_human_review")
+            self.assertEqual(project.frame(eid, 1)[0]["candidate_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            self.assertIn("待确认：3 帧", window.review_report_text())
+            self.assertTrue(window.confirm_current(True))
+            self.assertEqual(window.fid, 2)
+            self.assertEqual(project.frame(eid, 1)[0]["target_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            window.state.setCurrentText("partial_occlusion")
+            self.assertEqual(window.draw_mode.currentText(), "可见部分框")
+            window.on_box([8, 5, 6, 10])
+            self.assertTrue(window.confirm_current(True))
+            self.assertEqual(window.fid, 3)
+            self.assertIsNone(project.frame(eid, 2)[0]["target_bbox_xywh"])
+            self.assertEqual(project.frame(eid, 2)[0]["visible_bbox_xywh"], [8.0, 5.0, 6.0, 10.0])
+            window.state.setCurrentText("full_occlusion")
+            self.assertTrue(window.confirm_without_estimate())
+            self.assertEqual(project.frame(eid, 3)[0]["review_status"], "manual_confirmed_no_bbox")
+            self.assertIsNone(project.frame(eid, 3)[0]["estimated_bbox_xywh"])
+            self.assertIn("待确认：0 帧", window.review_report_text())
+            with patch.object(window, "propagate") as launch:
+                window.preannotate_video()
+            launch.assert_called_once_with(1)
+            self.assertEqual(window.fid, 0)
+            self.assertEqual(window.end.value(), 3)
+            window.close(); project.db.close()
+
     def test_backward_navigation_reads_a_block_instead_of_seeking_each_frame(self):
         window = Window()
         capture = FakeCapture()
@@ -157,9 +198,10 @@ class NavigationTest(unittest.TestCase):
 
             editor = QLineEdit(window)
             editor.show(); editor.setFocus(); QApplication.processEvents()
+            mode_before_editor = window.draw_mode.currentText()
             QTest.keyClicks(editor, "12")
             self.assertEqual(editor.text(), "12")
-            self.assertEqual(window.draw_mode.currentText(), "目标框")
+            self.assertEqual(window.draw_mode.currentText(), mode_before_editor)
             before = window.fid
             QTest.keyClick(editor, Qt.Key_Right)
             self.assertEqual(window.fid, before)

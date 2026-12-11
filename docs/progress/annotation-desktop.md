@@ -134,3 +134,12 @@
 - 新增“删除估计/外推框”与 `Ctrl+Delete`：清除当前帧未保存估计编辑、已保存 `estimated_bbox_xywh`、待确认 `estimate_proposal_bbox_xywh` 及对应方法/依据/原始外推框元数据。保持 `target_state`、`review_status`、身份、可观测真值和跟踪候选不变；已保存修改经同帧历史记录可撤销/重做。完全遮挡帧允许无辅助估计，导出仍独立标记 `estimate_available=false`。
 - 实际执行 `timeout 180s env QT_QPA_PLATFORM=offscreen /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，`33/33 PASS`，耗时 `50.410 s`。新增测试覆盖已保存估计、外推候选、无框重复删除、状态与真值保持、撤销重做及窗口快捷键；随后增补“删除后可按新真值重新外推”的回归，定向 `1/1 PASS`。在 1100×720 和 1280×720 离屏窗口检查新按钮文字宽度均有余量。使用临时 SQLite 与模拟图像；未触碰用户现有 SQLite 项目或统一视频。真实桌面操作仍待用户复测，无模型/板端/二进制产物。
 - **Handoff**：仅工具交互和同一估计字段清理，不更改 v1.2 真值/评测契约。
+
+## 2026-12-11T22:32:47+08:00 按目标、状态、逐帧框重整单人审核流程
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，基线 `bba7a24e4d5d0be69b3d400acce68b59ac95d8d7`；本次只改标注工具及本任务进度文件。用户授权保留现有 SQLite 项目与已确认标注，因此没有迁移或修改 `/home/u20/sot-data/annotation-project1210.sqlite`，也没有改协调者的 `STATUS.md`、`integration-contract.yaml`。
+- 左侧以选定目标、整段模型预标注、从人工确认的可见帧重新推理为入口；中间逐帧查看模型候选；右侧先定状态，再确认该状态对应的框或无框。状态选择自动切换完整目标、可见部分、估计框画法；`Ctrl+Enter` 确认本帧、`Ctrl+Shift+Enter` 确认并下一帧。完整可见仅确认完整目标框，部分遮挡仅确认可见部分框；完全遮挡、出画及身份不确定帧允许辅助估计框，也可明确确认无估计框。旧的传播、批量确认、区间事件和干扰物操作仍在高级面板。
+- 状态区间标记现在也接受 `visible`，仅在未审核且无已存框的帧写待审核状态草稿，跳过所有人工确认帧，不把改状态当作人工确认。重新推理只使用身份明确、人工确认的完整可见锚点；候选写入仍由修订号及待审核状态保护。批量确认不再把 `ambiguous` 隐式当成 `visible`。导出草稿时显示待确认、缺对应可见框、旧口径及外推候选的检查摘要；事件边界仍由人工核对。原有 v1.2 字段和评测语义保持不变。
+- 实际执行 `QT_QPA_PLATFORM=offscreen /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，`34/34 PASS`，耗时 `31.773 s`；新流程定向用例补充候选保留、待确认数量变化、确认后下一帧和初始帧预标注入口，`1/1 PASS`。`python -m compileall -q tools/annotation_desktop` 与 `git diff --check` 通过。测试使用模拟视频帧和临时 SQLite，没有执行真实桌面人工验收或新的模型推理，也没有板端证据。
+- 将用户项目原文件复制到 `/tmp/annotation-project-review-clone.sqlite` 后以当前 `Project.open_existing` 打开，读取到 1 个目标、271 帧、182 帧已确认；原件与副本 SHA-256 均为 `ec3d354d0194fcb1e1158fab8907b115ab93009c344c0637a68f1ac0a4662f2e`。旧项目仍有未确认帧和部分旧口径记录；不会因打开或预标注而自动变成正式真值。
+- **Handoff**：本次只调整桌面审核路径，不修改 v1.2 数据契约。下游评测继续只使用人工确认且语义匹配的可观测框；辅助估计框只作定性复核。真实 X11 操作流畅度与整段 GPU 模型交互仍待用户复测。

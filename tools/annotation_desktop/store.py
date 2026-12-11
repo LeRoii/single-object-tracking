@@ -308,6 +308,30 @@ class Project:
         self._put(eid, fid, data, rev, json.dumps(self.frame(eid, fid)[0]))
         return True
 
+    def mark_state_draft(self, eid, fid, state):
+        """Record a proposed state without claiming that its box was reviewed."""
+        if state not in STATES:
+            raise ValueError("目标状态无效")
+        data, rev = self.frame(eid, fid)
+        if data["review_status"] != "needs_human_review":
+            return False
+        if data.get("target_bbox_xywh") or data.get("visible_bbox_xywh") or data.get("estimated_bbox_xywh"):
+            raise ValueError(f"第 {fid+1} 帧有已存框，请逐帧复核")
+        identity = "ambiguous" if state == "ambiguous" else "certain"
+        if data["target_state"] == state and data["identity_status"] == identity:
+            return False
+        previous = json.dumps(data, ensure_ascii=False)
+        data["target_state"] = state
+        data["identity_status"] = identity
+        data["review_status"] = "needs_human_review"
+        if state not in ("full_occlusion", "out_of_view", "ambiguous"):
+            for key in ("estimate_proposal_bbox_xywh", "estimate_proposal_method",
+                        "estimate_proposal_basis_frames", "estimate_proposal_version",
+                        "estimate_proposal_basis_sha256"):
+                data[key] = None
+        self._put(eid, fid, data, rev, previous)
+        return True
+
     def plan_forward_estimates(self, eid, start, end):
         """Extrapolate full-object centers from prior reviewed full-visible truth only."""
         info = self.info()

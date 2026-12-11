@@ -545,6 +545,7 @@ class Window(QMainWindow):
         self.workspace.setChildrenCollapsible(False)
         left_panel = QWidget(); left_panel.setMinimumWidth(155)
         left = QVBoxLayout(left_panel); left.setContentsMargins(0, 0, 0, 0)
+        left.addWidget(QLabel("① 选定目标并预标注"))
         self.episode = QComboBox(); self.episode.currentIndexChanged.connect(self.on_episode_changed)
         left.addWidget(self.episode)
         btn = QPushButton("新建目标（先画框）"); btn.clicked.connect(self.add_episode); left.addWidget(btn)
@@ -552,6 +553,10 @@ class Window(QMainWindow):
         self.draw_mode = QComboBox(); self.draw_mode.addItems(["目标框", "可见部分框", "估计框", "干扰物框"]); left.addWidget(self.draw_mode)
         self.draw_mode.setToolTip("画框类型：1 目标、2 可见部分、3 估计、4 干扰物；框内拖动、四角或边缘拖动可调整")
         self.draw_mode.currentIndexChanged.connect(self.on_draw_mode_changed)
+        preannotate = QPushButton("模型预标注整段"); preannotate.clicked.connect(self.preannotate_video)
+        left.addWidget(preannotate)
+        rerun = QPushButton("从当前帧重新推理"); rerun.clicked.connect(self.rerun_from_current)
+        left.addWidget(rerun)
         left.addStretch()
         self.workspace.addWidget(left_panel)
         self.canvas = Canvas(); self.canvas.box_drawn.connect(self.on_box)
@@ -575,15 +580,17 @@ class Window(QMainWindow):
             return button
 
         state_row = QHBoxLayout(); right.addLayout(state_row)
-        state_row.addWidget(QLabel("待确认状态"))
+        state_row.addWidget(QLabel("② 当前帧状态"))
         self.state = QComboBox(); self.state.addItems(sorted(STATES))
         self.state.setCurrentText("visible")
         self.state.setToolTip("切换帧时保持选择；Ctrl+1～5 选择状态，当前帧已存状态显示在详情中")
         state_row.addWidget(self.state)
-        add_action(right, "confirm", "确认当前框", self.confirm, "Ctrl+Enter")
+        self.state.currentTextChanged.connect(self.on_state_selected)
+        self.state_help = QLabel(); self.state_help.setWordWrap(True); right.addWidget(self.state_help)
+        add_action(right, "confirm", "③ 确认本帧", self.confirm_current, "Ctrl+Enter")
+        add_action(right, "confirm_next", "确认并下一帧", lambda: self.confirm_current(True), "Ctrl+Shift+Enter")
         estimate_row = QHBoxLayout(); right.addLayout(estimate_row)
-        add_action(estimate_row, "confirm_empty", "标为无可观测框", self.confirm_empty,
-                   "Ctrl+Shift+Enter")
+        add_action(estimate_row, "confirm_empty", "确认无估计框", self.confirm_without_estimate)
         add_action(estimate_row, "delete_estimate", "删除估计/外推框", self.delete_estimate,
                    "Ctrl+Delete")
         add_action(right, "undo_pending", "撤销刚画的框", self.undo_pending_box, "Esc")
@@ -613,7 +620,7 @@ class Window(QMainWindow):
 
         interval = add_group("interval", "区间与传播", True)
         add_action(interval, "batch", "批量确认候选框（至终点）", self.batch_confirm, "Ctrl+B")
-        add_action(interval, "mark_range", "标记状态区间：当前帧至终点", self.mark_range)
+        add_action(interval, "mark_range", "② 标记状态区间（待逐帧确认）", self.mark_range)
         add_action(interval, "forward_estimates", "真值前向外推（至终点）", self.forward_estimates,
                    "Ctrl+Shift+F")
         add_action(interval, "propagate_backward", "向前传播", lambda: self.propagate(-1))
@@ -638,6 +645,7 @@ class Window(QMainWindow):
         inference.addWidget(self.show_confirmed_candidates)
 
         details = add_group("details", "当前帧详情", True)
+        add_action(details, "review_report", "检查待确认与缺框", self.review_report)
         self.detail = QLabel("无标注"); self.detail.setWordWrap(True)
         self.detail.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         details.addWidget(self.detail)
@@ -677,6 +685,7 @@ class Window(QMainWindow):
                       self.event_type, self.event_list, self.engine):
             combo.activated.connect(
                 lambda _index: QTimer.singleShot(0, lambda: self.canvas.setFocus(Qt.OtherFocusReason)))
+        self.on_state_selected(self.state.currentText())
 
     def install_shortcuts(self):
         """Central shortcut map; disabled while the user edits a control."""
@@ -705,9 +714,9 @@ class Window(QMainWindow):
                                        "out_of_view", "ambiguous"), 1):
             bind(f"state_{index}", f"待确认状态：{state}", f"Ctrl+{index}",
                  lambda value=state: self.state.setCurrentText(value))
-        bind("confirm", "确认当前框", ("Ctrl+Return", "Ctrl+Enter"), self.confirm)
-        bind("confirm_empty", "标为无可观测框",
-             ("Ctrl+Shift+Return", "Ctrl+Shift+Enter"), self.confirm_empty)
+        bind("confirm", "确认本帧", ("Ctrl+Return", "Ctrl+Enter"), self.confirm_current)
+        bind("confirm_next", "确认并下一帧",
+             ("Ctrl+Shift+Return", "Ctrl+Shift+Enter"), lambda: self.confirm_current(True))
         bind("delete_estimate", "删除当前估计/外推框", "Ctrl+Delete", self.delete_estimate)
         self.undo_pending_shortcut = bind("undo_pending", "撤销未确认画框", "Esc", self.undo_pending_box)
         bind("undo", "撤销本帧", "Ctrl+Z", self.undo)
@@ -892,6 +901,32 @@ class Window(QMainWindow):
         state = self.project.frame(eid, self.fid)[0]["target_state"] if self.project and self.info and eid else "visible"
         self.state.setCurrentText(state)
 
+    def on_state_selected(self, state):
+        mode = {"visible": "目标框", "partial_occlusion": "可见部分框"}.get(state, "估计框")
+        self.draw_mode.setCurrentText(mode)
+        self.state_help.setText({
+            "visible": "确认完整目标框；模型候选需人工核对。",
+            "partial_occlusion": "只确认实际可见部分的框。",
+            "full_occlusion": "估计框可选；没有时点“确认无估计框”。",
+            "out_of_view": "出画期间估计框可选，可确认无估计框。",
+            "ambiguous": "身份或位置不确定，可确认无估计框。",
+        }.get(state, ""))
+        self.show_frame()
+
+    def preannotate_video(self):
+        eid = self.episode.currentData()
+        if not eid or not self.info:
+            return self.error("请先选择目标并导入视频")
+        episode = next(item for item in self.project.episodes() if item["id"] == eid)
+        self.seek(episode["init_frame"])
+        self.rerun_from_current()
+
+    def rerun_from_current(self):
+        if not self.info:
+            return self.error("请先导入视频")
+        self.end.setValue(self.info["frame_count"] - 1)
+        self.propagate(1)
+
     def refresh_event_list(self):
         self.event_list.clear()
         eid=self.episode.currentData()
@@ -961,15 +996,22 @@ class Window(QMainWindow):
         eid=self.episode.currentData()
         if not eid: return self.error("请先创建目标")
         state=self.state.currentText()
-        if state=="visible": return self.error("可见区间需逐帧确认目标框")
         start,end=sorted((self.fid,self.end.value()))
+        for fid in range(start, end + 1):
+            row, _ = self.project.frame(eid, fid)
+            if row["review_status"] == "needs_human_review" and any(
+                    row.get(key) is not None for key in
+                    ("target_bbox_xywh", "visible_bbox_xywh", "estimated_bbox_xywh")):
+                return self.error(f"第 {fid+1} 帧有已存框，请逐帧复核")
+        marked = 0
         for fid in range(start,end+1):
-            row,_=self.project.frame(eid,fid)
-            if row["review_status"] != "needs_human_review":
-                continue
-            self.project.edit(eid,fid,state=state)
+            try:
+                marked += bool(self.project.mark_state_draft(eid, fid, state))
+            except ValueError as exc:
+                return self.error(exc)
         self.tracks.invalidate()
         self.show_frame()
+        self.statusBar().showMessage(f"已标记 {marked} 帧状态；仍需逐帧确认框或无框")
 
     def forward_estimates(self):
         eid = self.episode.currentData()
@@ -1162,7 +1204,35 @@ class Window(QMainWindow):
             self.forget_pending_boxes("drawn", "visible_drawn", "estimate_drawn")
             self.tracks.invalidate()
             self.show_frame()
+            return True
         except Exception as e: self.error(e)
+        return False
+
+    def confirm_current(self, advance=False):
+        state = self.state.currentText()
+        confirmed = (self.confirm() if state in ("visible", "partial_occlusion")
+                     else self.confirm_empty())
+        if confirmed and advance and self.fid < self.info["frame_count"] - 1:
+            self.seek(self.fid + 1)
+        return confirmed
+
+    def confirm_without_estimate(self):
+        eid = self.episode.currentData()
+        if not eid:
+            return self.error("请先创建目标")
+        state = self.state.currentText()
+        if state not in ("full_occlusion", "out_of_view", "ambiguous"):
+            return self.error("当前状态需要确认可见目标框")
+        try:
+            self.project.edit(eid, self.fid, state=state,
+                              identity="ambiguous" if state == "ambiguous" else "certain")
+            self.estimate_drawn = None
+            self.forget_pending_boxes("estimate_drawn")
+            self.tracks.invalidate(); self.show_frame()
+            return True
+        except Exception as exc:
+            self.error(exc)
+            return False
 
     def batch_confirm(self):
         eid = self.episode.currentData()
@@ -1170,7 +1240,6 @@ class Window(QMainWindow):
         if self.process: return self.error("预标注仍在运行，请等待完成或取消")
         if self.play_timer.isActive(): self.toggle_play()
         target_state = self.state.currentText()
-        if target_state == "ambiguous": target_state = "visible"
         if target_state not in ("visible", "partial_occlusion"):
             return self.error("请先在右上角选择 visible 或 partial_occlusion")
         start, end = sorted((self.fid, self.end.value()))
@@ -1214,12 +1283,15 @@ class Window(QMainWindow):
                 return
             details = dialog.details
         try:
-            self.project.edit(eid,self.fid,state=state,estimate=estimate,estimate_details=details)
+            self.project.edit(eid,self.fid,state=state,estimate=estimate,estimate_details=details,
+                              identity="ambiguous" if state == "ambiguous" else "certain")
             self.drawn=self.visible_drawn=self.estimate_drawn=None
             self.forget_pending_boxes("drawn", "visible_drawn", "estimate_drawn")
             self.tracks.invalidate()
             self.show_frame()
+            return True
         except Exception as e: self.error(e)
+        return False
 
     def delete_estimate(self):
         eid = self.episode.currentData()
@@ -1254,7 +1326,9 @@ class Window(QMainWindow):
         if not eid or self.process: return
         row,_=self.project.frame(eid,self.fid)
         box=row["target_bbox_xywh"]
-        if not box: return self.error("传播起点需要人工确认框")
+        if (not box or row["review_status"] != "manual_confirmed_visible" or
+                row["identity_status"] != "certain"):
+            return self.error("推理起点需要身份明确、人工确认的完整可见目标框")
         end=self.end.value()
         if (end-self.fid)*direction <= 0: return self.error("传播终点方向无效")
         self.job_revision={i:self.project.frame(eid,i)[1] for i in range(min(self.fid,end),max(self.fid,end)+1)}
@@ -1305,8 +1379,36 @@ class Window(QMainWindow):
         if not eid: return self.error("请先创建目标")
         path=QFileDialog.getExistingDirectory(self,"选择导出目录")
         if path:
-            self.project.export(Path(path)/eid,eid)
+            output = self.project.export(Path(path)/eid,eid)
             self.statusBar().showMessage("已导出："+str(Path(path)/eid))
+            metadata = json.loads((output / "annotation_metadata.json").read_text())
+            if metadata["draft"]:
+                QMessageBox.information(self, "已导出草稿",
+                                        "标注包仍是草稿；请检查待确认帧、旧口径帧和事件边界。\n"
+                                        + self.review_report_text())
+
+    def review_report_text(self):
+        eid = self.episode.currentData()
+        if not eid or not self.info:
+            return "请先选择目标并导入视频"
+        rows = [self.project.frame(eid, fid)[0] for fid in range(self.info["frame_count"])]
+        pending = [fid + 1 for fid, row in enumerate(rows)
+                   if row["review_status"] == "needs_human_review"]
+        missing = [fid + 1 for fid, row in enumerate(rows)
+                   if ((row["target_state"] == "visible" and row["target_bbox_xywh"] is None) or
+                       (row["target_state"] == "partial_occlusion" and row["visible_bbox_xywh"] is None))]
+        legacy = [fid + 1 for fid, row in enumerate(rows)
+                  if row.get("annotation_policy_version") != "1.1"]
+        proposals = [fid + 1 for fid, row in enumerate(rows)
+                     if row.get("estimate_proposal_bbox_xywh") is not None]
+        def describe(name, frames):
+            sample = "、".join(map(str, frames[:10]))
+            return f"{name}：{len(frames)} 帧" + (f"（如第 {sample} 帧）" if frames else "")
+        return "\n".join((describe("待确认", pending), describe("可见但缺框", missing),
+                          describe("旧口径待复核", legacy), describe("外推候选待确认", proposals)))
+
+    def review_report(self):
+        QMessageBox.information(self, "标注检查", self.review_report_text())
 
 
 def main():
