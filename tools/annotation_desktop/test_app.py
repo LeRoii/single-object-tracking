@@ -10,9 +10,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PySide6.QtCore import QPoint, QRect
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from .app import Canvas, Window
+from .app import Canvas, EstimateDialog, Window
 from .store import Project
 
 
@@ -89,6 +89,51 @@ class NavigationTest(unittest.TestCase):
             self.assertEqual(window.state.currentText(), "partial_occlusion")
             window.episode.setCurrentIndex(1)
             self.assertEqual(window.state.currentText(), "ambiguous")
+            project.db.close()
+
+    def test_estimate_dialog_requires_basis_and_confirm_empty_saves_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "estimate.sqlite")
+            info = {"path": "/sample.mp4", "sha256": "test", "width": 48,
+                    "height": 32, "fps": 30, "frame_count": 3}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            window = Window()
+            window.project = project
+            window.info = info
+            window.cap = FakeCapture()
+            window.slider.setMaximum(2)
+            window.refresh_episodes()
+            window.seek(1)
+            window.state.setCurrentText("full_occlusion")
+            window.draw_mode.setCurrentText("估计框")
+            window.on_box([6, 5, 10, 10])
+
+            def fill_dialog(dialog):
+                dialog.method.setCurrentText("bidirectional_interpolation")
+                dialog.confidence.setCurrentText("medium")
+                dialog.uncertainty.setValue(7.5)
+                dialog.scale_uncertainty.setValue(0.2)
+                dialog.basis.setText("0, 2")
+                dialog.note.setPlainText("遮挡前后位置")
+                dialog.validate_and_accept()
+                return dialog.result()
+
+            with patch.object(EstimateDialog, "exec", fill_dialog):
+                window.confirm_empty()
+            row = project.frame(eid, 1)[0]
+            self.assertEqual(row["estimated_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            self.assertEqual(row["estimate_method"], "bidirectional_interpolation")
+            self.assertEqual(row["estimate_uncertainty_px"], 7.5)
+            self.assertEqual(row["estimate_basis_frames"], [0, 2])
+            self.assertIsNone(row["target_bbox_xywh"])
+            window.seek(2)
+            window.seek(1)
+            self.assertIn("中心不确定半径：7.5 px", window.detail.text())
+            with patch.object(EstimateDialog, "exec", return_value=QDialog.Rejected):
+                window.confirm_empty()
+            self.assertEqual(project.frame(eid, 1)[0], row)
             project.db.close()
 
     def test_zoom_keeps_cursor_anchor_and_small_box_source_coordinates(self):

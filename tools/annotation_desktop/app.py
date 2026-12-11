@@ -11,13 +11,73 @@ import cv2
 from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QProcess, QSettings, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
-    QCheckBox, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSlider,
-    QSpinBox, QVBoxLayout, QWidget)
+    QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QInputDialog,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QSlider, QSpinBox,
+    QTextEdit, QVBoxLayout, QWidget)
 
-from .store import Project, STATES
+from .store import Project, STATES, ESTIMATE_METHODS, validate_estimate_details
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = ROOT if (ROOT / "repos/fear").exists() else ROOT.parents[1]
+
+
+class EstimateDialog(QDialog):
+    """Collect provenance for one human auxiliary estimate."""
+
+    def __init__(self, frame_id, frame_count, existing=None, parent=None):
+        super().__init__(parent)
+        existing = existing or {}
+        self.frame_id = frame_id
+        self.frame_count = frame_count
+        self.setWindowTitle(f"第 {frame_id + 1} 帧辅助估计说明")
+        self.setMinimumWidth(440)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("估计框不是可观测真值；引用后续帧属于离线辅助估计。"))
+        form = QFormLayout(); layout.addLayout(form)
+        self.method = QComboBox(); self.method.addItems(sorted(ESTIMATE_METHODS))
+        self.method.setCurrentText(existing.get("estimate_method") or "manual_judgement")
+        form.addRow("估计方法", self.method)
+        self.confidence = QComboBox(); self.confidence.addItems(["low", "medium", "high"])
+        self.confidence.setCurrentText(existing.get("estimate_confidence") or "low")
+        form.addRow("置信等级", self.confidence)
+        self.uncertainty = QDoubleSpinBox(); self.uncertainty.setRange(0.0, 100000.0)
+        self.uncertainty.setDecimals(2); self.uncertainty.setSuffix(" px")
+        self.uncertainty.setValue(existing.get("estimate_uncertainty_px") or 0.0)
+        form.addRow("中心不确定半径", self.uncertainty)
+        self.scale_uncertainty = QDoubleSpinBox(); self.scale_uncertainty.setRange(0.0, 100.0)
+        self.scale_uncertainty.setDecimals(3); self.scale_uncertainty.setSingleStep(0.05)
+        self.scale_uncertainty.setValue(existing.get("estimate_scale_uncertainty_ratio") or 0.0)
+        form.addRow("宽高相对不确定比例", self.scale_uncertainty)
+        self.basis = QLineEdit()
+        self.basis.setPlaceholderText("例如 168, 182；帧号从 0 开始")
+        self.basis.setText(", ".join(map(str, existing.get("estimate_basis_frames") or [])))
+        form.addRow("依据帧", self.basis)
+        self.note = QTextEdit(); self.note.setPlaceholderText("记录运动假设、场景约束或争议（推荐）")
+        self.note.setFixedHeight(65); self.note.setPlainText(existing.get("estimate_reviewer_note") or "")
+        form.addRow("补充说明", self.note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.validate_and_accept); buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.details = None
+
+    def validate_and_accept(self):
+        try:
+            try:
+                basis = [int(token) for token in self.basis.text().replace("，", ",").replace(",", " ").split()]
+            except ValueError as exc:
+                raise ValueError("依据帧请填写整数帧号，用逗号分隔（从 0 开始）") from exc
+            self.details = validate_estimate_details({
+                "estimate_method": self.method.currentText(),
+                "estimate_confidence": self.confidence.currentText(),
+                "estimate_uncertainty_px": self.uncertainty.value(),
+                "estimate_scale_uncertainty_ratio": self.scale_uncertainty.value(),
+                "estimate_basis_frames": basis,
+                "estimate_reviewer_note": self.note.toPlainText(),
+            }, self.frame_id, self.frame_count)
+        except ValueError as exc:
+            QMessageBox.warning(self, "估计信息无效", str(exc))
+            return
+        self.accept()
 
 
 class Canvas(QLabel):
@@ -680,6 +740,10 @@ class Window(QMainWindow):
                     "\n已保存可见部分框；部分遮挡按可见部分中心评测" if
                     row["target_state"] == "partial_occlusion" and
                     row["visible_bbox_xywh"] is not None and row["target_bbox_xywh"] is None else "")
+            if row.get("estimated_bbox_xywh") is not None:
+                method = row.get("estimate_method") or "待补充"
+                radius = row.get("estimate_uncertainty_px")
+                note += f"\n估计方法：{method}；中心不确定半径：{radius if radius is not None else '待补充'} px"
             self.detail.setText(f"已存状态：{row['target_state']}\n审核：{row['review_status']}\n"
                                 f"身份：{row['identity_status']}\n画框后点确认{note}")
         if self.drawn: boxes.append((self.drawn,"#00e5ff","当前编辑"))
@@ -751,13 +815,20 @@ class Window(QMainWindow):
 
     def confirm_empty(self):
         eid=self.episode.currentData()
-        if not eid: return
+        if not eid: return self.error("请先创建目标")
         state=self.state.currentText()
         if state=="visible": return self.error("请先选择遮挡、出画或不确定状态")
         row,_=self.project.frame(eid,self.fid)
-        estimate=self.estimate_drawn if state in ("full_occlusion","out_of_view","ambiguous") else None
+        estimate=(self.estimate_drawn or row.get("estimated_bbox_xywh")
+                  if state in ("full_occlusion","out_of_view","ambiguous") else None)
+        details = None
+        if estimate is not None:
+            dialog = EstimateDialog(self.fid, self.info["frame_count"], row, self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            details = dialog.details
         try:
-            self.project.edit(eid,self.fid,state=state,estimate=estimate or row["estimated_bbox_xywh"])
+            self.project.edit(eid,self.fid,state=state,estimate=estimate,estimate_details=details)
             self.drawn=self.visible_drawn=self.estimate_drawn=None
             self.forget_pending_boxes("drawn", "visible_drawn", "estimate_drawn")
             self.tracks.invalidate()

@@ -86,3 +86,11 @@
 - 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，起始提交 `24fe2b63c4dde701958ce7c87461f78abc719651`，起始工作树干净。用户要求右上角目标状态下拉框切换到下一帧时维持上一帧选择；旧行为在每次 `show_frame()` 时读取该帧已存状态并覆盖选择，连续标同类状态需要反复选择。
 - 下拉框明确标为“待确认状态”，切帧和画面重绘不覆盖用户选择；详情区新增“已存状态”单独展示数据库里的当前帧值。打开项目或切换目标时重新读取当前目标状态，避免沿用另一目标的待确认选择。只改变下拉框或切帧不写项目数据库；单帧确认、状态区间与批量确认继续使用当前待确认选择。
 - 实际运行 `timeout 90s /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`：`21/21 PASS`；新测试验证跨帧保持、已存状态显示、目标切换重置及数据库不变。`python -m compileall -q tools/annotation_desktop`、`git diff --check` 通过。未修改用户 SQLite；真实桌面连续标注体验待用户复测。
+
+## 2026-12-11T10:41:32+08:00 遮挡期辅助估计溯源与不确定范围
+
+- 分支/工作树 `codex/desktop-annotation` / `/home/u20/single-object-tracking/.worktrees/desktop-annotation`；起始提交 `fdac29f2cd7e9e888a9739f702585570988693b0`，起始工作树干净。本任务未修改协调者拥有的 `STATUS.md` 和 `integration-contract.yaml`，也未改写用户现有 SQLite 项目。
+- 按现行 v1.1 真值政策与长时真值需求第 10.2 节，在有辅助估计框时弹窗填写 `estimate_method`、`estimate_confidence`、`estimate_uncertainty_px`、`estimate_scale_uncertainty_ratio`、`estimate_basis_frames` 和可选说明。依据帧号采用从 0 开始的源视频帧号；前向法只允许先前帧，双向插值要求前后帧。取消弹窗不保存；已保存估计可再次打开修改。无估计框允许确认不可观测状态，`estimate_available=false`。
+- 项目数据库沿用逐帧 JSON 和原有撤销历史，未做破坏性数据库迁移；导出 `frames.jsonl` 包含全部估计字段和 `estimate_available`。旧项目若有估计框而缺少完整溯源，导出 `annotation_metadata.json` 的 `incomplete_estimate_count` 增加，保持 `draft=true`，不得用于正式估计中心误差。辅助估计不写入可观测真值框，不改变控制授权。用户手册补充操作步骤。
+- 实际执行 `/home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -v`，`23/23 PASS`，覆盖窗体保存与跨帧回显、导出字段、旧记录草稿门和撤销重做；`python -m compileall -q tools/annotation_desktop` 与 `git diff --check` 通过。测试使用临时 SQLite 和模拟画面，尚未取得用户真实桌面的人工操作验收；无模型或二进制产物。
+- **Handoff / 待协调**：评测程序消费这批估计框时，须读取估计方法、依据帧和不确定范围，单列为相对人工辅助估计的中心误差；尤其不能用引用未来帧的离线估计证明在线预测能力。新评测器的实现与验证仍由下游负责。

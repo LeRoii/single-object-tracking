@@ -29,15 +29,53 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.project.frame(self.eid, 1)[0]["target_bbox_xywh"], [12, 12, 20, 20])
 
     def test_occlusion_estimate_is_not_truth_and_draft_gate(self):
-        self.project.edit(self.eid, 1, state="full_occlusion", estimate=[18, 18, 20, 20])
+        details = {"estimate_method": "bidirectional_interpolation", "estimate_confidence": "medium",
+                   "estimate_uncertainty_px": 12, "estimate_scale_uncertainty_ratio": 0.2,
+                   "estimate_basis_frames": [0, 3], "estimate_reviewer_note": "前后可见帧插值"}
+        with self.assertRaisesRegex(ValueError, "估计依据"):
+            self.project.edit(self.eid, 1, state="full_occlusion", estimate=[18, 18, 20, 20])
+        self.project.edit(self.eid, 1, state="full_occlusion", estimate=[18, 18, 20, 20],
+                          estimate_details=details)
         out = self.project.export(Path(self.tmp.name) / "export", self.eid)
         rows = [json.loads(x) for x in (out / "frames.jsonl").read_text().splitlines()]
         self.assertIsNone(rows[1]["target_bbox_xywh"])
         self.assertFalse(rows[1]["bbox_valid"])
         self.assertEqual(rows[1]["estimated_bbox_xywh"], [18.0, 18.0, 20.0, 20.0])
+        self.assertTrue(rows[1]["estimate_available"])
+        self.assertEqual(rows[1]["estimate_basis_frames"], [0, 3])
+        self.assertEqual(rows[1]["estimate_uncertainty_px"], 12.0)
+        self.assertEqual(json.loads((out / "annotation_metadata.json").read_text())["incomplete_estimate_count"], 0)
         self.assertTrue(json.loads((out / "annotation_metadata.json").read_text())["draft"])
+        self.assertTrue(self.project.undo(self.eid, 1))
+        self.assertIsNone(self.project.frame(self.eid, 1)[0]["estimated_bbox_xywh"])
+        self.assertTrue(self.project.redo(self.eid, 1))
+        self.assertEqual(self.project.frame(self.eid, 1)[0]["estimate_reviewer_note"], "前后可见帧插值")
+        self.project.edit(self.eid, 1, state="visible", box=[18, 18, 20, 20])
+        self.assertFalse(self.project.frame(self.eid, 1)[0]["estimate_available"])
+        self.assertIsNone(self.project.frame(self.eid, 1)[0]["estimate_method"])
         with self.assertRaises(ValueError):
             self.project.edit(self.eid, 2, state="full_occlusion", box=[1, 1, 4, 4])
+
+    def test_estimate_basis_validation_and_legacy_export_gate(self):
+        details = {"estimate_method": "forward_motion", "estimate_confidence": "low",
+                   "estimate_uncertainty_px": 8, "estimate_scale_uncertainty_ratio": 0.1,
+                   "estimate_basis_frames": [2], "estimate_reviewer_note": ""}
+        with self.assertRaisesRegex(ValueError, "之前"):
+            self.project.edit(self.eid, 1, state="full_occlusion", estimate=[18, 18, 20, 20],
+                              estimate_details=details)
+        details["estimate_basis_frames"] = [0]
+        details["estimate_uncertainty_px"] = 0
+        with self.assertRaisesRegex(ValueError, "大于 0"):
+            self.project.edit(self.eid, 1, state="full_occlusion", estimate=[18, 18, 20, 20],
+                              estimate_details=details)
+        row, revision = self.project.frame(self.eid, 1)
+        row.update(target_state="full_occlusion", estimated_bbox_xywh=[18, 18, 20, 20],
+                   review_status="manual_confirmed_no_bbox", annotation_policy_version="1.1")
+        self.project._put(self.eid, 1, row, revision, json.dumps(self.project.frame(self.eid, 1)[0]))
+        metadata = json.loads((self.project.export(Path(self.tmp.name) / "legacy-estimate", self.eid) /
+                               "annotation_metadata.json").read_text())
+        self.assertEqual(metadata["incomplete_estimate_count"], 1)
+        self.assertTrue(metadata["draft"])
 
     def test_partial_occlusion_uses_visible_box_without_full_target_box(self):
         self.project.candidate(self.eid, 1, [11, 10, 20, 20], 0, source="siamabc")
