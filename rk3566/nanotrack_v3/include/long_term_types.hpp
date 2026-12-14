@@ -71,6 +71,7 @@ enum class DisplayBoxSource {
   kSearchPredicted,
   kReacquisitionBlend,
   kStaticImageAnchor,
+  kSearchAppearance,
 };
 enum class DetectorBatchStatus {
   kNone,
@@ -98,6 +99,10 @@ struct ImageView {
   int channels = 0;
 };
 
+// Matching surroundings can confirm a position without proving a pan.
+// Only translation can explain an abrupt displacement.
+enum class SceneSupport { kNone, kPosition, kTranslation };
+
 struct TrackerObservation {
   std::uint64_t frame_id = 0;
   std::int64_t timestamp_ms = 0;
@@ -107,6 +112,23 @@ struct TrackerObservation {
   std::uint64_t search_token = 0;
   // Geometry before rolling committed-size bounds are applied.
   std::optional<BBox> decoded_bbox = std::nullopt;
+  // A reused response can help maintain a provisional crop, but does not
+  // independently verify the target for a two-template reanchor.
+  bool paired_reanchor_eligible = true;
+  // Available only when the tracker retains a full visual extent across
+  // consecutive frames. These boxes never replace the published geometry.
+  struct EdgeClip {
+    BBox uncut;
+    BBox prior_visible;
+    bool prior_truncated = false;
+    enum class Support { kUnknown, kStrong, kWeak };
+    Support support = Support::kUnknown;
+  };
+  std::optional<EdgeClip> edge_clip = std::nullopt;
+  bool appearance_unconfirmed = false;
+  // Previous unconstrained visual measurement, only on consecutive accepted crops.
+  std::optional<BBox> prior_visual_bbox = std::nullopt;
+  SceneSupport scene_support = SceneSupport::kNone;
 };
 
 TrackerObservation constrain_tracker_observation(TrackerObservation observation,

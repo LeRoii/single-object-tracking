@@ -11,11 +11,19 @@ struct TemplateHeadExecution {
   bool safe = false;
   bool staged = false;
   bool safe_reused_recent = false;
+  // Keep the decoded responses available for diagnostics while removing
+  // both aliases of the same rejected search from controller arbitration.
+  std::optional<std::uint64_t> excluded_search_token = std::nullopt;
 };
+
+struct RuntimeFrameResult;
 
 class ShortTermTracker {
  public:
   virtual ~ShortTermTracker() = default;
+  // The runtime owns frame ordering for both the CLI and embedded adapters.
+  virtual void configure_visual_tracking(const ControllerConfig&) {}
+  virtual void finish_visual_tracking(const ImageView&, RuntimeFrameResult&) {}
   virtual void initialize(const ImageView& image, const BBox& bbox) = 0;
   virtual std::vector<TrackerObservation> infer(const ImageView& image,
                                                 const SearchPlan& plan,

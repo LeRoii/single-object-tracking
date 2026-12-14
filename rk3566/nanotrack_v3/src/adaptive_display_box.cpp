@@ -44,7 +44,47 @@ std::uint8_t grayscale_at(const ImageView& image, int x, int y) {
                                     299 * pixel[2] + 500) / 1000);
 }
 
+BBox limit_clipped_extent(BBox box, const TrackerObservation::EdgeClip& clip,
+                          FrameSize size, bool shrinking_only) {
+  const auto& raw = clip.uncut;
+  const auto& prior = clip.prior_visible;
+  const auto visible = clip_bbox(raw, size.width, size.height);
+  if (intersection_over_union(visible, prior) < 0.60F) return box;
+  const auto limit = [shrinking_only, &clip](float origin, float length, float previous_origin,
+                        float previous_length, float extent, float boundary,
+                        float& position, float& dimension) {
+    if (!(extent > 0 && extent < dimension)) return;
+    // A subpixel oscillation of an already clipped edge must not
+    // release the display cap while the visible pixel extent is unchanged.
+    if (shrinking_only && extent >= previous_length &&
+        (!clip.prior_truncated || std::round(extent) > std::round(previous_length))) return;
+    if (origin < 0 && previous_origin == 0) {
+      position = 0;
+      dimension = extent;
+    } else if (origin + length > boundary && previous_origin + previous_length == boundary) {
+      position = boundary - extent;
+      dimension = extent;
+    }
+  };
+  limit(raw.x, raw.width, prior.x, prior.width, visible.width,
+        size.width, box.x, box.width);
+  limit(raw.y, raw.height, prior.y, prior.height, visible.height,
+        size.height, box.y, box.height);
+  return box;
+}
+
 }  // namespace
+
+BBox limit_clipped_display(BBox display, const TrackerObservation::EdgeClip& clip,
+                           FrameSize size) {
+  return limit_clipped_extent(display, clip, size, true);
+}
+
+BBox limit_clipped_tracking(BBox tracking, const TrackerObservation::EdgeClip& clip,
+                            FrameSize size) {
+  if (!clip.prior_truncated) return tracking;
+  return limit_clipped_extent(tracking, clip, size, false);
+}
 
 AdaptiveDisplayBox::AdaptiveDisplayBox(const ControllerConfig& config)
     : config_(config),
@@ -266,11 +306,17 @@ BBox AdaptiveDisplayBox::padded(const BBox& bbox,
                    frame_size_.width, frame_size_.height);
 }
 
-BBox AdaptiveDisplayBox::projected(const BBox& tracking_bbox) const {
-  const float width = std::clamp(tracking_bbox.width * transform_.width_ratio,
-                                 1.0F, static_cast<float>(frame_size_.width));
-  const float height = std::clamp(tracking_bbox.height * transform_.height_ratio,
-                                  1.0F, static_cast<float>(frame_size_.height));
+BBox AdaptiveDisplayBox::projected(const BBox& tracking_bbox, bool expire_shrink) const {
+  float width = std::clamp(tracking_bbox.width * transform_.width_ratio,
+                           1.0F, static_cast<float>(frame_size_.width));
+  float height = std::clamp(tracking_bbox.height * transform_.height_ratio,
+                            1.0F, static_cast<float>(frame_size_.height));
+  if (expire_shrink && refresh_shrink_) {
+    // Never add padding or undo genuine scale changes beyond the size
+    // shown before the last refresh. Keep the detector's center offset.
+    width = std::max(width, std::min(tracking_bbox.width, refresh_shrink_->prior_width));
+    height = std::max(height, std::min(tracking_bbox.height, refresh_shrink_->prior_height));
+  }
   const float cx = center_x(tracking_bbox) + transform_.offset_x * tracking_bbox.width;
   const float cy = center_y(tracking_bbox) + transform_.offset_y * tracking_bbox.height;
   return clip_bbox(BBox{cx - 0.5F * width, cy - 0.5F * height, width, height},
@@ -280,6 +326,11 @@ BBox AdaptiveDisplayBox::projected(const BBox& tracking_bbox) const {
 void AdaptiveDisplayBox::set_transform(const BBox& tracking_bbox,
                                        const BBox& envelope,
                                        float alpha) {
+  refresh_shrink_.reset();
+  extent_anchor_.reset();
+  axis_lag_.reset();
+  waiting_for_scale_anchor_ = false;
+  recovery_envelope_.reset();
   EnvelopeTransform next;
   next.offset_x = (center_x(envelope) - center_x(tracking_bbox)) /
                   std::max(1.0F, tracking_bbox.width);
@@ -295,14 +346,15 @@ void AdaptiveDisplayBox::set_transform(const BBox& tracking_bbox,
   transform_.height_ratio += alpha * (next.height_ratio - transform_.height_ratio);
 }
 
-std::optional<BBox> AdaptiveDisplayBox::select_candidate(
+std::optional<AdaptiveDisplayBox::DetectorEnvelopeCandidate>
+AdaptiveDisplayBox::select_candidate(
     const DetectorBatch& batch, const BBox& tracking_bbox,
     std::optional<int> class_id) const {
   if (!class_id || (*class_id != 0 && *class_id != 2)) return std::nullopt;
   const float tx = center_x(tracking_bbox);
   const float ty = center_y(tracking_bbox);
   const BBox expected = projected(tracking_bbox);
-  std::optional<BBox> best;
+  std::optional<DetectorEnvelopeCandidate> best;
   float best_score = -1.0F;
   float runner_score = -1.0F;
   for (const DetectorCandidate& candidate : batch.candidates) {
@@ -322,7 +374,9 @@ std::optional<BBox> AdaptiveDisplayBox::select_candidate(
     if (score > best_score) {
       runner_score = best_score;
       best_score = score;
-      best = padded(clipped, class_id);
+      best = DetectorEnvelopeCandidate{candidate.bbox,
+                                       padded(clipped, class_id),
+                                       candidate.confidence};
     } else if (score > runner_score) {
       runner_score = score;
     }
@@ -354,20 +408,98 @@ void AdaptiveDisplayBox::ingest(const DetectorBatch& batch,
     return;
   }
   if (pending_candidate_ &&
-      intersection_over_union(*pending_candidate_, *candidate) >=
+      intersection_over_union(*pending_candidate_, candidate->envelope) >=
           config_.display_detection_consistency_iou) {
     ++pending_confirmations_;
   } else {
-    pending_candidate_ = candidate;
+    pending_candidate_ = candidate->envelope;
     pending_confirmations_ = 1;
   }
   if (pending_confirmations_ >= config_.display_detection_confirmations) {
-    set_transform(output.tracking_bbox, *candidate,
+    // Immediately after reacquisition the prior size belongs to the tracker
+    // alone. Let the first confirmed detector establish the display scale.
+    const bool have_prior = !waiting_for_scale_anchor_;
+    set_transform(output.tracking_bbox, candidate->envelope,
                   config_.display_detector_blend_alpha);
+    // A recovery's first detector transform establishes the new scale.
+    // It cannot independently corroborate a change in that scale.
+    if (config_.published_axis_recovery_enabled && have_prior &&
+        pending_confirmations_ >= 2 &&
+        candidate->confidence >= std::max(0.5F, config_.suspected_detector_guard_min_confidence)) {
+      extent_anchor_ = ExtentAnchor{
+          clip_bbox(candidate->raw, frame_size_.width, frame_size_.height),
+          batch.source_timestamp_ms};
+    }
+    if (config_.display_expire_shrink_enabled && !have_prior &&
+        std::max(transform_.width_ratio, transform_.height_ratio) >
+            1.0F + config_.display_max_size_step_ratio) {
+      recovery_envelope_ = candidate->envelope;
+      recovery_envelope_ms_ = batch.source_timestamp_ms;
+    }
+    const float lower = 1.0F - config_.display_max_size_step_ratio;
+    if (config_.display_expire_shrink_enabled && have_prior &&
+        transform_.width_ratio < lower && transform_.height_ratio < lower &&
+        candidate->envelope.width < lower * display_bbox_.width &&
+        candidate->envelope.height < lower * display_bbox_.height) {
+      refresh_shrink_ = RefreshShrink{batch.source_timestamp_ms,
+                                      display_bbox_.width, display_bbox_.height};
+    }
     pending_candidate_.reset();
     pending_confirmations_ = 0;
     correction_applied_ = true;
   }
+}
+
+void AdaptiveDisplayBox::project_recovered_axis(
+    ControllerOutput& output, const TrackerObservation* recent) {
+  if (!extent_anchor_) return;
+  const auto previous = axis_lag_;
+  axis_lag_.reset();
+  const auto age = output.timestamp_ms - extent_anchor_->timestamp_ms;
+  if (age < 0 || age > config_.display_detector_max_interval_ms ||
+      !output.accepted || output.reacquired ||
+      output.tracking_phase != TrackingPhase::kTracking) {
+    extent_anchor_.reset();
+    return;
+  }
+  if (!recent || recent->frame_id != output.frame_id || recent->edge_clip ||
+      !recent->decoded_bbox || recent->appearance_unconfirmed ||
+      output.quality != QualityLevel::kReliable ||
+      output.accepted_observation_path != AcceptedObservationPath::kDirect ||
+      output.selected_template != TemplateKind::kRecent) return;
+  const auto& raw = *recent->decoded_bbox;
+  const auto& box = output.tracking_bbox;
+  if (!valid_box(raw) || !valid_box(box) || !valid_box(output.display_bbox) ||
+      raw.x <= 1 || raw.y <= 1 || raw.x + raw.width >= frame_size_.width - 1 ||
+      raw.y + raw.height >= frame_size_.height - 1) return;
+  // Only restore a single lagging dimension when the other axis is stable.
+  const float step = config_.display_max_size_step_ratio;
+  const float dw = raw.width / box.width - 1.0F;
+  const float dh = raw.height / box.height - 1.0F;
+  const bool horizontal = dw > step && std::fabs(dh) <= step;
+  if (!horizontal && !(dh > step && std::fabs(dw) <= step)) return;
+  const auto& detector = extent_anchor_->detector;
+  const float limit = horizontal ? std::min(raw.width, detector.width)
+                                 : std::min(raw.height, detector.height);
+  if (limit <= (horizontal ? box.width : box.height)) return;
+  axis_lag_ = AxisLag{output.frame_id, horizontal,
+                      horizontal ? output.display_bbox.width : output.display_bbox.height};
+  if (!previous || previous->frame + 1 != output.frame_id ||
+      previous->horizontal != horizontal) return;
+  const auto extend = [&](BBox& target, float length) {
+    float& extent = horizontal ? target.width : target.height;
+    float& origin = horizontal ? target.x : target.y;
+    const float edge = horizontal ? frame_size_.width : frame_size_.height;
+    const float shift = (length - extent) * 0.5F;
+    if (shift > 0 && origin >= shift && origin + extent + shift <= edge) {
+      origin -= shift;
+      extent = length;
+    }
+  };
+  extend(output.tracking_bbox, limit);
+  extend(output.display_bbox, std::min(limit, previous->displayed * (1.0F + step)));
+  axis_lag_->displayed = horizontal ? output.display_bbox.width : output.display_bbox.height;
+  output.bbox = output.display_bbox;
 }
 
 BBox AdaptiveDisplayBox::smooth_toward(const BBox& target, float center_alpha) {
@@ -386,7 +518,8 @@ BBox AdaptiveDisplayBox::smooth_toward(const BBox& target, float center_alpha) {
                    frame_size_.width, frame_size_.height);
 }
 
-BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
+BBox AdaptiveDisplayBox::stabilized_target(const BBox& target, bool scene_translation,
+                                          bool continuous_visual) {
   // A causal three-frame median removes a solitary tracker spike. Keep the
   // first two samples at the initialized target, so the first real change
   // must persist for another frame before it moves the displayed box.
@@ -408,7 +541,11 @@ BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
     const float minimum_step = 0.10F * std::max(target.width, target.height);
     const float length1 = std::hypot(dx1, dy1);
     const float length2 = std::hypot(dx2, dy2);
+    // A small jitter step followed by a much larger spike can point the
+    // same way. Keep the one-frame jump confirmation in that case unless
+    // the surrounding image independently confirms the translation.
     sustained_raw_motion = length1 > minimum_step && length2 > minimum_step &&
+        (!continuous_visual || length2 <= 2.0F * length1) &&
         dx1 * dx2 + dy1 * dy2 > 0.5F * length1 * length2;
   }
   // A two-frame center blend is the most filtering a truly small target can
@@ -416,7 +553,9 @@ BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
   // Use both dimensions so a long, narrow handle still gets size filtering.
   if (target.width * target.height < 80.0F * 80.0F) {
     const BBox& previous = stability_targets_.back();
-    const float alpha = config_.display_stability_center_alpha;
+    // Avoid an extra frame of lag on a verified pan. Keep the detector
+    // projection, size filter and final maximum display step.
+    const float alpha = scene_translation ? 1.0F : config_.display_stability_center_alpha;
     const float cx = center_x(previous) +
         alpha * (center_x(target) - center_x(previous));
     const float cy = center_y(previous) +
@@ -436,7 +575,11 @@ BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
           0.5F * std::max(target.width, previous.width) ||
       std::fabs(center_y(target) - center_y(previous)) >
           0.5F * std::max(target.height, previous.height);
-  if (large_jump && !sustained_raw_motion) {
+  // A second step in the same direction confirms a held acceleration.
+  // Resume the bounded fast path before the median catches up.
+  const bool confirmed_motion = continuous_visual && stability_pending_jump_ &&
+      sustained_raw_motion && large_jump;
+  if (large_jump && !sustained_raw_motion && !scene_translation) {
     const bool confirmed = stability_pending_jump_ &&
         std::fabs(center_x(target) - center_x(*stability_pending_jump_)) <=
             0.25F * std::max(target.width, stability_pending_jump_->width) &&
@@ -462,6 +605,7 @@ BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
   const float target_width = median3(a.width, b.width, c.width);
   const float target_height = median3(a.height, b.height, c.height);
   bool sustained_motion = false;
+  float step_x = 0.0F, step_y = 0.0F;
   if (count == 5) {
     // The median of all pairwise slopes rejects one isolated jump and an
     // alternating left/right measurement while retaining sustained velocity.
@@ -482,6 +626,27 @@ BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
     std::sort(slopes_y.begin(), slopes_y.end());
     const float velocity_x = 0.5F * (slopes_x[4] + slopes_x[5]);
     const float velocity_y = 0.5F * (slopes_y[4] + slopes_y[5]);
+    // A large vehicle can move steadily without reaching the fast path.
+    // Require at least a tenth of a target length over four intervals and
+    // three steps agreeing with the robust slope in direction and magnitude.
+    const float speed = std::hypot(velocity_x, velocity_y);
+    if (continuous_visual &&
+        speed >= std::max(2.0F, 0.025F * std::sqrt(sample.width * sample.height))) {
+      int votes = 0;
+      for (std::size_t i = 1; i < count; ++i) {
+        const auto& prev = stability_targets_[i - 1];
+        const auto& curr = stability_targets_[i];
+        const float dx = center_x(curr) - center_x(prev);
+        const float dy = center_y(curr) - center_y(prev);
+        const float step = std::hypot(dx, dy);
+        if (step >= 0.25F * speed && step <= 2.0F * speed &&
+            dx * velocity_x + dy * velocity_y >= 0.8F * step * speed) ++votes;
+      }
+      if (votes >= 3) {
+        step_x = velocity_x;
+        step_y = velocity_y;
+      }
+    }
     // Bypass the strong filter only for unmistakably rapid motion. A slow
     // tracker drift on a static edge must not release a large accumulated
     // display offset in one frame.
@@ -489,7 +654,8 @@ BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
         std::fabs(velocity_x) > std::max(2.0F, 0.10F * display_bbox_.width) ||
         std::fabs(velocity_y) > std::max(2.0F, 0.10F * display_bbox_.height);
   }
-  if (sustained_motion) stability_motion_hold_frames_ = 3;
+  if (sustained_motion || scene_translation || confirmed_motion)
+    stability_motion_hold_frames_ = 3;
   if (stability_motion_hold_frames_ > 0) {
     --stability_motion_hold_frames_;
     // When the image actually moves, preserve the pre-existing display path.
@@ -519,10 +685,21 @@ BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
   const float alpha_y = moving_y || std::fabs(error_y) > 8.0F * center_deadband_y
       ? config_.display_stability_center_alpha
       : 0.20F * config_.display_stability_center_alpha;
-  const float cx = center_x(display_bbox_) + outside_deadband(
-      error_x, center_deadband_x, alpha_x);
-  const float cy = center_y(display_bbox_) + outside_deadband(
-      error_y, center_deadband_y, alpha_y);
+  float cx = center_x(display_bbox_) + outside_deadband(error_x, center_deadband_x, alpha_x);
+  float cy = center_y(display_bbox_) + outside_deadband(error_y, center_deadband_y, alpha_y);
+  if (step_x != 0.0F || step_y != 0.0F) {
+    // The three-sample median represents the previous frame on a steady
+    // trajectory. Follow the measured step and close old lag gradually.
+    // Never extrapolate beyond the current detector projection.
+    const auto follow = [](float previous, float step, float median, float measured) {
+      const float limit = 0.5F * std::fabs(step);
+      const float correction = std::clamp(0.25F * (median - previous), -limit, limit);
+      return std::clamp(previous + step + correction,
+                        std::min(previous, measured), std::max(previous, measured));
+    };
+    cx = follow(center_x(display_bbox_), step_x, target_cx, center_x(c));
+    cy = follow(center_y(display_bbox_), step_y, target_cy, center_y(c));
+  }
   const float width = display_bbox_.width + outside_deadband(
       target_width - display_bbox_.width, size_deadband_w,
       config_.display_stability_size_alpha);
@@ -536,7 +713,9 @@ BBox AdaptiveDisplayBox::stabilized_target(const BBox& target) {
 BBox AdaptiveDisplayBox::update(const ControllerOutput& output,
                                 const TargetClassState& target_class,
                                 AdaptiveDisplayDiagnostics& diagnostics,
-                                const ImageView* image) {
+                                const ImageView* image,
+                                bool appearance_resumed,
+                                const TrackerObservation* recent) {
   if (output.reacquired && output.accepted && initialized_ &&
       config_.adaptive_display_enabled &&
       valid_box(output.tracking_bbox)) {
@@ -561,7 +740,32 @@ BBox AdaptiveDisplayBox::update(const ControllerOutput& output,
     return output.display_bbox;
   }
 
-  BBox target = projected(output.tracking_bbox);
+  // Expire downward corrections only for display. Candidate selection
+  // and subsequent detector blending still use the confirmed transform.
+  if (output.reacquired || output.tracking_phase == TrackingPhase::kSearching) {
+    refresh_shrink_.reset();
+    waiting_for_scale_anchor_ = true;
+    recovery_envelope_.reset();
+  }
+  const bool expire_shrink = refresh_shrink_ && output.accepted &&
+      output.tracking_phase == TrackingPhase::kTracking &&
+      output.timestamp_ms >= refresh_shrink_->timestamp_ms &&
+      output.timestamp_ms - refresh_shrink_->timestamp_ms > config_.detector_stale_ms;
+  BBox target = projected(output.tracking_bbox, expire_shrink);
+  if (recovery_envelope_ && output.accepted && output.tracking_phase == TrackingPhase::kTracking) {
+    // A partial track can expand quickly during recovery. Don't multiply
+    // that growth by the first full-object detector correction. Use the
+    // detector dimensions as a temporary ceiling until the next refresh.
+    const auto& anchor = *recovery_envelope_;
+    const auto& box = output.tracking_bbox;
+    const auto age = output.timestamp_ms - recovery_envelope_ms_;
+    const auto& ceiling = age <= config_.display_detector_max_interval_ms ? anchor : box;
+    const float width = std::min(target.width, ceiling.width);
+    const float height = std::min(target.height, ceiling.height);
+    const auto& reference = age <= config_.detector_stale_ms ? target : box;
+    target = clip_bbox(BBox{center_x(reference) - 0.5F * width, center_y(reference) - 0.5F * height,
+                            width, height}, frame_size_.width, frame_size_.height);
+  }
   const bool recognized_display = class_id_ &&
       target_class.status != TargetClassStatus::kUnknown &&
       target_class.target_class_id == class_id_;
@@ -635,7 +839,17 @@ BBox AdaptiveDisplayBox::update(const ControllerOutput& output,
       if (stability_raw_targets_.size() > 3) stability_raw_targets_.pop_front();
       --stability_warmup_frames_;
     } else {
-      target = stabilized_target(target);
+      const bool direct = output.accepted_observation_path == AcceptedObservationPath::kDirect &&
+          output.selected_template == TemplateKind::kRecent;
+      const bool pan = direct && output.scene_support == SceneSupport::kTranslation;
+      // With an off-centre detector transform a tracker scale change also
+      // moves the projected centre. Do not accelerate that apparent motion.
+      const bool continuous = direct && output.quality == QualityLevel::kReliable &&
+          recognized_display && recent &&
+          std::hypot(transform_.offset_x, transform_.offset_y) <= 0.10F &&
+          recent->frame_id == output.frame_id && recent->template_kind == TemplateKind::kRecent &&
+          recent->prior_visual_bbox && !recent->edge_clip && !recent->appearance_unconfirmed;
+      target = stabilized_target(target, pan, continuous);
     }
   } else {
     stability_targets_.clear();
@@ -691,7 +905,12 @@ BBox AdaptiveDisplayBox::update(const ControllerOutput& output,
           next.width, next.height}, frame_size_.width, frame_size_.height);
     }
   }
-  if (transition_smoothing) {
+  // After consecutive visual confirmations, use the normal bounded step
+  // for the first accepted frame. Keep the return blend and size filters.
+  const bool confirmed_step = appearance_resumed && config_.display_stability_enabled &&
+      output.tracking_phase == TrackingPhase::kTracking && output.accepted &&
+      !output.reacquired && !static_anchor_held && !stability_pending_jump_;
+  if (transition_smoothing && !confirmed_step) {
     const float dx = center_x(next) - center_x(display_bbox_);
     const float dy = center_y(next) - center_y(display_bbox_);
     const float distance = std::hypot(dx, dy);

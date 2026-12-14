@@ -239,6 +239,7 @@ class LongTermRuntime {
   struct GuardObservation {
     std::uint64_t frame_id = 0;
     BBox recent_bbox{};
+    std::optional<VisualSearchHint> edge_support = std::nullopt;
   };
   std::deque<GuardObservation> guard_observations_;
   DetectorTrackIdentity detector_identity_;
@@ -293,6 +294,7 @@ class LongTermRuntime {
   std::optional<CameraSearchMotion> recovery_camera_rollback_;
   int guard_hits_ = 0;
   bool guard_stream_active_ = false;
+  std::optional<std::int64_t> appearance_hold_ms_;
   bool guard_protection_active_ = false;
   int guarded_visual_misses_ = 0;
   TrackingPhase previous_output_phase_ = TrackingPhase::kInvalid;

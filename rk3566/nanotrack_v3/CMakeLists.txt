@@ -113,6 +113,13 @@ target_include_directories(nanotrack_sha256 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/i
 target_compile_options(nanotrack_sha256 PRIVATE -Wall -Wextra -Wpedantic)
 
 if(BUILD_TESTING)
+  find_package(OpenCV QUIET COMPONENTS core imgproc video)
+  if(OpenCV_FOUND)
+    add_executable(test_native_geometry tests/test_native_geometry.cpp)
+    target_include_directories(test_native_geometry PRIVATE ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(test_native_geometry PRIVATE nanotrack_controller_support ${OpenCV_LIBS})
+    add_test(NAME native_geometry COMMAND test_native_geometry)
+  endif()
   if(BUILD_A8_ADAPTER_TESTS)
     find_package(OpenCV REQUIRED COMPONENTS core imgproc)
     if(NOT EXISTS "${A8_SDK_INCLUDE_DIR}/native-lib.h" OR
@@ -289,7 +296,7 @@ if(ENABLE_RKNN_RUNTIME)
   if(NOT DEFINED RKNN_INCLUDE_DIR OR NOT DEFINED RKNN_LIBRARY)
     message(FATAL_ERROR "Set RKNN_INCLUDE_DIR and RKNN_LIBRARY")
   endif()
-  find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui)
+  find_package(OpenCV REQUIRED COMPONENTS core imgproc video imgcodecs videoio highgui)
   add_library(nanotrack_runtime
     src/rknn_model.cpp
     src/nanotrack_v3.cpp

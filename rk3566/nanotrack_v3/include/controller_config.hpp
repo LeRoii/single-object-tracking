@@ -47,6 +47,11 @@ struct ControllerConfig {
   // Limit for full-object dual-template recovery, in predicted-box diagonals.
   float recovery_dual_template_max_motion_diagonals = 1.0F;
 
+  // Opt-in visual recurrence, appearance checks and provisional search geometry.
+  bool guarded_visual_tracking_enabled = false;
+  bool display_expire_shrink_enabled = false;
+  bool published_axis_recovery_enabled = false;
+  bool early_detector_validation_enabled = false;
   bool adaptive_display_enabled = false;
   bool display_detector_refresh_enabled = false;
   float display_car_padding_x = 0.0F;

@@ -264,6 +264,14 @@ int main() {
                   continuity.recognized_response_continuity_grace_ms == 1000 &&
                   continuity.response_continuity_reanchor_raw_size_enabled,
               "delivery profile enables continuity and current-extent reanchor");
+  const auto guarded = load_controller_config(config_dir + "visible-guarded-tracking.conf");
+  expect_true(!continuity.guarded_visual_tracking_enabled &&
+                  guarded.guarded_visual_tracking_enabled &&
+                  guarded.display_expire_shrink_enabled &&
+                  guarded.early_detector_validation_enabled &&
+                  guarded.published_axis_recovery_enabled &&
+                  guarded.search_reacquisition_min_age_ms == 400,
+              "guarded tracking uses the integrated profile only");
   expect_config_error(config_dir + "visible-default.conf",
                       "template_policy", profile);
   expect_config_error(config_dir + "infrared-default.conf",

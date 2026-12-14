@@ -153,6 +153,10 @@ void set_value(ControllerConfig& config,
   else if (key == "visual_suspect_consecutive_frames") config.visual_suspect_consecutive_frames = parse_int(key, value);
   else if (key == "suspected_detector_guard_enabled") config.suspected_detector_guard_enabled = parse_bool(key, value);
   else if (key == "suspected_tracklet_hold_enabled") config.suspected_tracklet_hold_enabled = parse_bool(key, value);
+  else if (key == "guarded_visual_tracking_enabled") config.guarded_visual_tracking_enabled = parse_bool(key, value);
+  else if (key == "display_expire_shrink_enabled") config.display_expire_shrink_enabled = parse_bool(key, value);
+  else if (key == "published_axis_recovery_enabled") config.published_axis_recovery_enabled = parse_bool(key, value);
+  else if (key == "early_detector_validation_enabled") config.early_detector_validation_enabled = parse_bool(key, value);
   else if (key == "response_continuity_reanchor_raw_size_enabled") config.response_continuity_reanchor_raw_size_enabled = parse_bool(key, value);
   else if (key == "recognized_response_continuity_grace_enabled") config.recognized_response_continuity_grace_enabled = parse_bool(key, value);
   else if (key == "recognized_response_continuity_grace_ms") config.recognized_response_continuity_grace_ms = parse_integer(key, value);
@@ -780,6 +784,10 @@ std::string controller_config_identity(const ControllerConfig& config) {
     stream << "|search_output_smoothing_alpha="
            << config.search_output_smoothing_alpha;
   }
+  if (config.guarded_visual_tracking_enabled) stream << "|guarded_visual_tracking_enabled=1";
+  if (config.display_expire_shrink_enabled) stream << "|display_expire_shrink_enabled=1";
+  if (config.published_axis_recovery_enabled) stream << "|published_axis_recovery_enabled=1";
+  if (config.early_detector_validation_enabled) stream << "|early_detector_validation_enabled=1";
   return stream.str();
 }
 

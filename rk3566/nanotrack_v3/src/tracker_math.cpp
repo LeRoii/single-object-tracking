@@ -186,6 +186,64 @@ std::vector<float> nchw_to_nhwc(const std::vector<float>& input,
   return output;
 }
 
+ResponseMetrics measure_response(const std::vector<float>& penalized_response,
+                                 int grid, std::size_t best_index, float best_score) {
+  const auto count = penalized_response.size();
+  if (grid <= 0 || count != static_cast<std::size_t>(grid) * grid || best_index >= count) {
+    throw std::invalid_argument("invalid response grid or selected peak");
+  }
+  const float best_pscore = penalized_response[best_index];
+  const int best_row = static_cast<int>(best_index / grid);
+  const int best_column = static_cast<int>(best_index % grid);
+  float response_min = std::numeric_limits<float>::infinity();
+  double energy_sum = 0.0;
+  for (const float value : penalized_response) response_min = std::min(response_min, value);
+  for (const float value : penalized_response) {
+    const double delta = static_cast<double>(value - response_min);
+    energy_sum += delta * delta;
+  }
+  const double peak_delta = static_cast<double>(best_pscore - response_min);
+  const double mean_energy = energy_sum / static_cast<double>(count);
+  const float apce = mean_energy > 1e-12
+                         ? static_cast<float>((peak_delta * peak_delta) / mean_energy)
+                         : 0.0F;
+
+  std::vector<float> sidelobes;
+  sidelobes.reserve(count);
+  float second_peak = -std::numeric_limits<float>::infinity();
+  for (std::size_t index = 0; index < count; ++index) {
+    const int row = static_cast<int>(index / grid);
+    const int column = static_cast<int>(index % grid);
+    if (std::abs(row - best_row) <= 1 && std::abs(column - best_column) <= 1) {
+      continue;
+    }
+    sidelobes.push_back(penalized_response[index]);
+    second_peak = std::max(second_peak, penalized_response[index]);
+  }
+  float psr = 0.0F;
+  float peak_margin = best_pscore;
+  if (!sidelobes.empty()) {
+    double sum = 0.0;
+    for (const float value : sidelobes) sum += value;
+    const double mean = sum / static_cast<double>(sidelobes.size());
+    double squared_error = 0.0;
+    for (const float value : sidelobes) {
+      const double delta = static_cast<double>(value) - mean;
+      squared_error += delta * delta;
+    }
+    const double standard_deviation =
+        std::sqrt(squared_error / static_cast<double>(sidelobes.size()));
+    psr = static_cast<float>((static_cast<double>(best_pscore) - mean) /
+                             std::max(standard_deviation, 1e-6));
+    peak_margin = best_pscore - second_peak;
+  }
+  if (!finite(psr) || !finite(apce) || !finite(peak_margin)) {
+    throw std::runtime_error("response diagnostics are non-finite");
+  }
+
+  return {best_score, best_pscore, psr, apce, peak_margin};
+}
+
 DecodeResult decode_head(const std::vector<float>& cls,
                          const std::vector<float>& loc,
                          const TrackerState& state,
@@ -268,54 +326,8 @@ DecodeResult decode_head(const std::vector<float>& cls,
     }
   }
 
-  const int best_row = static_cast<int>(best_index / config.output_size);
-  const int best_column = static_cast<int>(best_index % config.output_size);
-  float response_min = std::numeric_limits<float>::infinity();
-  double energy_sum = 0.0;
-  for (const float value : penalized_response) response_min = std::min(response_min, value);
-  for (const float value : penalized_response) {
-    const double delta = static_cast<double>(value - response_min);
-    energy_sum += delta * delta;
-  }
-  const double peak_delta = static_cast<double>(best_pscore - response_min);
-  const double mean_energy = energy_sum / static_cast<double>(count);
-  const float apce = mean_energy > 1e-12
-                         ? static_cast<float>((peak_delta * peak_delta) / mean_energy)
-                         : 0.0F;
-
-  std::vector<float> sidelobes;
-  sidelobes.reserve(count);
-  float second_peak = -std::numeric_limits<float>::infinity();
-  for (std::size_t index = 0; index < count; ++index) {
-    const int row = static_cast<int>(index / config.output_size);
-    const int column = static_cast<int>(index % config.output_size);
-    if (std::abs(row - best_row) <= 1 && std::abs(column - best_column) <= 1) {
-      continue;
-    }
-    sidelobes.push_back(penalized_response[index]);
-    second_peak = std::max(second_peak, penalized_response[index]);
-  }
-  float psr = 0.0F;
-  float peak_margin = best_pscore;
-  if (!sidelobes.empty()) {
-    double sum = 0.0;
-    for (const float value : sidelobes) sum += value;
-    const double mean = sum / static_cast<double>(sidelobes.size());
-    double squared_error = 0.0;
-    for (const float value : sidelobes) {
-      const double delta = static_cast<double>(value) - mean;
-      squared_error += delta * delta;
-    }
-    const double standard_deviation =
-        std::sqrt(squared_error / static_cast<double>(sidelobes.size()));
-    psr = static_cast<float>((static_cast<double>(best_pscore) - mean) /
-                             std::max(standard_deviation, 1e-6));
-    peak_margin = best_pscore - second_peak;
-  }
-  if (!finite(psr) || !finite(apce) || !finite(peak_margin)) {
-    throw std::runtime_error("response diagnostics are non-finite");
-  }
-
+  const auto metrics = measure_response(penalized_response, config.output_size,
+                                        best_index, best_score);
   const float learning_rate = best_penalty * best_score * config.learning_rate;
   TrackerState updated{
       state.center_x + best_center_x / scale_z,
@@ -337,7 +349,7 @@ DecodeResult decode_head(const std::vector<float>& cls,
       box,
       updated,
       best_score,
-      ResponseMetrics{best_score, best_pscore, psr, apce, peak_margin}};
+      metrics};
 }
 
 std::optional<DecodeResult> try_decode_head(const std::vector<float>& cls,

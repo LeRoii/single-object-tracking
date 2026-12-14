@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace nanotrack {
 namespace {
@@ -43,6 +44,32 @@ NanoTrackV3::NanoTrackV3(const std::string& model_dir) {
   head_model_ =
       std::make_unique<RknnModel>((fs::path(model_dir) / "head.rknn").string());
   validate_model_interfaces();
+}
+
+void NanoTrackV3::configure_visual_tracking(const ControllerConfig& config) {
+  native_geometry_.reset();
+  local_search_.reset();
+  edge_prediction_.reset();
+  recovery_growth_.reset();
+  if (!config.guarded_visual_tracking_enabled) return;
+  auto& geometry = native_geometry_.emplace();
+  geometry.guard_weak_jumps(config.weak_psr, config.occlusion_motion_residual_threshold);
+  geometry.enable_measured_shape(config);
+  geometry.enable_appearance(config, true);
+  local_search_.emplace(config, true, true);
+  edge_prediction_.emplace(config);
+}
+
+void NanoTrackV3::finish_visual_tracking(const ImageView& image, RuntimeFrameResult& result) {
+  if (!native_geometry_) return;
+  recovery_growth_.reset();
+  native_geometry_->finish(result.output, result.observations, committed_bbox_,
+                           {frame_width_, frame_height_});
+  const auto frame = mat_view(image);
+  // These provisional boxes cannot confirm a recovery or authorize control.
+  if (const auto match = local_search_->update(frame, result))
+    local_search_->publish(*match, result, frame.size());
+  edge_prediction_->update(result, {frame_width_, frame_height_});
 }
 
 void NanoTrackV3::validate_model_interfaces() {
@@ -119,6 +146,8 @@ void NanoTrackV3::initialize(const cv::Mat& frame, const BBox& bbox) {
   frame_width_ = frame.cols;
   frame_height_ = frame.rows;
   committed_bbox_ = bbox;
+  recovery_growth_.reset();
+  if (native_geometry_) native_geometry_->initialize(bbox);
   channel_average_ = channel_average;
   search_token_ = 0;
   initialized_ = true;
@@ -132,8 +161,16 @@ std::vector<float> NanoTrackV3::extract_template_feature(
   const float context_width = bbox.width + 0.5F * (bbox.width + bbox.height);
   const float context_height = bbox.height + 0.5F * (bbox.width + bbox.height);
   const int original_size = rounded_positive(std::sqrt(context_width * context_height));
-  const cv::Mat patch = crop(frame, center_x, center_y, 127, original_size,
-                             padding_color);
+  cv::Mat patch;
+  if (native_geometry_) {
+    patch = precise::crop(frame, bbox.x + (bbox.width - 1.0) / 2.0,
+                          bbox.y + (bbox.height - 1.0) / 2.0, 127,
+                          precise::python_round(precise::padded_size(bbox.width, bbox.height)),
+                          padding_color);
+  } else
+  {
+    patch = crop(frame, center_x, center_y, 127, original_size, padding_color);
+  }
   auto outputs = template_model_->run(
       {{patch.data, patch.total() * patch.elemSize(), RKNN_TENSOR_UINT8,
         RKNN_TENSOR_NHWC}});
@@ -143,11 +180,9 @@ std::vector<float> NanoTrackV3::extract_template_feature(
   return feature_for_nhwc_input(outputs[0], head_model_->inputs()[0]);
 }
 
-std::optional<DecodeResult> NanoTrackV3::run_head(
+std::vector<std::vector<float>> NanoTrackV3::run_head_tensors(
     const std::vector<float>& template_feature,
-    const std::vector<float>& search_feature,
-    const TrackerState& reference_state,
-    float scale_z) {
+    const std::vector<float>& search_feature) {
   auto head_outputs = head_model_->run(
       {{template_feature.data(), template_feature.size() * sizeof(float),
         RKNN_TENSOR_FLOAT32, RKNN_TENSOR_NHWC},
@@ -156,8 +191,7 @@ std::optional<DecodeResult> NanoTrackV3::run_head(
   if (head_outputs.size() != 2) {
     throw std::runtime_error("head returned an unexpected output count");
   }
-  return try_decode_head(head_outputs[0], head_outputs[1], reference_state,
-                         config_, scale_z, frame_width_, frame_height_);
+  return head_outputs;
 }
 
 cv::Mat NanoTrackV3::mat_view(const ImageView& image) const {
@@ -184,8 +218,12 @@ std::vector<TrackerObservation> NanoTrackV3::infer(const ImageView& image,
     throw std::invalid_argument("tracking frame must match the initialized BGR frame size");
   }
   validate_bbox(plan.predicted_bbox, frame_width_, frame_height_);
-  const BBox& crop_reference = plan.tentative_visual_crop
+  BBox crop_reference = plan.tentative_visual_crop
       ? *plan.tentative_visual_crop : plan.predicted_bbox;
+  if (native_geometry_ && native_geometry_->guarded()) {
+    if (const auto crop = RecoveryGrowth::verification_crop(plan, {frame_width_, frame_height_}))
+      crop_reference = *crop;
+  }
   validate_bbox(crop_reference, frame_width_, frame_height_);
   if (!std::isfinite(plan.search_scale) || plan.search_scale < 1.0F) {
     throw std::invalid_argument("search scale must be finite and at least one");
@@ -205,9 +243,22 @@ std::vector<TrackerObservation> NanoTrackV3::infer(const ImageView& image,
   const int original_size = rounded_positive(
       (size_z + 2.0F * padding) * plan.search_scale);
   const float effective_scale_z = 255.0F / static_cast<float>(original_size);
-  const cv::Mat patch = crop(frame, reference_state.center_x,
-                             reference_state.center_y, 255, original_size,
-                             channel_average_);
+  cv::Mat patch;
+  if (native_geometry_) recovery_growth_ = RecoveryGrowth::from(plan);
+  const bool native = native_geometry_ && native_geometry_->eligible(plan);
+  double native_scale = 0.0;
+  precise::State proposal{};
+  if (native) {
+    const auto& state = native_geometry_->state();
+    const double size = precise::padded_size(state.width, state.height);
+    native_scale = 127.0 / size;
+    patch = precise::crop(frame, state.center_x, state.center_y, 255,
+                          precise::python_round(size * 255.0 / 127.0), channel_average_);
+  } else
+  {
+    patch = crop(frame, reference_state.center_x, reference_state.center_y,
+                 255, original_size, channel_average_);
+  }
 
   auto search_outputs = search_model_->run(
       {{patch.data, patch.total() * patch.elemSize(), RKNN_TENSOR_UINT8,
@@ -222,9 +273,20 @@ std::vector<TrackerObservation> NanoTrackV3::infer(const ImageView& image,
   heads = {};
   run_template_heads(
       templates_, plan.template_run_mode,
-      [&](const RecentSafeTemplates::Feature& feature) {
-        return run_head(feature, search_feature, reference_state,
-                        effective_scale_z);
+      [&](const RecentSafeTemplates::Feature& feature) -> std::optional<DecodeResult> {
+        const auto tensors = run_head_tensors(feature, search_feature);
+        if (native) {
+          const auto decoded = precise::decode(tensors[0], tensors[1], native_geometry_->state(),
+                                                native_scale, frame_width_, frame_height_);
+          proposal = decoded.state;
+          const auto box = clip_bbox(NativeGeometry::extent(proposal),
+                                     frame_width_, frame_height_);
+          if (box.width <= 0.0F || box.height <= 0.0F) return std::nullopt;
+          return DecodeResult{box, {box.x + box.width * 0.5F, box.y + box.height * 0.5F,
+                                    box.width, box.height}, decoded.score, decoded.metrics};
+        }
+        return try_decode_head(tensors[0], tensors[1], reference_state,
+                               config_, effective_scale_z, frame_width_, frame_height_);
       },
       [&](TemplateKind kind, const std::optional<DecodeResult>& decoded) {
         switch (kind) {
@@ -237,6 +299,8 @@ std::vector<TrackerObservation> NanoTrackV3::infer(const ImageView& image,
           case TemplateKind::kAnchor: break;
         }
         if (decoded) {
+          if (native && kind == TemplateKind::kRecent)
+            native_geometry_->propose(plan.frame_id, token, proposal);
           const BBox& size_reference = plan.response_continuity_crop &&
               plan.tentative_visual_crop ? *plan.tentative_visual_crop
                                          : committed_bbox_;
@@ -244,9 +308,28 @@ std::vector<TrackerObservation> NanoTrackV3::infer(const ImageView& image,
               TrackerObservation{plan.frame_id, plan.timestamp_ms, decoded->bbox,
                                  decoded->metrics, kind, token},
               size_reference, FrameSize{frame_width_, frame_height_}));
+          if (native && kind == TemplateKind::kRecent) {
+            observations.back().prior_visual_bbox = native_geometry_->prior_visual_bbox();
+            observations.back().edge_clip = native_geometry_->edge_clip(
+                proposal, frame_width_, frame_height_);
+            observations.back().appearance_unconfirmed =
+                native_geometry_->appearance_unconfirmed(frame, decoded->bbox, plan.frame_id);
+            observations.back().scene_support = native_geometry_->scene_support(frame);
+          }
+          if (native && native_geometry_->guarded() && kind == TemplateKind::kSafe &&
+              heads.safe_reused_recent)
+            observations.back().paired_reanchor_eligible = false;
         }
       });
   search_token_ = token;
+  if (native) {
+    for (const auto& observation : observations) {
+      if (!native_geometry_->reject_weak_jump(plan, observation, heads.safe_reused_recent))
+        continue;
+      heads.excluded_search_token = token;
+      break;
+    }
+  }
   return observations;
 }
 
@@ -270,8 +353,11 @@ void NanoTrackV3::prepare_recent(const ImageView& image, const BBox& bbox,
   if (frame.cols != frame_width_ || frame.rows != frame_height_) {
     throw std::invalid_argument("template frame size changed");
   }
-  templates_.prepare(extract_template_feature(frame, bbox, channel_average_),
-                     transaction_id);
+  auto feature = extract_template_feature(frame, bbox, channel_average_);
+  if (recovery_growth_)
+    recovery_growth_->blend(bbox, {frame_width_, frame_height_}, templates_.recent(), feature);
+  recovery_growth_.reset();
+  templates_.prepare(std::move(feature), transaction_id);
 }
 
 bool NanoTrackV3::commit_recent(std::uint64_t transaction_id) noexcept {

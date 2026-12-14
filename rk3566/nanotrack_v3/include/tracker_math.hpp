@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
@@ -58,6 +59,8 @@ std::vector<float> nchw_to_nhwc(const std::vector<float>& input,
                                 int channels,
                                 int height,
                                 int width);
+ResponseMetrics measure_response(const std::vector<float>& penalized_response,
+                                 int grid, std::size_t best_index, float best_score);
 DecodeResult decode_head(const std::vector<float>& cls,
                          const std::vector<float>& loc,
                          const TrackerState& state,

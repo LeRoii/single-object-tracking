@@ -4,6 +4,10 @@
 #include "rknn_model.hpp"
 #include "short_term_tracker.hpp"
 #include "tracker_math.hpp"
+#include "native_geometry.hpp"
+#include "recovery_growth.hpp"
+#include "local_search.hpp"
+#include "edge_prediction.hpp"
 
 #include <opencv2/core.hpp>
 
@@ -17,7 +21,8 @@ class NanoTrackV3 final : public ShortTermTracker {
  public:
   explicit NanoTrackV3(const std::string& model_dir);
   void initialize(const cv::Mat& frame, const BBox& bbox);
-
+  void configure_visual_tracking(const ControllerConfig& config) override;
+  void finish_visual_tracking(const ImageView& image, RuntimeFrameResult& result) override;
   void initialize(const ImageView& image, const BBox& bbox) override;
   std::vector<TrackerObservation> infer(const ImageView& image,
                                         const SearchPlan& plan,
@@ -40,11 +45,13 @@ class NanoTrackV3 final : public ShortTermTracker {
   std::vector<float> extract_template_feature(const cv::Mat& frame,
                                               const BBox& bbox,
                                               const cv::Scalar& padding_color);
-  std::optional<DecodeResult> run_head(
+  std::vector<std::vector<float>> run_head_tensors(
       const std::vector<float>& template_feature,
-      const std::vector<float>& search_feature,
-      const TrackerState& reference_state,
-      float scale_z);
+      const std::vector<float>& search_feature);
+  std::optional<NativeGeometry> native_geometry_;
+  std::optional<LocalSearch> local_search_;
+  std::optional<EdgePrediction> edge_prediction_;
+  std::optional<RecoveryGrowth> recovery_growth_;
   cv::Mat mat_view(const ImageView& image) const;
 
   std::unique_ptr<RknnModel> template_model_;

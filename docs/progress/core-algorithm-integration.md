@@ -47,3 +47,53 @@ ctest --test-dir /tmp/nt-core-continuity-main-build --output-on-failure
 - 实际通过 WSL 密码 SSH 将安装包放到吊舱 `/tmp/nanotrack-main-2f1d5c4-deploy.tar.gz`，先核对归档 SHA-256 和 gzip，再解压到新 staging、执行 `sha256sum -c payload.sha256` 与 `sha256sum -c models.sha256`，全项通过后原子改名到 `/app/nanotrack_rk3588_main_2f1d5c4_20261211`。新程序、配置哈希与上述一致，原 `/app/bin/viewlink_app` SHA-256 `46325de3d9ba8a5850af48b91c0189ee52a993e233c59858578099efc94a1e70` 保持不变。`LD_LIBRARY_PATH=/app/lib:/usr/lib ldd` 未见缺失动态库。
 - 安装时原厂 `/app/bin/viewlink_app` 与 `/app/script/app_watchdog.sh` 正在运行；新程序没有启动。运行 `sh /app/nanotrack_rk3588_main_2f1d5c4_20261211/start-test.sh --check` 按设计返回 1：`Another viewlink_app or watchdog is running`，因此视频命名空间预检和模型加载仍未执行。只有人工完成旧程序/看门狗切换后，才能再次执行 `--check`，通过后用 `AI_CONTROL_LIMIT=0 sh /app/nanotrack_rk3588_main_2f1d5c4_20261211/start-test.sh` 启动；停止脚本同目录 `stop-test.sh`。
 - 证据边界：完成的是 A8 交叉编译、吊舱静态安装、哈希和动态库核对；未执行该候选的 RKNN 模型加载/推理、视频回调、吊舱跟踪或人工效果验收。最新板端 handoff `available=false` 未改变；协调者需单独审查并记录。下一步由人在适当时机切换正式程序，先运行候选 `--check` 并保留输出，再按上条启动并回传日志与视频。
+
+## 2026-12-14T22:35:22+08:00 视觉跟踪算法移植
+
+集成分支 `codex/steady-main-3fb8de8`，工作树 `/home/u20/.codex/worktrees/steady-main-3fb8de8/single-object-tracking`。基线 `main@86289a655ea978617104dc53cb941ef1706e436d`，算法来源 `3fb8de836a3d5eb716ee441287abd0dc175ed5e9`。按用户指定范围提取截至该提交的算法及其测试，结果提交由 `git log -1 -- rk3566/nanotrack_v3/config/visible-guarded-tracking.conf` 定位。
+
+- 主程序或 A8 通过控制器配置 `rk3566/nanotrack_v3/config/visible-guarded-tracking.conf` 启用整套逻辑。保留已有配置、CLI、模型加载、RKNN 后端和异步 detector。新配置沿用回放参数，包括 400 ms 搜索门限和极长的普通模板更新间隔，普通模板在短片中基本固定，重捕仍可更新。长期运行影响待测。
+- 集成精确视觉裁剪和解码、弱跳变和稀疏外观保护、横移判断、冻结位置修正、遮挡恢复和模板增长约束、边缘预测、局部历史匹配、形变及 detector 显示框跟随。运行时统一初始化及提交视觉历史，搜索期暂定框不确认重捕或赋予控制权限。旧配置缺省关闭新增四项，公共控制器与显示实现随源码更新。构建需 OpenCV video 光流模块。
+- 排除 ONNX 适配、同步检测包装、独立基线、消融开关、训练和标注工具。未更改协调契约、模型和设备。
+
+### 主机验证
+
+运行目录为上述集成工作树。证据目录 `/home/u20/single-object-tracking/artifacts/main-3fb8de8-20261214` 保留编译脚本、日志、测试程序和逐帧记录。完整模型、视频、标签及头文件路径和 SHA-256 见 `inputs.sha256`，输出哈希见 `SHA256SUMS`。各组实际命令见 `parity/*/result.json`。
+
+```bash
+export N=rk3566/nanotrack_v3 B=/tmp/nt-main-3fb8de8
+export X=/home/u20/.codex/worktrees/nanotrack-baseline-shadow/single-object-tracking/$N
+cmake -S "$N" -B "$B" -DBUILD_TESTING=ON -DENABLE_RKNN_RUNTIME=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$B" -j4
+ctest --test-dir "$B" --output-on-failure
+# 本机复跑时从证据目录取回外部脚本
+D=/home/u20/single-object-tracking/artifacts/main-3fb8de8-20261214
+mkdir -p "$B/parity"
+cp "$D/compile.sh" "$B/"
+cp "$D/parity/check.py" "$B/parity/"
+bash "$B/compile.sh"
+for s in seq1-edge seq2 seq4 seq5 seq6 seq7 car_001-edge car_004-edge; do
+  python3 "$B/parity/check.py" "$s"
+done
+```
+
+CTest 26/26 通过，含初始化和失败重试只提交一次视觉历史的测试。用本机 RKNN API 头文件编译了跟踪器目标文件。另用工作树外的 ONNX 适配器和同步 detector 逐帧对照 `/home/u20/single-object-tracking/artifacts/seq24-continuity-20261214/v5`。临时测试目录中 .rknn 链接指向实际 ONNX 权重，测试入口显式包裹同步检测器，原 CLI 日志固定的 detector_synchronous=0 不描述这个临时入口。
+
+六段原片与 occ_video_1 的 car_001、car_004 各一组初框共 11,632 帧，除八项耗时外所有 CSV 字段一致。seq2 第 238–258 帧搜索，第 259 帧重捕，seq4 全程跟踪，seq7 第 2563 帧后仍未找回。这里只验证移植一致性，未重新评分真值。
+
+```text
+838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38  /home/u20/.codex/worktrees/steady-main-3fb8de8/single-object-tracking/rk3566/nanotrack_v3/config/visible-guarded-tracking.conf
+72ac584b821b2dc96c75a2691190df4052e08d8c54084bb4026fad1534ea0ee1  /home/u20/single-object-tracking/artifacts/rk3588-debug-deploy/nanotrack/head.onnx
+2a14ee5a35a45b4014be530a2a8b331349cfd28c190b716a75a2dcfdf21d996f  /home/u20/single-object-tracking/artifacts/rk3588-debug-deploy/nanotrack/search_backbone.onnx
+3865fdbd43b8df5fd1eee13d884777dd12f2e61e2e00ddab4ad3d1bc388308b0  /home/u20/single-object-tracking/artifacts/rk3588-debug-deploy/nanotrack/template_backbone.onnx
+43b80c6bbc6b3f1cf720f7633fa6dfe4c0a1df3b5e6a6a57cd8709abc25ccba4  /home/u20/single-object-tracking/artifacts/x86-debug-models/detector416/yolov8n-visdrone9-416.onnx
+fabe63a1457c5e150bf811255b0c4bbded8864ceac04a522ff1a084eba8aedf9  parity/replay
+831225e7a811febacec6146f2a39e0ca162edc00cc8f98bcd01a23eab352c999  production.o
+4c083e37d662314c9b7a777458e353077459157a7dec4c5155c0f53c651de80b  test_long_term_runtime
+0caeceac25885a1fcf0edb1fe8364abfbe6cf41564a42583d91bb3a5b8e4298b  test_native_geometry
+0456a7d20cf58dc20490888adb495628acaaf7d7f60b139ac37f8bd847aadd02  tests.log
+```
+
+### Handoff
+
+尚未做 RK3588 链接、RKNN 推理、异步检测实测或设备部署。后续需在目标环境确认 OpenCV video 可用，按新配置单独核验异步时序、长序列模板更新与遮挡表现。

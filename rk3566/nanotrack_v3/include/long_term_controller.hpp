@@ -102,6 +102,9 @@ struct SearchPlan {
   // Present only when this frame plans an unlocked subtarget offset.
   std::optional<bool> subtarget_probe_is_final;
   TemplateRunMode template_run_mode = TemplateRunMode::kRecentOnly;
+  // Only the primary adjacent-frame inference may use a private visual
+  // recurrence. Detector probes and search hypotheses keep their own crops.
+  bool primary_tracking_crop = false;
 };
 
 enum class AcceptedObservationPath {
@@ -147,6 +150,8 @@ struct ControllerOutput {
   bool accepted = false;
   bool reacquired = false;
   std::int64_t recovery_wait_credit_ms = 0;
+  bool appearance_hold = false;
+  SceneSupport scene_support = SceneSupport::kNone;
   bool tentative_motion_conflict = false;
   bool recovery_shape_window_reset = false;
   std::size_t recovery_focus_retained_hits = 0;
@@ -443,6 +448,12 @@ class LongTermController {
       const std::optional<EvaluatedObservation>& recent,
       const std::optional<EvaluatedObservation>& safe,
       ControllerOutput& output);
+  std::optional<EvaluatedObservation> verify_recovery_candidate(
+      RecoveryCandidateTable& candidates,
+      const SearchPlan& plan,
+      const std::optional<EvaluatedObservation>& recent,
+      const std::optional<EvaluatedObservation>& safe,
+      ControllerOutput& output);
   std::vector<BBox> detector_probes(const BBox& region) const;
   void activate_next_detector_candidate();
   bool detector_geometry_consistent(const BBox& reference,
@@ -603,6 +614,12 @@ class LongTermController {
   bool legacy_anchor_observations_ = false;
   bool recent_safe_observations_ = false;
   RecoveryCandidateTable recovery_candidates_;
+  struct EarlyVerification {
+    RecoveryCandidateTable candidates;
+    std::uint64_t frame_id;
+    std::uint64_t detector_frame_id;
+  };
+  std::optional<EarlyVerification> early_verification_;
   std::optional<RecoveryCandidateKey> recovery_motion_audited_candidate_;
   OcclusionEvidenceTracker occlusion_evidence_;
   OcclusionEvidenceDecision occlusion_decision_{};

@@ -21,6 +21,16 @@ struct AdaptiveDisplayDiagnostics {
   float runtime_p95_ms = 0.0F;
 };
 
+// Limit only the visible axis of a receding, clipped observation. This
+// projection does not feed back into the detector transform or tracker.
+BBox limit_clipped_display(BBox display, const TrackerObservation::EdgeClip& clip,
+                           FrameSize size);
+
+// A reliable visual observation can still be truncated as the object
+// returns into view. Preserve the independent, uncropped control path.
+BBox limit_clipped_tracking(BBox tracking, const TrackerObservation::EdgeClip& clip,
+                            FrameSize size);
+
 class AdaptiveDisplayBox {
  public:
   explicit AdaptiveDisplayBox(const ControllerConfig& config);
@@ -46,11 +56,21 @@ class AdaptiveDisplayBox {
   BBox update(const ControllerOutput& output,
               const TargetClassState& target_class,
               AdaptiveDisplayDiagnostics& diagnostics,
-              const ImageView* image = nullptr);
+              const ImageView* image = nullptr,
+              bool appearance_resumed = false,
+              const TrackerObservation* recent = nullptr);
+  // Call only after committing all tracking, display and control state.
+  void project_recovered_axis(ControllerOutput& output, const TrackerObservation* recent);
   void observe_runtime(float runtime_ms);
   const BBox& current() const { return display_bbox_; }
 
  private:
+  struct DetectorEnvelopeCandidate {
+    BBox raw;
+    BBox envelope;
+    float confidence = 0.0F;
+  };
+
   struct EnvelopeTransform {
     float offset_x = 0.0F;
     float offset_y = 0.0F;
@@ -59,17 +79,18 @@ class AdaptiveDisplayBox {
   };
 
   BBox padded(const BBox& bbox, std::optional<int> class_id) const;
-  BBox projected(const BBox& tracking_bbox) const;
+  BBox projected(const BBox& tracking_bbox, bool expire_shrink = false) const;
   BBox smooth_toward(const BBox& target, float center_alpha);
-  BBox stabilized_target(const BBox& target);
+  BBox stabilized_target(const BBox& target, bool scene_translation,
+                         bool continuous_visual);
   void capture_static_anchor(const ImageView& image,
                              const BBox& tracking_bbox);
   bool static_anchor_holds(const ImageView& image,
                            const ControllerOutput& output);
   void set_transform(const BBox& tracking_bbox, const BBox& envelope, float alpha);
-  std::optional<BBox> select_candidate(const DetectorBatch& batch,
-                                       const BBox& tracking_bbox,
-                                       std::optional<int> class_id) const;
+  std::optional<DetectorEnvelopeCandidate> select_candidate(
+      const DetectorBatch& batch, const BBox& tracking_bbox,
+      std::optional<int> class_id) const;
   void update_cadence();
 
   ControllerConfig config_;
@@ -99,6 +120,26 @@ class AdaptiveDisplayBox {
   bool static_anchor_retired_ = false;
   BBox static_anchor_box_{};
   EnvelopeTransform transform_{};
+  struct RefreshShrink {
+    std::int64_t timestamp_ms;
+    float prior_width;
+    float prior_height;
+  };
+  std::optional<RefreshShrink> refresh_shrink_;
+  struct ExtentAnchor {
+    BBox detector;
+    std::int64_t timestamp_ms;
+  };
+  struct AxisLag {
+    std::uint64_t frame;
+    bool horizontal;
+    float displayed;
+  };
+  std::optional<ExtentAnchor> extent_anchor_;
+  std::optional<AxisLag> axis_lag_;
+  bool waiting_for_scale_anchor_ = false;
+  std::optional<BBox> recovery_envelope_;
+  std::int64_t recovery_envelope_ms_ = 0;
   std::optional<BBox> pending_candidate_;
   int pending_confirmations_ = 0;
   bool correction_applied_ = false;

@@ -27,6 +27,16 @@ void expect_true(bool condition, const std::string& message) {
 
 class FakeTracker final : public nanotrack::ShortTermTracker {
  public:
+  bool guarded_visual = false;
+  int visual_completions = 0;
+  void configure_visual_tracking(const nanotrack::ControllerConfig& config) override {
+    guarded_visual = config.guarded_visual_tracking_enabled;
+    visual_completions = 0;
+  }
+  void finish_visual_tracking(const nanotrack::ImageView&,
+                              nanotrack::RuntimeFrameResult&) override {
+    ++visual_completions;
+  }
   void initialize(const nanotrack::ImageView&,
                   const nanotrack::BBox& bbox) override {
     ++initialize_calls;
@@ -276,6 +286,32 @@ void seed_coast(nanotrack::LongTermRuntime& runtime, FakeTracker& tracker,
                   tracker.commit_calls == 8 && !trigger.tracker_skipped,
               "runtime trigger runs inference but never commits collapsed observation");
   tracker.reliable_bbox.reset();
+}
+
+void test_visual_history_commit(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  FakeTracker tracker;
+  NullDetectorAdapter detector;
+  for (bool enabled : {true, false}) {
+    ControllerConfig config;
+    config.guarded_visual_tracking_enabled = enabled;
+    LongTermRuntime runtime(config, tracker, detector);
+    tracker.on_initialize = [&] {
+      expect_true(tracker.guarded_visual == enabled && tracker.visual_completions == 0,
+                  "profile is applied before seeding each visual template");
+    };
+    runtime.initialize(image, {40, 30, 20, 20}, 0, 0);
+    tracker.on_commit_after_write = [] { throw std::runtime_error("interrupted"); };
+    bool interrupted = false;
+    try { runtime.process_frame(image, 1, 40); }
+    catch (const std::runtime_error&) { interrupted = true; }
+    expect_true(interrupted && tracker.visual_completions == 0,
+                "interrupted frame does not advance visual history");
+    tracker.on_commit_after_write = {};
+    const auto retry = runtime.process_frame(image, 1, 40);
+    expect_true(retry.output.accepted && tracker.visual_completions == (enabled ? 1 : 0),
+                "successful retry advances only the enabled visual path once");
+  }
 }
 
 void test_adaptive_coast_execution(const nanotrack::ImageView& image) {
@@ -2910,6 +2946,80 @@ void test_recovery_probation_keeps_staged_head_during_suspicion() {
   }
 }
 
+void test_edge_support_is_current_unique_and_bounded() {
+  using namespace nanotrack;
+  using Support = TrackerObservation::EdgeClip::Support;
+  for (int scenario = 0; scenario < 6; ++scenario) {
+    ControllerConfig config;
+    config.suspected_detector_guard_enabled = true;
+    config.detector_interval_ms = 100;
+    config.detector_stale_ms = 150;
+    config.suspected_detector_guard_min_confidence = 0.35F;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    LongTermRuntime runtime(config, tracker, detector, {2, 9, {}});
+    std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+    const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+    const BBox box{40, 100, 20, 20};
+    runtime.initialize(image, box, 0, 0);
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      TrackerObservation obs{plan.frame_id, plan.timestamp_ms, box,
+          {.95F, .9F, 10, 12, .2F}, TemplateKind::kRecent, tracker.search_token + 1};
+      obs.decoded_bbox = box;
+      if (scenario == 5 && plan.frame_id == 2) obs.bbox = {40, 40, 20, 80};
+      obs.edge_clip = TrackerObservation::EdgeClip{{40, 100, 20, 25}, box, true};
+      tracker.observation_override = std::vector<TrackerObservation>{obs};
+    };
+    runtime.process_frame(image, 1, 40);
+    DetectorBatch batch;
+    batch.source_frame_id = scenario == 3 ? 1 : 2;
+    batch.source_timestamp_ms = batch.source_frame_id * 40;
+    batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+    batch.candidates = {{box, scenario == 1 ? .30F : .90F, 2}};
+    if (scenario == 2) batch.candidates.push_back({box, .92F, 2});
+    // Only the second detection matches the internal size. The first
+    // alone matches the clipped box, so neither can corroborate both.
+    if (scenario == 5) batch.candidates.push_back({{40, 55, 20, 60}, .92F, 2});
+    detector.ready = false;
+    detector.next_batch = batch;
+    const auto response = [&](std::uint64_t id, std::int64_t ms) {
+      const auto result = runtime.process_frame(image, id, ms);
+      expect_true(!result.output.reacquired && !result.suspected_detector_guard_applied,
+                  "clipped evidence cannot count as reacquisition: " +
+                      std::to_string(scenario) + " frame " + std::to_string(id));
+      return result.observations.at(0).edge_clip.value().support;
+    };
+    const bool strong = scenario == 0 || scenario == 4;
+    const auto initial = strong ? Support::kStrong :
+        scenario == 1 ? Support::kWeak : Support::kUnknown;
+    expect_true(response(2, 80) == initial, "current unique evidence only");
+    if (scenario == 5) {
+      // The incompatible internal size caused a loss. Normal tracker
+      // confirmation can still recover without carrying the split match.
+      const auto pending = runtime.process_frame(image, 3, 120);
+      const auto recovered = runtime.process_frame(image, 4, 180);
+      expect_true(!pending.output.accepted && recovered.output.reacquired &&
+                      !recovered.suspected_detector_guard_applied &&
+                      recovered.observations.at(0).edge_clip.value().support == Support::kUnknown,
+                  "normal tracker recovery after conflicting detector evidence");
+      continue;
+    }
+    if (scenario == 4) {
+      batch.source_frame_id = 3;
+      batch.source_timestamp_ms = 120;
+      batch.candidates.clear();
+      detector.next_batch = batch;
+    }
+    expect_true(response(3, 120) == (scenario == 0 ? Support::kStrong : Support::kUnknown),
+                "fresh miss invalidates support and weak evidence cannot carry");
+    expect_true(response(4, 180) == Support::kUnknown,
+                "source age expires at one interval even after a matching frame");
+  }
+}
+
 void test_display_refresh_counts_on_suspicion_entry() {
   using namespace nanotrack;
   for (int variant=0;variant<3;++variant) {
@@ -4054,9 +4164,10 @@ void test_corroborated_velocity_history() {
 
 void test_corroborated_position_preserves_frozen_velocity(const nanotrack::ImageView& image) {
   using namespace nanotrack;
-  for (int variant=0; variant<7; ++variant) {
+  for (int variant=0; variant<10; ++variant) {
+    const bool scene = variant >= 7;
     ControllerConfig config;
-    config.frozen_motion_position_reanchor_enabled = variant!=5;
+    config.frozen_motion_position_reanchor_enabled = variant != 5 && variant != 8;
     config.corroborated_motion_history_enabled = variant==6;
     config.adaptive_display_enabled = false;
     config.display_detector_refresh_enabled = false;
@@ -4078,6 +4189,11 @@ void test_corroborated_position_preserves_frozen_velocity(const nanotrack::Image
       tracker.observation_override=std::vector<TrackerObservation>{
           {f,plan.timestamp_ms,box,{.98F,.96F,20.0F,30.0F,margin},TemplateKind::kRecent,f}};
       if (variant==4 && f>=10) tracker.observation_override->clear();
+      if (scene && f >= 10) {
+        auto& recent = tracker.observation_override->front();
+        recent.prior_visual_bbox = plan.predicted_bbox;
+        recent.scene_support = variant == 9 ? SceneSupport::kPosition : SceneSupport::kTranslation;
+      }
     };
     RuntimeFrameResult result;
     for (std::uint64_t f=1;f<=9;++f) result=runtime.process_frame(image,f,f*50);
@@ -4092,6 +4208,7 @@ void test_corroborated_position_preserves_frozen_velocity(const nanotrack::Image
       batch.source_timestamp_ms=(f-1)*50-(variant==2 ? 300 : 0);
       batch.purpose=DetectorRequestPurpose::kDisplayRefresh;
       batch.candidates={{result.output.tracking_bbox,.9F,variant==1 ? 0 : 2}};
+      if (scene) batch.candidates.clear();
       if (variant==3) batch.candidates.push_back(batch.candidates.front());
       detector.next_batch=batch;
       detector.ready=false;
@@ -4136,7 +4253,13 @@ void test_corroborated_position_preserves_frozen_velocity(const nanotrack::Image
       expect_true(next.plan.motion_velocity_age_ms == 50,
                   "a new corroborated velocity records the current observation time");
     }
-    if (variant==0) {
+    if (scene) {
+      const std::string reason = result.output.motion_gate_reason;
+      expect_true((reason == "SCENE_TRANSLATION_POSITION") == (variant == 7) &&
+                  (reason == "SCENE_MATCH_POSITION") == (variant == 9),
+                  "scene evidence respects the position reanchor switch");
+    }
+    if (variant == 0 || variant == 7 || variant == 9) {
       expect_true(result.output.motion_input_frozen && result.output.motion_update_valid &&
                       !result.output.motion_correction_applied &&
                       result.adaptive_display.source!=DisplayBoxSource::kDetectorConfirmed,
@@ -4146,7 +4269,7 @@ void test_corroborated_position_preserves_frozen_velocity(const nanotrack::Image
       expect_true(std::fabs(next.plan.motion_velocity_x-trusted_vx)<1e-4F,
                   "position evidence cannot overwrite frozen velocity");
       expect_true(next.plan.motion_velocity_age_ms == result.plan.motion_velocity_age_ms + 50,
-                  "position-only detector support cannot renew velocity evidence");
+                  "position-only support cannot renew velocity evidence");
       const float predicted_center=next.plan.motion_predicted_bbox.x+
           .5F*next.plan.motion_predicted_bbox.width;
       expect_true(std::fabs(predicted_center-(current.x+.5F*current.width+trusted_vx*.05F))<.02F,
@@ -4652,6 +4775,7 @@ int main() {
   test_visual_probe_corrob_requires_reliable_tracker_response();
   test_visual_probe_tracklet_supports_off_motion_target();
   test_recovery_probation_keeps_staged_head_during_suspicion();
+  test_edge_support_is_current_unique_and_bounded();
   test_display_refresh_counts_on_suspicion_entry();
   test_detector_confirmed_safe_reanchor();
   test_visual_probe_preserves_pending_guard_detection();
@@ -4675,6 +4799,7 @@ int main() {
   test_click_initialization_class_modes(image);
   test_target_class_session_config(image);
   test_frame_lifetime(image);
+  test_visual_history_commit(image);
   test_adaptive_coast_execution(image);
   test_runtime_commits_stabilized_bbox(image);
   test_uncertain_runtime_cadence(image);
