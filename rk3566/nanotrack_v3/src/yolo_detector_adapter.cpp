@@ -1,6 +1,16 @@
 #include "yolo_detector_adapter.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#ifdef __linux__
+#include <pthread.h>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -8,6 +18,62 @@
 #include <utility>
 
 namespace nanotrack {
+namespace {
+using Clock = std::chrono::steady_clock;
+
+double elapsed_ms(Clock::time_point start, Clock::time_point end) {
+  return std::chrono::duration<double, std::milli>(end - start).count();
+}
+
+double thread_cpu_ms() {
+#ifdef CLOCK_THREAD_CPUTIME_ID
+  timespec ts{};
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0)
+    return ts.tv_sec * 1000.0 + ts.tv_nsec * 1e-6;
+#endif
+  return -1;
+}
+
+long thread_id() {
+#ifdef __linux__
+  return syscall(SYS_gettid);
+#else
+  return -1;
+#endif
+}
+
+int current_cpu() {
+#ifdef __linux__
+  return sched_getcpu();
+#else
+  return -1;
+#endif
+}
+
+void configure_worker(const DetectorWorkerOptions& options) {
+  if (options.cpus.empty() && !options.trace) return;
+  int error = 0;
+#ifdef __linux__
+  pthread_setname_np(pthread_self(), "sot-detector");
+  if (!options.cpus.empty()) {
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    for (int cpu : options.cpus) {
+      if (cpu < 0 || cpu >= CPU_SETSIZE) {
+        error = EINVAL;
+        break;
+      }
+      CPU_SET(cpu, &mask);
+    }
+    if (!error && sched_setaffinity(0, sizeof(mask), &mask) != 0) error = errno;
+  }
+#else
+  if (!options.cpus.empty()) error = ENOTSUP;
+#endif
+  std::fprintf(stderr, "AI_DET_WORKER tid=%ld requested_cpus=%zu cpu=%d affinity_error=%d\n",
+               thread_id(), options.cpus.size(), current_cpu(), error);
+}
+}  // namespace
 
 ImageView YoloDetectorAdapter::OwnedWork::view() const {
   return ImageView{pixels.data(), width, height,
@@ -17,8 +83,9 @@ ImageView YoloDetectorAdapter::OwnedWork::view() const {
 }
 
 YoloDetectorAdapter::YoloDetectorAdapter(
-    std::unique_ptr<DetectorEngine> engine)
-    : engine_(std::move(engine)),
+    std::unique_ptr<DetectorEngine> engine, DetectorWorkerOptions options)
+    : options_(std::move(options)),
+      engine_(std::move(engine)),
       roi_engine_(dynamic_cast<RoiDetectorEngine*>(engine_.get())) {
   if (!engine_) throw std::invalid_argument("detector engine must not be null");
   worker_ = std::thread(&YoloDetectorAdapter::worker_loop, this);
@@ -142,16 +209,38 @@ YoloDetectorAdapter::OwnedWork YoloDetectorAdapter::copy_work(
 
 void YoloDetectorAdapter::submit(const ImageView& image,
                                  const DetectorRequest& request) {
+  const bool trace = options_.trace;
+  const auto start = trace ? Clock::now() : Clock::time_point{};
+  const auto cpu_start = trace ? thread_cpu_ms() : 0.0;
+  Clock::time_point locked, copied, published;
+  std::size_t bytes = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!can_submit_locked()) {
       throw std::logic_error("detector adapter is busy or unavailable");
     }
+    if (trace) locked = Clock::now();
     OwnedWork work = copy_work(image, request);
+    if (trace) {
+      copied = Clock::now();
+      bytes = work.pixels.size();
+    }
     work.identity = next_identity_locked(RequestKind::kAsync);
     pending_ = std::move(work);
   }
+  if (trace) published = Clock::now();
   changed_.notify_all();
+  if (trace) {
+    const auto end = Clock::now();
+    const auto cpu_end = thread_cpu_ms();
+    std::fprintf(stderr,
+        "AI_DET_SUBMIT frame=%llu tid=%ld cpu=%d bytes=%zu lock_ms=%.3f copy_ms=%.3f "
+        "publish_ms=%.3f notify_ms=%.3f total_ms=%.3f thread_cpu_ms=%.3f\n",
+        static_cast<unsigned long long>(request.frame_id), thread_id(), current_cpu(), bytes,
+        elapsed_ms(start, locked), elapsed_ms(locked, copied), elapsed_ms(copied, published),
+        elapsed_ms(published, end),
+        elapsed_ms(start, end), cpu_start >= 0 && cpu_end >= 0 ? cpu_end - cpu_start : -1.);
+  }
 }
 
 std::optional<DetectorBatch> YoloDetectorAdapter::poll() {
@@ -241,6 +330,7 @@ std::optional<DetectorBlockingResult> YoloDetectorAdapter::detect_blocking(
 }
 
 void YoloDetectorAdapter::worker_loop() {
+  configure_worker(options_);
   while (true) {
     OwnedWork work;
     {
@@ -254,10 +344,23 @@ void YoloDetectorAdapter::worker_loop() {
     }
 
     try {
+      const auto begin = options_.trace ? Clock::now() : Clock::time_point{};
+      const auto cpu_start = options_.trace ? thread_cpu_ms() : 0.0;
       DetectorEngineResult engine_result = roi_engine_
           ? roi_engine_->infer_crop({work.view(), work.frame, work.left, work.top},
                                     work.request)
           : engine_->infer(work.view(), work.request);
+      if (options_.trace) {
+        const auto end = Clock::now();
+        const auto cpu_end = thread_cpu_ms();
+        const auto& timing = engine_result.timing;
+        std::fprintf(stderr,
+            "AI_DET_INFER frame=%llu cpu=%d wall_ms=%.3f thread_cpu_ms=%.3f "
+            "pre_ms=%.3f infer_ms=%.3f post_ms=%.3f\n",
+            static_cast<unsigned long long>(work.request.frame_id), current_cpu(),
+            elapsed_ms(begin, end), cpu_start >= 0 && cpu_end >= 0 ? cpu_end - cpu_start : -1.,
+            timing.preprocess_ms, timing.inference_ms, timing.postprocess_ms);
+      }
       DetectorBatch batch;
       batch.source_frame_id = work.request.frame_id;
       batch.source_timestamp_ms = work.request.timestamp_ms;

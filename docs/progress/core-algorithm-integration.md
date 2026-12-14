@@ -135,3 +135,48 @@ c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a  /home/u20/sing
 ### Handoff
 
 尚未做目标端链接、RKNN 推理或吊舱验收。下一步在 RK3588 实测提交耗时、异步检测返回帧龄、回调 P95 和实际帧率，检查检测返回时序变化对显示框和重捕获的影响。
+
+## 2026-12-14T23:41:51+08:00 A8 检测工作线程分核候选
+
+分支 `codex/detector-submit-speed`，工作树 `/home/u20/.codex/worktrees/detector-submit-speed/single-object-tracking`。
+基线 `103e50530da8a358297557a1976da7c2c465d906`，本节随代码提交。主机测试使用下方列出的 SDK 和 RKNN 头文件，不消费其他候选程序。
+
+10125 的 3038 帧日志快照在 `/home/u20/single-object-tracking/artifacts/roi-10125-timing/full`。
+第 2–3008 帧约 20.01 FPS，725 个显示刷新请求帧平均回调 79.25 ms。只读查看该进程时，
+线程 10221、10261 都限于 CPU 2，旧记录未标明检测线程 ID。将同核争用作为待验证假设。
+本次仅 A8 新建的检测线程默认请求 CPU 4–7，保留继承模式和失败回退。计时字段见
+`rk3566/nanotrack_v3/adapters/a8/README.md`。没有改变模型、检测请求策略、阈值或 CSV 协议。
+
+在 `rk3566/nanotrack_v3` 执行：
+
+```sh
+cmake -S . -B /tmp/sot-worker -DCMAKE_BUILD_TYPE=Release -DBUILD_A8_ADAPTER_TESTS=ON -DA8_SDK_INCLUDE_DIR=/home/u20/.codex/worktrees/rk3588-a8-cross-compile/single-object-tracking/artifacts/direction-debug-20261119 -DRKNN_INCLUDE_DIR=/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122
+cmake --build /tmp/sot-worker -j4
+ctest --test-dir /tmp/sot-worker --output-on-failure
+```
+
+主机 CTest 32/32 通过，含 A8 回调、工作线程亲和性、继承与非法 CPU 回退、调用线程范围不变。
+证据目录 `/home/u20/single-object-tracking/artifacts/detector-worker-103e505`。在该目录运行 `bash run.sh` 和
+`python3 summarize.py`。x86 Linux 使用 8228 的 177 个位置、合成 4K BGR、OpenCV 单线程，
+交替三轮，调用方固定 CPU 2，检测工作线程继承 CPU 2 或使用 CPU 4。每组 531 次请求，
+提交平均 0.917 / 0.158 ms，通知平均 0.758 / 0.001 ms，提交加一次整图换色平均 7.303 / 6.647 ms。
+六次 RGB 字节流 SHA-256 均为 `7e5215bb95e038d1b95450c37fd2beb2b620b3be9e096e7423233c375b307075`。
+测试未运行模型，未复现设备的 50 ms 峰值。以下 SHA-256 相对证据目录。
+
+```text
+9b2de864dbc8b6a953a2a5a8c14bdf172fe150261c6498cfdd3684e7435c4354  contention
+3cd896b70a7f12a6b867bbfd43917dea68c3ea6ecc538a1f9d428f0241a05815  contention.cpp
+5cd7648e12e11f8ac2e69e6ca3c7b66268b09c26f9be1dd9dbd94734a287a9a0  run.sh
+b431ce12c07786727ac8e6110f4a6e9c328d48490bfa35fa4f2c91604da16642  summarize.py
+0cb435aec99ebe0895ca1650e7aa7f7c8aaa629728a0ce3d8f1083998e6706f7  test_a8_adapter
+97fa943552f16d41ff118d83dae5f8d860f64fd59ebcf63b0f12083608d9f34f  test_yolo_detector_adapter
+bcf253990e15cd4fab6e50c18e0bde8eea48519b79b98c45ccd3ebae399e9d9e  sot-worker-tests.log
+87fcb68a5a5573fe4e2dcf57b1c1ddde6751f9774fcaec3b68310c13b31357e8  ../detector-submit-speed-95ac709/locations
+32be8b05a8bf008701679de793135f2adbb5452841441bde34d2cedf49dca38f  /home/u20/.codex/worktrees/rk3588-a8-cross-compile/single-object-tracking/artifacts/direction-debug-20261119/native-lib.h
+c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a  /home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122/rknn_api.h
+```
+
+### Handoff
+
+尚未进行 A8 交叉编译或设备部署。后续用同一候选程序切换大核开关，比对提交时间、
+工作线程 CPU、结果帧龄、跟踪回调耗时和重捕获。不能将主机分核测试换算成吊舱 FPS。

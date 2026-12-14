@@ -112,3 +112,25 @@ AI_CAMERA 追加 overlap 字段，dispatch_ms 为提交到取回的墙钟时间�
 及外层`callback_us`，因为合并路径缩图计入`fused_ms`，不在相机`elapsed_ms`内。
 跟踪CSV仍为17。该候选已交叉编译并独立安装但尚未人工运行；精确路径、配置、
 测试及哈希见`docs/deployments/rk3588-a8-fused4-20261209/`，不自动构成生产验收。
+
+## A8 检测线程调度与计时
+
+`AI_DETECTOR_BIG_CORES=1` 为 A8 默认值。检测线程启动时请求 RK3588 CPU 4–7，
+宿主回调线程、调度策略和优先级保持原样。设为 0 则继承宿主线程的 CPU 范围。
+设置失败时保留原有调度，检查 `AI_DET_WORKER` 的 `affinity_error`。
+通用适配器默认不设置亲和性。
+
+设置了 `AI_DEBUG_DIR` 时默认启用分段计时，可用 `AI_DETECTOR_TIMING=0` 关闭或
+用 `AI_DETECTOR_TIMING=1` 显式开启。按同一运行目录的 frame 关联 stderr 和 CSV。
+
+- `AI_DET_SUBMIT` 记录发起异步请求的线程、复制字节数和锁获取、复制、发布、
+  通知各阶段的墙钟耗时。notify_ms 包含唤醒时调用线程可能被抢占的时间。
+- `AI_DET_INFER` 记录工作线程所在 CPU、推理路径的墙钟和线程 CPU 时间及各阶段耗时。
+  两种时间之差也包含设备等待和阻塞，不能全部归为调度等待。
+- `AI_DET_FRAME` 记录提交帧的运行时分段。before_tracker_ms 包含规划及跟踪前提交，
+  remaining_ms 包含跟踪后的控制器计算及可能的后续提交。skipped=1 时全部运行时间
+  计入 remaining_ms。后台推理可与回调并行，不要将推理耗时与回调耗时相加。
+
+对照测试只切换 AI_DETECTOR_BIG_CORES，两组使用同一模型、控制器配置、相机开关和
+计时选项。核对实际工作线程 CPU、检测请求率、检测结果帧龄、回调 P95、连续跟踪 FPS
+及重捕获表现。更早返回的检测结果可能改变后续帧的决策。

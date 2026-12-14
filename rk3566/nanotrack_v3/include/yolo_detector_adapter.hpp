@@ -44,9 +44,16 @@ class RoiDetectorEngine : public DetectorEngine {
                                           const DetectorRequest& request) = 0;
 };
 
+struct DetectorWorkerOptions {
+  // Empty keeps the caller's scheduling mask. Only the detector thread changes it.
+  std::vector<int> cpus;
+  bool trace = false;
+};
+
 class YoloDetectorAdapter final : public DetectorAdapter {
  public:
-  explicit YoloDetectorAdapter(std::unique_ptr<DetectorEngine> engine);
+  explicit YoloDetectorAdapter(std::unique_ptr<DetectorEngine> engine,
+                               DetectorWorkerOptions options = {});
   ~YoloDetectorAdapter() override;
 
   YoloDetectorAdapter(const YoloDetectorAdapter&) = delete;
@@ -96,6 +103,7 @@ class YoloDetectorAdapter final : public DetectorAdapter {
   RequestIdentity next_identity_locked(RequestKind kind);
   void worker_loop();
 
+  const DetectorWorkerOptions options_;
   std::unique_ptr<DetectorEngine> engine_;
   RoiDetectorEngine* const roi_engine_;
   // Only one request can be in flight. Recycle its storage under mutex_.

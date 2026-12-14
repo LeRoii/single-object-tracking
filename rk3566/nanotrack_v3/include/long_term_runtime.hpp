@@ -163,6 +163,8 @@ struct RuntimeFrameResult {
   bool visual_local_crop_reused = false;
   int suspected_detector_guard_hits = 0;
   std::optional<float> suspected_detector_guard_confidence;
+  // Time through planning and early detector submission. Zero if tracker skipped.
+  float before_tracker_ms = 0.0F;
   float tracker_ms = 0.0F;
   float runtime_ms = 0.0F;
   bool tracker_skipped = false;

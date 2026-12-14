@@ -517,6 +517,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
 
   if (result.plan.run_tracker) {
     const auto tracker_start = std::chrono::steady_clock::now();
+    result.before_tracker_ms =
+        std::chrono::duration<float, std::milli>(tracker_start - total_start).count();
     auto inference_plan = result.plan;
     result.instance_guide_reason = next_instance_guide.reason();
     result.instance_guide_source = next_instance_guide.source_frame();

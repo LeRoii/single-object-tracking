@@ -50,6 +50,7 @@ struct AlgorithmContext {
   std::int64_t last_timestamp_ms = 0;
   bool task_active = false;
   bool control_limit_enabled = false;
+  bool detector_timing = false;
   bool camera_motion_enabled = true;
   bool camera_overlap_enabled = true;
   bool camera_fused_enabled = true;
@@ -372,8 +373,21 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
     auto engine =
         std::make_unique<nanotrack::YoloRknnEngine>(detector_config);
     const std::size_t detector_class_count = engine->labels().size();
+    nanotrack::DetectorWorkerOptions worker;
+    const auto flag = [](const char* name, bool fallback) {
+      const char* value = std::getenv(name);
+      if (!value) return fallback;
+      if (std::string(value) == "1") return true;
+      if (std::string(value) == "0") return false;
+      throw std::runtime_error(std::string(name) + " must be 0 or 1");
+    };
+    // On A8 the SDK can start us on a single little core. Do not change the
+    // callback's affinity or let detector CPU work preempt it on the same core.
+    if (flag("AI_DETECTOR_BIG_CORES", true)) worker.cpus = {4, 5, 6, 7};
+    context->detector_timing = flag("AI_DETECTOR_TIMING", std::getenv("AI_DEBUG_DIR") != nullptr);
+    worker.trace = context->detector_timing;
     context->detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
-        std::move(engine));
+        std::move(engine), std::move(worker));
 
     nanotrack::TargetClassRuntimeConfig target_class_config;
     target_class_config.requested_class_id = -1;
@@ -506,6 +520,14 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
     const nanotrack::RuntimeFrameResult result = context.runtime->process_frame(
         image, ++context.frame_id, timestamp_ms, false,
         camera_sample);
+    if (context.detector_timing && result.detector.request_submitted) {
+      std::fprintf(stderr,
+          "AI_DET_FRAME frame=%llu skipped=%d before_tracker_ms=%.3f tracker_ms=%.3f "
+          "remaining_ms=%.3f runtime_ms=%.3f\n",
+          static_cast<unsigned long long>(result.output.frame_id),
+          result.tracker_skipped ? 1 : 0, result.before_tracker_ms, result.tracker_ms,
+          result.runtime_ms - result.before_tracker_ms - result.tracker_ms, result.runtime_ms);
+    }
     context.frame_log << nanotrack::tracking_csv_row(
         nanotrack::make_tracking_log_row(result)) << '\n';
     context.frame_log.flush();

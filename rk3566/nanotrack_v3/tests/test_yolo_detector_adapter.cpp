@@ -1,6 +1,10 @@
 #include "yolo_detector_adapter.hpp"
 #include "synchronous_detector_adapter.hpp"
 
+#ifdef __linux__
+#include <sched.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -195,6 +199,9 @@ class CropEngine final : public nanotrack::RoiDetectorEngine {
   nanotrack::DetectorEngineResult infer_crop(
       const nanotrack::DetectorCropView& crop,
       const nanotrack::DetectorRequest& request) override {
+#ifdef __linux__
+    mask_read = sched_getaffinity(0, sizeof(mask), &mask) == 0;
+#endif
     frame = crop.frame;
     left = crop.left;
     top = crop.top;
@@ -202,6 +209,10 @@ class CropEngine final : public nanotrack::RoiDetectorEngine {
     return recorder_.infer(crop.pixels, request);
   }
 
+#ifdef __linux__
+  cpu_set_t mask{};
+  bool mask_read = false;
+#endif
   nanotrack::FrameSize frame{};
   int left = 0;
   int top = 0;
@@ -210,6 +221,37 @@ class CropEngine final : public nanotrack::RoiDetectorEngine {
  private:
   FakeEngine recorder_;
 };
+
+void test_worker_affinity() {
+#ifdef __linux__
+  using namespace nanotrack;
+  cpu_set_t original{};
+  if (sched_getaffinity(0, sizeof(original), &original) != 0) return;
+  int cpu = 0;
+  while (cpu < CPU_SETSIZE && !CPU_ISSET(cpu, &original)) ++cpu;
+  if (cpu == CPU_SETSIZE) return;
+  cpu_set_t single{};
+  CPU_SET(cpu, &single);
+  const auto verify = [&](DetectorWorkerOptions options, const cpu_set_t& expected) {
+    auto engine = std::make_unique<CropEngine>(std::make_shared<EngineState>());
+    auto* observed = engine.get();
+    YoloDetectorAdapter adapter(std::move(engine), std::move(options));
+    std::uint8_t pixels[12]{};
+    const ImageView image{pixels, 2, 2, 6, 3};
+    const DetectorRequest request{42, 1200, BBox{0, 0, 2, 2}, 3, 17};
+    adapter.submit(image, request);
+    const auto result = poll_until_batch(adapter);
+    expect_true(result && observed->mask_read && CPU_EQUAL(&observed->mask, &expected),
+                "worker applies only a valid requested mask");
+    cpu_set_t caller{};
+    expect_true(sched_getaffinity(0, sizeof(caller), &caller) == 0 &&
+                    CPU_EQUAL(&caller, &original), "caller affinity unchanged");
+  };
+  verify({}, original);
+  verify({{cpu}, true}, single);
+  verify({{CPU_SETSIZE}, true}, original);
+#endif
+}
 
 void test_compact_snapshot() {
   using namespace nanotrack;
@@ -459,6 +501,7 @@ void test_failure_and_stop(const nanotrack::ImageView& image,
 int main() {
   using namespace nanotrack;
 
+  test_worker_affinity();
   test_compact_snapshot();
   auto copy_state = std::make_shared<EngineState>();
   copy_state->release = false;
