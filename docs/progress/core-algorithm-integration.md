@@ -180,3 +180,41 @@ c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a  /home/u20/sing
 
 尚未进行 A8 交叉编译或设备部署。后续用同一候选程序切换大核开关，比对提交时间、
 工作线程 CPU、结果帧龄、跟踪回调耗时和重捕获。不能将主机分核测试换算成吊舱 FPS。
+
+## 2026-12-15T00:05:16+08:00 A8 性能对照及停止脚本修复
+
+用户要求将 `103e505` 和 `0a1fb24` 合入并推送 main，保留 A8 默认大核。
+分支 `codex/detector-submit-speed`，工作树 `/home/u20/.codex/worktrees/detector-submit-speed/single-object-tracking`，
+本次脚本改动基于 `0a1fb24fce84e96782fc0c0bd72c1ba0e3d71b5c`，本节与修复同一提交。
+本地 main 基线 `95ac709c41354056b9454fce337ea29c0b97765d`。
+
+用户手动运行同一程序的 5612（大核）和 9956（继承）两组测试。
+输入记录位于 `/home/u20/single-object-tracking/artifacts/pod-worker-0a1fb24-20261214/ab-5612-9956/ab-5612-9956.tar`，
+SHA-256 `6fee78a85651ca47456649d86b020aa4e4df9b0589608dfddb98b81841391417`。
+同目录 `python3 analyze.py` 按回调起点间隔排除初始化后得到 29.95 和 20.87 FPS，
+通知平均 0.009 和 50.543 ms。均识别为 car，时长和现场画面不同，未验证框真值。
+程序、模型和控制器配置保持原样，未重编译。设备目录 `/app/nanotrack_rk3588_worker_0a1fb24_20261214`。
+本地证据目录 `/home/u20/single-object-tracking/artifacts/pod-worker-0a1fb24-20261214/stop-fix`。下列 SHA-256 中 payload 为更新后的测试包。
+
+```text
+ea97e48688f1c40011eb0839dbc3e0b9d59845ea8cc2f4611faf5414668d69be  payload/bin/viewlink_app
+838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38  payload/config/controller.conf
+aaddf1f206eb9cdb99ce1904793eca878a54ae17c6d00486f5beae162e29db9a  payload/models.sha256
+9efe79312d4c17e5c22698f24e5437d3bb1b11f0318e53b62bb22bf27cc98f7d  payload/stop-test.sh
+0812e23e1f61937f3f9b466b8beb6c59dfb04eb7223bbe69247c75a4b18b54d4  payload/payload.sha256
+9db293ea450c6489fa10a724afbec793cc0fbc515b9ebbeb00295a8e804e19e1  deploy.tar
+6701b9e10c3f4bcbbdca98736e2dc32e43862851a2258509fbe511adf5330c22  pod-check.log
+381be043b336376ae4445f86bf17f88be69c5a3bb8b655ef146a5ecdcc53130e  sot-worker-stop-tests.log
+```
+
+`cmake --build /tmp/sot-worker -j4` 和 `ctest --test-dir /tmp/sot-worker --output-on-failure`
+通过 33/33。Linux sh 和 BusyBox sh 对隔离进程验证正常退出、忽略 TERM 后强制退出、
+其他目录同名程序保持运行、重复停止。原宿主注册的 SIGTERM 处理函数直接返回。
+原脚本与清单备份在设备目录下的 `stop-backup-kZGxjo`。更新后执行
+`sha256sum -c payload.sha256`、`sha256sum -c models.sha256` 均通过。
+安装命令含程序路径时预检 busy=1，独立执行 `sh ./start-test.sh --check` 返回 busy=0。
+
+### Handoff
+
+本次未启动或停止真实应用。待用户下一轮核对真实程序退出与日志完整性。
+保留历史部署包，后续打包使用 adapters/a8 下的停止脚本。未改变生产验收状态。
