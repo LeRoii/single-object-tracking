@@ -27,6 +27,23 @@ class DetectorEngine {
                                      const DetectorRequest& request) = 0;
 };
 
+// Engines that consume only the requested pixels can accept a compact snapshot.
+// The request and all returned boxes remain in original frame coordinates.
+struct DetectorCropView {
+  ImageView pixels;
+  FrameSize frame;
+  int left;
+  int top;
+};
+
+class RoiDetectorEngine : public DetectorEngine {
+ public:
+  DetectorEngineResult infer(const ImageView& image,
+                             const DetectorRequest& request) final;
+  virtual DetectorEngineResult infer_crop(const DetectorCropView& crop,
+                                          const DetectorRequest& request) = 0;
+};
+
 class YoloDetectorAdapter final : public DetectorAdapter {
  public:
   explicit YoloDetectorAdapter(std::unique_ptr<DetectorEngine> engine);
@@ -56,6 +73,9 @@ class YoloDetectorAdapter final : public DetectorAdapter {
     int width = 0;
     int height = 0;
     int channels = 0;
+    FrameSize frame{};
+    int left = 0;
+    int top = 0;
     DetectorRequest request{};
     RequestIdentity identity{};
 
@@ -71,13 +91,15 @@ class YoloDetectorAdapter final : public DetectorAdapter {
     std::exception_ptr error;
   };
 
-  static OwnedWork copy_work(const ImageView& image,
-                             const DetectorRequest& request);
+  OwnedWork copy_work(const ImageView& image, const DetectorRequest& request);
   bool can_submit_locked() const;
   RequestIdentity next_identity_locked(RequestKind kind);
   void worker_loop();
 
   std::unique_ptr<DetectorEngine> engine_;
+  RoiDetectorEngine* const roi_engine_;
+  // Only one request can be in flight. Recycle its storage under mutex_.
+  std::vector<std::uint8_t> spare_pixels_;
   mutable std::mutex mutex_;
   std::condition_variable changed_;
   std::optional<OwnedWork> pending_;

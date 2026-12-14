@@ -17,7 +17,7 @@ struct YoloRknnEngineConfig {
   int class_id = -1;
 };
 
-class YoloRknnEngine final : public DetectorEngine {
+class YoloRknnEngine final : public RoiDetectorEngine {
  public:
   explicit YoloRknnEngine(const YoloRknnEngineConfig& config);
   ~YoloRknnEngine() override;
@@ -25,8 +25,8 @@ class YoloRknnEngine final : public DetectorEngine {
   YoloRknnEngine(const YoloRknnEngine&) = delete;
   YoloRknnEngine& operator=(const YoloRknnEngine&) = delete;
 
-  DetectorEngineResult infer(const ImageView& image,
-                             const DetectorRequest& request) override;
+  DetectorEngineResult infer_crop(const DetectorCropView& crop,
+                                  const DetectorRequest& request) override;
 
   const std::string& model_sha256() const;
   const std::string& manifest_sha256() const;

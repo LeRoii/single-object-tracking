@@ -188,6 +188,70 @@ std::optional<nanotrack::DetectorBatch> poll_until_batch(
   return std::nullopt;
 }
 
+class CropEngine final : public nanotrack::RoiDetectorEngine {
+ public:
+  explicit CropEngine(std::shared_ptr<EngineState> state) : recorder_(state) {}
+
+  nanotrack::DetectorEngineResult infer_crop(
+      const nanotrack::DetectorCropView& crop,
+      const nanotrack::DetectorRequest& request) override {
+    frame = crop.frame;
+    left = crop.left;
+    top = crop.top;
+    storage = crop.pixels.data;
+    return recorder_.infer(crop.pixels, request);
+  }
+
+  nanotrack::FrameSize frame{};
+  int left = 0;
+  int top = 0;
+  const std::uint8_t* storage = nullptr;
+
+ private:
+  FakeEngine recorder_;
+};
+
+void test_compact_snapshot() {
+  using namespace nanotrack;
+  auto state = std::make_shared<EngineState>();
+  state->release = false;
+  auto engine = std::make_unique<CropEngine>(state);
+  auto* observer = engine.get();
+  YoloDetectorAdapter adapter(std::move(engine));
+  std::vector<std::uint8_t> data(3 * 16);
+  for (std::size_t i = 0; i < data.size(); ++i) data[i] = i;
+  const ImageView image{data.data(), 5, 3, 16, 3};
+  DetectorRequest request{42, 1200, BBox{2.75F, 1.25F, 2.25F, 1.5F}, 3, 17};
+  adapter.submit(image, request);
+  expect_true(wait_for(state, &EngineState::entered), "crop worker started");
+  std::fill(data.begin(), data.end(), 0);
+  release_engine(state);
+  auto batch = poll_until_batch(adapter);
+  expect_true(batch && batch->source_frame_id == 42 && batch->generation == 17,
+              "crop retains source identifiers");
+  if (!batch) return;
+  expect_true(observer->frame.width == 5 && observer->frame.height == 3 &&
+                  observer->left == 2 && observer->top == 1 &&
+                  state->width == 3 && state->height == 2 && state->stride_bytes == 9 &&
+                  state->request.roi.x == 2.75F && state->request.roi.y == 1.25F,
+              "round outwards while preserving global fractional ROI");
+  expect_true(state->observed_active_pixels == std::vector<std::uint8_t>{
+                  22,23,24,25,26,27,28,29,30,38,39,40,41,42,43,44,45,46},
+              "right/bottom crop owns exactly the active pixels, without padding");
+  const auto* storage = observer->storage;
+  request.roi = {0, 0, 3, 2};
+  data[0] = 77;
+  auto next = adapter.detect_blocking(image, request);
+  expect_true(next && observer->storage == storage && observer->left == 0 &&
+                  observer->top == 0 && state->observed_active_pixels.front() == 77 &&
+                  state->observed_active_pixels.back() == 0,
+              "reuse storage with fresh pixels and a different origin");
+  request.roi = {0, 0, 5, 3};
+  auto full = adapter.detect_blocking(image, request);
+  expect_true(full && state->observed_active_pixels.size() == 45,
+              "full-frame requests can grow the snapshot");
+}
+
 void test_blocking_protocol(const nanotrack::ImageView& image,
                             const nanotrack::DetectorRequest& request) {
   using namespace nanotrack;
@@ -395,6 +459,7 @@ void test_failure_and_stop(const nanotrack::ImageView& image,
 int main() {
   using namespace nanotrack;
 
+  test_compact_snapshot();
   auto copy_state = std::make_shared<EngineState>();
   copy_state->release = false;
   YoloDetectorAdapter adapter(std::make_unique<FakeEngine>(copy_state));

@@ -97,3 +97,41 @@ fabe63a1457c5e150bf811255b0c4bbded8864ceac04a522ff1a084eba8aedf9  parity/replay
 ### Handoff
 
 尚未做 RK3588 链接、RKNN 推理、异步检测实测或设备部署。后续需在目标环境确认 OpenCV video 可用，按新配置单独核验异步时序、长序列模板更新与遮挡表现。
+
+## 2026-12-14T23:24:29+08:00 检测请求只复制裁剪区域
+
+独立分支 `codex/detector-submit-speed`，工作树 `/home/u20/.codex/worktrees/detector-submit-speed/single-object-tracking`，基线 `main@95ac709c41354056b9454fce337ea29c0b97765d`。本节随实现一同提交。只消费该基线源码，未取用其他开发分支的模型或程序。
+
+历史测试 8228 用的是 `7f9f5598fc5bb99d1dd34460cfd43841d30ddbe4`。基线沿用整图复制实现。RKNN 引擎现在接收独立裁剪副本，保留整图尺寸和整数原点，解码仍使用整图坐标。工作线程返回存储供下一次提交复用。其他引擎默认保留整图语义。检测调度、模型、类别、控制算法均未修改。
+
+在 `rk3566/nanotrack_v3` 执行以下主机检查。CTest 26/26 通过，含带行填充、边缘小数框、异步输入覆盖、缓冲区复用和整帧扩容。独立 ASan/UBSan 单测通过，沙箱内 LeakSanitizer 无法枚举线程，已在外部复跑通过。使用本机 RKNN 头文件编译引擎目标文件成功。
+
+```sh
+cmake -S . -B /tmp/sot-speed-new -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/sot-speed-new -j4
+cmake --build /tmp/sot-speed-new --target test_yolo_detector_adapter -j3
+ctest --test-dir /tmp/sot-speed-new --output-on-failure
+g++ -std=c++17 -Iinclude -I/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122 $(pkg-config --cflags opencv4) -c src/yolo_rknn_engine.cpp -o /tmp/sot-speed-new/yolo_rknn_engine.o
+g++ -std=c++17 -pthread -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie -Iinclude src/{tracker_math,yolo_detector_adapter}.cpp tests/test_yolo_detector_adapter.cpp -o /tmp/sot-speed-new/test-sanitized
+/tmp/sot-speed-new/test-sanitized
+```
+
+证据目录 `/home/u20/single-object-tracking/artifacts/detector-submit-speed-95ac709` 含 `bench.cpp`、`locations`、`base-*.txt`、`new-*.txt`（帧号、提交微秒）、`stats.txt` 和 `sot-speed-ctest.log`。用 8228 的 177 个检测请求帧的记录框中心生成 416×416 窗口，图像为 3840×2160 合成 BGR，OpenCV 随机种子 8228。分别链接基线和新实现的 Release 静态库，运行 `./bench-base <locations 2>base-1.txt | sha256sum` 及对应的 `bench-new`，交替三轮。531 次 submit 均值 5.988 → 0.091 ms，P95 8.796 → 0.184 ms。六轮 640×640 RGB 预处理输出流 SHA-256 均为 `7e5215bb95e038d1b95450c37fd2beb2b620b3be9e096e7423233c375b307075`。未加载模型，未回放现场图像。
+
+输入和工件 SHA-256，路径相对上述证据目录。
+
+```text
+872e49518f30cb8bea97dca56a31798446887f2bf7cb52d6ae60bb3dab7c4563  bench-base
+c7fdbfe98006fb40a6f572c31c23c5fc4efe0b565e19487a71ad0cf61214dab8  bench-new
+6bee7cb7d4bbad7846fdd641c1e87654e2e6fa58287b10a7dfa813f3c872dbc9  test_yolo_detector_adapter
+3a03d390331795f0150622232473efd2038f26ea77786570afd29674f9bd08f9  yolo_rknn_engine.o
+c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a  /home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122/rknn_api.h
+2f037f4ce43b2991d706c3f186d4f89de923394b689e8116c46b16f2ba9f2957  ../fused4-8228-timing/frames.csv
+911c099be0ed66416482b99e38f9ee20c60f54c6b957c469ad6bc57d97dfa142  test-sanitized
+7a7445dd9e20b426dcfd2c29b463b9872c73ea3da0c6502aa5457bf8ad93e765  bench.cpp
+87fcb68a5a5573fe4e2dcf57b1c1ddde6751f9774fcaec3b68310c13b31357e8  locations
+```
+
+### Handoff
+
+尚未做目标端链接、RKNN 推理或吊舱验收。下一步在 RK3588 实测提交耗时、异步检测返回帧龄、回调 P95 和实际帧率，检查检测返回时序变化对显示框和重捕获的影响。

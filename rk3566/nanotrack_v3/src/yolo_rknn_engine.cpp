@@ -398,35 +398,12 @@ class YoloRknnEngine::Impl {
     }
   }
 
-  DetectorEngineResult infer(const ImageView& image,
-                             const DetectorRequest& request) {
-    if (image.data == nullptr || image.width <= 0 || image.height <= 0 ||
-        image.channels != 3 ||
-        image.stride_bytes < static_cast<std::size_t>(image.width * 3)) {
-      throw std::invalid_argument("YOLO engine input must be a valid BGR8 image");
-    }
-    validate_bbox(request.roi, image.width, image.height);
-    if (request.max_candidates == 0) {
-      throw std::invalid_argument("YOLO request max_candidates must be positive");
-    }
-
+  DetectorEngineResult infer_crop(const DetectorCropView& input_crop,
+                                  const DetectorRequest& request) {
     const auto total_start = std::chrono::steady_clock::now();
-    const int left = std::max(0, static_cast<int>(std::floor(request.roi.x)));
-    const int top = std::max(0, static_cast<int>(std::floor(request.roi.y)));
-    const int right = std::min(
-        image.width,
-        static_cast<int>(std::ceil(request.roi.x + request.roi.width)));
-    const int bottom = std::min(
-        image.height,
-        static_cast<int>(std::ceil(request.roi.y + request.roi.height)));
-    if (right <= left || bottom <= top) {
-      throw std::invalid_argument("YOLO request ROI has zero integer area");
-    }
-    const cv::Mat frame(image.height, image.width, CV_8UC3,
-                        const_cast<std::uint8_t*>(image.data),
-                        image.stride_bytes);
-    const cv::Rect roi_rect(left, top, right - left, bottom - top);
-    const cv::Mat crop = frame(roi_rect);
+    const auto& image = input_crop.pixels;
+    const cv::Mat crop(image.height, image.width, CV_8UC3,
+                       const_cast<std::uint8_t*>(image.data), image.stride_bytes);
     const int input_size = manifest_.input_size;
     const float scale = std::min(
         static_cast<float>(input_size) / static_cast<float>(crop.cols),
@@ -509,11 +486,12 @@ class YoloRknnEngine::Impl {
       options.class_id = config_.class_id;
       options.max_candidates = request.max_candidates;
       LetterboxTransform transform;
-      transform.roi = BBox{static_cast<float>(left), static_cast<float>(top),
-                            static_cast<float>(right - left),
-                            static_cast<float>(bottom - top)};
-      transform.frame_width = image.width;
-      transform.frame_height = image.height;
+      transform.roi = BBox{static_cast<float>(input_crop.left),
+                           static_cast<float>(input_crop.top),
+                           static_cast<float>(image.width),
+                           static_cast<float>(image.height)};
+      transform.frame_width = input_crop.frame.width;
+      transform.frame_height = input_crop.frame.height;
       transform.scale = scale;
       transform.pad_x = static_cast<float>(pad_left);
       transform.pad_y = static_cast<float>(pad_top);
@@ -662,9 +640,9 @@ YoloRknnEngine::YoloRknnEngine(const YoloRknnEngineConfig& config)
 
 YoloRknnEngine::~YoloRknnEngine() = default;
 
-DetectorEngineResult YoloRknnEngine::infer(const ImageView& image,
-                                           const DetectorRequest& request) {
-  return impl_->infer(image, request);
+DetectorEngineResult YoloRknnEngine::infer_crop(
+    const DetectorCropView& crop, const DetectorRequest& request) {
+  return impl_->infer_crop(crop, request);
 }
 
 const std::string& YoloRknnEngine::model_sha256() const {
