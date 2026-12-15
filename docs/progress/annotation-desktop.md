@@ -150,3 +150,9 @@
 - 终点、估计依据输入及外推预览统一从 1 开始。为新建类型和已记录事件加独立标签。已有项目及导出仍从 0 编号，无数据迁移。
 - 执行 `env QT_QPA_PLATFORM=offscreen ../../.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，35/35 通过，耗时 30.677 秒。临时 SQLite 验证界面第 183–188 帧写入 182–187 并正确回显。`git diff --check` 通过。未修改用户项目，没有模型或二进制产物。真实桌面待复测。
 - Handoff 保留 v1.2 数据约定，评测读取端无需调整。
+
+## 2026-12-15T21:47:07+08:00 候选框直接保存为干扰物
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，基线 `5f1d6a8896b28b91c841ec2422441e3307847edd`。在 `tools/annotation_desktop/` 增加 Ctrl+D、候选区域预览和共用的干扰物保存弹窗。默认采用同目标上一帧唯一的干扰物 ID 和跟踪目标类别，多 ID 时人工选取，同帧替换前询问。手动修改类别后按类别比较记录 same_class。
+- 实际执行 `env QT_QPA_PLATFORM=offscreen ../../.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，36/36 通过（32.608 秒）。用 `/home/u20/sot-data/annotation-project1210.sqlite` 及 WAL 的临时副本离屏测试第 184 帧 Ctrl+D，读取 ID 2、car，保存 [898,841,36,48]，原候选、主目标框和审核状态保持。禁用 ID 自动补全后，单次回车对预填与新输入均通过，定向回归 1/1 和 git diff --check 通过。
+- Handoff 现有项目未改写，导出结构不变，干扰事件仍按区间单独记录。无模型或二进制产物，真实桌面尚待人工复测。

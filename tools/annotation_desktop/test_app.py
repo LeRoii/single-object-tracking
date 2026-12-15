@@ -13,7 +13,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox
 
-from .app import Canvas, EstimateDialog, Window
+from .app import Canvas, DistractorDialog, EstimateDialog, Window
 from .store import Project
 
 
@@ -109,6 +109,58 @@ class NavigationTest(unittest.TestCase):
             launch.assert_called_once_with(1)
             self.assertEqual(window.fid, 0)
             self.assertEqual(window.end.value(), 4)
+            window.close(); project.db.close()
+
+    def test_candidate_distractor_preserves_truth_and_reuses_previous_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "distractors.sqlite")
+            info = {"width": 48, "height": 32, "fps": 30, "frame_count": 3}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("1", 0, [5, 5, 10, 10], category="car")
+            project.add_distractor(eid, 0, "2", [20, 5, 10, 10])
+            project.candidate(eid, 1, [21, 5, 10, 10], 0)
+            project.edit(eid, 1, state="partial_occlusion", visible_box=[6, 5, 10, 5])
+            before, _ = project.frame(eid, 1)
+            window = Window(); window.project = project; window.info = info
+            window.cap = FakeCapture(); window.slider.setMaximum(2)
+            window.refresh_episodes(); window.seek(1)
+
+            def accept(dialog):
+                self.assertEqual(dialog.ids.currentText(), "2")
+                self.assertEqual(dialog.category.text(), "car")
+                return QDialog.Accepted
+
+            with patch.object(DistractorDialog, "exec", accept):
+                window.action_buttons["candidate_distractor"].click()
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+                    window.save_candidate_distractor()
+            after, _ = project.frame(eid, 1)
+            self.assertEqual(after.pop("distractors"), [{"distractor_id": "2", "category": "car",
+                             "bbox_xywh": before["candidate_bbox_xywh"], "same_class": True}])
+            self.assertEqual(after, before)
+            project.undo(eid, 1)
+            self.assertEqual(project.frame(eid, 1)[0], before)
+            project.redo(eid, 1)
+            project.add_distractor(eid, 1, "3", [34, 5, 10, 10], "car")
+            window.seek(2)
+            with patch.object(window, "error") as warning:
+                window.save_candidate_distractor()
+                warning.assert_called_once()
+            window.distractor_drawn = [35, 5, 10, 10]
+
+            def choose(dialog):
+                self.assertEqual(dialog.ids.currentText(), "")
+                self.assertEqual(dialog.ids.count(), 2)
+                dialog.ids.setCurrentIndex(1)
+                dialog.category.setText("truck")
+                return QDialog.Accepted
+
+            with patch.object(DistractorDialog, "exec", choose):
+                window.action_buttons["save_distractor"].click()
+            saved, = project.frame(eid, 2)[0]["distractors"]
+            self.assertEqual(saved["distractor_id"], "3")
+            self.assertFalse(saved["same_class"])
             window.close(); project.db.close()
 
     def test_event_uses_displayed_frame_numbers(self):

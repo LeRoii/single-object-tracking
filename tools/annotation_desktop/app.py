@@ -9,6 +9,7 @@ import sys
 import weakref
 
 import cv2
+import numpy as np
 from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QProcess, QSettings, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
@@ -23,6 +24,46 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = ROOT if (ROOT / "repos/fear").exists() else ROOT.parents[1]
 FRAME_CACHE_BYTES = 256 * 1024 * 1024
 REVERSE_READ_AHEAD = 24
+
+
+class DistractorDialog(QDialog):
+    def __init__(self, fid, previous, category, box, image, parent):
+        super().__init__(parent)
+        self.setWindowTitle(f"第 {fid + 1} 帧 · 保存干扰物")
+        form = QFormLayout(self)
+        x, y, w, h = box
+        crop = image[max(0, int(y)):math.ceil(y+h), max(0, int(x)):math.ceil(x+w)]
+        if crop.size:
+            pixels = np.ascontiguousarray(crop)
+            preview = QLabel()
+            frame = QImage(pixels.data, pixels.shape[1], pixels.shape[0],
+                           pixels.strides[0], QImage.Format_BGR888)
+            preview.setPixmap(QPixmap.fromImage(frame).scaled(
+                200, 140, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            form.addRow("待保存区域", preview)
+        self.ids = QComboBox()
+        self.ids.setEditable(True)
+        self.ids.setCompleter(None)  # Let Return accept the prefilled ID in one press.
+        self.ids.setInsertPolicy(QComboBox.NoInsert)
+        self.ids.addItems([str(item["distractor_id"]) for item in previous])
+        if len(previous) != 1:
+            self.ids.setCurrentIndex(-1)
+            self.ids.lineEdit().setPlaceholderText("请选择或输入 ID" if previous else "请输入 ID")
+        form.addRow("干扰物 ID", self.ids)
+        self.category = QLineEdit(category)
+        form.addRow("类别", self.category)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.ids.setFocus()
+        self.ids.lineEdit().selectAll()
+
+    def accept(self):
+        if not self.ids.currentText().strip() or not self.category.text().strip():
+            QMessageBox.warning(self, "无法保存", "请填写干扰物 ID 和类别")
+            return
+        super().accept()
 
 
 class EstimateDialog(QDialog):
@@ -639,6 +680,8 @@ class Window(QMainWindow):
         self.event_list.setPlaceholderText("暂无已记录事件")
         events.addWidget(self.event_list)
         add_action(events, "delete_event", "删除选中事件", self.delete_selected_event)
+        add_action(events, "candidate_distractor", "候选框存为干扰物",
+                   self.save_candidate_distractor, "Ctrl+D")
         add_action(events, "save_distractor", "保存干扰物框", self.save_distractor)
 
         inference = add_group("inference", "推理与显示")
@@ -732,6 +775,7 @@ class Window(QMainWindow):
         bind("fit", "适应窗口", "0", self.canvas.fit_view)
         bind("actual", "原始像素 100%", "Ctrl+0", self.canvas.actual_pixels)
         bind("focus", "聚焦当前目标", "F", self.focus_target)
+        bind("candidate_distractor", "候选框存为干扰物", "Ctrl+D", self.save_candidate_distractor)
         bind("batch", "批量确认候选框", "Ctrl+B", self.batch_confirm)
         bind("forward_estimates", "真值前向外推估计框", "Ctrl+Shift+F", self.forward_estimates)
         bind("export", "导出标注", "Ctrl+E", self.export)
@@ -992,16 +1036,43 @@ class Window(QMainWindow):
             self.tracks.invalidate()
             self.statusBar().showMessage("事件已删除；逐帧状态未改变")
 
-    def save_distractor(self):
-        eid=self.episode.currentData()
-        if not eid or not self.distractor_drawn: return self.error("请先选择目标并画干扰物框")
-        name,ok=QInputDialog.getText(self,"干扰物 ID","同一干扰物请使用相同 ID")
-        if not ok or not name.strip(): return
+    def save_candidate_distractor(self):
+        self.save_distractor(from_candidate=True)
+
+    def save_distractor(self, *, from_candidate=False):
+        eid = self.episode.currentData()
+        if not eid:
+            return self.error("请先选择目标")
+        if self.play_timer.isActive():
+            self.toggle_play()
+        fid = self.fid
+        row, _ = self.project.frame(eid, fid)
+        box = row.get("candidate_bbox_xywh") if from_candidate else self.distractor_drawn
+        if not box:
+            return self.error("本帧没有模型候选框" if from_candidate else "请先画干扰物框")
+        previous = self.project.frame(eid, fid - 1)[0].get("distractors", []) if fid else []
+        category = next(item["category"] for item in self.project.episodes() if item["id"] == eid)
+        dialog = DistractorDialog(fid, previous, category, box, self.canvas.frame, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        name = dialog.ids.currentText().strip()
+        if any(str(item["distractor_id"]) == name for item in row.get("distractors", [])):
+            if QMessageBox.question(self, "替换干扰物框",
+                                    f"第 {fid+1} 帧已有干扰物 {name}，是否替换？",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+        current, _ = self.project.frame(eid, fid)
+        if from_candidate and current.get("candidate_bbox_xywh") != box:
+            return self.error("候选框已更新，请重新核对后保存")
         try:
-            self.project.add_distractor(eid,self.fid,name.strip(),self.distractor_drawn)
-            self.distractor_drawn=None; self.show_frame()
+            self.project.add_distractor(eid, fid, name, box, dialog.category.text().strip())
+        except ValueError as exc:
+            return self.error(exc)
+        if not from_candidate:
+            self.distractor_drawn = None
             self.forget_pending_boxes("distractor_drawn")
-        except Exception as e: self.error(e)
+        self.show_frame()
+        self.statusBar().showMessage(f"第 {fid+1} 帧已保存干扰物 {name}，可用 Ctrl+Z 撤销")
 
     def mark_range(self):
         eid=self.episode.currentData()

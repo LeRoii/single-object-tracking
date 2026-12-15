@@ -640,10 +640,13 @@ class Project:
             raise ValueError("帧号无效")
         data, rev = self.frame(eid, fid)
         previous = json.dumps(data, ensure_ascii=False)
-        items = [x for x in data.get("distractors", []) if x.get("distractor_id") != distractor_id]
+        target = self.db.execute("SELECT category FROM episodes WHERE id=?", (eid,)).fetchone()
+        if target is None:
+            raise ValueError("目标不存在")
+        items = [x for x in data.get("distractors", []) if str(x.get("distractor_id")) != distractor_id]
         items.append({"distractor_id": distractor_id, "category": category,
                       "bbox_xywh": valid_box(box, info["width"], info["height"]),
-                      "same_class": True})
+                      "same_class": category.casefold() == target["category"].casefold()})
         data["distractors"] = items
         self._put(eid, fid, data, rev, previous)
 
