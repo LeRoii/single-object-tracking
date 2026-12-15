@@ -45,9 +45,9 @@ class EstimateDialog(QDialog):
         self.method.setEnabled(not generated)
         form.addRow("估计方法", self.method)
         self.basis = QLineEdit()
-        self.basis.setPlaceholderText("例如 166, 167；帧号从 0 开始")
+        self.basis.setPlaceholderText("例如 166, 167；帧号从 1 开始")
         basis = existing.get("estimate_proposal_basis_frames") or existing.get("estimate_basis_frames") or []
-        self.basis.setText(", ".join(map(str, basis)))
+        self.basis.setText(", ".join(str(i + 1) for i in basis))
         self.basis.setReadOnly(bool(generated))
         form.addRow("依据帧", self.basis)
         self.uses_future = QCheckBox("人工核对或调整时参考了目标重现后的帧")
@@ -65,9 +65,9 @@ class EstimateDialog(QDialog):
     def validate_and_accept(self):
         try:
             try:
-                basis = [int(token) for token in self.basis.text().replace("，", ",").replace(",", " ").split()]
+                basis = [int(token) - 1 for token in self.basis.text().replace("，", ",").replace(",", " ").split()]
             except ValueError as exc:
-                raise ValueError("依据帧请填写整数帧号，用逗号分隔（从 0 开始）") from exc
+                raise ValueError("依据帧请填写整数帧号，用逗号分隔（从 1 开始）") from exc
             self.details = validate_estimate_details({
                 "estimate_method": self.method.currentText(),
                 "estimate_confidence": self.existing.get("estimate_confidence"),
@@ -598,8 +598,10 @@ class Window(QMainWindow):
         add_action(history_row, "undo", "撤销本帧", self.undo, "Ctrl+Z")
         add_action(history_row, "redo", "重做本帧", self.redo, "Ctrl+Shift+Z")
         end_row = QHBoxLayout(); right.addLayout(end_row)
-        end_row.addWidget(QLabel("终点帧（从 0 开始）"))
-        self.end = QSpinBox(); end_row.addWidget(self.end)
+        end_row.addWidget(QLabel("终点帧（从 1 开始）"))
+        self.end = QSpinBox()
+        self.end.setMinimum(1)
+        end_row.addWidget(self.end)
 
         self.action_scroll = QScrollArea()
         self.action_scroll.setWidgetResizable(True)
@@ -627,11 +629,15 @@ class Window(QMainWindow):
         add_action(interval, "propagate_forward", "向后传播", lambda: self.propagate(1))
 
         events = add_group("events", "事件与干扰")
+        events.addWidget(QLabel("新建事件类型"))
         self.event_type = QComboBox()
         self.event_type.addItems(["full_occlusion", "out_of_view_reentry", "same_class_distractor", "deformation"])
         events.addWidget(self.event_type)
         add_action(events, "add_event", "记录事件：当前帧至终点", self.add_event)
-        self.event_list = QComboBox(); events.addWidget(self.event_list)
+        events.addWidget(QLabel("已记录事件（当前目标）"))
+        self.event_list = QComboBox()
+        self.event_list.setPlaceholderText("暂无已记录事件")
+        events.addWidget(self.event_list)
         add_action(events, "delete_event", "删除选中事件", self.delete_selected_event)
         add_action(events, "save_distractor", "保存干扰物框", self.save_distractor)
 
@@ -876,7 +882,7 @@ class Window(QMainWindow):
         self.decode_next = 0
         self.frame_cache.clear()
         self.slider.setMaximum(self.info["frame_count"]-1)
-        self.end.setMaximum(self.info["frame_count"]-1)
+        self.end.setMaximum(self.info["frame_count"])
         self.title.setText(Path(self.info["path"]).name + "  " + self.info["sha256"][:12])
         self.seek(0)
 
@@ -924,7 +930,7 @@ class Window(QMainWindow):
     def rerun_from_current(self):
         if not self.info:
             return self.error("请先导入视频")
-        self.end.setValue(self.info["frame_count"] - 1)
+        self.end.setValue(self.info["frame_count"])
         self.propagate(1)
 
     def refresh_event_list(self):
@@ -937,6 +943,8 @@ class Window(QMainWindow):
             label=(f"{event.get('type', '事件')}：第 {start+1}–{end+1} 帧"
                    if start is not None and end is not None else event["event_id"])
             self.event_list.addItem(label, event["event_id"])
+        if self.event_list.count():
+            self.event_list.setCurrentIndex(0)
 
     def add_episode(self):
         if not self.info or not self.drawn: return self.error("先在画布上框选目标")
@@ -961,11 +969,14 @@ class Window(QMainWindow):
             self.refresh_episodes(); self.episode.setCurrentIndex(self.episode.findData(eid))
         except Exception as e: self.error(e)
 
+    def end_frame_id(self):
+        return self.end.value() - 1
+
     def add_event(self):
         eid=self.episode.currentData()
         if not eid: return self.error("请先创建目标")
         try:
-            self.project.add_event(eid,self.event_type.currentText(),min(self.fid,self.end.value()),max(self.fid,self.end.value()))
+            self.project.add_event(eid,self.event_type.currentText(),min(self.fid,self.end_frame_id()),max(self.fid,self.end_frame_id()))
             self.refresh_event_list()
             self.tracks.invalidate()
         except Exception as e: self.error(e)
@@ -996,7 +1007,7 @@ class Window(QMainWindow):
         eid=self.episode.currentData()
         if not eid: return self.error("请先创建目标")
         state=self.state.currentText()
-        start,end=sorted((self.fid,self.end.value()))
+        start,end=sorted((self.fid,self.end_frame_id()))
         for fid in range(start, end + 1):
             row, _ = self.project.frame(eid, fid)
             if row["review_status"] == "needs_human_review" and any(
@@ -1017,7 +1028,7 @@ class Window(QMainWindow):
         eid = self.episode.currentData()
         if not eid: return self.error("请先创建目标")
         if self.play_timer.isActive(): self.toggle_play()
-        start, end = sorted((self.fid, self.end.value()))
+        start, end = sorted((self.fid, self.end_frame_id()))
         try:
             plan = self.project.plan_forward_estimates(eid, start, end)
         except ValueError as exc:
@@ -1026,7 +1037,7 @@ class Window(QMainWindow):
             return self.error("区间内已有人工估计框，无需生成外推候选")
         message = (f"第 {start+1}–{end+1} 帧生成 {len(plan.proposals)} 个外推候选；"
                    f"保留 {len(plan.preserved)} 个已有估计框。\n"
-                   f"仅使用完整可见真值帧 {', '.join(map(str, plan.basis_frames))} 的中心运动，"
+                   f"仅使用完整可见真值帧 {', '.join(str(i + 1) for i in plan.basis_frames)} 的中心运动，"
                    "框大小沿用最后一帧。候选须逐帧人工确认。")
         if QMessageBox.question(self, "真值前向外推", message,
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
@@ -1074,7 +1085,7 @@ class Window(QMainWindow):
             self.canvas.cancel_drag()
         self.fid=next_fid
         self.slider.blockSignals(True); self.slider.setValue(self.fid); self.slider.blockSignals(False)
-        self.end.setValue(self.fid)
+        self.end.setValue(self.fid + 1)
         self.show_frame()
 
     def focus_target(self):
@@ -1242,7 +1253,7 @@ class Window(QMainWindow):
         target_state = self.state.currentText()
         if target_state not in ("visible", "partial_occlusion"):
             return self.error("请先在右上角选择 visible 或 partial_occlusion")
-        start, end = sorted((self.fid, self.end.value()))
+        start, end = sorted((self.fid, self.end_frame_id()))
         try:
             plan = self.project.plan_batch_confirm(eid, start, end, target_state)
         except ValueError as exc:
@@ -1329,7 +1340,7 @@ class Window(QMainWindow):
         if (not box or row["review_status"] != "manual_confirmed_visible" or
                 row["identity_status"] != "certain"):
             return self.error("推理起点需要身份明确、人工确认的完整可见目标框")
-        end=self.end.value()
+        end=self.end_frame_id()
         if (end-self.fid)*direction <= 0: return self.error("传播终点方向无效")
         self.job_revision={i:self.project.frame(eid,i)[1] for i in range(min(self.fid,end),max(self.fid,end)+1)}
         model=("siamabc","fear","csrt")[self.engine.currentIndex()]

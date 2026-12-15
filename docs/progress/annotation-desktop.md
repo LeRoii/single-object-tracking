@@ -143,3 +143,10 @@
 - 实际执行 `QT_QPA_PLATFORM=offscreen /home/u20/single-object-tracking/.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，`34/34 PASS`，耗时 `31.773 s`；新流程定向用例补充候选保留、待确认数量变化、确认后下一帧和初始帧预标注入口，`1/1 PASS`。`python -m compileall -q tools/annotation_desktop` 与 `git diff --check` 通过。测试使用模拟视频帧和临时 SQLite，没有执行真实桌面人工验收或新的模型推理，也没有板端证据。
 - 将用户项目原文件复制到 `/tmp/annotation-project-review-clone.sqlite` 后以当前 `Project.open_existing` 打开，读取到 1 个目标、271 帧、182 帧已确认；原件与副本 SHA-256 均为 `ec3d354d0194fcb1e1158fab8907b115ab93009c344c0637a68f1ac0a4662f2e`。旧项目仍有未确认帧和部分旧口径记录；不会因打开或预标注而自动变成正式真值。
 - **Handoff**：本次只调整桌面审核路径，不修改 v1.2 数据契约。下游评测继续只使用人工确认且语义匹配的可观测框；辅助估计框只作定性复核。真实 X11 操作流畅度与整段 GPU 模型交互仍待用户复测。
+
+## 2026-12-15T21:40:14+08:00 统一界面帧号并区分事件菜单
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，起点 `f46c7dfc1364ffba23faa082de4c3a065fada03b`。修改 `tools/annotation_desktop/` 下的界面、校验提示、回归和手册。
+- 终点、估计依据输入及外推预览统一从 1 开始。为新建类型和已记录事件加独立标签。已有项目及导出仍从 0 编号，无数据迁移。
+- 执行 `env QT_QPA_PLATFORM=offscreen ../../.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，35/35 通过，耗时 30.677 秒。临时 SQLite 验证界面第 183–188 帧写入 182–187 并正确回显。`git diff --check` 通过。未修改用户项目，没有模型或二进制产物。真实桌面待复测。
+- Handoff 保留 v1.2 数据约定，评测读取端无需调整。

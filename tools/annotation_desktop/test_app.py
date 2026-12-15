@@ -82,7 +82,7 @@ class NavigationTest(unittest.TestCase):
             self.assertTrue(project.candidate(eid, 1, [6, 5, 10, 10], 0))
             window = Window(); window.project = project; window.info = info
             window.cap = FakeCapture(); window.slider.setMaximum(3)
-            window.refresh_episodes(); window.seek(1); window.end.setValue(2)
+            window.refresh_episodes(); window.seek(1); window.end.setValue(3)
             window.state.setCurrentText("visible")
             window.mark_range()
             self.assertEqual(project.frame(eid, 0)[0], original)
@@ -108,7 +108,29 @@ class NavigationTest(unittest.TestCase):
                 window.preannotate_video()
             launch.assert_called_once_with(1)
             self.assertEqual(window.fid, 0)
-            self.assertEqual(window.end.value(), 3)
+            self.assertEqual(window.end.value(), 4)
+            window.close(); project.db.close()
+
+    def test_event_uses_displayed_frame_numbers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Project(Path(directory) / "events.sqlite")
+            info = {"width": 48, "height": 32, "fps": 30, "frame_count": 188}
+            with project.db:
+                project.db.execute("INSERT INTO video VALUES(1,?)", (json.dumps(info),))
+            eid = project.add_episode("car", 0, [5, 5, 10, 10])
+            window = Window(); window.project = project; window.info = info
+            window.cap = FakeCapture(); window.slider.setMaximum(187)
+            window.end.setMaximum(188)
+            window.refresh_episodes()
+            self.assertEqual(window.end.minimum(), 1)
+            window.seek(182)
+            self.assertEqual(window.end.value(), 183)
+            window.event_type.setCurrentText("same_class_distractor")
+            window.end.setValue(188)
+            window.add_event()
+            event, = project.events(eid)
+            self.assertEqual((event["start_frame"], event["end_frame"]), (182, 187))
+            self.assertEqual(window.event_list.currentText(), "same_class_distractor：第 183–188 帧")
             window.close(); project.db.close()
 
     def test_backward_navigation_reads_a_block_instead_of_seeking_each_frame(self):
@@ -276,7 +298,7 @@ class NavigationTest(unittest.TestCase):
 
             def fill_dialog(dialog):
                 dialog.method.setCurrentText("bidirectional_interpolation")
-                dialog.basis.setText("0, 2")
+                dialog.basis.setText("1, 3")
                 dialog.note.setPlainText("遮挡前后位置")
                 dialog.uses_future.setChecked(True)
                 dialog.validate_and_accept()
@@ -312,7 +334,7 @@ class NavigationTest(unittest.TestCase):
                 project.edit(eid, fid, state="full_occlusion")
             window = Window(); window.project = project; window.info = info
             window.cap = FakeCapture(); window.slider.setMaximum(3)
-            window.refresh_episodes(); window.seek(2); window.end.setValue(3)
+            window.refresh_episodes(); window.seek(2); window.end.setValue(4)
             with patch("tools.annotation_desktop.app.QMessageBox.question",
                        return_value=QMessageBox.Yes):
                 window.forward_estimates()
@@ -325,7 +347,7 @@ class NavigationTest(unittest.TestCase):
             def accept_generated(dialog):
                 self.assertEqual(dialog.method.currentText(), "forward_motion")
                 self.assertFalse(dialog.method.isEnabled())
-                self.assertEqual(dialog.basis.text(), "0, 1")
+                self.assertEqual(dialog.basis.text(), "1, 2")
                 dialog.validate_and_accept()
                 return dialog.result()
 
@@ -603,9 +625,9 @@ class NavigationTest(unittest.TestCase):
             window.info = info
             window.cap = FakeCapture()
             window.slider.setMaximum(2)
-            window.end.setMaximum(2)
+            window.end.setMaximum(3)
             window.refresh_episodes()
-            window.end.setValue(2)
+            window.end.setValue(3)
             with patch("tools.annotation_desktop.app.QMessageBox.question",
                        return_value=QMessageBox.No):
                 window.batch_confirm()
@@ -632,7 +654,7 @@ class NavigationTest(unittest.TestCase):
             window.info = info
             window.cap = FakeCapture()
             window.slider.setMaximum(2)
-            window.end.setMaximum(2)
+            window.end.setMaximum(3)
             window.refresh_episodes()
             window.seek(1)
             window.state.setCurrentText("partial_occlusion")

@@ -39,7 +39,7 @@ def validate_estimate_details(details, frame_id, frame_count):
         numeric[key] = value
     basis = details.get("estimate_basis_frames")
     if not isinstance(basis, list) or not basis or any(type(i) is not int or not 0 <= i < frame_count for i in basis):
-        raise ValueError("依据帧须为视频内的帧号列表（从 0 开始）")
+        raise ValueError("依据帧须为视频内的有效帧号列表")
     if len(set(basis)) != len(basis):
         raise ValueError("依据帧不能重复")
     if method == "forward_motion" and any(i >= frame_id for i in basis):
