@@ -156,3 +156,9 @@
 - 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，基线 `5f1d6a8896b28b91c841ec2422441e3307847edd`。在 `tools/annotation_desktop/` 增加 Ctrl+D、候选区域预览和共用的干扰物保存弹窗。默认采用同目标上一帧唯一的干扰物 ID 和跟踪目标类别，多 ID 时人工选取，同帧替换前询问。手动修改类别后按类别比较记录 same_class。
 - 实际执行 `env QT_QPA_PLATFORM=offscreen ../../.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store -q`，36/36 通过（32.608 秒）。用 `/home/u20/sot-data/annotation-project1210.sqlite` 及 WAL 的临时副本离屏测试第 184 帧 Ctrl+D，读取 ID 2、car，保存 [898,841,36,48]，原候选、主目标框和审核状态保持。禁用 ID 自动补全后，单次回车对预填与新输入均通过，定向回归 1/1 和 git diff --check 通过。
 - Handoff 现有项目未改写，导出结构不变，干扰事件仍按区间单独记录。无模型或二进制产物，真实桌面尚待人工复测。
+
+## 2026-12-15T21:53:14+08:00 事件时间轴分色
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，基线 `9fdfe1e0e515b35773035cf71767a309e2b83cbc`。更新 `tools/annotation_desktop/app.py` 和同目录 README。完全遮挡红、出画重入蓝、同类干扰橙、形变紫。重叠类型上下分色，事件菜单和图例同步。
+- 在 Qt offscreen 下运行 `../../.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app.NavigationTest.test_event_uses_displayed_frame_numbers tools.annotation_desktop.test_app.NavigationTest.test_compact_layout_keeps_all_timeline_lanes_visible -q`，2/2 通过。临时 SQLite 模拟四种重叠事件，经 QImage 像素断言和 `/tmp/annotation-event-colors.png` 目视检查通过，轨道总高 94 像素。`git diff --check` 通过。
+- Handoff 仅显示变化，未修改用户项目或数据契约。未进行真实桌面验收，无模型或二进制产物。

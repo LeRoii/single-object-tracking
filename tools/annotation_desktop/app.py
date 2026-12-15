@@ -11,7 +11,7 @@ import weakref
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, QRect, QRectF, QPoint, QProcess, QSettings, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
     QAbstractSpinBox, QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
     QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton,
@@ -453,6 +453,21 @@ class Canvas(QLabel):
             event.accept()
 
 
+EVENT_STYLES = {
+    "full_occlusion": ("完全遮挡", "#ef6262"),
+    "out_of_view_reentry": ("出画重入", "#48b9ff"),
+    "same_class_distractor": ("同类干扰", "#ffa53d"),
+    "deformation": ("目标形变", "#bb8aff"),
+}
+OTHER_EVENT = ("其他事件", "#b8c4d4")
+
+
+def event_icon(kind):
+    swatch = QPixmap(14, 14)
+    swatch.fill(QColor(EVENT_STYLES.get(kind, OTHER_EVENT)[1]))
+    return QIcon(swatch)
+
+
 class Tracks(QWidget):
     """Status and event lanes, independent from job progress."""
     selected = Signal(int)
@@ -483,7 +498,7 @@ class Tracks(QWidget):
             if 0 <= fid < count:
                 row = json.loads(raw)
                 rows[fid] = (row["target_state"], row["review_status"])
-        event_frames = set()
+        event_frames = {}
         event_details = {}
         for record in self.owner.project.db.execute("SELECT data FROM events WHERE episode_id=?", (eid,)):
             event = json.loads(record[0])
@@ -494,9 +509,15 @@ class Tracks(QWidget):
             if start is not None and end is not None:
                 description = f"{event.get('type', '事件')}：第 {start+1}–{end+1} 帧"
                 for fid in range(max(0, start), min(count-1, end)+1):
-                    event_frames.add(fid)
+                    event_frames.setdefault(fid, set()).add(event.get("type"))
                     event_details.setdefault(fid, []).append(description)
-        self.cache_eid, self.cache_rows, self.cache_events = eid, rows, event_frames
+        self.cache_eid, self.cache_rows = eid, rows
+        self.cache_events = {}
+        for fid, kinds in event_frames.items():
+            bands = [color for kind, (_, color) in EVENT_STYLES.items() if kind in kinds]
+            if kinds.difference(EVENT_STYLES):
+                bands.append(OTHER_EVENT[1])
+            self.cache_events[fid] = bands
         self.cache_event_details = event_details
 
     def paintEvent(self, _):
@@ -515,15 +536,21 @@ class Tracks(QWidget):
             y = 5 + lane*29
             p.setPen(QColor("#dce4ef")); p.drawText(4, y+16, name)
             p.fillRect(90, y, self.width()-98, 22, QColor("#353e4c"))
-            for fid in range(count):
-                state, review = rows[fid]
-                color = (colors[state] if lane == 0 else
-                         "#d18c42" if lane == 1 and fid in event_frames else
-                         "#52c17e" if lane == 2 and review.startswith("manual_confirmed") else
-                         "#627080" if lane == 2 else "#353e4c")
-                x = 90 + fid*(self.width()-98)/count
-                x2 = 90 + (fid+1)*(self.width()-98)/count
-                p.fillRect(round(x), y, max(1,round(x2-x)), 22, QColor(color))
+            for fid in (event_frames if lane == 1 else range(count)):
+                x = 90 + round(fid * (self.width() - 98) / count)
+                x2 = 90 + round((fid + 1) * (self.width() - 98) / count)
+                width = max(1, x2 - x)
+                if lane == 1:
+                    bands = event_frames[fid]
+                    for i, color in enumerate(bands):
+                        top = 22 * i // len(bands)
+                        bottom = 22 * (i + 1) // len(bands)
+                        p.fillRect(x, y + top, width, bottom - top, QColor(color))
+                else:
+                    state, review = rows[fid]
+                    color = colors[state] if lane == 0 else (
+                        "#52c17e" if review.startswith("manual_confirmed") else "#627080")
+                    p.fillRect(x, y, width, 22, QColor(color))
         x = 90 + self.owner.fid*(self.width()-98)/count
         p.setPen(QPen(QColor("white"), 2)); p.drawLine(round(x), 0, round(x), 90)
 
@@ -670,9 +697,15 @@ class Window(QMainWindow):
         add_action(interval, "propagate_forward", "向后传播", lambda: self.propagate(1))
 
         events = add_group("events", "事件与干扰")
+        legend = QLabel("<br>".join(
+            "　".join(f'<span style="color:{color}">■</span> {title}' for title, color in pair)
+            for pair in (list(EVENT_STYLES.values())[:2], list(EVENT_STYLES.values())[2:])))
+        events.addWidget(legend)
         events.addWidget(QLabel("新建事件类型"))
         self.event_type = QComboBox()
-        self.event_type.addItems(["full_occlusion", "out_of_view_reentry", "same_class_distractor", "deformation"])
+        for kind, (title, _) in EVENT_STYLES.items():
+            self.event_type.addItem(event_icon(kind), kind)
+            self.event_type.setItemData(self.event_type.count() - 1, title, Qt.ToolTipRole)
         events.addWidget(self.event_type)
         add_action(events, "add_event", "记录事件：当前帧至终点", self.add_event)
         events.addWidget(QLabel("已记录事件（当前目标）"))
@@ -986,7 +1019,7 @@ class Window(QMainWindow):
             end=event.get("end_frame", event.get("last_unobservable_frame"))
             label=(f"{event.get('type', '事件')}：第 {start+1}–{end+1} 帧"
                    if start is not None and end is not None else event["event_id"])
-            self.event_list.addItem(label, event["event_id"])
+            self.event_list.addItem(event_icon(event.get("type")), label, event["event_id"])
         if self.event_list.count():
             self.event_list.setCurrentIndex(0)
 
