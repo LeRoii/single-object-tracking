@@ -18,7 +18,11 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout
     QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter, QTextEdit,
     QToolButton, QVBoxLayout, QWidget)
 
-from .store import Project, STATES, ESTIMATE_METHODS, validate_estimate_details
+from PySide6.QtWidgets import QMenu, QStackedWidget, QGraphicsOpacityEffect
+from PySide6.QtCore import QPropertyAnimation, QEasingCurve, QVariantAnimation
+from .studio import tool, icon, loupe, Filmstrip, StatePicker
+from .replay import Replay, STATES as STATE_LABELS
+from .store import Project, ESTIMATE_METHODS, validate_estimate_details
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = ROOT if (ROOT / "repos/fear").exists() else ROOT.parents[1]
@@ -151,12 +155,27 @@ class CollapsibleGroup(QWidget):
         self.items.setSpacing(3)
         layout.addWidget(self.content)
         self.content.setVisible(expanded)
-        self.toggle.toggled.connect(self.content.setVisible)
+        self.fade = QGraphicsOpacityEffect(self.content)
+        self.content.setGraphicsEffect(self.fade)
+        self.fade.setOpacity(1.)
+        self.animation = QPropertyAnimation(self.fade,b"opacity",self)
+        self.animation.setDuration(150)
+        self.animation.setStartValue(0.)
+        self.animation.setEndValue(1.)
+        self.toggle.toggled.connect(self.expand)
         self.toggle.toggled.connect(
             lambda open_: self.toggle.setArrowType(Qt.DownArrow if open_ else Qt.RightArrow))
 
 
+    def expand(self, opened):
+        self.animation.stop()
+        self.content.setVisible(opened)
+        if opened:
+            self.animation.start()
+
+
 class Canvas(QLabel):
+    double_clicked = Signal()
     box_drawn = Signal(list)
     scale_changed = Signal(float)
     MIN_ZOOM = 0.5
@@ -391,6 +410,11 @@ class Canvas(QLabel):
         super().resizeEvent(event)
         self.update_image()
 
+    def mouseDoubleClickEvent(self, event):
+        if event.button()==Qt.LeftButton:
+            self.cancel_drag()
+            self.double_clicked.emit()
+
     def mousePressEvent(self, event):
         self.setFocus(Qt.MouseFocusReason)
         if event.button() == Qt.MiddleButton:
@@ -522,7 +546,7 @@ class Tracks(QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#1d2430"))
+        p.fillRect(self.rect(), QColor("#f4f6fa"))
         info, eid = self.owner.info, self.owner.episode.currentData()
         if not info or not eid:
             return
@@ -534,8 +558,8 @@ class Tracks(QWidget):
         rows, event_frames = self.cache_rows, self.cache_events
         for lane, name in enumerate(names):
             y = 5 + lane*29
-            p.setPen(QColor("#dce4ef")); p.drawText(4, y+16, name)
-            p.fillRect(90, y, self.width()-98, 22, QColor("#353e4c"))
+            p.setPen(QColor("#34455b")); p.drawText(4, y+16, name)
+            p.fillRect(90, y, self.width()-98, 22, QColor("#e3e9f0"))
             for fid in (event_frames if lane == 1 else range(count)):
                 x = 90 + round(fid * (self.width() - 98) / count)
                 x2 = 90 + round((fid + 1) * (self.width() - 98) / count)
@@ -552,7 +576,7 @@ class Tracks(QWidget):
                         "#52c17e" if review.startswith("manual_confirmed") else "#627080")
                     p.fillRect(x, y, width, 22, QColor(color))
         x = 90 + self.owner.fid*(self.width()-98)/count
-        p.setPen(QPen(QColor("white"), 2)); p.drawLine(round(x), 0, round(x), 90)
+        p.setPen(QPen(QColor("#1453dd"), 2)); p.drawLine(round(x), 0, round(x), 90)
 
     def mousePressEvent(self, event):
         if self.owner.info and self.width() > 98:
@@ -574,7 +598,7 @@ class Tracks(QWidget):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("遮挡视频标注")
+        self.setWindowTitle("逐影 · 遮挡视频标注")
         self.resize(1350, 850)
         self.project = None
         self.info = None
@@ -594,9 +618,27 @@ class Window(QMainWindow):
         self.settings = QSettings("SingleObjectTracking", "AnnotationDesktop")
         self.play_timer=QTimer(self)
         self.play_timer.timeout.connect(self.advance)
-        outer = QWidget(); self.setCentralWidget(outer)
+        self.reviewing = False
+        self.replay = None
+        self.pages = QStackedWidget()
+        self.setCentralWidget(self.pages)
+        outer = QWidget()
+        self.pages.addWidget(outer)
+        self.setStyleSheet(Path(__file__).with_name("studio.qss").read_text())
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("mark.svg"))))
         base = QVBoxLayout(outer)
-        top = QHBoxLayout(); base.addLayout(top)
+        base.setContentsMargins(8,4,8,0)
+        base.setSpacing(5)
+        bar = QWidget(); bar.setObjectName("paper")
+        top = QHBoxLayout(bar); base.addWidget(bar)
+        top.setContentsMargins(12,7,12,7)
+        logo = QLabel(); logo.setPixmap(self.windowIcon().pixmap(28,28)); top.addWidget(logo)
+        brand = QLabel("逐影"); brand.setObjectName("title"); top.addWidget(brand)
+        top.addSpacing(18)
+        project_menu = QMenu(self)
+        project_btn = QPushButton("项目")
+        project_btn.setIcon(icon("folder")); project_btn.setMenu(project_menu)
+        top.addWidget(project_btn)
         self.open_btn = QPushButton("打开项目"); top.addWidget(self.open_btn); self.open_btn.clicked.connect(self.open_project)
         self.new_btn = QPushButton("新建项目"); top.addWidget(self.new_btn); self.new_btn.clicked.connect(self.new_project)
         self.recent_btn = QPushButton("打开最近项目"); top.addWidget(self.recent_btn)
@@ -607,35 +649,86 @@ class Window(QMainWindow):
         imp = QPushButton("导入已有标注"); top.addWidget(imp); imp.clicked.connect(self.import_existing)
         help_btn = QPushButton("快捷键 F1"); top.addWidget(help_btn); help_btn.clicked.connect(self.show_shortcut_help)
         self.title = QLabel("先打开项目，再导入视频"); top.addWidget(self.title, 1)
+        for button in (self.new_btn,self.recent_btn,self.video_btn,imp):
+            top.removeWidget(button)
+            button.hide()
+            action = project_menu.addAction(button.text(),button.click)
+            if button is self.recent_btn:
+                self.recent_action = action
+                action.setEnabled(button.isEnabled())
+        self.open_btn.setObjectName("flat")
+        for button in (self.export_btn,help_btn):
+            top.removeWidget(button)
+        self.mode_btn = QPushButton("案例回放")
+        self.mode_btn.setIcon(icon("video","#ffffff"))
+        self.mode_btn.setObjectName("primary")
+        self.mode_btn.clicked.connect(self.switch_mode)
+        top.addWidget(self.mode_btn)
+        top.addSpacing(16)
+        help_btn.setIcon(icon("keyboard")); help_btn.setObjectName("flat")
+        top.addWidget(help_btn)
+        tool(top,"max","全屏 F11",self.toggle_screen)
+        self.export_btn.setIcon(icon("share")); top.addWidget(self.export_btn)
+        self.title.setObjectName("hint")
         self.title.setMinimumWidth(0)
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.workspace = QSplitter(Qt.Horizontal); base.addWidget(self.workspace, 1)
         self.workspace.setChildrenCollapsible(False)
-        left_panel = QWidget(); left_panel.setMinimumWidth(155)
+        left_panel = QWidget(); left_panel.setObjectName("rail"); left_panel.setFixedWidth(50)
         left = QVBoxLayout(left_panel); left.setContentsMargins(0, 0, 0, 0)
-        left.addWidget(QLabel("① 选定目标并预标注"))
+        left.setContentsMargins(6,8,6,8); left.setSpacing(4)
         self.episode = QComboBox(); self.episode.currentIndexChanged.connect(self.on_episode_changed)
-        left.addWidget(self.episode)
-        btn = QPushButton("新建目标（先画框）"); btn.clicked.connect(self.add_episode); left.addWidget(btn)
-        self.scope = QComboBox(); self.scope.addItems(["full_object", "local_part"]); left.addWidget(self.scope)
-        self.draw_mode = QComboBox(); self.draw_mode.addItems(["目标框", "可见部分框", "估计框", "干扰物框"]); left.addWidget(self.draw_mode)
+        btn = QPushButton("新建目标（先画框）"); btn.clicked.connect(self.add_episode)
+        self.scope = QComboBox()
+        self.scope.addItem("完整目标","full_object")
+        self.scope.addItem("局部目标","local_part")
+        self.draw_mode = QComboBox(); self.draw_mode.addItems(["目标框", "可见部分框", "估计框", "干扰物框"])
         self.draw_mode.setToolTip("画框类型：1 目标、2 可见部分、3 估计、4 干扰物；框内拖动、四角或边缘拖动可调整")
         self.draw_mode.currentIndexChanged.connect(self.on_draw_mode_changed)
         preannotate = QPushButton("模型预标注整段"); preannotate.clicked.connect(self.preannotate_video)
-        left.addWidget(preannotate)
         rerun = QPushButton("从当前帧重新推理"); rerun.clicked.connect(self.rerun_from_current)
-        left.addWidget(rerun)
+        self.mode_tools = []
+        for i,kind in enumerate(("rect","target","pin","compare")):
+            button = tool(left,kind,self.draw_mode.itemText(i)+f" ({i+1})",
+                          lambda _, idx=i:self.draw_mode.setCurrentIndex(idx))
+            button.setCheckable(True)
+            self.mode_tools.append(button)
+        self.mode_tools[0].setChecked(True)
         left.addStretch()
+        tool(left,"undo","撤销本帧 Ctrl+Z",self.undo)
+        tool(left,"redo","重做本帧 Ctrl+Shift+Z",self.redo)
         self.workspace.addWidget(left_panel)
         self.canvas = Canvas(); self.canvas.box_drawn.connect(self.on_box)
         self.workspace.addWidget(self.canvas)
+        self.canvas.setText("打开项目或从「项目」菜单新建，导入视频后画框")
+        self.canvas.double_clicked.connect(self.focus_target)
+        self.zoom_animation = QVariantAnimation(self)
         right_panel = QWidget(); right_panel.setMinimumWidth(300); right_panel.setMaximumWidth(420)
-        right = QVBoxLayout(right_panel); right.setContentsMargins(4, 0, 0, 0); right.setSpacing(4)
+        right_panel.setObjectName("panel")
+        right = QVBoxLayout(right_panel); right.setContentsMargins(12,8,12,8); right.setSpacing(5)
+        target_bar = QHBoxLayout(); right.addLayout(target_bar)
+        target_bar.addWidget(self.episode,1)
+        target_bar.addWidget(self.draw_mode)
+        self.preview = QLabel(); self.preview.setObjectName("loupe")
+        self.preview.setAlignment(Qt.AlignCenter)
+        effect = QGraphicsOpacityEffect(self.preview)
+        effect.setOpacity(1.)
+        self.preview.setGraphicsEffect(effect)
+        self.preview_fade = QPropertyAnimation(effect,b"opacity",self)
+        self.preview_fade.setDuration(180)
+        self.preview_fade.setStartValue(.2)
+        self.preview_fade.setEndValue(1.)
+        self.preview.setToolTip("局部对照 · 青色实线为人工确认框，黄色虚线为模型候选，蓝色为估计，橙色为干扰物")
+        self.preview.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        right.addWidget(self.preview)
+        self.frame_summary = QLabel()
+        self.frame_summary.setObjectName("hint")
+        right.addWidget(self.frame_summary)
         self.workspace.addWidget(right_panel)
         self.workspace.setStretchFactor(0, 0)
         self.workspace.setStretchFactor(1, 1)
         self.workspace.setStretchFactor(2, 0)
-        self.workspace.setSizes([175, 840, 330])
+        self.workspace.setSizes([50, 900, 335])
         self.action_buttons = {}
 
         def add_action(layout, name, label, callback, shortcut=None):
@@ -648,21 +741,25 @@ class Window(QMainWindow):
             return button
 
         state_row = QHBoxLayout(); right.addLayout(state_row)
-        state_row.addWidget(QLabel("② 当前帧状态"))
-        self.state = QComboBox(); self.state.addItems(sorted(STATES))
+        state_row.addWidget(QLabel("待确认状态"))
+        self.state = StatePicker()
+        for key,title in STATE_LABELS.items():
+            self.state.addItem(title,key)
         self.state.setCurrentText("visible")
         self.state.setToolTip("切换帧时保持选择；Ctrl+1～5 选择状态，当前帧已存状态显示在详情中")
         state_row.addWidget(self.state)
-        self.state.currentTextChanged.connect(self.on_state_selected)
-        self.state_help = QLabel(); self.state_help.setWordWrap(True); right.addWidget(self.state_help)
-        add_action(right, "confirm", "③ 确认本帧", self.confirm_current, "Ctrl+Enter")
-        add_action(right, "confirm_next", "确认并下一帧", lambda: self.confirm_current(True), "Ctrl+Shift+Enter")
+        self.state.currentIndexChanged.connect(lambda _: self.on_state_selected(self.state.currentText()))
+        self.state_help = QLabel(); self.state_help.setObjectName("hint"); self.state_help.setWordWrap(True); right.addWidget(self.state_help)
+        confirmation = QHBoxLayout(); right.addLayout(confirmation)
+        add_action(confirmation, "confirm", "确认本帧", self.confirm_current, "Ctrl+Enter")
+        add_action(confirmation, "confirm_next", "确认并下一帧", lambda: self.confirm_current(True), "Ctrl+Shift+Enter")
+        self.action_buttons["confirm_next"].setObjectName("primary")
         estimate_row = QHBoxLayout(); right.addLayout(estimate_row)
         add_action(estimate_row, "confirm_empty", "确认无估计框", self.confirm_without_estimate)
         add_action(estimate_row, "delete_estimate", "删除估计/外推框", self.delete_estimate,
                    "Ctrl+Delete")
         add_action(right, "undo_pending", "撤销刚画的框", self.undo_pending_box, "Esc")
-        history_row = QHBoxLayout(); right.addLayout(history_row)
+        history_row = QHBoxLayout()
         add_action(history_row, "undo", "撤销本帧", self.undo, "Ctrl+Z")
         add_action(history_row, "redo", "重做本帧", self.redo, "Ctrl+Shift+Z")
         end_row = QHBoxLayout(); right.addLayout(end_row)
@@ -688,9 +785,13 @@ class Window(QMainWindow):
             self.advanced_groups[key] = group
             return group.items
 
-        interval = add_group("interval", "区间与传播", True)
+        setup = add_group("setup","目标与预标注",True)
+        for item in (self.scope,btn,preannotate,rerun):
+            setup.addWidget(item)
+        setup.addLayout(history_row)
+        interval = add_group("interval", "区间与传播")
         add_action(interval, "batch", "批量确认候选框（至终点）", self.batch_confirm, "Ctrl+B")
-        add_action(interval, "mark_range", "② 标记状态区间（待逐帧确认）", self.mark_range)
+        add_action(interval, "mark_range", "标记状态区间（待逐帧确认）", self.mark_range)
         add_action(interval, "forward_estimates", "真值前向外推（至终点）", self.forward_estimates,
                    "Ctrl+Shift+F")
         add_action(interval, "propagate_backward", "向前传播", lambda: self.propagate(-1))
@@ -702,9 +803,9 @@ class Window(QMainWindow):
             for pair in (list(EVENT_STYLES.values())[:2], list(EVENT_STYLES.values())[2:])))
         events.addWidget(legend)
         events.addWidget(QLabel("新建事件类型"))
-        self.event_type = QComboBox()
+        self.event_type = StatePicker()
         for kind, (title, _) in EVENT_STYLES.items():
-            self.event_type.addItem(event_icon(kind), kind)
+            self.event_type.addItem(event_icon(kind), title, kind)
             self.event_type.setItemData(self.event_type.count() - 1, title, Qt.ToolTipRole)
         events.addWidget(self.event_type)
         add_action(events, "add_event", "记录事件：当前帧至终点", self.add_event)
@@ -726,14 +827,14 @@ class Window(QMainWindow):
         self.show_confirmed_candidates.toggled.connect(lambda _checked: self.show_frame())
         inference.addWidget(self.show_confirmed_candidates)
 
-        details = add_group("details", "当前帧详情", True)
+        details = add_group("details", "当前帧详情")
         add_action(details, "review_report", "检查待确认与缺框", self.review_report)
         self.detail = QLabel("无标注"); self.detail.setWordWrap(True)
         self.detail.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         details.addWidget(self.detail)
         advanced_layout.addStretch()
         self.action_scroll.setWidget(advanced)
-        zoom_controls = QHBoxLayout(); base.addLayout(zoom_controls)
+        zoom_controls = QHBoxLayout()
         self.zoom_buttons = {}
         for label, action in (("缩小 −", lambda: self.canvas.zoom_by(1 / 1.25)),
                               ("放大 +", lambda: self.canvas.zoom_by(1.25)),
@@ -742,11 +843,14 @@ class Window(QMainWindow):
                               ("聚焦当前目标", self.focus_target)):
             button = QPushButton(label)
             button.clicked.connect(action)
+            button.setIcon(icon(("minus","plus","fit","max","target")[len(self.zoom_buttons)]))
+            button.setObjectName("flat")
+            button.setText("100%" if "100%" in label else "")
             zoom_controls.addWidget(button)
             self.zoom_buttons[label] = button
         self.zoom_label = QLabel("显示比例：--")
         zoom_controls.addWidget(self.zoom_label)
-        zoom_controls.addStretch()
+
         self.canvas.scale_changed.connect(
             lambda scale: self.zoom_label.setText(f"显示比例：{scale * 100:.0f}%"))
         controls = QHBoxLayout(); base.addLayout(controls)
@@ -760,7 +864,12 @@ class Window(QMainWindow):
         next_.setToolTip("下一帧（→；Shift+→ 后移 10 帧）")
         self.play_btn.setToolTip("播放或暂停（Space）")
         self.frame_label=QLabel("0/0"); controls.addWidget(self.frame_label)
+        controls.addSpacing(14); controls.addLayout(zoom_controls)
+        self.strip = Filmstrip()
+        self.strip.selected.connect(self.seek)
+        base.addWidget(self.strip)
         self.tracks=Tracks(self); self.tracks.selected.connect(self.seek); base.addWidget(self.tracks)
+        self.statusBar().setFixedHeight(24)
         self.statusBar().showMessage("就绪")
         self.install_shortcuts()
         for combo in (self.episode, self.scope, self.draw_mode, self.state,
@@ -768,6 +877,7 @@ class Window(QMainWindow):
             combo.activated.connect(
                 lambda _index: QTimer.singleShot(0, lambda: self.canvas.setFocus(Qt.OtherFocusReason)))
         self.on_state_selected(self.state.currentText())
+        self.workspace.restoreState(self.settings.value("studio_splitter", b""))
 
     def install_shortcuts(self):
         """Central shortcut map; disabled while the user edits a control."""
@@ -814,6 +924,8 @@ class Window(QMainWindow):
         bind("export", "导出标注", "Ctrl+E", self.export)
         bind("open", "打开项目", "Ctrl+O", self.open_project)
         bind("new", "新建项目", "Ctrl+N", self.new_project)
+        bind("screen","全屏","F11",self.toggle_screen)
+        bind("mode","切换回放与标注","F6",self.switch_mode)
         bind("help", "显示快捷键", "F1", self.show_shortcut_help)
         self.open_btn.setToolTip("打开项目（Ctrl+O）")
         self.new_btn.setToolTip("新建项目（Ctrl+N）")
@@ -843,6 +955,57 @@ class Window(QMainWindow):
         self.destroyed.connect(detach_focus)
         self.update_shortcut_enabled()
 
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,"preview"):
+            self.strip.setVisible(self.height()>=800 and self.info is not None)
+            self.preview.setFixedHeight(max(76,min(196,self.height()-625)))
+            self.preview.setVisible(self.height()>=700)
+            self.state_help.setVisible(self.height()>=775)
+            self.action_buttons["undo_pending"].setVisible(self.height()>=745)
+
+    def closeEvent(self,event):
+        self.strip.thumbs.stop()
+        self.settings.setValue("studio_splitter", self.workspace.saveState())
+        if self.replay:
+            self.replay.finish()
+        super().closeEvent(event)
+
+    def toggle_screen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def switch_mode(self):
+        if self.play_timer.isActive():
+            self.toggle_play()
+        if not self.reviewing:
+            if not self.cap or not self.episode.currentData() or self.canvas.frame is None:
+                return self.error("请先打开视频项目并选择目标")
+            if self.process:
+                return self.error("请先等待推理完成或取消推理")
+            if self.pending_box_history or self.canvas.start or self.canvas.edit_origin:
+                return self.error("请先确认或撤销未保存的画框")
+            if self.replay is None:
+                self.replay = Replay(self)
+                self.pages.addWidget(self.replay)
+            self.replay.begin()
+            self.reviewing = True
+            self.pages.setCurrentWidget(self.replay)
+            self.statusBar().hide()
+            self.replay.setFocus()
+        else:
+            self.replay.finish()
+            self.reviewing = False
+            self.pages.setCurrentIndex(0)
+            self.statusBar().show()
+            self.canvas.setFocus()
+            self.sync_state_from_current_frame()
+            self.preview_fade.start()
+        self.update_shortcut_enabled()
+        self.show_frame()
+
     def update_shortcut_enabled(self, *_):
         focus = QApplication.focusWidget()
         while focus is not None:
@@ -852,9 +1015,10 @@ class Window(QMainWindow):
             focus = focus.parentWidget()
         else:
             editable = False
-        for shortcuts in self.shortcuts.values():
+        allowed = {"previous","next","previous_ten","next_ten","play","mode","screen","help"}
+        for name,shortcuts in self.shortcuts.items():
             for shortcut in shortcuts:
-                shortcut.setEnabled(not editable)
+                shortcut.setEnabled(not editable and (not self.reviewing or name in allowed))
 
     def run_shortcut(self, action):
         if QApplication.activeModalWidget() or QApplication.activePopupWidget():
@@ -932,16 +1096,24 @@ class Window(QMainWindow):
         self.drawn = self.visible_drawn = self.estimate_drawn = self.distractor_drawn = None
         self.pending_box_history.clear()
         self.canvas.cancel_drag()
-        self.setWindowTitle(f"遮挡视频标注 — {project.path}")
+        self.setWindowTitle(f"逐影 · 遮挡视频标注 — {project.path}")
         self.title.setText(f"项目：{project.path}")
         self.settings.setValue("last_project", str(project.path))
         self.recent_btn.setEnabled(True)
+        self.recent_action.setEnabled(True)
+        self.preview.clear(); self.frame_summary.clear(); self.canvas.clear()
+        self.canvas.frame = None
+        self.canvas.base_key = None
+        self.zoom_animation.stop()
+        self.strip.thumbs.stop()
+        self.strip.hide()
+        self.canvas.fit_view()
         if self.info and Path(self.info["path"]).is_file():
             self.attach_video()
         elif self.info:
             self.title.setText(f"项目：{project.path}；原视频路径不存在")
         self.refresh_episodes()
-        self.statusBar().showMessage(f"当前项目：{project.path}")
+        self.statusBar().showMessage(f"当前项目：{project.path}",4500)
 
     def load_video(self):
         if not self.project: return self.error("请先打开项目")
@@ -958,16 +1130,21 @@ class Window(QMainWindow):
         if not self.cap.isOpened(): return self.error("视频文件无法打开")
         self.decode_next = 0
         self.frame_cache.clear()
+        self.strip.load(self.info)
+        self.strip.setVisible(self.height()>=800)
         self.slider.setMaximum(self.info["frame_count"]-1)
         self.end.setMaximum(self.info["frame_count"])
-        self.title.setText(Path(self.info["path"]).name + "  " + self.info["sha256"][:12])
+        self.title.setText(Path(self.info["path"]).name)
+        self.title.setToolTip(self.info["sha256"])
         self.seek(0)
 
     def refresh_episodes(self):
         self.episode.blockSignals(True); self.episode.clear()
         if self.project:
-            for e in self.project.episodes(): self.episode.addItem(e["id"], e["id"])
+            for e in self.project.episodes():
+                self.episode.addItem(f'目标 {e["target_id"]}  ·  {e["category"]}', e["id"])
         self.episode.blockSignals(False)
+        self.advanced_groups["setup"].toggle.setChecked(not self.episode.count())
         self.sync_state_from_current_frame()
         self.show_frame()
         self.refresh_event_list()
@@ -985,6 +1162,8 @@ class Window(QMainWindow):
         self.state.setCurrentText(state)
 
     def on_state_selected(self, state):
+        for name in ("confirm_empty","delete_estimate"):
+            self.action_buttons[name].setVisible(state in ("full_occlusion","out_of_view","ambiguous"))
         mode = {"visible": "目标框", "partial_occlusion": "可见部分框"}.get(state, "估计框")
         self.draw_mode.setCurrentText(mode)
         self.state_help.setText({
@@ -1031,7 +1210,7 @@ class Window(QMainWindow):
         if not ok: return
         try:
             eid=self.project.add_episode(name.strip(),self.fid,self.drawn,
-                                         category=category.strip() or "unknown",scope=self.scope.currentText())
+                                         category=category.strip() or "unknown",scope=self.scope.currentData())
             self.drawn=self.visible_drawn=self.estimate_drawn=None
             self.forget_pending_boxes("drawn", "visible_drawn", "estimate_drawn")
             self.refresh_episodes(); self.episode.setCurrentIndex(self.episode.findData(eid))
@@ -1161,6 +1340,8 @@ class Window(QMainWindow):
         self.show_frame()
 
     def on_draw_mode_changed(self, _index):
+        for index,button in enumerate(self.mode_tools):
+            button.setChecked(index==_index)
         self.canvas.cancel_drag()
         self.show_frame()
 
@@ -1184,6 +1365,7 @@ class Window(QMainWindow):
         if not self.info: return
         next_fid=max(0,min(self.info["frame_count"]-1,int(fid)))
         if next_fid != self.fid:
+            self.zoom_animation.stop()
             self.drawn=self.visible_drawn=self.estimate_drawn=self.distractor_drawn=None
             self.pending_box_history.clear()
             self.canvas.cancel_drag()
@@ -1206,17 +1388,49 @@ class Window(QMainWindow):
         box = box or row.get("estimate_proposal_bbox_xywh") or row.get("estimated_bbox_xywh") or row["candidate_bbox_xywh"]
         if box is None:
             return self.error("当前帧没有可聚焦的目标框或候选框")
-        self.canvas.focus_box(box)
+        canvas = self.canvas
+        if not canvas.isVisible():
+            return canvas.focus_box(box)
+        start, origin = canvas.zoom, canvas.pan
+        self.zoom_animation.stop()
+        self.zoom_animation.deleteLater()
+        if start > 1.01:
+            end, dest = 1., QPoint()
+        else:
+            canvas.focus_box(box)
+            end, dest = canvas.zoom, canvas.pan
+        self.zoom_animation = QVariantAnimation(self)
+        self.zoom_animation.setDuration(210)
+        self.zoom_animation.setStartValue(0.)
+        self.zoom_animation.setEndValue(1.)
+        self.zoom_animation.setEasingCurve(QEasingCurve.OutCubic)
+        def interpolate(t):
+            canvas.zoom = start+(end-start)*t
+            canvas.pan = origin+(dest-origin)*t
+            canvas.update_image()
+        interpolate(0)
+        self.zoom_animation.valueChanged.connect(interpolate)
+        self.zoom_animation.start()
 
     def toggle_play(self):
         if not self.info: return
         if self.play_timer.isActive():
             self.play_timer.stop(); self.play_btn.setText("播放")
         else:
-            self.play_timer.start(max(1,round(1000/self.info["fps"])))
+            if self.reviewing and self.replay.ui.property("looping") and not self.replay.lo <= self.fid < self.replay.hi:
+                self.seek(self.replay.lo)
+            elif self.fid == self.info["frame_count"]-1:
+                self.seek(0)
+            self.play_timer.start(self.replay.interval() if self.reviewing else max(1,round(1000/self.info["fps"])))
             self.play_btn.setText("暂停")
 
+        if self.reviewing:
+            self.replay.ui.setProperty("running",self.play_timer.isActive())
+
     def advance(self):
+        if self.reviewing and self.replay.ui.property("looping") and self.fid>=self.replay.hi:
+            self.seek(self.replay.lo)
+            return
         if self.fid >= self.info["frame_count"]-1:
             self.toggle_play()
         else:
@@ -1246,9 +1460,15 @@ class Window(QMainWindow):
             image = self.frame_cache[self.fid]
         else:
             self.frame_cache.move_to_end(self.fid)
+        if self.reviewing:
+            self.replay.display(image,self.fid)
+            return
         boxes=[]; editable_box=None; eid=self.episode.currentData()
         if eid:
             row,_=self.project.frame(eid,self.fid)
+            loupe(self.preview,image,row)
+            self.frame_summary.setText(("待审核" if row["review_status"]=="needs_human_review" else "已审核")+
+                                       "   ·   "+STATE_LABELS.get(row["target_state"],"待判定")+f"   /   第 {self.fid+1} 帧")
             confirmed=row["review_status"].startswith("manual_confirmed")
             candidate=(row["candidate_bbox_xywh"] if (not confirmed or
                        self.show_confirmed_candidates.isChecked()) and
@@ -1311,7 +1531,7 @@ class Window(QMainWindow):
                 return self.error("部分遮挡帧需要可见部分框；请画框或确认候选框")
             box=None
         else:
-            box=self.drawn or row["candidate_bbox_xywh"] or row["target_bbox_xywh"]
+            box=self.drawn or row["target_bbox_xywh"] or row["candidate_bbox_xywh"]
             visible_box=None
         try:
             self.project.edit(eid,self.fid,state=state,box=box,visible_box=visible_box)

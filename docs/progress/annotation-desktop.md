@@ -162,3 +162,10 @@
 - 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，基线 `9fdfe1e0e515b35773035cf71767a309e2b83cbc`。更新 `tools/annotation_desktop/app.py` 和同目录 README。完全遮挡红、出画重入蓝、同类干扰橙、形变紫。重叠类型上下分色，事件菜单和图例同步。
 - 在 Qt offscreen 下运行 `../../.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app.NavigationTest.test_event_uses_displayed_frame_numbers tools.annotation_desktop.test_app.NavigationTest.test_compact_layout_keeps_all_timeline_lanes_visible -q`，2/2 通过。临时 SQLite 模拟四种重叠事件，经 QImage 像素断言和 `/tmp/annotation-event-colors.png` 目视检查通过，轨道总高 94 像素。`git diff --check` 通过。
 - Handoff 仅显示变化，未修改用户项目或数据契约。未进行真实桌面验收，无模型或二进制产物。
+
+## 2026-12-15T22:57:54+08:00 逐影浅色工作台及只读 QML 回放
+
+- 工作树 `/home/u20/single-object-tracking/.worktrees/desktop-annotation`，分支 `codex/desktop-annotation`，起点 `0509997764e8f30ab0a99dbc695a2fe36667a419`。在 `tools/annotation_desktop/` 复用 PySide6 编辑画布与 SQLite，重做工具栏、局部对照、折叠面板、缩略条与小屏布局。增加 Qt Quick 案例回放，F6 保持当前帧切换，F11 全屏，四类图层、倍速、事件前后两秒循环及关键帧导航。缩略图独立解码，切帧不插值。重新确认完整可见帧优先保留已有人工框。
+- 执行 `env QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ../../.venvs/annotation-desktop/bin/python -m unittest tools.annotation_desktop.test_app tools.annotation_desktop.test_store tools.annotation_desktop.test_replay -q`，38/38 通过，33.627 秒。覆盖只读快捷键、返回帧、循环、未审核候选不充当重现和已有标注保护。修复首次离屏回归的状态栏高度漂移与缩略图空分组问题。git diff --check 通过。
+- 执行 `env PYTHONPATH=. LD_LIBRARY_PATH=/home/u20/single-object-tracking/.venvs/annotation-desktop/xcb-libs/usr/lib/x86_64-linux-gnu xvfb-run -a ../../.venvs/annotation-desktop/bin/python /tmp/studio_check.py`。输入为 `/home/u20/sot-data/annotation-project1210.sqlite`（SHA-256 `9ff3fc7881bdbdae47a7f9b5d195b5df8a5531371d603b9b0741e57149902c82`）临时副本和 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4`。第 188 帧见 20 张视频缩略图与 6 张回放关键帧，播放返回时数据库 total_changes 未变。1440×900 截图 `/tmp/zy-editor.png`、`/tmp/zy-replay.png`，1280×720 截图 `/tmp/zy-small.png`。未在真实投影设备验收，未运行新模型或生成二进制。
+- Handoff 现有项目与 v1.2 导出不变。回放关键帧只用于浏览，未增加算法评测模式。无协调契约变更。

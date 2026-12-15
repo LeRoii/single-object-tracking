@@ -657,6 +657,8 @@ class NavigationTest(unittest.TestCase):
             window.show_confirmed_candidates.setChecked(True)
             self.assertEqual(window.canvas.boxes[0][0], [6.0, 5.0, 10.0, 10.0])
             self.assertEqual(project.frame(eid, 1)[0]["candidate_bbox_xywh"], [6.0, 5.0, 10.0, 10.0])
+            window.confirm_current()
+            self.assertEqual(project.frame(eid, 1)[0]["target_bbox_xywh"], [7.0, 5.0, 10.0, 10.0])
             window.focus_target()
             self.assertGreater(window.canvas.zoom, 1.0)
             self.assertIn("显示比例：", window.zoom_label.text())
