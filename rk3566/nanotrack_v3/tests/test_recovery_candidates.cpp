@@ -26,6 +26,24 @@ int main() {
   const BBox third{92, 30, 20, 20};
 
   {
+    auto cfg = config;
+    cfg.detector_confirmation_iou = 0.5F;
+    cfg.detector_confirmation_center_distance = 0.20F;
+    cfg.detector_confirmation_max_area_log_change = 0.50F;
+    cfg.detector_confirmation_max_aspect_log_change = 0.40F;
+    RecoveryCandidateTable comparisons(cfg);
+    const auto reason = [&](const BBox& candidate) {
+      const char* failure = comparisons.geometry_failure(first, candidate);
+      return std::string(failure ? failure : "OK");
+    };
+    expect(reason(moved) == "OK" && reason(other) == "IOU" &&
+               reason({45, 30, 20, 20}) == "CENTER" &&
+               reason({37, 27, 26, 26}) == "AREA" &&
+               reason({37, 32, 26, 16}) == "ASPECT" && reason({}) == "INVALID_BOX",
+           "recovery diagnostic identifies the first failed comparison");
+  }
+
+  {
     ControllerConfig cfg = config;
     cfg.recovery_confirmation_required = 3;
     RecoveryCandidateTable support(cfg);

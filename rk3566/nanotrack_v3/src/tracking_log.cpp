@@ -867,6 +867,20 @@ TrackingLogRow make_initial_log_row(std::uint64_t frame_id,
                                    ? "disabled"
                                    : (detector_ready ? "ready" : "busy");
   row.note = "INITIALIZED";
+  // The production CSV has no companion JSON. Retain bounded evidence for
+  // the class assigned to the click, without serializing every detection.
+  if (target_class.selected_candidate) {
+    const auto& match = *target_class.selected_candidate;
+    const auto& box = match.clipped_bbox;
+    row.note += ";INIT_MATCH(count=" + std::to_string(target_class.candidates.size()) +
+        ";index=" + std::to_string(match.original_index) +
+        ";class=" + std::to_string(match.candidate.class_id) +
+        ";confidence=" + number(match.candidate.confidence) +
+        ";iou=" + number(match.iou) + ";coverage=" + number(match.roi_coverage) +
+        ";center_ratio=" + number(match.center_ratio) +
+        ";box=" + number(box.x) + "/" + number(box.y) + "/" +
+        number(box.width) + "/" + number(box.height) + ")";
+  }
   return row;
 }
 
@@ -1264,9 +1278,21 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_MOTION_AUDIT";
   }
+  if (output.unknown_geometry_reason) {
+    if (!row.note.empty()) row.note += ";";
+    const auto& ref = output.unknown_geometry_reference;
+    row.note += "UNKNOWN_GEOMETRY(reason=";
+    row.note += output.unknown_geometry_reason;
+    row.note += ";ref_w=" + number(ref.width) + ";ref_h=" + number(ref.height) + ")";
+  }
   if (output.recovery_probation_geometry_conflict) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PROBATION_GEOMETRY_CONFLICT";
+    if (output.recovery_probation_geometry_reason) {
+      row.note += "(first=";
+      row.note += output.recovery_probation_geometry_reason;
+      row.note += ")";
+    }
   }
   if (output.template_learning_paused_clipped) {
     if (!row.note.empty()) row.note += ";";

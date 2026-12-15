@@ -210,9 +210,9 @@ std::optional<BBox> RecoveryCandidateTable::supported_geometry_reference(
   return projected;
 }
 
-bool RecoveryCandidateTable::geometry_consistent(const BBox& reference,
-                                                 const BBox& bbox) const noexcept {
-  if (!valid_box(reference) || !valid_box(bbox)) return false;
+const char* RecoveryCandidateTable::geometry_failure(
+    const BBox& reference, const BBox& bbox) const noexcept {
+  if (!valid_box(reference) || !valid_box(bbox)) return "INVALID_BOX";
   const double first_area = static_cast<double>(reference.width) * reference.height;
   const double second_area = static_cast<double>(bbox.width) * bbox.height;
   const double first_aspect = static_cast<double>(reference.width) / reference.height;
@@ -228,11 +228,15 @@ bool RecoveryCandidateTable::geometry_consistent(const BBox& reference,
       static_cast<double>(reference.y) + reference.height,
       static_cast<double>(bbox.y) + bbox.height) - std::max(reference.y, bbox.y));
   const double intersection = overlap_width * overlap_height;
-  return intersection / (first_area + second_area - intersection) >= min_iou_ &&
-         std::hypot(dx, dy) / std::sqrt(std::max(1.0, first_area)) <=
-             max_center_distance_ &&
-         std::fabs(std::log(second_area / first_area)) <= max_area_log_change_ &&
-         std::fabs(std::log(second_aspect / first_aspect)) <= max_aspect_log_change_;
+  if (intersection / (first_area + second_area - intersection) < min_iou_)
+    return "IOU";
+  if (std::hypot(dx, dy) / std::sqrt(std::max(1.0, first_area)) > max_center_distance_)
+    return "CENTER";
+  if (std::fabs(std::log(second_area / first_area)) > max_area_log_change_)
+    return "AREA";
+  if (std::fabs(std::log(second_aspect / first_aspect)) > max_aspect_log_change_)
+    return "ASPECT";
+  return nullptr;
 }
 
 bool RecoveryCandidateTable::temporally_consistent(

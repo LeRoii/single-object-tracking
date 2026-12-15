@@ -12,6 +12,7 @@
 namespace nanotrack {
 namespace {
 
+constexpr std::int64_t kSeedWindowMs = 500;
 constexpr float kPositionGateEpsilon = 1e-6F;
 constexpr float kDominantNearestCandidateRatio = 2.0F / 3.0F;
 
@@ -197,6 +198,13 @@ void LongTermController::initialize(const BBox& initial_bbox,
   target_class_ = target_class;
   current_bbox_ = initial_bbox;
   initial_bbox_ = initial_bbox;
+  square_seed_.reset();
+  if (config_.guarded_visual_tracking_enabled && config_.unknown_response_grace_ms > 0 &&
+      target_class.status == TargetClassStatus::kUnknown &&
+      initial_bbox.width == initial_bbox.height &&
+      !touches_image_boundary(initial_bbox, frame_size_)) {
+    square_seed_ = SquareSeed{timestamp_ms};
+  }
   display_bbox_ = initial_bbox;
   reset_scale_state(initial_bbox);
   motion_.initialize(initial_bbox, timestamp_ms, frame_size.width, frame_size.height);
@@ -910,6 +918,62 @@ void LongTermController::finalize_output_semantics(ControllerOutput& output) {
   validate_output_semantics(output);
 }
 
+// A square click is a crop, not evidence of the object's aspect ratio.
+// Only the uninterrupted initial track may use two adjacent raw observations
+// to distinguish smooth shape adaptation from a sudden loss of extent.
+bool LongTermController::can_align_initial_shape(
+    const SearchPlan& plan, const EvaluatedObservation& recent) const {
+  const auto& obs = recent.observation;
+  if (!square_seed_ || !square_seed_->previous_reliable ||
+      plan.timestamp_ms - square_seed_->timestamp_ms >= kSeedWindowMs ||
+      plan.frame_id != last_frame_id_ + 1 ||
+      plan.timestamp_ms - last_timestamp_ms_ > config_.motion_max_dt_ms ||
+      plan.tracking_phase != TrackingPhase::kTracking || loss_start_ms_ ||
+      recent_probation_ || recovery_probation_ || motion_freeze_since_ms_ ||
+      plan.visual_occlusion_search || plan.detector_candidate_id || plan.recovery_probe ||
+      unknown_grace_since_ms_ || unknown_grace_gap_pending_ ||
+      obs.template_kind != TemplateKind::kRecent || !obs.prior_visual_bbox ||
+      obs.edge_clip || obs.appearance_unconfirmed || obs.metrics.raw_score < 0.95F ||
+      recent.center_residual > 0.15F) return false;
+
+  using Axis = SquareSeed::ShortAxis;
+  const auto axis = square_seed_->aligned_axis;
+  const auto& raw = *obs.decoded_bbox;
+  const auto& prior = *obs.prior_visual_bbox;
+  // On a second step, check the size we would actually adopt. Even then
+  // the raw observation must retain at least 75% of the initial area.
+  const auto& extent = axis == Axis::kUnset ? raw : prior;
+  if (touches_image_boundary(prior, frame_size_) || touches_image_boundary(raw, frame_size_) ||
+      bbox_iou(prior, raw) < 0.65F || normalized_center_distance(raw, prior) > 0.15F ||
+      area_log_delta(raw, prior) > 0.10F || aspect_log_delta(raw, prior) > 0.30F ||
+      raw.width * raw.height < 0.75F * initial_bbox_.width * initial_bbox_.height ||
+      area_log_delta(extent, initial_bbox_) > 0.25F ||
+      area_log_delta(extent, current_bbox_) > 0.20F ||
+      std::fabs(prior.width / current_bbox_.width - 1) > config_.max_accepted_scale_step_ratio ||
+      std::fabs(prior.height / current_bbox_.height - 1) > config_.max_accepted_scale_step_ratio ||
+      aspect_log_delta(prior, plan.predicted_bbox) > config_.max_aspect_log_change)
+    return false;
+
+  // Both axes must already have moved in opposite directions before
+  // this frame. A shrinking fragment or one noisy side does not qualify.
+  const auto adapting = [](float shorter, float longer, float prev_short, float prev_long,
+                           float ref_short, float ref_long) {
+    return shorter < prev_short && prev_short <= 0.90F * ref_short &&
+           longer > prev_long && prev_long >= 1.05F * ref_long;
+  };
+  const bool narrow = adapting(raw.width, raw.height, prior.width, prior.height,
+                               current_bbox_.width, current_bbox_.height);
+  const bool flat = adapting(raw.height, raw.width, prior.height, prior.width,
+                             current_bbox_.height, current_bbox_.width);
+  if (!(narrow && axis != Axis::kHeight) && !(flat && axis != Axis::kWidth))
+    return false;
+  const auto response = response_baseline_.evaluate(obs.metrics);
+  // Peak separation can fluctuate while remaining well above the floor.
+  return !response.psr_drop && !response.apce_drop &&
+         (!response.peak_margin_drop ||
+          obs.metrics.peak_margin >= 2.0F * config_.reliable_peak_margin);
+}
+
 LongTermController::EvaluatedObservation LongTermController::evaluate(
     const TrackerObservation& observation,
     const SearchPlan& plan) const {
@@ -975,6 +1039,11 @@ LongTermController::EvaluatedObservation LongTermController::evaluate(
     const auto bounded = constrain_tracker_observation_dimensions(
         decoded, decoded_size_reference, frame_size_);
     decoded_collapse = decoded.width < bounded.width || decoded.height < bounded.height;
+    if (decoded_collapse && hard_gate && result.score_gate &&
+        can_align_initial_shape(plan, result)) {
+      result.align_initial_shape = true;
+      decoded_collapse = false;
+    }
     if (decoded_collapse && hard_gate && result.score_gate && observation.edge_clip &&
         observation.template_kind == TemplateKind::kRecent &&
         plan.frame_id == last_frame_id_ + 1 &&
@@ -1227,6 +1296,19 @@ void LongTermController::complete_frame(const SearchPlan& plan,
         0, *loss_start_ms_ - *unaccepted_since_ms_);
   }
   prediction_checkpoint_.reset();
+  if (square_seed_) {
+    if (!output.accepted || output.tracking_phase != TrackingPhase::kTracking ||
+        output.accepted_observation_path != AcceptedObservationPath::kDirect ||
+        output.selected_template != TemplateKind::kRecent ||
+        plan.timestamp_ms - square_seed_->timestamp_ms >= kSeedWindowMs ||
+        plan.frame_id != last_frame_id_ + 1 ||
+        plan.timestamp_ms - last_timestamp_ms_ > config_.motion_max_dt_ms) {
+      square_seed_.reset();
+    } else {
+      square_seed_->previous_reliable = output.quality == QualityLevel::kReliable &&
+          !output.unknown_learning_paused;
+    }
+  }
   last_frame_id_ = plan.frame_id;
   last_timestamp_ms_ = plan.timestamp_ms;
   frame_open_ = false;
@@ -1759,22 +1841,25 @@ LongTermController::RecentDisposition LongTermController::assess_unknown_grace(
   const auto& metrics = observation.metrics;
   const auto bounded = constrain_tracker_observation_dimensions(
       observation.bbox, current_bbox_, frame_size_);
-  const bool hard_failure = plan.visual_occlusion_search ||
-      unknown_grace_gap_pending_ || !recent.center_gate || !recent.area_gate ||
-      !recent.aspect_gate || metrics.raw_score < config_.weak_score ||
-      observation.bbox.width < bounded.width ||
-      observation.bbox.height < bounded.height ||
-      (observation.decoded_bbox &&
-       (observation.decoded_bbox->width <
-            constrain_tracker_observation_dimensions(*observation.decoded_bbox,
-                                                     current_bbox_, frame_size_).width ||
-        observation.decoded_bbox->height <
-            constrain_tracker_observation_dimensions(*observation.decoded_bbox,
-                                                     current_bbox_, frame_size_).height));
-  if (hard_failure) {
+  const auto& raw = observation.decoded_bbox ? *observation.decoded_bbox : observation.bbox;
+  const auto raw_bound = constrain_tracker_observation_dimensions(raw, current_bbox_, frame_size_);
+  const char* geometry_failure =
+      !recent.center_gate ? "CENTER" :
+      !recent.area_gate ? "AREA" :
+      !recent.aspect_gate ? "ASPECT" :
+      observation.bbox.width < bounded.width ? "WIDTH" :
+      observation.bbox.height < bounded.height ? "HEIGHT" :
+      !recent.align_initial_shape && raw.width < raw_bound.width ? "RAW_WIDTH" :
+      !recent.align_initial_shape && raw.height < raw_bound.height ? "RAW_HEIGHT" : nullptr;
+  if (plan.visual_occlusion_search || unknown_grace_gap_pending_ ||
+      metrics.raw_score < config_.weak_score || geometry_failure) {
     output.unknown_grace_exit_reason = unknown_grace_gap_pending_ ? "INPUT_GAP" :
         plan.visual_occlusion_search ? "VISUAL_OCCLUSION" :
         metrics.raw_score < config_.weak_score ? "SCORE_FLOOR" : "GEOMETRY";
+    if (geometry_failure) {
+      output.unknown_geometry_reason = geometry_failure;
+      output.unknown_geometry_reference = current_bbox_;
+    }
     clear_unknown_grace();
     return RecentDisposition::kSearch;
   }
@@ -3185,6 +3270,33 @@ void LongTermController::accept_observation(
     next_width.emitted = scaled_bbox.width;
     next_height.emitted = scaled_bbox.height;
   }
+  const bool align_initial_shape = selected.align_initial_shape &&
+      acceptance_path == AcceptedObservationPath::kDirect;
+  if (align_initial_shape) {
+    // Trust only the previous accepted extent, confirmed by this frame.
+    // Keep the current center and the usual single-step dimension limits.
+    const auto prior = constrain_tracker_observation_dimensions(
+        *selected.observation.prior_visual_bbox, current_bbox_, frame_size_);
+    scaled_bbox = centered_box(scaled_bbox.x + 0.5F * scaled_bbox.width,
+                               scaled_bbox.y + 0.5F * scaled_bbox.height,
+                               prior, frame_size_);
+    reset_scale_evidence(next_width);
+    reset_scale_evidence(next_height);
+    next_width.filtered = next_width.emitted = scaled_bbox.width;
+    next_height.filtered = next_height.emitted = scaled_bbox.height;
+    // An elongated target may need a second bounded step. It must earn
+    // another reliable frame first and cannot reverse the short axis.
+    using Axis = SquareSeed::ShortAxis;
+    if (square_seed_->aligned_axis == Axis::kUnset) {
+      square_seed_->aligned_axis = prior.width < current_bbox_.width
+          ? Axis::kWidth : Axis::kHeight;
+    } else {
+      square_seed_.reset();
+    }
+    output.unknown_geometry_reason = "INITIAL_SHAPE_ALIGNED";
+    output.unknown_geometry_reference = current_bbox_;
+    output.unknown_learning_paused = true;
+  }
   if (plan.visual_probe_target_corrob && plan.visual_probe_reanchor_bbox &&
       selected.observation.template_kind == TemplateKind::kRecent &&
       acceptance_path == AcceptedObservationPath::kDirect) {
@@ -3261,7 +3373,7 @@ void LongTermController::accept_observation(
         output.tracking_bbox, output.tracking_bbox,
         selected.observation.metrics, true, false, false});
   } else {
-    if (detector_verified_scale) {
+    if (detector_verified_scale || align_initial_shape) {
       const MotionSnapshot trend = motion_last_clean_trend_.value_or(
           motion_.snapshot(plan.timestamp_ms));
       motion_.reanchor_preserving_velocity(output.tracking_bbox, trend,
@@ -3269,7 +3381,8 @@ void LongTermController::accept_observation(
       reset_motion_input_gate();
       motion_last_clean_trend_ = motion_.snapshot(plan.timestamp_ms);
       output.motion_update_valid = true;
-      output.motion_gate_reason = "DETECTOR_VERIFIED_SCALE";
+      output.motion_gate_reason = align_initial_shape
+          ? "INITIAL_SHAPE_ALIGNED" : "DETECTOR_VERIFIED_SCALE";
     } else if (visual_shrink_reanchor) {
       // A long tentative episode may have no matching motion prediction.
       // Its large-box velocity is also a poor seed for the verified small
@@ -3883,10 +3996,12 @@ ControllerOutput LongTermController::finish_frame(
         // reliable committed head. A real spatial split is uncertainty, even
         // when staged's response is strong; it must not teach trusted motion
         // indefinitely while the commit counter merely stays at zero.
-        output.recovery_probation_geometry_conflict = recent &&
-            recent->quality == QualityLevel::kReliable &&
-            !recovery_candidates_.geometry_consistent(
-                staged->observation.bbox, recent->observation.bbox);
+        if (recent && recent->quality == QualityLevel::kReliable) {
+          output.recovery_probation_geometry_reason = recovery_candidates_.geometry_failure(
+              staged->observation.bbox, recent->observation.bbox);
+          output.recovery_probation_geometry_conflict =
+              output.recovery_probation_geometry_reason != nullptr;
+        }
         disposition = assess_recent(plan, *staged, response, output);
       }
     } else if (recent && (probation_geometry_allows_acceptance ||

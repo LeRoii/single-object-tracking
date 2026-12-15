@@ -6986,7 +6986,134 @@ void test_recognized_response_continuity_grace() {
               "a spatially separate response cannot borrow continuity grace");
 }
 
+void test_unknown_square_seed_alignment() {
+  using namespace nanotrack;
+  ControllerConfig cfg;
+  cfg.guarded_visual_tracking_enabled = true;
+  cfg.unknown_response_grace_ms = 1500;
+  cfg.unknown_response_recovery_ms = 60;
+  cfg.unknown_suspect_min_failed_metrics = 3;
+  cfg.motion_scale_rate_limit_per_s = 0.5F;
+  cfg.recent_update_interval_ms = 5000;
+  const FrameSize frame{640, 480};
+  const auto centered = [](float w, float h) {
+    return BBox{320 - w / 2, 240 - h / 2, w, h};
+  };
+  const auto seed = centered(128, 128);
+  const auto first = centered(144.67F, 111.50F);
+  const auto prior = centered(157.86F, 98.85F);
+  const auto raw = centered(167.12F, 89.77F);
+  const auto step = [&](ResolvedControllerFixture& c, int id, int ms, BBox box,
+                        std::optional<BBox> previous, float score = 0.999F,
+                        bool appearance_hold = false, bool edge = false) {
+    const auto plan = c.begin_frame(id, 10000 + ms, false);
+    auto obs = constrain_tracker_observation(
+        reliable_observation(plan, TemplateKind::kRecent, box, id), c.current_bbox(), frame);
+    obs.metrics.raw_score = score;
+    obs.prior_visual_bbox = previous;
+    obs.appearance_unconfirmed = appearance_hold;
+    if (edge) obs.edge_clip = TrackerObservation::EdgeClip{box, prior};
+    return c.finish_frame(plan, {obs}, std::nullopt);
+  };
+  const auto prepare = [&](ResolvedControllerFixture& c, bool transpose = false) {
+    const auto orient = [&](BBox b) { return transpose ? centered(b.height, b.width) : b; };
+    c.initialize(seed, 0, 10000, frame);
+    expect_true(step(c, 1, 67, orient(first), {}).accepted &&
+                step(c, 2, 99, orient(prior), orient(first)).accepted,
+                "square seed accepts initial smooth measurements");
+  };
+  for (const bool transpose : {false, true}) {
+    ResolvedControllerFixture c(cfg);
+    prepare(c, transpose);
+    const auto next = transpose ? centered(raw.height, raw.width) : raw;
+    const auto prev = transpose ? centered(prior.height, prior.width) : prior;
+    const auto corrected = step(c, 3, 130, next, prev);
+    expect_true(corrected.accepted && !corrected.reacquired && corrected.control_valid &&
+                    corrected.quality == QualityLevel::kReliable &&
+                    corrected.unknown_learning_paused && !corrected.template_transition &&
+                    std::string(corrected.motion_gate_reason) == "INITIAL_SHAPE_ALIGNED",
+                "only the strong recent observation can align the seed");
+    expect_near(c.current_bbox().width, prev.width, 0.01F, "use confirmed width");
+    expect_near(c.current_bbox().height, prev.height, 0.01F, "use confirmed height");
+    expect_true(c.square_seed_ && !c.square_seed_->previous_reliable,
+                "a correction cannot immediately authorize another correction");
+    RuntimeFrameResult logged;
+    logged.output = corrected;
+    expect_true(make_tracking_log_row(logged).note.find(
+                    "UNKNOWN_GEOMETRY(reason=INITIAL_SHAPE_ALIGNED;ref_w=") != std::string::npos,
+                "alignment retains the pre-update reference");
+    for (int i = 4; i <= 34; ++i) {
+      const auto out = step(c, i, 130 + (i - 3) * 33, next, next);
+      expect_true(out.accepted && out.tracking_phase == TrackingPhase::kTracking,
+                  "shape remains stable after the seed window");
+    }
+    expect_true(!c.square_seed_, "the initial window expires");
+    const auto lost = step(c, 35, 1186, centered(44, 44), next);
+    expect_true(!lost.accepted && lost.tracking_phase == TrackingPhase::kSearching,
+                "subsequent collapse remains a hard failure");
+  }
+
+  {
+    ResolvedControllerFixture c(cfg);
+    c.initialize(seed, 0, 10000, frame);
+    const BBox narrow[] = {seed, centered(111, 146), centered(96, 162),
+                           centered(84, 174), centered(76, 184), centered(69, 191)};
+    for (int i = 1; i <= 5; ++i) {
+      const auto out = step(c, i, i * 33, narrow[i], narrow[i - 1]);
+      expect_true(out.accepted &&
+                      ((i == 3 || i == 5) ==
+                       (std::string(out.motion_gate_reason) == "INITIAL_SHAPE_ALIGNED")),
+                  "elongated seed requires fresh evidence between bounded steps");
+    }
+    expect_true(!c.square_seed_, "second correction exhausts the seed");
+    c.initialize(seed, 0, 10000, frame);
+    for (int i = 1; i < 5; ++i) step(c, i, i * 33, narrow[i], narrow[i - 1]);
+    const auto collapsed = step(c, 5, 165, centered(63, 193), narrow[4]);
+    expect_true(!collapsed.accepted && collapsed.tracking_phase == TrackingPhase::kSearching,
+                "even a second correction cannot accept a fragment below the area floor");
+  }
+
+  for (const std::string risk : {"missing", "jump", "appearance", "edge", "score", "scale_limit",
+                                 "fragment", "gap", "expired", "unguarded", "one_axis",
+                                 "unreliable_prior", "sudden", "non_square"}) {
+    auto config = cfg;
+    if (risk == "unguarded") config.guarded_visual_tracking_enabled = false;
+    if (risk == "scale_limit") config.max_accepted_scale_step_ratio = 0.10F;
+    ResolvedControllerFixture c(config);
+    c.initialize(risk == "non_square" ? centered(124, 128) : seed, 0, 10000, frame);
+    const bool expired = risk == "expired";
+    if (expired) {
+      for (int i = 1; i <= 12; ++i) step(c, i, i * 33, seed, seed);
+    }
+    const int offset = expired ? 12 : 0;
+    const int delay = expired ? 396 : 0;
+    step(c, offset + 1, delay + 67, first, {});
+    step(c, offset + 2, delay + 99, prior, first,
+         risk == "unreliable_prior" ? 0.75F : 0.999F);
+    auto next = raw;
+    if (risk == "jump") next.x += 60;
+    if (risk == "fragment") next = centered(80, 80);
+    if (risk == "one_axis") next = centered(156, 89);
+    if (risk == "sudden") next = centered(181, 67);
+    const auto out = step(c, offset + (risk == "gap" ? 4 : 3), delay + 130, next,
+                          risk == "missing" ? std::nullopt : std::optional<BBox>(prior),
+                          risk == "score" ? 0.91F : 0.999F,
+                          risk == "appearance", risk == "edge");
+    expect_true(!out.accepted && out.tracking_phase == TrackingPhase::kSearching &&
+                    std::string(out.unknown_grace_exit_reason) == "GEOMETRY",
+                "keep geometry rejection for " + risk);
+    if (risk == "missing") {
+      RuntimeFrameResult logged;
+      logged.output = out;
+      expect_true(make_tracking_log_row(logged).note.find(
+                      "UNKNOWN_GEOMETRY(reason=RAW_HEIGHT;ref_w=") != std::string::npos,
+                  "record the failed dimension separately from the bounded box");
+    }
+  }
+}
+
 int main() {
+  test_unknown_square_seed_alignment();
   test_recognized_response_continuity_grace();
   test_detector_focus_preserves_verified_pair();
   test_search_wait_includes_continuous_unaccepted_frames();

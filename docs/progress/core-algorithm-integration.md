@@ -218,3 +218,81 @@ aaddf1f206eb9cdb99ce1904793eca878a54ae17c6d00486f5beae162e29db9a  payload/models
 
 本次未启动或停止真实应用。待用户下一轮核对真实程序退出与日志完整性。
 保留历史部署包，后续打包使用 adapters/a8 下的停止脚本。未改变生产验收状态。
+
+## 2026-12-15T20:28:22+08:00 点选方框形状校准和恢复诊断
+
+分支 `codex/field-geometry-1215`，工作树 `/home/u20/.codex/worktrees/field-geometry-1215/single-object-tracking`。
+基线 `main@dde0952882e2aaffb3d9344119d2b95e4e60ab5b`。结果随本记录提交，可由
+`git log -1 -- docs/evaluation/rk3588-field-geometry-20261215.md` 和下述目录的 `commit.txt` 获取。
+[分析和复测范围](../evaluation/rk3588-field-geometry-20261215.md) 包括录屏位置、门槛、异常与证据限制。
+
+### 输入与输出
+
+报告 `/home/u20/share/RK3588测试报告及附件_20261212-20261215.zip` 的 SHA-256 为
+`5a062386d86c466b2fd93a56a9e30f8aafb310d15a4fd7f0ae426b60475e6eee`。
+解包到 `/tmp/nt-field-review-1215`。15 日 12 轮 `review-20261215/raw/run_*/frames.log`
+和输入清单、部署记录所列源码、`/home/u20/share/1215录屏/` 六段录屏均核对哈希。
+历史吊舱程序依赖用户资料中的标识，未登录设备。14 日使用旧配置，未将其作为同场景 A/B。
+
+实验目录 `A=/home/u20/single-object-tracking/artifacts/field-review-20261215`。
+`evidence.sha256` 的 SHA-256 为 `f029251194392d8b12c515238f19cc57acc3ca948b10aaae8a0cd252cbfac5e8`。
+其下 `binary-and-inputs.sha256` 绑定 `host-inputs.sha256`、`field-14-inputs.sha256`、
+`field-15-inputs.sha256`、`video.sha256`、测试程序及 `06-35-comparison.mp4`。
+以下依次为文件 SHA-256 和名称，设备模型路径相对 15 日部署根目录
+`/app/nanotrack_rk3588_main_dde0952_20261215`，主机模型绝对路径见 `host-inputs.sha256`。
+
+```text
+6621c8ed46bc8f59c2ce6adc886a3555523a9926a270087caacc8ef2afc35d09  bin/viewlink_app
+838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38  config/controller.conf
+4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5  models/nanotrack/head.rknn
+d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee  models/nanotrack/search_backbone.rknn
+eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55  models/nanotrack/template_backbone.rknn
+8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c  models/detector/yolov8n-visdrone9-rk3588-fp16.rknn
+72ac584b821b2dc96c75a2691190df4052e08d8c54084bb4026fad1534ea0ee1  head.onnx
+2a14ee5a35a45b4014be530a2a8b331349cfd28c190b716a75a2dcfdf21d996f  search_backbone.onnx
+3865fdbd43b8df5fd1eee13d884777dd12f2e61e2e00ddab4ad3d1bc388308b0  template_backbone.onnx
+43b80c6bbc6b3f1cf720f7633fa6dfe4c0a1df3b5e6a6a57cd8709abc25ccba4  yolov8n-visdrone9-416.onnx
+4886aae62b42bb34a2262e560d6eb5382eb481cd3f8d400f3f2c9b372410ec7b  host/base
+a4689a80bef7e9f1de07ac24f1edc5d162ddec4e4f8fc119ffc8f8eaaec841f3  host/candidate
+4e04351569de848465c35952c77f5515565ed2abb4ec67bfbc4662bcc94adbf2  base-replay
+39c527f45431cc644881b4efcac68702d9c94c752192ad314e2e513a5edf8751  v4-replay
+```
+
+### 主机复查
+
+执行的主要命令如下。基线在 `/home/u20/single-object-tracking/.worktrees/occlusion-main-integration`
+使用 `B=/tmp/nt-1215-field-build-base` 和 `V=base`。外部主机桥接脚本在临时目录引入 ONNX 和同步检测适配，未合入源树。
+
+```bash
+R=/home/u20/single-object-tracking
+A=$R/artifacts/field-review-20261215
+export N=rk3566/nanotrack_v3 B=/tmp/nt-1215-field-build
+export X=/home/u20/.codex/worktrees/nanotrack-baseline-shadow/single-object-tracking/rk3566/nanotrack_v3
+V=v4
+cmake -S "$N" -B "$B" -DBUILD_TESTING=ON -DENABLE_RKNN_RUNTIME=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$B" -j4
+ctest --test-dir "$B" --output-on-failure
+python3 -B "$A/field.py"
+g++ -std=c++17 -O2 -I"$N/include" "$A/controller_replay.cpp" "$B/libnanotrack_controller_support.a" "$B/libnanotrack_math.a" -lpthread -o "$A/$V-replay"
+"$A/$V-replay" "$N/config/visible-guarded-tracking.conf" < "$A/unknown.txt" > "$A/$V.csv" 2>"$A/$V.err"
+python3 -B "$A/audit.py" "$V"
+bash "$R/artifacts/main-3fb8de8-20261214/compile.sh"
+"$R/.venvs/rknn-convert/bin/python" -B "$A/probe.py" "$V"
+"$R/.venvs/rknn-convert/bin/python" -B "$A/screenprobe.py" "$V"
+"$R/.venvs/rknn-convert/bin/python" -B "$A/offsets.py" "$V"
+export T="$A/compare-$V"
+printf '%s\n' seq1-edge seq2 seq4 seq5 seq6 seq7 car_001-edge car_004-edge | xargs -P 3 -n 1 python3 "$B/parity/ab.py"
+python3 -B "$A/comparison.py"
+```
+
+对照脚本 `ab.py`、`check.py` 和 `compile.sh` 保存于 `$A/host`。基线用 `check.py` 跑同一序列清单。
+`host/parity-base`、`compare-v4/*/inputs.json`、`compare-v4/*/result.json` 记录基线、输入及实际运行参数。
+`testsv4.log` 26/26 通过，`v4-ab.log` 8 段 11,632 帧非计时字段相同。
+`initial-geometry-v4.csv` 66 次中 52 次改为接受，`recovery-v4.csv` 列出 40 次恢复和随后搜索。
+`screen-v4.log`、`offsets-v4.log`、`probe-v4.log` 记录录屏局部与图案对照。主机实验复用记录中的点选和局部估计值，不能作为 RK3588 时延或吊舱效果验收。
+
+### Handoff
+
+候选只提交于独立工作树。没有合并 main、改部署配置、交叉编译或操作设备。
+后续验证先对照固定目标点选，再看遮挡恢复和误认背景。保留已有恢复试用保护。
+若需打包，由协调方另行确认候选及输入身份。

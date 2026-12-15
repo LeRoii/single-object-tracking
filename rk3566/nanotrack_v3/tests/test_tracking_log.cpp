@@ -437,7 +437,27 @@ void test_adaptive_coast_serialization() {
 
 }  // namespace
 
+void test_initial_match_diagnostic() {
+  using namespace nanotrack;
+  TargetClassState state;
+  TargetClassCandidateMatch match;
+  match.candidate = {{20, 30, 40, 50}, 0.875F, 2};
+  match.clipped_bbox = match.candidate.bbox;
+  match.eligible = true;
+  state.candidates.push_back(match);
+  state.selected_candidate = match;
+  const BBox seed{10, 10, 64, 64};
+  const auto init = make_initial_log_row(0, 0, seed, true, true,
+                                         DetectorTargetMode::kFullObject, state);
+  expect_true(contains(init.note, "INIT_MATCH(count=1;index=0;class=2;confidence=0.875") &&
+                  contains(init.note, ";box=20") &&
+                  csv_columns(tracking_csv_row(init)) ==
+                      csv_columns(tracking_csv_row(make_initial_log_row(0, 0, seed))),
+              "init CSV records selected detection without a schema change");
+}
+
 int main() {
+  test_initial_match_diagnostic();
   expect_true(nanotrack::kTrackingSchemaVersion == 17 &&
                   nanotrack::tracking_csv_header().find("template_transition_result") != std::string::npos &&
                   nanotrack::tracking_csv_header().find("trusted_for_state_update") != std::string::npos &&

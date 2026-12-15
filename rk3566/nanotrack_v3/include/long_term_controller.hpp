@@ -178,6 +178,7 @@ struct ControllerOutput {
   bool template_transition_applied = false;
   bool template_probation_active = false;
   bool recovery_probation_geometry_conflict = false;
+  const char* recovery_probation_geometry_reason = nullptr;
   bool recovery_probation_detector_support = false;
   bool recovery_probation_detector_commit = false;
   int recovery_probation_detector_hits = 0;
@@ -199,6 +200,8 @@ struct ControllerOutput {
   std::int64_t unknown_grace_stable_ms = 0;
   int unknown_grace_peak_clean_frames = 0;
   const char* unknown_grace_exit_reason = "NONE";
+  const char* unknown_geometry_reason = nullptr;
+  BBox unknown_geometry_reference{};
   const char* recovery_reason = "NONE";
   const char* recovery_recent_quality = "NONE";
   const char* recovery_safe_quality = "NONE";
@@ -344,6 +347,7 @@ class LongTermController {
     bool center_gate = false;
     bool area_gate = false;
     bool aspect_gate = false;
+    bool align_initial_shape = false;
   };
 
   struct Confirmation {
@@ -401,6 +405,8 @@ class LongTermController {
 
   TrackingMode mode_for_timestamp(std::int64_t timestamp_ms) const;
   float search_scale_for(TrackingMode mode, std::int64_t timestamp_ms) const;
+  bool can_align_initial_shape(const SearchPlan& plan,
+                               const EvaluatedObservation& recent) const;
   EvaluatedObservation evaluate(const TrackerObservation& observation,
                                 const SearchPlan& plan) const;
   enum class RecentDisposition { kDirect, kTentative, kSearch };
@@ -626,6 +632,13 @@ class LongTermController {
   FrameSize frame_size_{};
   BBox current_bbox_{};
   BBox initial_bbox_{};
+  struct SquareSeed {
+    std::int64_t timestamp_ms;
+    bool previous_reliable = false;
+    enum class ShortAxis { kUnset, kWidth, kHeight };
+    ShortAxis aligned_axis = ShortAxis::kUnset;
+  };
+  std::optional<SquareSeed> square_seed_;
   BBox display_bbox_{};
   DimensionScaleState width_scale_state_{};
   DimensionScaleState height_scale_state_{};

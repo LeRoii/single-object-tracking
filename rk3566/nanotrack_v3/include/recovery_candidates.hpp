@@ -110,7 +110,11 @@ class RecoveryCandidateTable {
   }
   std::optional<BBox> supported_geometry_reference(
       RecoveryCandidateKey key, const BBox& motion_reference) const noexcept;
-  bool geometry_consistent(const BBox& reference, const BBox& bbox) const noexcept;
+  // First failed gate, or nullptr when the two observations agree.
+  const char* geometry_failure(const BBox& reference, const BBox& bbox) const noexcept;
+  bool geometry_consistent(const BBox& reference, const BBox& bbox) const noexcept {
+    return geometry_failure(reference, bbox) == nullptr;
+  }
   // Adjacent observations share the center/shape limits but need not retain
   // the overlap required to associate simultaneous candidate hypotheses.
   bool temporally_consistent(const BBox& reference,
