@@ -296,3 +296,89 @@ python3 -B "$A/comparison.py"
 候选只提交于独立工作树。没有合并 main、改部署配置、交叉编译或操作设备。
 后续验证先对照固定目标点选，再看遮挡恢复和误认背景。保留已有恢复试用保护。
 若需打包，由协调方另行确认候选及输入身份。
+
+## 2026-12-15T21:30:31+08:00 未知类别恢复与越界裁剪
+
+分支 `codex/field-geometry-1215`，工作树 `/home/u20/.codex/worktrees/field-geometry-1215/single-object-tracking`。
+上一版 `1101cf1b95dbc83e47adef921bcf193486c797a3`，结果随本记录提交，提交号见下述 `$A/commit.txt`
+及 `git log -1 -- docs/evaluation/rk3588-field-recovery-20261215.md`。
+[现场回放、控制条件、验证结果及未解决问题](../evaluation/rk3588-field-recovery-20261215.md)。
+
+### 输入与证据
+
+沿用上一节同一报告压缩包、解包目录、六段录屏、两版设备记录、主机模型、配置和 x86 ONNX 临时桥接。
+`P=/home/u20/single-object-tracking/artifacts/field-review-20261215`，`A=$P/followup`。
+`$P/host-inputs.sha256` 和 `$P/video.sha256` 已重新验证，设备输入清单仍为 `$P/field-{14,15}-inputs.sha256`。
+视频源 `/home/u20/single-object-tracking/data/occ_video_1/1.mp4` 的 SHA-256 为
+`eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`。
+标注和状态清单的精确路径及哈希见 `$A/visibility.csv`。八段常规回归的输入及命令见
+`/home/u20/single-object-tracking/artifacts/seq24-continuity-20261214/v5/*/run.json`
+和 `$A/guard/standard/*/result.json`，对照结果来自 `$P/compare-v4`。
+其余两版各 38 次回放的输入、程序 SHA-256、环境和命令在 `$A/{old,guard}/*/run.json`。
+裁剪微测使用种子 999 的固定随机图，输入窗口见 `$A/pad.csv`。
+
+以下 SHA-256 的路径相对 `$A`。所有主机模型的绝对路径与逐文件 SHA-256 见上节及 `../host-inputs.sha256`。
+主机对照程序 `/tmp/nt-1215-field-build/parity/replay` 与 `../host/candidate` 已核对一致。
+
+```text
+28c9ddf5e9961c57d0dea0f4ef909bddb9bf54ab5bed31448fe503e644b8c369  evidence.sha256
+e118d0918b12d0a9374afb0a44193d3838024b91e129d727eb2fd7a21abd1ecc  binaries.sha256
+a4689a80bef7e9f1de07ac24f1edc5d162ddec4e4f8fc119ffc8f8eaaec841f3  ../host/candidate
+c4b7e6445f0b60d7a39673a9093d4c9b519965c5edb870229c726f2f7eabc364  guard/replay
+988b70a47f17098ad612619a468a1e899d4059413f297d8ecb3b2dde6e165c76  proxy-old
+e2f657612fce4ac9a97667b20ec2eba8731fc3f58797ec7d077e4b6185e6f3b9  proxy-guard
+39b20c12bd201e68860ac6a85519fbc715e134ea59011a1934e26e76d64458da  pad_bench
+11d45ef1563a4ed1f2a0baddb73c8b85420d288ff8ebbaf88d22f9e1919e6cf1  guard-comparison.mp4
+```
+
+### 主机验证
+
+以下为工作树中执行的主要命令。构建目录 `B=/tmp/nt-1215-followup`，主机桥接单独链接，保留上一版临时模型目录 `/tmp/nt-1215-field-build/parity/models`。先前使用 `fresh` 重编译桥接和 NanoTrack，最后一次仅修改控制器及单测后重新构建静态库并链接。临时实验脚本和大文件均留在证据目录。
+
+```bash
+R=/home/u20/single-object-tracking
+N=rk3566/nanotrack_v3
+B=/tmp/nt-1215-followup
+P=$R/artifacts/field-review-20261215
+A=$P/followup
+PY=$R/.venvs/rknn-convert/bin/python
+sha256sum --quiet -c "$P/host-inputs.sha256"
+sha256sum --quiet -c "$P/video.sha256"
+cmake -S "$N" -B "$B" -DBUILD_TESTING=ON -DENABLE_RKNN_RUNTIME=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$B" -j4
+ctest --test-dir "$B" --output-on-failure
+bash "$A/compile.sh" pad fresh
+bash "$A/compile.sh" guard ""
+python3 -B "$A/times.py"
+python3 -B "$A/pad.py"
+"$PY" -B "$A/field_proxy.py"
+g++ -O2 -std=c++17 -I"$N/include" $(pkg-config --cflags opencv4) "$A/proxy.cpp" "$B/libnanotrack_controller_support.a" "$B/libnanotrack_math.a" $(pkg-config --libs opencv4) -lpthread -o "$A/proxy-guard"
+"$A/proxy-guard" "$N/config/visible-guarded-tracking.conf" "$A"
+g++ -O3 -std=c++17 -I"$N/include" $(pkg-config --cflags opencv4) "$A/pad_bench.cpp" $(pkg-config --libs opencv4) -o "$A/pad_bench"
+"$A/pad_bench" "$A/pad.csv" > "$A/bench.csv"
+export BIN="$A/guard/replay" T="$A/guard/standard"
+printf '%s\n' seq1-edge seq2 seq4 seq5 seq6 seq7 car_001-edge car_004-edge | xargs -P 3 -n 1 python3 "$A/ab.py"
+"$PY" -B "$A/runs.py" guard
+"$PY" -B "$A/occ.py" guard
+"$PY" -B "$A/longer.py"
+"$PY" -B "$A/cycles.py" guard
+"$PY" -B "$A/extended.py"
+cd "$A"
+"$PY" -B metrics.py
+"$PY" -B video_guard.py
+./pad_bench pad.csv > bench-solo.csv
+"$PY" -B check.py
+sha256sum --quiet -c binaries.sha256
+sha256sum --quiet -c evidence.sha256
+```
+
+`tests-guard.log` 26/26 通过，`guard.standard` 八段 11,632 帧非计时字段一致。
+`metrics.log` 十车关闭检测器的可见帧 IoU 按车等权从 0.7356 提至 0.7880。
+`check.log` 六个长遮挡返回的试用提交从一组增至六组，六个离场或替换构造片段的离场后接受帧从 186 降至 0。
+两轮各 807 个窗口裁剪逐字节一致。编译仍有基线已存在的 `carrier` 可选框可能未初始化警告。
+`proxy-{old,guard}.log` 记录三组录屏局部与原始观测拼合的近似重放。
+
+### Handoff
+
+控制器与图像裁剪候选仅在本分支。未更改控制授权、设备配置、模型或推理平台，未合并主分支、交叉编译、部署或进行吊舱验收。
+仍有 003、004 等未知类别目标未能恢复，室内误分类及横移滞后未定因。后续交由协调方确认候选及输入身份后，优先由人工对照屋顶、摄像头标志、货车和大范围越界搜索。

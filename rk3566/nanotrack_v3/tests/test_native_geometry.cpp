@@ -12,6 +12,32 @@ namespace {
 void check(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
+void test_crop_window() {
+  // Use row padding so a crop cannot assume that width * 3 is the stride.
+  std::vector<unsigned char> buffer(160 * 512);
+  cv::Mat image(160, 161, CV_8UC3, buffer.data(), 512);
+  cv::RNG rng(42);
+  rng.fill(image, cv::RNG::UNIFORM, 0, 256);
+  const cv::Scalar color(23.9, 54.2, 145.7);
+  cv::Mat full;
+  cv::copyMakeBorder(image, full, 500, 500, 500, 500, cv::BORDER_CONSTANT, color);
+  for (int size : {32, 127, 160, 255, 417}) {
+    for (int x : {-170, -1, 0, 17, 154}) {
+      for (int y : {-96, 0, 42, 130}) {
+        for (int output : {127, 255}) {
+          const auto roi = full(cv::Rect(x + 500, y + 500, size, size));
+          cv::Mat expected;
+          cv::resize(roi, expected, cv::Size(output, output));
+          const auto patch = nanotrack::precise::crop_window(image, x, y, size, output, color);
+          check(patch.isContinuous() && patch.datastart != image.datastart &&
+                    cv::norm(patch, expected, cv::NORM_INF) == 0,
+                "crop-only padding must preserve every model input byte");
+        }
+      }
+    }
+  }
+}
+
 void test_edge_prediction() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -427,6 +453,7 @@ void test_appearance_history() {
 }  // namespace
 
 int main() {
+  test_crop_window();
   test_appearance_history();
   test_edge_prediction();
   test_verification_crop();

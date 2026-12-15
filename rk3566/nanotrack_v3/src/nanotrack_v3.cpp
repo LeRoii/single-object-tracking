@@ -105,35 +105,9 @@ cv::Mat NanoTrackV3::crop(const cv::Mat& frame, float center_x, float center_y,
                           int output_size, int original_size,
                           const cv::Scalar& padding_color) const {
   const float half = (original_size + 1.0F) / 2.0F;
-  int xmin = static_cast<int>(std::floor(center_x - half + 0.5F));
-  int ymin = static_cast<int>(std::floor(center_y - half + 0.5F));
-  int xmax = xmin + original_size - 1;
-  int ymax = ymin + original_size - 1;
-  const int left = std::max(0, -xmin);
-  const int top = std::max(0, -ymin);
-  const int right = std::max(0, xmax - frame.cols + 1);
-  const int bottom = std::max(0, ymax - frame.rows + 1);
-  xmin += left;
-  xmax += left;
-  ymin += top;
-  ymax += top;
-
-  cv::Mat padded;
-  if (left || top || right || bottom) {
-    cv::copyMakeBorder(frame, padded, top, bottom, left, right,
-                       cv::BORDER_CONSTANT, padding_color);
-  } else {
-    padded = frame;
-  }
-  cv::Mat patch = padded(cv::Rect(xmin, ymin, xmax - xmin + 1, ymax - ymin + 1));
-  if (patch.cols != output_size || patch.rows != output_size) {
-    cv::resize(patch, patch, cv::Size(output_size, output_size), 0, 0,
-               cv::INTER_LINEAR);
-  } else {
-    patch = patch.clone();
-  }
-  if (!patch.isContinuous()) patch = patch.clone();
-  return patch;
+  const int xmin = static_cast<int>(std::floor(center_x - half + 0.5F));
+  const int ymin = static_cast<int>(std::floor(center_y - half + 0.5F));
+  return precise::crop_window(frame, xmin, ymin, original_size, output_size, padding_color);
 }
 
 void NanoTrackV3::initialize(const cv::Mat& frame, const BBox& bbox) {

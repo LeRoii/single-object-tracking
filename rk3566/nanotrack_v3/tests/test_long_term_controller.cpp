@@ -5058,11 +5058,42 @@ void test_corroborated_probe_scale_is_independent_of_candidate_origin() {
   }
 }
 
+void test_unknown_assisted_search_rechecks_motion_center() {
+  using namespace nanotrack;
+  for (int variant = 0; variant < 4; ++variant) {
+    ControllerConfig config;
+    config.motion_search_enabled = true;
+    config.guarded_visual_tracking_enabled = variant != 1;
+    config.unknown_response_grace_ms = variant == 2 ? 0 : 1500;
+    config.local_recovery_ms = 1000;
+    config.search_probe_interval_ms = 100;
+    config.search_local_initial = 2;
+    config.search_assisted = 4;
+    ResolvedControllerFixture controller(config);
+    controller.initialize({100, 80, 20, 20}, 0, 0, {400, 300}, variant == 3
+        ? make_fixed_target_class(2, true) : make_unknown_target_class(TargetClassReason::kNoMatch));
+    reject_frame(controller, 1, 40);
+    for (int i = 1; i <= 18; ++i) {
+      const auto plan = controller.begin_frame(i + 1, 40 + i * 100, false);
+      if (i >= 10) {
+        const bool revisit = variant == 0 && (i == 13 || i == 17);
+        expect_true(plan.search_scale == (revisit ? 2.F : 4.F),
+                    "only guarded unclassified losses revisit the smaller motion crop");
+      }
+      const auto output = controller.finish_frame(plan, {}, std::nullopt);
+      expect_true(!output.accepted && !output.reacquired,
+                  "a search scale change supplies no evidence of recovery");
+    }
+  }
+}
+
 void test_paired_tracker_probe_uses_local_crop_without_detector_authority() {
   using namespace nanotrack;
-  for (int variant=0;variant<12;++variant) {
+  for (int variant=0;variant<16;++variant) {
     ControllerConfig config;
     config.motion_search_enabled=true;
+    config.guarded_visual_tracking_enabled = variant >= 12;
+    config.unknown_response_grace_ms = variant == 15 ? 0 : 1500;
     config.search_reacquisition_min_age_ms=0;
     config.detector_target_mode=variant==2?DetectorTargetMode::kSubtarget:DetectorTargetMode::kFullObject;
     config.detector_search_scale=1.5F;
@@ -5070,25 +5101,27 @@ void test_paired_tracker_probe_uses_local_crop_without_detector_authority() {
     config.recovery_requires_detector_support=true;
     ResolvedControllerFixture controller(config);
     const BBox initial{variant==8?2.F:100.F,80,20,20};
-    controller.initialize(initial,0,0,{400,300},variant==1
+    controller.initialize(initial,0,0,{400,300},(variant==1 || variant>=12)
         ?make_unknown_target_class(TargetClassReason::kNoMatch):make_fixed_target_class(2,true));
     reject_frame(controller,1,40);
     auto plan=controller.begin_frame(2,80,false);
-    const BBox box{variant==8?0.F:variant==5?140.F:105.F,80,20,20};
+    const BBox box{variant==8?0.F:(variant==5 || variant==13)?140.F:105.F,80,20,20};
     controller.recovery_candidates_.observe(RecoveryCandidateSource::kRecent,box,
         0.F,std::nullopt,std::nullopt,variant!=7);
     if (variant!=3) controller.recovery_candidates_.observe(RecoveryCandidateSource::kSafe,
         variant==4?BBox{115,80,20,20}:box);
-    if (variant==9) controller.recovery_candidates_.mark_identity_conflict();
+    if (variant==9 || variant==14) controller.recovery_candidates_.mark_identity_conflict();
     if (variant==10) controller.recovery_candidates_.observe(
         RecoveryCandidateSource::kDetector,{155,80,20,20},.9F,80,2,false);
     controller.finish_frame(plan,{},std::nullopt);
     const auto frame=variant==6?4U:3U;
     plan=controller.begin_frame(frame,variant==11?500:120,false);
-    expect_true(plan.recovery_paired_tracker_probe==(variant==0),
+    expect_true(plan.recovery_paired_tracker_probe==(variant==0 || variant==12),
                 "paired tracker crop eligibility is explicit in the frame plan");
     expect_true((plan.search_scale==1.5F)==(variant==0),
                 "only a unique adjacent verified pair near motion uses local tracker verification");
+    expect_true((plan.search_scale==1.F)==(variant==12),
+                "guarded unknown checks the unique near candidate at tracking scale");
     expect_true(!plan.observation_valid && plan.control_source!=ControlSource::kObservation,
                 "local tracker crop is not an accepted observation");
     if (variant==0) {
@@ -7206,6 +7239,7 @@ int main() {
   test_recovery_probation_cannot_learn_persistent_head_disagreement();
   test_clipped_tracking_does_not_lower_response_reference();
   test_corroborated_probe_scale_is_independent_of_candidate_origin();
+  test_unknown_assisted_search_rechecks_motion_center();
   test_paired_tracker_probe_uses_local_crop_without_detector_authority();
   test_supported_probe_keeps_local_crop_after_detector_expiry();
   test_recovery_probe_does_not_amplify_provisional_scale();

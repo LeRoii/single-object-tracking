@@ -8,6 +8,7 @@
 #include "long_term_controller.hpp"
 #include "short_term_tracker.hpp"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <optional>
@@ -297,6 +298,20 @@ class LongTermRuntime {
   int guard_hits_ = 0;
   bool guard_stream_active_ = false;
   std::optional<std::int64_t> appearance_hold_ms_;
+  // Independent of the tracker's templates. Only committed, clean frames
+  // can enter this small history. No image storage survives a callback.
+  struct AppearanceReference {
+    std::array<float, 16> luma{};
+    std::array<float, 3> color{};
+    float contrast = 0;
+  };
+  static std::optional<AppearanceReference> sample_appearance(
+      const ImageView& image, const BBox& box) noexcept;
+  bool contradicts_history(const AppearanceReference& candidate, bool prolonged) const noexcept;
+  std::array<AppearanceReference, 4> unknown_history_{};
+  std::size_t unknown_history_count_ = 0;
+  std::size_t unknown_history_next_ = 0;
+  std::int64_t unknown_history_ms_ = 0;
   bool guard_protection_active_ = false;
   int guarded_visual_misses_ = 0;
   TrackingPhase previous_output_phase_ = TrackingPhase::kInvalid;

@@ -1413,6 +1413,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "VISUAL_PROBE_DEFERRED_PENDING_DETECTOR";
   }
+  if (result.plan.unknown_appearance_mismatch) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "UNKNOWN_APPEARANCE_MISMATCH";
+  }
   if (result.plan.recovery_paired_tracker_probe) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PAIRED_TRACKER_PROBE";

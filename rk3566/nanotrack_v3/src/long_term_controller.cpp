@@ -526,10 +526,13 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
        search_reacquisition_eligible(timestamp_ms));
   const RecoveryCandidate* probe = can_plan_probe ? recovery_candidates_.select_probe() : nullptr;
   bool detector_anchored_probe = false;
+  const bool guarded_unknown = target_class_.status == TargetClassStatus::kUnknown &&
+      config_.guarded_visual_tracking_enabled && config_.unknown_response_grace_ms > 0 &&
+      config_.motion_search_enabled;
   const bool paired_tracker_probe = [&] {
     if (!probe || probe->subtarget_carrier || probe->has_detector_supported_hit() ||
         probe->key.source == RecoveryCandidateSource::kDetector ||
-        target_class_.status == TargetClassStatus::kUnknown ||
+        (target_class_.status == TargetClassStatus::kUnknown && !guarded_unknown) ||
         config_.detector_target_mode != DetectorTargetMode::kFullObject ||
         recovery_candidates_.size() != 1 || recovery_candidates_.detector_count() != 0 ||
         recovery_candidates_.conflicted() || probe->hits() == 0) return false;
@@ -709,6 +712,23 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
                           plan.recovery_paired_tracker_probe
                           ? config_.detector_search_scale
                           : search_scale_for(mode_, timestamp_ms);
+  // For an unclassified target there is no detector box to correct a
+  // large-search bias. Test the localized hypothesis at tracking scale
+  // before staging it. The two heads may be aliases, so retain every
+  // independent frame and identity requirement.
+  if (guarded_unknown && plan.recovery_paired_tracker_probe) {
+    plan.search_scale = 1.0F;
+  } else if (guarded_unknown && mode_ == TrackingMode::kAssistedRecovery &&
+             loss_start_ms_ && !probe && source == HypothesisSource::kMotion &&
+             config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+             !recovery_candidates_.conflicted()) {
+    // A permanently enlarged search can shrink the target below a useful
+    // size on the feature map. Revisit the motion center for one short
+    // interval out of four, never interrupting a live verification.
+    const auto assisted_ms = timestamp_ms - *loss_start_ms_ - config_.local_recovery_ms;
+    if ((assisted_ms / config_.search_probe_interval_ms) % 4 == 3)
+      plan.search_scale = std::min(plan.search_scale, config_.search_local_initial);
+  }
   plan.hypothesis_source = source;
   plan.detector_target_mode = config_.detector_target_mode;
   if (probe) {
@@ -1908,15 +1928,16 @@ LongTermController::RecentDisposition LongTermController::assess_unknown_grace(
   // The other response measures and box continuity corroborate an isolated
   // peak-margin fluctuation. A second reliable head may veto disagreement;
   // a reused Recent head does not provide independent identity evidence.
-  const bool safe_conflict = safe && safe->quality == QualityLevel::kReliable &&
-      bbox_iou(safe->observation.bbox, observation.bbox) <
-          config_.template_agreement_iou;
+  const bool safe_conflict = plan.unknown_appearance_mismatch ||
+      (safe && safe->quality == QualityLevel::kReliable &&
+       bbox_iou(safe->observation.bbox, observation.bbox) <
+           config_.template_agreement_iou);
   // Recovery uses the same DISTINCT metric vote as entry, with the existing
   // continuous recovery duration. Any failed metric still prohibits learning.
   const bool reliable = output.unknown_response_vote_enabled
       ? output.unknown_failed_metric_count <
             config_.unknown_suspect_min_failed_metrics && !safe_conflict
-      : strict_reliable;
+      : strict_reliable && !plan.unknown_appearance_mismatch;
   // Search location evidence is separate from reliable response evidence.
   // Hard gates above already passed; require continuous geometric agreement,
   // but do not require recovery-level scores merely to choose where to search.
@@ -2279,6 +2300,16 @@ LongTermController::confirm_recovery_candidate(
     const std::optional<EvaluatedObservation>& recent,
     const std::optional<EvaluatedObservation>& safe,
     ControllerOutput& output) {
+  if (plan.unknown_appearance_mismatch &&
+      target_class_.status == TargetClassStatus::kUnknown) {
+    // Neither alias may advance confirmation or keep the next crop
+    // locked on a contradictory candidate.
+    recovery_candidates_.clear();
+    early_verification_.reset();
+    output.search_hint.reset();
+    output.recovery_reason = "UNKNOWN_APPEARANCE_MISMATCH";
+    return std::nullopt;
+  }
   if (search_reacquisition_eligible(plan.timestamp_ms)) {
     early_verification_.reset();
     return verify_recovery_candidate(recovery_candidates_, plan, recent, safe, output);

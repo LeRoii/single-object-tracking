@@ -27,6 +27,7 @@ void expect_true(bool condition, const std::string& message) {
 
 class FakeTracker final : public nanotrack::ShortTermTracker {
  public:
+  bool reuse_safe = false;
   bool guarded_visual = false;
   int visual_completions = 0;
   void configure_visual_tracking(const nanotrack::ControllerConfig& config) override {
@@ -57,6 +58,10 @@ class FakeTracker final : public nanotrack::ShortTermTracker {
     ++search_token;
     heads = {true, plan.template_run_mode == nanotrack::TemplateRunMode::kRecentAndSafe,
              plan.template_run_mode == nanotrack::TemplateRunMode::kStagedAndRecent, false};
+    if (reuse_safe && heads.safe) {
+      heads.safe = false;
+      heads.safe_reused_recent = true;
+    }
     if (observation_override) return *observation_override;
     if (!emit_reliable && !emit_weak) return {};
     const nanotrack::ResponseMetrics metrics = emit_weak
@@ -4743,7 +4748,108 @@ void test_failed_acceptance_preserves_search_wait_credit() {
   }
 }
 
+void test_guarded_unknown_appearance() {
+  using namespace nanotrack;
+  enum Scenario { Blank, Replacement, Inverted, Brighter, Independent, Reset,
+                  Sparse, LowContrast, Grace, Disabled, Known, Compatible };
+  for (int scenario = Blank; scenario <= Compatible; ++scenario) {
+    ControllerConfig config;
+    config.guarded_visual_tracking_enabled = scenario != Disabled;
+    config.motion_search_enabled = true;
+    config.search_reacquisition_min_age_ms = 0;
+    config.recovery_confirmation_required = 3;
+    config.unknown_response_grace_ms = 300;
+    config.unknown_response_recovery_ms = 60;
+    config.unknown_suspect_min_failed_metrics = 3;
+    config.recent_update_interval_ms = 5000;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    tracker.reuse_safe = scenario != Independent;
+    NullDetectorAdapter detector;
+    LongTermRuntime runtime(config, tracker, detector,
+                            {scenario == Known ? 2 : -1, 9, {}});
+    const BBox box{80, 64, 32, 32};
+    tracker.reliable_bbox = tracker.weak_bbox = box;
+    constexpr int stride = 200 * 3 + 16;
+    std::vector<std::uint8_t> data(stride * 160, 0);
+    const ImageView image{data.data(), 200, 160, stride, 3};
+    const auto paint = [&](int left, int right) {
+      for (int y = 64; y < 96; ++y)
+        for (int x = 80; x < 112; ++x)
+          std::fill_n(data.data() + stride * y + 3 * x, 3, x < 96 ? left : right);
+    };
+    paint(30, scenario == LowContrast ? 32 : 130);
+    runtime.initialize(image, box, 0, 0);
+    for (int i = 1; i <= 4; ++i) {
+      if (scenario == Compatible && i == 2) paint(230, 150);
+      else paint(30, scenario == LowContrast ? 32 : 130);
+      const auto r = runtime.process_frame(image, i, i * (scenario == Sparse ? 30 : 150));
+      expect_true(r.output.accepted && !r.plan.unknown_appearance_mismatch,
+                  "ordinary tracking never vetoed by history");
+    }
+    if (scenario == Reset) runtime.initialize(image, box, 4, 600);
+    const auto step = [&](int i) {
+      return runtime.process_frame(image, i, (scenario == Sparse ? 120 : 600) + (i - 4) * 40);
+    };
+    if (scenario == Grace) {
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {5, 640, box, {.90F, .8F, 3, 4, .02F}, TemplateKind::kRecent, 5}};
+      expect_true(step(5).output.unknown_grace_active, "three weak metrics start grace");
+      tracker.observation_override.reset();
+      paint(108, 108);
+      for (int i = 6; i <= 9; ++i) {
+        const auto r = step(i);
+        expect_true(r.plan.unknown_appearance_mismatch && r.output.unknown_grace_active &&
+                        !r.output.accepted && r.output.unknown_grace_reliable_ms == 0,
+                    "a reliable alias on blank background cannot clear grace");
+      }
+      paint(30, 130);
+      step(10);
+      step(11);
+      expect_true(step(12).output.accepted, "matching views can clear grace normally");
+      continue;
+    }
+    tracker.emit_weak = true;
+    const auto lost = step(5);
+    tracker.emit_weak = false;
+    expect_true(lost.output.tracking_phase == TrackingPhase::kSearching,
+                "hard rejection still starts search");
+    if (scenario == Inverted) {
+      tracker.emit_reliable = false;
+      for (int i = 6; i < 14; ++i) step(i);
+      tracker.emit_reliable = true;
+    }
+    const int first = scenario == Inverted ? 14 : 6;
+    if (scenario == Blank) {
+      expect_true(step(6).output.recovery_confirmation_hits == 1,
+                  "first compatible candidate starts confirmation");
+    }
+    if (scenario == Replacement || scenario == Compatible) paint(230, 150);
+    else if (scenario == Inverted) paint(130, 30);
+    else if (scenario == Brighter) paint(120, 220);
+    else paint(108, 108);
+    const int next = first + (scenario == Blank);
+    const auto r = step(next);
+    const bool veto = scenario == Blank || scenario == Replacement || scenario == Inverted;
+    expect_true(r.plan.unknown_appearance_mismatch == veto,
+                "history veto eligibility for scenario " + std::to_string(scenario));
+    if (!veto) continue;
+    expect_true(!r.output.accepted && !r.output.reacquired && !r.output.search_hint &&
+                    std::string(r.output.recovery_reason) == "UNKNOWN_APPEARANCE_MISMATCH",
+                "contradictory aliases cannot maintain a search candidate");
+    paint(30, 130);
+    for (int j = 1; j <= 3; ++j) {
+      const auto recovered = step(next + j);
+      expect_true(!recovered.plan.unknown_appearance_mismatch &&
+                      recovered.output.reacquired == (j == 3),
+                  "true return needs three new hits following a contradictory view");
+    }
+  }
+}
+
+
 int main() {
+  test_guarded_unknown_appearance();
   {
     using nanotrack::BBox;
     const auto center = nanotrack::detector_crop_roi(BBox{600, 300, 80, 60}, 1280, 720);

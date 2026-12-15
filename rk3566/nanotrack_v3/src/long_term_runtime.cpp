@@ -203,6 +203,57 @@ LongTermRuntime::LongTermRuntime(const ControllerConfig& config,
       visual_suspect_max_center_px_(config.visual_suspect_max_center_px),
       visual_suspect_consecutive_frames_(config.visual_suspect_consecutive_frames) {}
 
+std::optional<LongTermRuntime::AppearanceReference> LongTermRuntime::sample_appearance(
+    const ImageView& image, const BBox& box) noexcept {
+  // A clipped or tiny sample is not evidence of a different identity.
+  if (!(box.width >= 16 && box.height >= 16 && box.x > 1 && box.y > 1 &&
+        box.x + box.width < image.width - 1 && box.y + box.height < image.height - 1))
+    return std::nullopt;
+  AppearanceReference ref;
+  for (int y = 0; y < 16; ++y) {
+    const int iy = static_cast<int>(box.y + (y + 0.5F) * box.height / 16);
+    const auto* row = image.data + static_cast<std::size_t>(iy) * image.stride_bytes;
+    for (int x = 0; x < 16; ++x) {
+      const int ix = static_cast<int>(box.x + (x + 0.5F) * box.width / 16);
+      const auto* pixel = row + 3 * ix;
+      for (int c = 0; c < 3; ++c) ref.color[c] += pixel[c] / 256.0F;
+      ref.luma[4 * (y / 4) + x / 4] += (pixel[0] + pixel[1] + pixel[2]) / 48.0F;
+    }
+  }
+  const float mean = (ref.color[0] + ref.color[1] + ref.color[2]) / 3;
+  for (auto& tile : ref.luma) {
+    tile -= mean;
+    ref.contrast += tile * tile;
+  }
+  ref.contrast = std::sqrt(ref.contrast / ref.luma.size());
+  return ref;
+}
+
+bool LongTermRuntime::contradicts_history(
+    const AppearanceReference& candidate, bool prolonged) const noexcept {
+  if (unknown_history_count_ < 3) return false;
+  // A single compatible view is enough to leave recovery to NanoTrack.
+  for (std::size_t i = 0; i < unknown_history_count_; ++i) {
+    const auto& ref = unknown_history_[i];
+    if (ref.contrast < 12.0F) return false;
+    if (candidate.contrast <= 3.0F) continue;
+    float dot = 0, error = 0, color = 0;
+    for (std::size_t j = 0; j < ref.luma.size(); ++j) {
+      dot += ref.luma[j] * candidate.luma[j];
+      error += std::fabs(ref.luma[j] - candidate.luma[j]);
+    }
+    for (int c = 0; c < 3; ++c)
+      color += std::fabs(ref.color[c] - candidate.color[c]);
+    // Ignore brightness changes that preserve the spatial pattern.
+    const bool color_change = color >= 3 * 64.0F &&
+        dot < 0.5F * ref.luma.size() * ref.contrast * candidate.contrast;
+    const bool reversed_pattern = prolonged && candidate.contrast >= 12.0F &&
+        dot < 0 && error >= 32.0F * ref.luma.size();
+    if (!color_change && !reversed_pattern) return false;
+  }
+  return true;
+}
+
 void LongTermRuntime::validate_image(const ImageView& image) {
   if (image.data == nullptr || image.width <= 0 || image.height <= 0 ||
       image.channels != 3 ||
@@ -380,6 +431,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   guarded_visual_misses_ = 0;
   previous_output_phase_ = TrackingPhase::kTracking;
   last_initialization_ = result;
+  unknown_history_count_ = unknown_history_next_ = 0;
   initialization_seed_pending_ = result.detector_aligned_seed;
   initialized_ = true;
   return result;
@@ -1828,6 +1880,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.identity_excluded_detections = count - candidates.size();
     }
   }
+  const bool guarded_unknown = guard_config.guarded_visual_tracking_enabled &&
+      guard_config.unknown_response_grace_ms > 0 &&
+      result.target_class.status == TargetClassStatus::kUnknown;
+  if (guarded_unknown && result.template_heads.safe_reused_recent &&
+      recent != result.observations.end() && unknown_history_count_ >= 3 &&
+      (controller_.unknown_grace_since_ms_ || controller_.loss_start_ms_)) {
+    const auto sample = sample_appearance(image, recent->bbox);
+    const bool prolonged = controller_.unaccepted_since_ms_ &&
+        timestamp_ms - *controller_.unaccepted_since_ms_ >= guard_config.unknown_response_grace_ms;
+    result.plan.unknown_appearance_mismatch = sample && contradicts_history(*sample, prolonged);
+  }
   result.output =
       controller_.finish_frame(result.plan, recovery_observations, recovery_batch);
   result.detector_verified_scale_applied =
@@ -2736,6 +2799,23 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.output.control_valid = false;
     result.output.motion_control_authorized = false;
     result.output.control_source = ControlSource::kNone;
+  }
+  // Do not let a speculative template, a response dip or an interrupted
+  // application replace the last good appearance. Space views in time.
+  if (guarded_unknown && result.output.accepted && !result.output.reacquired &&
+      result.output.tracking_phase == TrackingPhase::kTracking &&
+      result.output.accepted_observation_path == AcceptedObservationPath::kDirect &&
+      result.output.quality == QualityLevel::kReliable && !result.output.unknown_learning_paused &&
+      result.output.selected_template == TemplateKind::kRecent &&
+      !controller_.recent_probation_ && !controller_.recovery_probation_ &&
+      !result.output.template_transition &&
+      (!unknown_history_count_ || timestamp_ms - unknown_history_ms_ >= 150)) {
+    if (const auto ref = sample_appearance(image, result.output.tracking_bbox)) {
+      unknown_history_[unknown_history_next_] = *ref;
+      unknown_history_next_ = (unknown_history_next_ + 1) % unknown_history_.size();
+      unknown_history_count_ = std::min(unknown_history_count_ + 1, unknown_history_.size());
+      unknown_history_ms_ = timestamp_ms;
+    }
   }
   completed = true;
   if (controller_.config().guarded_visual_tracking_enabled)

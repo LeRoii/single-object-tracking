@@ -39,37 +39,43 @@ inline int python_round(double value) {
   return static_cast<int>(std::nearbyint(value));
 }
 
-inline cv::Mat crop(const cv::Mat& frame, double cx, double cy, int output_size,
-             int original_size, const cv::Scalar& channel_average) {
-  const double half = (original_size + 1.0) / 2.0;
-  int xmin = static_cast<int>(std::floor(cx - half + 0.5));
-  int ymin = static_cast<int>(std::floor(cy - half + 0.5));
-  const int xmax = xmin + original_size - 1;
-  const int ymax = ymin + original_size - 1;
-  const int left = std::max(0, -xmin);
-  const int top = std::max(0, -ymin);
-  const int right = std::max(0, xmax - frame.cols + 1);
-  const int bottom = std::max(0, ymax - frame.rows + 1);
-  cv::Mat padded;
-  if (left || top || right || bottom) {
-    cv::Scalar truncated;
-    for (int channel = 0; channel < 3; ++channel) {
-      truncated[channel] = static_cast<std::uint8_t>(channel_average[channel]);
-    }
-    cv::copyMakeBorder(frame, padded, top, bottom, left, right,
-                       cv::BORDER_CONSTANT, truncated);
+// Both geometry paths use the same integer window, but have different
+// position rounding and border color rules. Keep the full image out of the
+// temporary allocation even if a single pixel crosses the boundary.
+inline cv::Mat crop_window(const cv::Mat& frame, int x, int y, int size,
+                           int output_size, const cv::Scalar& border) {
+  const cv::Rect window(x, y, size, size);
+  const cv::Rect visible = window & cv::Rect(0, 0, frame.cols, frame.rows);
+  cv::Mat patch;
+  if (visible.empty()) {
+    patch = cv::Mat(size, size, frame.type(), border);
+  } else if (visible == window) {
+    patch = frame(window);
   } else {
-    padded = frame;
+    const int top = visible.y - y;
+    const int left = visible.x - x;
+    cv::copyMakeBorder(frame(visible), patch, top, size - top - visible.height,
+                       left, size - left - visible.width, cv::BORDER_CONSTANT, border);
   }
-  cv::Mat patch = padded(cv::Rect(xmin + left, ymin + top,
-                                  original_size, original_size));
-  if (original_size != output_size) {
-    cv::resize(patch, patch, cv::Size(output_size, output_size));
-  } else {
+  if (size != output_size) {
+    cv::resize(patch, patch, cv::Size(output_size, output_size), 0, 0, cv::INTER_LINEAR);
+  } else if (visible == window) {
     patch = patch.clone();
   }
   if (!patch.isContinuous()) patch = patch.clone();
   return patch;
+}
+
+inline cv::Mat crop(const cv::Mat& frame, double cx, double cy, int output_size,
+                    int original_size, const cv::Scalar& channel_average) {
+  const double half = (original_size + 1.0) / 2.0;
+  const int xmin = static_cast<int>(std::floor(cx - half + 0.5));
+  const int ymin = static_cast<int>(std::floor(cy - half + 0.5));
+  cv::Scalar truncated;
+  for (int channel = 0; channel < 3; ++channel) {
+    truncated[channel] = static_cast<std::uint8_t>(channel_average[channel]);
+  }
+  return crop_window(frame, xmin, ymin, original_size, output_size, truncated);
 }
 
 inline Observation decode(const std::vector<float>& cls, const std::vector<float>& loc,
