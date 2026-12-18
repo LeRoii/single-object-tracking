@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T14:07:32+08:00 · 拆分候选和初始化门槛的压力测试与十车浮点参考
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `93145b9520daa9bc2e1b38f9105a9c9eb2cc3a58`。本条提交用 `git log -1 --format=%H -S '拆分候选和初始化门槛的压力测试与十车浮点参考' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.sensitivity` 对 `A/unmasked` 和同后端的九类映射基线运行。`cd "$A" && sha256sum sensitivity/*.json > sensitivity-screen.sha256` 的首批 8 份报告清单 SHA-256 `1d03b57b826675dc02227146ad5e1c4b0b270ef4a66bbca4b775894e391a6b40`，包括四个 ONNX 对照和两种 n 的 FP16、INT8 工具模拟。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 为 151 passed，1 skipped。
+- `A/sensitivity/yolo11s_screen_r1-640.json`（`746020f4a67b623715bffe1db54927c582214cdef3adaf87fd795c2596c3dc2d`）在人员候选 0.25→0.15 时人员召回 64.14%→69.24%，每百 ROI 误报 230.8→307.7。另行保留候选 0.25 且三类确认门槛 0.50→0.65，模拟点选正确/错误采用从 796/99 变为 717/63。默认门槛逐个剔除有对应类的单个父视频，人员召回增益在 9.23–12.78 个百分点，骑行者 35.78–47.94，车辆 2.92–5.87。骑行者最大单个来源占 33.71%，人工复核仍是必要条件。
+- 对原九分类模型另执行 `road3.baseline --vehicle "$A/vehicle-v1"`。`A/rknn/legacy-vehicles/host-rebuilt-legacy.rknn` SHA-256 `06ddaa364ea34b3286a1475fb5d9a033d98002dfff2dfa34f5f8aac1d637ea33`，同目录 `host-rebuild.json` `aedd2ee56d0b1da88fea30895f7f2b50143f1f69325814dbf9fbfbf6d73e1ea8`，`vehicle/report.json` `10165eced329bd58e506234f3741c780dd21a8e85b6d0a00e9c6bae271060984`。2,710 帧中可测 2,491，命中 2,447，平均最佳 IoU 0.8907。重建图内存模拟，文件与原归档二进制不同。
+
+### Handoff
+
+没有调整任何阈值。等人工标定与冻结复核，暂不能确认误重捕和端侧速度。继续主机训练和候选验证，不更新公共契约。
+
 ## 2026-12-18T14:03:19+08:00 · 实际初始化选择核对及 YOLO11s 512 输入对照
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

@@ -366,3 +366,22 @@ done
 ```
 
 `cpp.UNIQUE_SAME_FRAME_CLICK` 同时包含正确与错误采用，需配合 `python.seed_correct` 和 `python.seed_wrong`。`NO_ESTABLISHED_MATCH` 表示未确认类别或类别歧义，`WEAK_OR_OFF_CLICK_MATCH` 还涵盖 IoU 不足，不能笼统归为漏检。
+
+## 自动标签敏感性诊断
+
+`road3.sensitivity` 只接受 `unmasked` 自动标签及同一后端的已核对默认报告。预设门槛分成两组。第一组只变候选门槛，按人、骑行者、车辆分别为 0.25/0.25/0.25、0.20/0.25/0.25、0.15/0.25/0.25、0.20/0.20/0.25。第二组保持默认候选门槛，对三类使用相同的初始化确认阈值 0.50、0.60、0.65、0.70。独立观察未匹配框增加和正确采用、错误采用的变化。输出全部场景，不生成部署参数。
+
+```bash
+TAG=yolo11s_screen_r1-640
+"$P" -m road3.sensitivity --root "$A/unmasked" \
+  --legacy "$A/predictions/legacy-unmasked" --candidate "$A/predictions/$TAG-unmasked" \
+  --report "$A/predictions/$TAG-plain-v2.json" --out "$A/sensitivity/$TAG.json"
+# 第一轮 yolov8n_screen-640 取 -official-plain-v2.json
+TAG=yolov8n_screen-640
+"$P" -m road3.sensitivity --root "$A/unmasked" \
+  --legacy "$A/rknn/legacy-rebuilt/unmasked" --candidate "$A/rknn/$TAG-int8/unmasked" \
+  --report "$A/predictions/$TAG-int8-plain-sim-v2.json" --out "$A/sensitivity/$TAG-int8.json"
+# 前两组 n 的浮点参考使用同一 INT8 报告及 --role floating，候选目录为 $TAG-fp16-check/unmasked。
+```
+
+`at_default` 按父视频给出实例数及同类匹配数，逐一移除一个包含该类真值的父视频，按剩余实例数重算新旧召回差值。只有单个来源时返回空范围。这个变化范围反映样本集中程度，不能解释为置信区间。相同协议可用于新候选，严禁作为人工标定集或冻结集。
