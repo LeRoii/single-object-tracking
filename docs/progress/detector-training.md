@@ -1,5 +1,45 @@
 # Detector 训练任务进度
 
+## 2026-12-18T13:50:39+08:00 · YOLO11s 首轮筛选、追加微调及两个轻量基线
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `2633341da3249f9ff8d59cf4462f3f6f43e65fac`。本条提交用 `git log -1 --format=%H -S 'YOLO11s 首轮筛选、追加微调及两个轻量基线' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.train --resume` 30/30 连续完成，`$A/runs/yolo11s_screen_r1/completed.json`
+  `cad3f32c5cffedf0a6a14f8ed23f6116dc5e72a0b958c60402aa5c08854b08ef`，
+  `weights/best.pt` `85ac0242f939edb58226ca2567da6338abfc6b945e07bf9de687b688addeb9bb`。
+  `road3.select --device cuda:0 --batch 8` 比较 8 个保存点，`$A/selection/yolo11s_screen_r1.json`
+  `4fee433a4f74a2a5bce2fadb80ab0a5844465ea8afaaff3618d5126cd035955e` 选出 `weights/epoch25.pt`
+  `274f8c69e3d0450e52bd9ed7cb19641e45311b281ca9a75006885da1d2c92977`。
+  未遮罩自动 proxy 的 PT 召回为 64.14/66.77/77.53%，模拟误选 99。`road3.export --side 640` 及
+  `road3.decoder` 64 图 579/579，PT 与 ONNX 最大坐标差 0.00541 px，`$A/onnx/yolo11s_screen_r1-640/detector.onnx`
+  `7ab263d18dd0e35ae58050626610806c8f93df52537821bc6dfe9331e47cecd4`。
+- 已启动 `road3.train --data "$A/data-v2" ... --epochs 94 --lr .00035 --warmup-bias-lr 0`，
+  尽管首轮实际运行 30 轮，选中第 26 轮，追加 94 轮使权重累计 120 轮。`$A/runs/yolo11s_refine/inputs.json`
+  `98039ad07e126508668ccedcd691306c1ebc75b309311b096de9f168a21c120b`，
+  `args.yaml` `7c9fbf9a07dbe3bc681dc3f4994f4b245e8a8d70a82a3f5352ae7acae30b9ebc`。
+  权重加载 499/499，已观测第 1 轮完成。
+- `$A/rknn/yolov8n_screen-640-int8/detector-rk3588-int8.rknn`
+  `78d43a5b1e3ac2f4c971ff2bc5ce61903d48f7ab1eb96bccb16e609bb280a519`，
+  清单 `f49ab4af9ed7a45ca18d3aea2bb283d0d8f5cd98e1fd9ce84b864ef4262d8e6c`，
+  标签 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。
+  `$A/staged/yolov8n_screen-640-int8/SHA256SUMS` `4c71a7c80c3062d14ddee2128684dd052ada9fdef7e679a139f873daa6f0b28a`。
+  `road3.convert` 和 C++ 对齐 4,802/5,713 框，`road3.evaluate --floating`
+  `$A/predictions/yolov8n_screen-640-int8-plain-sim-v2.json`
+  `a80651d6f3fc8d80fdc1922fd8c2c53ea9826db3acb00d36528d6097e1e16aa4`，
+  召回 60.41/64.85/77.61%，骑行者量化损失 1.92 个百分点。模拟误选 91 对 70。
+- `road3.vehicle` ONNX 十车回归。`$A/vehicles/yolov8n_screen-640/report.json`
+  `5e87c3b96fca20f8fb155987c8036f277e107f10d7eb95856a710b4a145c76a4`、`$A/vehicles/yolo11n_screen-640/report.json`
+  `70a82c2db4e8342edb5fd665109f889c12ce0c1e4f0688f346167829c32c2343`。
+  两者有候选命中数 2,466/2,464，超过旧 2,447，但平均最佳 IoU 为 0.837/0.839，低于旧 0.891。
+
+### Handoff
+
+持续训练并补齐同后端和 512 比较。首次用自动数据筛出人员增幅超过 10 个百分点的权重，尚无误选达标证明。
+本条仅主机证据，板端与人工真值未就绪，不修改公共契约。
+
 ## 2026-12-18T13:39:30+08:00 · 十车固定输入和旧模型候选基线
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

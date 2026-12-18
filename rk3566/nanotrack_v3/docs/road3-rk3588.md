@@ -301,3 +301,42 @@ TAG=yolov8n_screen-640
 - 仅对完整可见且有实测整车框的 2,491 个目标时刻计算普通 IoU。部分遮挡、估计、可见无框、完全遮挡、出视野时不计漏检或普通 IoU。可用时，对最高分车另记与可见中心或估计中心的像素距离，仅用于检查。
 - `returns` 包含所有从无可评分框到有可评分框的过渡，含 car_004 帧 42 无测量框后的帧 43。按 gap 原因区分。`delay=null` 表示该连续可评分段没有命中。不得把统计中的过渡都叫作遮挡后重捕。
 - 输入由历史真值固定，未运行跟踪控制，也未标注所有背景目标。不能据此推断误报、误重捕、速度或设备性能。
+
+## 首轮 11s 与 8n 的额外对照
+
+`yolo11s_screen_r1` 的 `epoch25.pt` 采用从零开始的文件名，对应第 26 个完成轮次。按该权重实际经历的训练轮数将第二段延长到 94 轮。首轮仍完整跑完 30 轮。
+
+```bash
+cd "$A/weights"
+RUN=yolo11s_screen_r1
+"$P" -u -m road3.select --run "$A/runs/$RUN" --dataset "$A/data-v1" \
+  --unmasked "$A/unmasked" --legacy "$A/predictions/legacy-unmasked" \
+  --out "$A/selection/$RUN.json" --device cuda:0 --batch 8
+"$P" -u -m road3.train --data "$A/data-v2" --out "$A/runs/yolo11s_refine" \
+  --model "$A/runs/$RUN/weights/epoch25.pt" --epochs 94 --patience 94 \
+  --lr .00035 --warmup-bias-lr 0 --batch 8
+for SIDE in 640 512
+do
+  TAG="$RUN-$SIDE"
+  "$P" -u -m road3.export --weights "$A/runs/$RUN/weights/epoch25.pt" \
+    --dataset "$A/data-v1" --side "$SIDE" --count 64 --out "$A/onnx/$TAG" \
+    --selection "$A/selection/$RUN.json"
+  "$P" -u -m road3.decoder --binary "$PROBE" --model "$A/onnx/$TAG/detector.onnx" \
+    --dataset "$A/data-v1" --samples 64 --out "$A/predictions/$TAG-cpp.json"
+done
+TAG=yolov8n_screen-640
+PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.convert \
+  --source "$A/onnx/$TAG" --dataset "$A/data-v1" --out "$A/rknn/$TAG-int8" \
+  --ptq "$A/ptq-v1" --simulate 480 --probe "$PROBE" --unmasked "$A/unmasked" \
+  --source-commit 39c21297d3143877f7178547231537c0c930b99f --training-commit c98397a6a7df523158ca5f639dd20e736aa74343
+"$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/rknn/legacy-rebuilt/unmasked" \
+  --candidate "$A/rknn/$TAG-int8/unmasked" --floating "$A/rknn/$TAG-fp16-check/unmasked" \
+  --out "$A/predictions/$TAG-int8-plain-sim-v2.json"
+preflight_detector "$TAG-int8" --source "$A/rknn/$TAG-int8"
+PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.baseline \
+  --dataset "$A/data-v1" --legacy "$OLD_DIR" --model "$OLD" --out "$A/rknn/legacy-vehicles" \
+  --probe "$PROBE" --vehicle "$A/vehicle-v1"
+```
+
+后续 11s 的同条件 ONNX 运行复用前面的 `road3.predict`、`road3.evaluate`、`road3.occ`。
+8n 与 11n 的 `road3.vehicle` 用各自首次筛选的 640 输入模型。
