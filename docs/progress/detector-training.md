@@ -1,5 +1,38 @@
 # Detector 训练任务进度
 
+## 2026-12-18T13:14:50+08:00 · YOLO11n 首轮量化与可回退的交互式配置
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `47b6a8ee25ee3f96e0827d7dca82e4a4af44c248`。本条提交用 `git log -1 --format=%H -S 'YOLO11n 首轮量化与可回退的交互式配置' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.convert --ptq "$A/ptq-v1" --simulate 480 --probe "$PROBE" --unmasked "$A/unmasked"`，
+  输入与上一条 YOLO11n FP16 同源。`$A/rknn/yolo11n_screen-640-int8/detector-rk3588-int8.rknn`
+  SHA-256 `aa962e52f931e075febaf7af492f7ee021235a6e15416f8c0e8f56b9fda1d826`，
+  `detector-manifest.json` 为 `8d4a090888134d62f058be62b854f0137b9b196bbe077fee835ad6806936c745`，
+  `road3.txt` 为 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。
+  Toolkit 内存模拟逐框与 C++ 匹配 4,683 / 5,547，分别对应遮罩及未遮罩各 480 图。
+  `simulator/cpp.json` 为 `46d712cecea4217719d9ae1d071b0161e5d53dbde4eec07ebab66252882c9f9d`，
+  `unmasked/cpp.json` 为 `c0c6e485a1dde550ccea5992e36c2f481cb165f52bdf53e5b55767aabcc6c22c`。
+- `road3.evaluate --floating` 同后端自动 proxy 的人、骑、车召回为 61.56/63.72/75.63%，
+  相对 FP16 下降 0.71/0.32/0.00 个百分点。相对重建九类人员只增 7.32 个百分点，居中模拟误选 109 对 70。
+  `$A/predictions/yolo11n_screen-640-int8-sim-v2.json` 为
+  `9707e040089c4ddfda1c1d8d11b2b050d0433aec095abd70dbf1ff382d298df1`。
+- `road3.stage`、`sha256sum -c SHA256SUMS`、`test_detector_profile --config ...` 均通过。
+  `$A/staged/<目录>/SHA256SUMS` 逐包包含模型、标签、清单和交互配置。该文件 SHA-256 分别为
+  `legacy` `23c9ab7095ac8bcbe70b0925024e93a0244fa9f9e808cad3c0802c2b7227c6a4`，
+  `yolov8n_screen-640-fp16` `bf71ebc54efb67a8db2033d13d4ec1443fa62b11c8827efd9003b5cf6ed992f4`，
+  `yolo11n_screen-640-fp16` `905272f42ebe7d085614e2c06005562d0627e645a4a3df7a6864445fa67b8d60`，
+  `yolo11n_screen-640-int8` `0b65d2656294a27518c9763df95e0ac1c5d8bd5b03d87f76b92d6c8c5d56125b`。
+  `$A/host-debug/test_detector_profile` 为 `6fef3f91aa455805190ffe584cdf2f78b6618012f74c60cd60061aa64bb5643a`。
+  x86 Debug CTest 34/34，pytest 126 passed、1 skipped，运行库相关源文件 `g++ -fsyntax-only` 通过。
+
+### Handoff
+
+仅限主机。共用 C++ 清单校验器，未执行设备加载、延时或误重捕测试。板端离线，人工复核待办。
+继续补齐未遮罩 FP16 对照、11s 及困难样本微调。协调者请保留九类契约与现行控制授权条件。
+
 ## 2026-12-18T13:01:41+08:00 · YOLO11n 三类筛选和部署解码器逐框核对
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

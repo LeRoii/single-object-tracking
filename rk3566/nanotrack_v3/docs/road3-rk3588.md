@@ -207,3 +207,45 @@ do
   "$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/rknn/legacy-rebuilt/simulator" --candidate "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-fp16-sim-v2.json"
 done
 ```
+
+## 独立的主机校验和 Debug 配置
+
+旧包只接受存档三项哈希。三类候选使用固定 0.25/0.50/0.25，分别用于候选生成、初始化类别确认、复核和恢复的检测分数下限。每个目录只含模型、标签、模型清单、交互式配置和 SHA256SUMS。模型与标签按配置所在目录解析。可以整目录搬移。在不同模型间切换时替换整个 `--config` 路径，保持视频、跟踪器和控制器参数一致。该配置只供原生 Debug 使用，生产路径和跟踪器模型不变。
+
+```bash
+cd "$W"
+cmake --build "$A/host-debug" --target test_detector_profile -j2
+preflight_detector() {
+  D="$A/staged/$1"
+  shift
+  "$P" -m road3.stage --out "$D" "$@" &&
+  (cd "$D" && sha256sum -c SHA256SUMS) &&
+  "$A/host-debug/test_detector_profile" --config "$D/detector.conf" \
+    --video "$R/data/occ_video_1/1.mp4" --model-dir "$OLD_DIR/../nanotrack" \
+    --controller-config "$OLD_DIR/../../config/controller.conf"
+}
+preflight_detector legacy --legacy --source "$OLD_DIR"
+for TAG in yolov8n_screen-640-fp16 yolo11n_screen-640-fp16 yolo11n_screen-640-int8
+do
+  preflight_detector "$TAG" --source "$A/rknn/$TAG"
+done
+```
+
+主机检查共用真实命令行解析、清单解析和模型文件校验。需要 RKNN 头文件，无须运行库。它没有初始化 RKNN 上下文，不能证明设备加载成功。`sha256sum -c` 的清单文件本身要和交接记录中的散列核对。旧包目录是 `$A/staged/legacy`，不允许以主机重建物代替。
+
+复现第一轮 INT8 转换及同源 FP16 的补充对照，使用第一轮的训练脚本和原始导出。
+
+```bash
+TAG=yolo11n_screen-640
+for PREC in int8 fp16-check
+do
+  PTQ=()
+  if [ "$PREC" = int8 ]; then PTQ=(--ptq "$A/ptq-v1"); fi
+  PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.convert \
+    --source "$A/onnx/$TAG" --dataset "$A/data-v1" --out "$A/rknn/$TAG-$PREC" \
+    "${PTQ[@]}" --simulate 480 --probe "$PROBE" --unmasked "$A/unmasked" \
+    --source-commit 47b6a8ee25ee3f96e0827d7dca82e4a4af44c248 --training-commit c98397a6a7df523158ca5f639dd20e736aa74343
+done
+"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/rknn/legacy-rebuilt/simulator" --candidate "$A/rknn/$TAG-int8/simulator" --floating "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-int8-sim-v2.json"
+"$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/rknn/legacy-rebuilt/unmasked" --candidate "$A/rknn/$TAG-int8/unmasked" --floating "$A/rknn/$TAG-fp16-check/unmasked" --out "$A/predictions/$TAG-int8-plain-sim-v2.json"
+```

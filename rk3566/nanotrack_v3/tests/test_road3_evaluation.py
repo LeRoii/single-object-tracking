@@ -122,12 +122,11 @@ def test_same_size_does_not_establish_quantized_pair():
         verify_pair(bundle, dict(bundle, provenance={"source_sha256": "two"}))
 
 
-def test_quantized_explicit_profile_and_provenance(tmp_path):
+def quantized_fixture(tmp_path):
     for filename in ("input.onnx", "model.rknn", "best.pt", "data.yaml", "report.json"):
         (tmp_path/filename).write_bytes(b"fixture")
     labels = tmp_path/"labels.txt"
     labels.write_text("person\nrider\nvehicle\n")
-    path = tmp_path/"manifest.json"
     data = build_detector_manifest(onnx_path=tmp_path/"input.onnx", rknn_path=tmp_path/"model.rknn",
         labels_path=labels, source_url="file:///fixture", source_repository="fixture", source_commit="4"*40,
         toolkit_version="2.3.2", python_executable="/python", host_os="Linux", output_count=6,
@@ -137,6 +136,44 @@ def test_quantized_explicit_profile_and_provenance(tmp_path):
     data["thresholds"] = dict(candidate=[.1, .2, .25], initialization=[.5]*3, recovery=[.25]*3)
     data["conversion"].update(quantized=True, ptq=dict(count=1000, source="train", train_sha256="b"*64,
                                                      samples_sha256="c"*64, list_sha256="d"*64))
+    return data
+
+
+def test_staging_checks_exact_bundle_and_omits_training_files(tmp_path):
+    from road3.stage import stage
+    from road3.io_utils import digest
+
+    data = quantized_fixture(tmp_path)
+    manifest = tmp_path/"detector-manifest.json"
+    target = tmp_path/"debug"
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="floors"):
+        stage(tmp_path, target)
+    data["thresholds"]["candidate"] = [.25]*3
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="baseline"):
+        stage(tmp_path, target, True)
+    result = stage(tmp_path, target)
+    assert result["manifest"] == digest(manifest)
+    assert result["model"] == digest(target/"model.rknn")
+    assert {p.name for p in target.iterdir()} == {
+        "detector-manifest.json", "model.rknn", "labels.txt", "detector.conf", "SHA256SUMS"}
+    for line in (target/"SHA256SUMS").read_text().splitlines():
+        sha, relative = line.split("  ")
+        assert digest(target/relative) == sha
+    config = (target/"detector.conf").read_text().splitlines()
+    assert "detector_class_id=-1" in config and "detector_model=model.rknn" in config
+    with pytest.raises(FileExistsError):
+        stage(tmp_path, target)
+    (tmp_path/"model.rknn").write_bytes(b"changed")
+    with pytest.raises(ManifestError, match="SHA-256"):
+        stage(tmp_path, tmp_path/"altered")
+
+
+def test_quantized_explicit_profile_and_provenance(tmp_path):
+    path = tmp_path/"manifest.json"
+    data = quantized_fixture(tmp_path)
+
     def verify():
         path.write_text(json.dumps(data))
         return load_and_verify_manifest(path, expected_target="rk3588")

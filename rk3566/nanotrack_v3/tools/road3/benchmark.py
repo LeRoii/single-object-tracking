@@ -137,7 +137,8 @@ def verify_bundle(root, baseline):
     if baseline:
         if hashes != BASE:
             raise ValueError("wrong VisDrone9 baseline")
-    elif (info.get("profile") != "road3_v1" or info["thresholds"]["candidate"] != [.25]*3):
+    elif (info.get("profile") != "road3_v1" or info["thresholds"] !=
+          dict(candidate=[.25]*3, initialization=[.50]*3, recovery=[.25]*3)):
         raise ValueError("require a Road3 candidate with default floors")
     return files, dict(hashes, classes=str(info["class_count"]))
 

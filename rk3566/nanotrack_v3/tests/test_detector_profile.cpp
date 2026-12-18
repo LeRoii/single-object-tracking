@@ -1,23 +1,39 @@
 // Host-only validation of the same OpenCV manifest reader and RKNN attribute
 // checks used by the engine. No initialization, load, or board inference.
-#include "../src/yolo_rknn_engine.cpp"
+#include "cli.hpp"
+#include "detector_manifest.hpp"
+
+#include <iostream>
 
 int main(int argc, char** argv) {
   using namespace nanotrack;
+  using namespace nanotrack::detector_manifest;
   try {
-    if (argc == 2) {
+    if (argc > 1) {
       YoloRknnEngineConfig config;
-      config.manifest_path = argv[1];
+      if (argc == 2) {
+        config.manifest_path = argv[1];
+      } else {
+        std::vector<std::string> args(argv, argv + argc);
+        auto options = parse_options(args);
+        validate_input_paths(options);
+        if (!options.interactive || options.sensor != "visible" || options.detector_class_id != -1 ||
+            options.detector_confidence != .25F || options.detector_nms != .45F ||
+            options.target_class_min_roi_coverage != .50F ||
+            options.target_class_max_center_ratio != .60F ||
+            options.target_class_ambiguity_margin != .10F)
+          throw std::runtime_error("unexpected interactive options");
+        config.model_path = options.detector_model;
+        config.labels_path = options.detector_labels;
+        config.manifest_path = options.detector_manifest;
+      }
       const auto manifest = load_manifest(config);
-      const auto root = std::filesystem::path(config.manifest_path).parent_path();
-      const auto model = root / manifest.model_file;
-      const auto labels = root / manifest.labels_file;
-      if (std::filesystem::file_size(model) != manifest.model_size ||
-          sha256_file(model.string()) != manifest.model_sha256 ||
-          sha256_file(labels.string()) != manifest.labels_sha256 ||
-          road3_labels(read_labels(labels.string())) !=
-              (manifest.profile.vocabulary == DetectorVocabulary::kRoad3))
-        throw std::runtime_error("identity mismatch");
+      if (argc == 2) {
+        const auto root = std::filesystem::path(config.manifest_path).parent_path();
+        config.model_path = (root / manifest.model_file).string();
+        config.labels_path = (root / manifest.labels_file).string();
+      }
+      verify_files(config, manifest);
       std::cout << manifest.model_file << " quantized=" << manifest.quantized
                 << " classes=" << manifest.class_count << " input=" << manifest.input_size
                 << " maps=" << manifest.outputs.size() << '\n';
