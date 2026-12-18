@@ -1,5 +1,28 @@
 # Detector 训练任务进度
 
+## 2026-12-19T01:02:51+08:00 · 完成三类检测器主机训练、八组模拟和十车回放核对
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `4106ad6bf4893947be719b60d146f4bfa90176b2`。本条提交用 `git log -1 --format=%H -S '完成三类检测器主机训练、八组模拟和十车回放核对' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+基线 `main@8e327c6589aa7b7423c34e70d2097539ff36f814`。按用户最新安排，开发板离线，本次止于主机研发对照。历史记录中“待完成”的 11s 640 INT8 与 11n 640 INT8 配套诊断已完成。完整结果见[主机报告](../../rk3566/nanotrack_v3/docs/road3-host-results.md)，包括训练和量化来源、筛选权重、旧图重建与回退的区别、八个包、诊断输入、二进制及逐项 SHA-256。报告文件 SHA-256 为 `dec081ebfd8980850f513931ff488949037f2c4b86954404f4d191dc8eb71a2e`。
+
+- 通过 `$P -m road3.comparison --root "$A" --tag "$TAG" --precision "$PREC" --retry "$RETRY" --out "$A/comparison/$NAME.json" --check-only` 复算 4 个 ONNX、8 个同次转换模拟结果。11s 640 的 FP16、INT8 使用 `--retry 1`，其余为 0。`road3.report --cache-only --check-only`、`sha256sum -c SHA256SUMS` 与首选模型配对复核命令见[只读复核](../../rk3566/nanotrack_v3/docs/road3-host-results.md#只读复核首选模型)，实际执行返回 0。8 组共 60,608 个输入的 C++ 和 Python 解码最大坐标差低于 0.000129 px。复核报告中的 75 个不同 SHA-256 在本机工件中均有匹配。
+- 11s 640 INT8 使用 `A/staged/yolo11s_refine-640-int8-r1/`。`detector-rk3588-int8.rknn` 为 `e2910ea33d5a7c5538a668e8abfce1104f6644d7e5163bcc61fd71a01b93f816`，`detector-manifest.json` 为 `b2c8a452a9e51ad5f8ae280375fee7a2fc216c58e5b01ffb594590f83285d790`，`road3.txt` 为 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`，`detector.conf` 为 `eecb2e91814579cd2fb63a832b3a12720c3347c38a89ac4f59fd0a1d5c5373f2`。同名 `A/comparison/*.json` 为 `8c7fa2444406ccf917341d9a6a6a4f9bc3380e104917a410b5e9cf5ebdc3109c`。旧模型合并后到候选的宏召回 51.56→74.74%，限 480 张参与筛选的自动标注裁剪。未单独验证电瓶车、真实空车和推车。
+- `A/host-class-clicks/road3_click_probe`（`a3ee0febc296d6fd7a886b0d493eaae94e3a802417510fbdd4210633f9120062`）对 `A/recrop-v1` 的 1,482 个点选作原生初始化。旧九类原始框至 11s 640 INT8，换框对齐/低 IoU 314/27→534/40，未确认类别 499→158。预置压力门槛 0.70 得 450/18，未确认 426。不将此值设为默认。`A/initialization/yolo11s_refine-640-int8-r1.json` 含逐类计数。
+- `A/host-simulator/road3_host_replay`（`432fda0390b9098b405fe8a74d955077911510b896b2f5330902356551e805fd`）与 `data/occ_video_1/1.mp4`（`eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`）十车实测初框、自动判类、相机关、固定延迟一帧。`A/rknn/yolo11s_refine-640-int8-r1/loop/report.json` 为 `f9ed89660835a8249f35875d839efc194a7c58bda13a5a602d908445a45c17d8`，`A/disjoint-v2/yolo11s_refine-640-int8-r1.json` 为 `78d98f436854121aefe4b75d842567fc85b1dfbd4ca3f485d1a3141985ff3e92`。可见平均 IoU 0.8304→0.8217，全遮挡采纳 18→25，异步请求 354→505（另各 10 次同步初始化）。相同请求比例下每帧工时最多增加 10% 需单次均值不超过原值 77.11%。未取得板端耗时。11s 512 两版本连续跟到邻车 73/72 帧。所有版本均未通过十车全套检查。
+- `env ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -rs -p no:cacheprovider rk3566/nanotrack_v3/tests` 默认沙箱回环 socket 受限，开放本机回环复测 258 passed，含合成浏览器测试。`ctest --test-dir "$A/host-road3-rider" --output-on-failure -j1` 为 x86 Debug 34/34。`bash -n rk3566/nanotrack_v3/scripts/verify_board.sh`、`git diff --check 8e327c65` 通过。主机使用 Toolkit2 内存图，未在真实 Runtime 加载新文件。未执行生产交叉编译或吊舱部署。
+
+### Handoff
+
+保持 VisDrone9 默认、现有控制授权与公共契约。建议协调对话仅登记本分支研发候选。首选进行对照的是 11s 640 INT8，另保留同源 FP16、11n 640 INT8 和 8n 640 FP16。暂缓 512 和骑行者量化损失超标的 8n INT8。没有可提交生产的三类模型。
+
+1. `A/review-v1` 标定 0/300、冻结 0/600 人工完成。两组已分开，预测已缓存，未评分。按主机报告复核入口逐图审核后，仅用标定真值选择阈值，冻结集独立核验。重捕与遮挡另需连续帧检查。
+2. 开发板恢复后由板端验证对话用本次锁定的独立包和交互式原生 Debug，分开做固定裁剪、异步跟踪、128 初框压力及逐车语义对照。关注新增 `car_003` 完全遮挡误采纳、车辆框偏大和跨目标风险。开发板验证前不交付交叉编译，吊舱安装和测试由人工执行。
+3. 主机与工件目录均为本地，其他工作树须按 Git 提交和哈希消费。此前多次向协调对话发送提交号时客户端报告 `127.0.0.1:0/mcp` 传输失败，尚无接收确认。可从 `git log --reverse --format='%H %s' 8e327c65..codex/detector-road3-rk3588` 取得完整提交列表。
+
 ## 2026-12-19T00:13:02+08:00 · 八个精调 RKNN 导出及同源量化损失复核
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
