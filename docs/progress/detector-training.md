@@ -1,5 +1,22 @@
 # Detector 训练任务进度
 
+## 2026-12-18T22:32:05+08:00 · 三种结构均已完成两阶段训练和四组浮点图对照
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `ccf8f357fe4d84d9a24fbbb92dd38091a27a3a27`。本条提交用 `git log -1 --format=%H -S '三种结构均已完成两阶段训练和四组浮点图对照' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 新增[主机结果](../../rk3566/nanotrack_v3/docs/road3-host-results.md)，包含四组实际权重与 ONNX 哈希、训练口径、召回率、精确率和默认点选风险。四组 PT 和图复验 SHA-256 均与 export.json 一致，C++ 64 张匹配框分别 611、618、560、583。GT 仍为自动标注，参与选权重，未用人工冻结集。
+- `road3.train --data "$A/data-v2" --out "$A/runs/yolo11n_refine" --model "$A/runs/yolo11n_screen/weights/last.pt" --epochs 90 --patience 90 --lr .00035 --warmup-bias-lr 0 --batch 8`。训练源 `6a6bc752dc78af818d322af64676d1142a027ad3`。起始权重 `46bf7072846df0357cfb0ca7feee8ae2695030d55aeab61156537ff9eb9fb258`。`A/runs/yolo11n_refine/completed.json` SHA-256 `d5574add7638c995905d8612eefde9521d2acc5da81b6de24a02ac470ca5516d`，退出 0。`road3.select --run "$A/runs/yolo11n_refine" --dataset "$A/data-v2" --unmasked "$A/unmasked" --legacy "$A/predictions/legacy-unmasked" --out "$A/selection/yolo11n_refine.json" --device cuda:0 --batch 8`，20 份权重选中 epoch65.pt，选择清单 `2c9d906e00fc9fd4e752560f19055b65a7592d3b8259bd3a0c1a0a90f3af8821`。
+- `road3.export --side 640 --count 64`，`road3.decoder --samples 64` 和 `road3.evaluate --split proxy` 详见复现手册。A/onnx/yolo11n_refine-640/export.json `b505158ed89080490285eb459445e5ccf34e094b05ba6f5c17d6168e0ba976f7`，A/predictions/yolo11n_refine-640-cpp.json `c1960c6fbbf9925b3c22c760abbe34df56131e4850ff70d07a4a9f9aa00ac686`，A/predictions/yolo11n_refine-640-plain-v2.json `9d73b4a3cabff8de739ef355bf76717b968fbe6a80252d196e50018c916682a2`，召回 65.47/67.90/78.97%，809 对 77 错。
+- `road3.report`、`road3.comparison` 和 `--check-only`、`road3.live` 核对三组 FP16 主机内存模拟。A/comparison/yolo11s_refine-640-fp16-r1.json `c8cb0e36e81910376596c013777fb9d4df8f55f3d431719c71440777181828e9`，yolo11s_refine-512-fp16.json `d1dbadd8fec28556099b2194a37e05f73560486507b009638192a922f1b12590`，yolov8n_refine_r1-640-fp16.json `e997d532e17e4edd8116b262f5c233cf8f7f26c721448f204701387b7fc288fb`。三组默认 128 居中误选 100/90/81 对旧 70。十车动态请求含初始 504/530/522，非初始 494/520/512 对旧 354。
+- A/rknn/yolo11s_refine-640-fp16-r1/detector-rk3588-fp16.rknn `8d5955b8991cbdd2485d0c9b999ad12e22af4c40078e7cd3cf7414722045748a`，同目录 detector-manifest.json `b471ba8e7668a91721f6a96fcbdd522d4f1fdfe0051fd8066e43af925c421549`。A/rknn/yolov8n_refine_r1-640-fp16/detector-rk3588-fp16.rknn `c77d868876c63f5e092fad99c495506e352aec2ee0cec06ab58c35782137a8dc`，清单 `4ea5c991f24c3d6b7db729b1744edb26af18a69426eb2db569c23c3a66b50ed3`。类别文件 road3.txt 均 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。
+
+### Handoff
+
+继续 11n 后续回放及四组同源 INT8 复核。候选和初始确认仍为 0.25/0.50，不能以自动标签调出的阈值作为实装配置。真实人审尚待完成，开发板离线。当前无需改公共契约、交叉编译或上吊舱。
+
 ## 2026-12-18T21:31:49+08:00 · 首帧和后续交换后端定位 11s 512 的串车风险
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
