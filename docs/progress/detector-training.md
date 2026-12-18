@@ -1,5 +1,48 @@
 # Detector 训练任务进度
 
+## RK3588 Road3 主机端研发 · 数据基线
+
+时间 `2026-12-18T11:51:01+08:00`。状态 `training_in_progress / promotion_held`。
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`。
+创建自 `5e24d5559539893e725d10ce8a2d39bd27706d80`，执行
+`git merge --ff-only 8e327c6589aa7b7423c34e70d2097539ff36f814` 后与 main 相同。
+本条与本次实现一起提交，结果可查 `git log -1 --format=%H -- rk3566/nanotrack_v3/tools/road3/sources.py`。
+已核对 Debug@260781b、双窗口@291e62d、数据集@6b927bc、实验@742b1f2、A8@23ec614。
+仅消费 main 已集成代码。原根工作树未跟踪的文档与演示材料未动。
+
+本次 `A=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。初始权重及 wheel 的路径、哈希和实际命令见
+[主机复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+在 RTX 2060 6 GB 执行 `road3.supplement`、`road3.dataset`、`road3.prepare_review`。
+本地 2,309 个辅助候选保留 810 个（骑行者 138）。
+独立训练集 5,200 张，其中常规 ROI 2,600、扰动 1,040、全图 780、背景 780。
+源图短边 32–160 的裁后标签人 5,455、骑行者 2,278、车 20,730。允许同帧多次采样。
+自动 proxy 480 张。训练器报告两个重复框已去重。独立空车负窗仅 2 张，需专项补强。
+`$A/data-v1` 中原始复核建议有重复/纯色窗，保留旧清单并在 `$A/review-v1` 替换标定 1、冻结 12 张。
+三类评测建议 300/600 张，尚无人审，不能据此调阈值或宣称收益。
+
+| 相对 A 的工件 | SHA-256 |
+| --- | --- |
+| supplement/accepted.jsonl | `c744caf7285dd22a938feff524738b16ae3bcbc7a6cdf4bb22acdddd85272de3` |
+| data-v1/report.json | `9e29e20c34815d419f5c468d54ae1eea3549778d71abb09a31cc2c286e2c1e75` |
+| data-v1/train.jsonl | `f7f4ef5b227e59424c31c927f5c69798c4664ed969f6ebc0d8ecaa40288c2c9d` |
+| data-v1/proxy.jsonl | `23806e16940e03267eb546c1e995d2a4fd4b80b25cc0290009de1aca15ace4ac` |
+| review-v1/selection.json | `547a5e420237a0cb16940fdaaa499cc28400aa3bccf5ddcd40ec0d0eaea75389` |
+| review-v1/calibration.jsonl | `4b72f54728bdd1a82d65592a884cae7158b93eaaebbc69e94c8cfbb7f95ac122` |
+| review-v1/frozen.jsonl | `5f678bfe459d24c4fde9059ee97c5cc1671c63d25556f4b1d0296890d1e8f0b7` |
+
+执行 `env PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests/test_road3_data.py` 得到 7 passed。
+`road3.train` 的 YOLOv8n 筛选已启动，AMP 预检通过。第 3 轮自动 proxy mAP50 0.52769，
+训练尚未完成。下一步做统一旧模型评估、人审锁定流程、候选训练与 RK3588 转换。
+历史开发板只读连通性检查 `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=5 neardi@192.168.1.106` 返回 No route to host。
+用户明确先完成主机端工作。
+
+### Handoff
+
+请协调者保留旧基线和公共契约。开发板原生 Debug、交叉编译与人工吊舱验收均未开展。
+不接受自动预标为人工真值，不替换已部署模型。以下为此前历史记录。
+
+## VisDrone9 历史基线
+
 - 任务状态：`candidate_ready_promotion_held`
 - 最近核对：`2026-10-22T21:34:11+08:00`
 - 核对分支/工作树：`codex/detector-progress-sync` / `/home/u20/single-object-tracking/.worktrees/detector-progress-sync`
