@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T16:29:55+08:00 · 复查独立 Debug 目录与 RKNN 内的模型接口
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `d9896ed39853304849ba999c917ad4c06b8ac172`。本条提交用 `git log -1 --format=%H -S '复查独立 Debug 目录与 RKNN 内的模型接口' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.stage.stage(source, destination, baseline, check_only=True)` 逐项核对 `A/staged` 九个目录，三类源目录为 `A/rknn/<同名>`，旧模型源为 `/home/u20/single-object-tracking/artifacts/pod-main-5e24d55-20261215/payload/models/detector`。输入文件 SHA-256 与输出配置、校验列表及元数据 SHA-256 保存在 `A/stage-screen.json`，文件自身 `06c9dfe69b186ce11a5a91d18ace6d4613b14b432a473c4071b90cdf0932d2a7`。
+- 9/9 通过，均为 2.3.2 的 RK3588、ONNX 来源、单输入。旧图 9 输出，三类图 6 输出。4 个三类 INT8 包的输入输出端口都有 int8 标记。该文件内静态记录不能验证运行时返回的尺度与零点，不取代开发板加载及推理。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests`，200 passed / 1 skipped。覆盖错误端口、量化标记、截断文件、夹带文件、缺失校验项、配置变化。第二轮仍在训练。
+
+### Handoff
+
+独立目录交付前复验，勿用接口摘要代替模型 SHA-256。继续完成主机候选训练、转换与评估。暂不切换公共契约。
+
 ## 2026-12-18T16:23:32+08:00 · 异步实耗、过期与每帧检测负担测量工具
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

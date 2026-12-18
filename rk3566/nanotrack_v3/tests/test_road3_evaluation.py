@@ -170,6 +170,53 @@ def test_staging_checks_exact_bundle_and_omits_training_files(tmp_path):
         stage(tmp_path, tmp_path/"altered")
 
 
+def test_staged_static_metadata_and_unexpected_files(tmp_path):
+    import struct
+    from road3.io_utils import digest
+    from road3.stage import stage, embedded
+
+    info = quantized_fixture(tmp_path)
+    info["thresholds"]["candidate"] = [.25]*3
+    model = tmp_path/"model.rknn"
+    ports = [dict(name="images", shape=[1, 3, 640, 640]), *info["outputs"]]
+    metadata = dict(target_platform=["rk3588"], network_platform="ONNX", version="2.3.2",
+                    input_num=1, output_num=6, norm_tensor_num=7, norm_tensor=[], graph=[])
+    for i, port in enumerate(ports):
+        metadata["norm_tensor"].append(dict(tensor_id=i, dim_num=4, size=port["shape"],
+            url=port["name"], dtype=dict(qnt_method="layer", qnt_type="int8", vx_type="int8")))
+        metadata["graph"].append(dict(left="output" if i else "input", left_tensor_id=max(0, i-1),
+                                      right="norm_tensor", right_tensor_id=i))
+    tail = json.dumps(metadata).encode()
+    model.write_bytes(struct.pack("<8sQQ40x", b"RKNN", 6, 1) + b"x" + struct.pack("<Q", len(tail)) + tail)
+    info["artifact"].update(sha256=digest(model), size_bytes=model.stat().st_size)
+    (tmp_path/"detector-manifest.json").write_text(json.dumps(info))
+    out = tmp_path/"debug"
+    identity = stage(tmp_path, out)
+    verified = stage(tmp_path, out, check_only=True)
+    assert verified.pop("embedded") and verified == identity
+    (out/"other.txt").write_text("old release")
+    with pytest.raises(ValueError, match="unexpected staged"):
+        stage(tmp_path, out, check_only=True)
+    (out/"other.txt").unlink()
+    sums = out/"SHA256SUMS"
+    sums.write_bytes(sums.read_bytes().split(b"\n", 1)[1])
+    with pytest.raises(ValueError, match="checksum"):
+        stage(tmp_path, out, check_only=True)
+    (out/"detector.conf").write_text("detector_class_id=0")
+    with pytest.raises(ValueError, match="configuration"):
+        stage(tmp_path, out, check_only=True)
+    info["conversion"]["quantized"] = False
+    with pytest.raises(ValueError, match="RKNN port 0"):
+        embedded(model, info)
+    info["conversion"]["quantized"] = True
+    info["outputs"][1]["name"] = "other"
+    with pytest.raises(ValueError, match="RKNN port 2"):
+        embedded(model, info)
+    model.write_bytes(model.read_bytes()[:-1])
+    with pytest.raises(ValueError, match="length"):
+        embedded(model, info)
+
+
 def test_quantized_explicit_profile_and_provenance(tmp_path):
     path = tmp_path/"manifest.json"
     data = quantized_fixture(tmp_path)

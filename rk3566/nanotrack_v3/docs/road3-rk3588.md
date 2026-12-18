@@ -622,3 +622,14 @@ PYTHONPATH="$PWD/rk3566/nanotrack_v3/tools" python3 -B -m road3.concurrent board
 - 输入按 1080p 视频顺序读取，不丢帧，不加帧率限制，时间取单调时钟。检测器实际处理何时提交的哪个裁剪取决于当次跟踪结果。每次处理从读取图像之后起计，包含 `process_frame` 与模板撤销确认，不含视频解码、A8 图像预处理、日志落盘、UART 和吊舱回调的其他成本。吞吐按同一段内相邻非初始化帧开始时刻计算，包含视频读取。开发板上还需原生交互式调试和正确性验证。
 - `AI_DET_INFER.wall_ms` 逐次配对提交和实际返回，初始化另列。记录运行中每次平均、P95、每非初始化帧平均工作线程占用、请求比例、TRACKING 回调 P95、吞吐与进程峰值 RSS。`age_ms` 取提交帧与返回帧开始时间戳之差，严格大于 150 ms 为过期，分母仅含实际交付的运行中结果。末帧后排空的批次计入工时并单列，未记为已交付。两组各轮独立和汇总统计都保留。比较结果不自动发布模型。
 - 主机检查使用 `tools/road3_host` 构建同名程序，运行参数为 `1.mp4 async-seeds.txt 跟踪模型目录 controller.conf detector.onnx host-manifest.json 标签文件 1`。主机进程使用 x86 ONNX 桥，不能绑定 RK3588 核，`parse(..., host=True)` 的结果被板端比较器拒绝。
+
+## 复查已暂存的单模型 Debug 目录
+
+```bash
+TAG=yolo11s_screen_r1-640-int8
+"$P" -m road3.stage --source "$A/rknn/$TAG" --out "$A/staged/$TAG" --check-only
+# ARCHIVE 指向原 VisDrone9 detector-manifest.json 所在目录
+"$P" -m road3.stage --source "$ARCHIVE" --out "$A/staged/legacy" --legacy --check-only
+```
+
+检查源和目标文件的 SHA-256、五个文件的准确清单、配置及校验列表内容。只读模式还对照本机 Toolkit2 2.3.2 导出的未加密 RKNN v6 文件尾部元数据，检查长度、来源、目标平台、输入及输出端口顺序、形状和量化标记。仅本批次三类模型核对输出名，旧九类图使用数字名。文件内输入形状为 NCHW，调用接口仍提交 NHWC UINT8。相同接口的不同模型会有相同的尾部元数据，必须同时核对完整模型 SHA-256。该诊断限于已观察的本地导出格式，其他版本需重新核对。浮点模型端口的空量化标记无法证明每层的内部精度。实际加载、SDK 返回的布局、比例因子、零点和运行延迟须在开发板检查。
