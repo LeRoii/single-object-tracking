@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T17:11:27+08:00 · YOLO11s 完成第二阶段并选定同源 640 与 512 的对照权重
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `e50a6966059388c86c6eb15003bd7abffaaa16bc`。本条提交用 `git log -1 --format=%H -S 'YOLO11s 完成第二阶段并选定同源 640 与 512 的对照权重' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.train --data /home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/data-v2 --out /home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/runs/yolo11s_refine --model /home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/runs/yolo11s_screen_r1/weights/epoch25.pt --epochs 94 --patience 94 --lr .00035 --warmup-bias-lr 0 --batch 8` 训练代码 `39c21297d3143877f7178547231537c0c930b99f`，94/94，`A/runs/yolo11s_refine/completed.json` 为 `31445dbfdbff91102573b13589638c3324b8e774e565522400a3fe6ed4a1021a`。训练完成记录校验 21 个文件，`best.pt` 为 `8b1d3b1c76aaa65c90095ef3013ba8dd14da114a818086a298c716507f4b5042`，`last.pt` 为 `11b2700c7eda768e4f231f8ce8a1925af3b8a1147bed10eec451cea698e5ff7d`。
+- `road3.select --device cuda:0 --batch 8` 对比 21 个权重。`A/selection/yolo11s_refine.json` 为 `dd440d94961018fd98b5e9d3423f041cafd080d4232504db2b2a212905911004`，选中 `A/runs/yolo11s_refine/weights/epoch85.pt`，SHA-256 `e2a81e4d7b6376539773bf11e9bd68ac91cbb3f0abc71f4d190580c845e9a311`。未遮罩 480 张自动 proxy，PyTorch 人、骑、车召回 70.08/71.91/81.61%，优先区间 88.89/82.97/84.00%，FP/100=245.625。128 初框采用正确/错误 836/100，21 份中错误最少也有 85，高于语义归并旧 ONNX 的 67。只作为后续对照。
+- `road3.export` / `road3.decoder` / `road3.convert` 用 `e50a6966059388c86c6eb15003bd7abffaaa16bc`，`A/onnx/yolo11s_refine-640/detector.onnx` 为 `a18fb223f48ecc4fbf195067d4548374088c0b97582826a2908d385c780b1001`。64 张中 611/611，最大坐标误差 0.01648，分数误差 0.00005574。C++ 解码 611 框一致。`A/staged/yolo11s_refine-640-fp16` 内 `detector-rk3588-fp16.rknn` 为 `f73236649ed21d74a7d6550fccc287de8cff43f8403cfd3be446e8f0f0256498`，manifest `9472fd08275ea6b217c679007d9a29e02985796b64f59f6016f6525853f4973a`，`road3.txt` 为 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`，`SHA256SUMS` 为 `9d3b9caa50a4e523c778fe4bba5a42ccc98747b82f3cfbdd28f5c3b46a8ea4cb`。`stage --check-only`、`test_detector_profile`、`road3_engine_probe` 通过，模拟桩 8/8。全量模拟仍在进行。
+- `road3.baseline --mot "$A/mot-v2"` 及 `road3.mot check`，`A/rknn/legacy-mot-r1/host-rebuilt-legacy.rknn` 为 `60667639efebe7fd531f9f23fe5672abac9728a4440ea77ea40d4edac03cec2d`，`mot/report.json` 为 `e36be002de712f5c5cd9b5056f4a4912f1af1e4e1a39519cfc6b1c8989cda7fd`，33,502 框与解码探针对齐，计数同旧 ONNX。
+
+### Handoff
+
+继续新旧配对和量化，YOLOv8n 微调按 `e50a6966059388c86c6eb15003bd7abffaaa16bc` 启动，未宣称其完成。代理误选仍须解决，未对人工评测数据评分。板端及生产继续保持现状。
+
 ## 2026-12-18T17:00:36+08:00 · 未参与训练和筛选的 MOT 连续观测对照
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

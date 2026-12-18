@@ -701,3 +701,53 @@ TAG=yolo11s_screen_r1-640
 `prepare` 可追加 `--check-only`。用 `road3.convert` 或 `road3.baseline` 追加 `--mot "$A/mot-v2" --probe "$PROBE"`，用 `mot check` 指向转换目录下的 `mot` 重算。仅用于训练期检验泛化，模型和 checkpoint 的选择、训练和标定不使用这些输入。无需调用 NanoTrack。排除 VisDrone2019-MOT-test-dev 中与全部 DET/MOT train 或 val 父组重叠的视频，并对比本次已用原始帧 SHA-256。仍不能排除异名、异编码的近似场景。
 
 同一序列轨迹一次，允许原编号 0，使用相距 3 个原始帧的三个位置。三次均要求无截断、原图短边 32–160、全框在当前裁剪内，优先取全清晰三帧，否则允许轻遮挡。以合格起始帧中位位置复现。第一次按目标中心放 416 裁剪，其余用上次标注中心，比较模型用同一输入。默认 0.25 候选，旧九类按上述固定规则合并。三个清晰位置中同类 IoU≥0.5 命中 0、1、2、3 次的轨迹数见 `histogram`。全体清晰帧的 `hits/visible` 也含混合轨迹中的清晰位置。轻遮挡单列最近同类框中心距标注中心不超过标注对角线 1/4 的次数，未检出计未命中。VisDrone 遮挡标记及自动合成框无法证明精确可见区域。没有完整负例、错误身份、误重捕、板端或现场结论。
+
+## 第二阶段精调、导出与复算
+
+运行目录在 `$A/weights`。这批训练使用的初始权重由第一次筛选确定。以下命令按行顺序执行，每个 `--out` 需独立。若某行已完成，直接用其结果。
+
+```bash
+train_refine() {
+  "$P" -u -m road3.train --data "$A/data-v2" --out "$A/runs/$1_refine" \
+    --model "$A/runs/$2/weights/$3" --epochs "$4" --patience "$4" \
+    --lr .00035 --warmup-bias-lr 0 --batch 8
+  "$P" -u -m road3.select --run "$A/runs/$1_refine" --dataset "$A/data-v2" \
+    --unmasked "$A/unmasked" --legacy "$A/predictions/legacy-unmasked" \
+    --out "$A/selection/$1_refine.json" --device cuda:0 --batch 8
+}
+train_refine yolo11s yolo11s_screen_r1 epoch25.pt 94
+train_refine yolov8n yolov8n_screen best.pt 90
+train_refine yolo11n yolo11n_screen last.pt 90
+```
+
+使用 `selection/<run>.json` 记录的实际文件和 `--selection` 导出，三者使用 640，另对 11s 使用同一权重导出 512。下面以 11s 640 为例。`P`、`W`、`A`、`R` 沿用本文开头，`TRAIN_COMMIT` 为各自训练开始时的版本，`EXPORT_COMMIT` 为转换所用代码版本。
+
+```bash
+RUN=yolo11s_refine
+TAG=$RUN-640
+WEIGHT=$("$P" -c 'import json,sys;print(json.load(open(sys.argv[1]))["selected"])' "$A/selection/$RUN.json")
+"$P" -u -m road3.export --weights "$A/runs/$RUN/weights/$WEIGHT" --side 640 --count 64 \
+  --dataset "$A/data-v2" --out "$A/onnx/$TAG" --selection "$A/selection/$RUN.json"
+PROBE="$A/host-debug/road3_decoder_probe"
+"$P" -m road3.decoder --binary "$PROBE" --model "$A/onnx/$TAG/detector.onnx" \
+  --dataset "$A/data-v2" --samples 64 --out "$A/predictions/$TAG-cpp.json"
+TRAIN_COMMIT=39c21297d3143877f7178547231537c0c930b99f
+EXPORT_COMMIT=e50a6966059388c86c6eb15003bd7abffaaa16bc
+for PREC in fp16 int8
+do
+  PTQ=()
+  if [ "$PREC" = int8 ]; then PTQ=(--ptq "$A/ptq-v2"); fi
+  PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 \
+    "$R/.venvs/rknn-convert/bin/python" -u -m road3.convert \
+    --source "$A/onnx/$TAG" --dataset "$A/data-v2" --out "$A/rknn/$TAG-$PREC" \
+    "${PTQ[@]}" --source-commit "$EXPORT_COMMIT" --training-commit "$TRAIN_COMMIT" \
+    --probe "$PROBE" --simulate 480 --unmasked "$A/unmasked" --vehicle "$A/vehicle-v1" \
+    --loop-binary "$A/host-simulator/road3_host_replay" \
+    --loop-tracker "$R/artifacts/rk3588-debug-deploy/nanotrack" \
+    --loop-controller "$R/artifacts/pod-main-5e24d55-20261215/payload/config/controller.conf" \
+    --loop-root "$R/data/occ_video_1" --loop-baseline "$A/rknn/legacy-loop/loop/report.json" \
+    --recrop "$A/recrop-v1" --cache-review "$A/review-v1" --mot "$A/mot-v2"
+done
+```
+
+模型转换与模拟共用一次内存会话，模拟的每个分组独立写入。两版代理标签在 data-v1 和 data-v2 的索引与图像完全相同。重建旧模型的各次输出哈希不同，只在各自对应的输入上比较。保存结果后按本文各节复算，`road3.report` 验证默认工作点，`road3.native_clicks`、`road3.replay`、`road3.live`、`road3.report --cache-only` 分开复验。
