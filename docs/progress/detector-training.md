@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T15:11:12+08:00 · 训练及复核源图互斥与量化像素重验
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `7f98e995f584e95a34dad631b0c3cc7d1c905b33`。本条提交用 `git log -1 --format=%H -S '训练及复核源图互斥与量化像素重验' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.audit --root "$A" --data /home/u20/dataset --out "$A/audit-v2.json"` 产物 SHA-256 `0088cb89fac1daa65a2252824289e3693301cc7774d37acb83585ed412c7ecb4`，源图清单摘要 `4f690f07d0cadbc714e3b249736405fb06454575a1ecd57861c9ed480d4d9e26`。训练、代理、待人工标定、待人工冻结各 6,476/480/300/600 个 ROI，分别来自 4,204/304/159/293 个原文件、285/19/18/31 个父组。4,960 份源文件无相同 SHA-256 跨集合。MOT 同序列类别及轨迹的锚点上限分别为 4/4/2/2。不能排除异编码同场景或辅助标签错误。
+- `A/ptq-v2/calibration.json` SHA-256 `f99b2fbbbdbcce8ab98e9d4cad58b69a25be908ea82c4fdcf5e5b4939bafdafd`。1,000 个不同训练裁剪的顺序、分层、原始均值和 2,000 张 PNG 均核验，512/640 全部像素与部署预处理参考一致。`A/review-v1/selection.json` SHA-256 `547a5e420237a0cb16940fdaaa499cc28400aa3bccf5ddcd40ec0d0eaea75389`，当前标定 0/300、冻结 0/600 已审核，均未锁定。
+- `road3.select --run "$A/runs/yolo11n_screen" --dataset "$A/data-v1" --unmasked "$A/unmasked" --legacy "$A/predictions/legacy-unmasked" --device cpu --batch 4 --out "$A/selection/yolo11n_screen.json"` SHA-256 `f61ed5d29c521c638842255c37891676ddf823911ac8ef5b2bc9a0251c651034`。完成清单中两份权重选 `weights/last.pt`，SHA-256 `46bf7072846df0357cfb0ca7feee8ae2695030d55aeab61156537ff9eb9fb258`。仅作为下一阶段初始化，先前已导出的筛选模型仍为当时的 `best.pt`。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 166 passed / 1 skipped。
+
+### Handoff
+
+继续精调，核对 512 和 128 像素起框压力结果。在人工评测及同板运行前均为主机研发证据，不申请替换公共契约或上机。
+
 ## 2026-12-18T15:00:44+08:00 · 首轮 11s 640 量化、关闭相机估计的闭环对照
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
