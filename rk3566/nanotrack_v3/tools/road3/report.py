@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from . import CLASSES, checkpoint, clicks, evaluate, ptq, recrop, review, select, sensitivity, vehicle
+from . import CLASSES, checkpoint, clicks, evaluate, mot, ptq, recrop, review, select, sensitivity, vehicle
 from .inference import expected_outputs
 from .io_utils import digest, dump, rows
 from .stage import stage
@@ -189,7 +189,16 @@ def verify(root, tag, precision, dataset="data-v2"):
     outputs["recrop"] = current["identity"]
     result["recrop_sha256"] = digest(crops/"clicks.json")
     result["recrop_reference"] = original["identity"]
-    for key, count in (("simulator", 480), ("unmasked", 480), ("vehicle", 2710), ("recrop", 1482)):
+    sizes = dict(simulator=480, unmasked=480, vehicle=2710, recrop=1482)
+    if data.name == "data-v2":
+        holdout = src/"mot" if sim else root/"mot"/tag
+        identity = mot.read_identity(root/"mot-v2")
+        require(identity, audit_sha256=result["audit_sha256"])
+        mot.score(root/"mot-v2", holdout, check_only=True)
+        result["mot_sha256"] = digest(holdout/"report.json")
+        outputs["mot"] = read(holdout/"report.json")["identity"]
+        sizes["mot"] = identity["samples"]
+    for key, count in sizes.items():
         meta = outputs[key]
         backend = "toolkit_in_memory" if sim else "onnx"
         require(meta, backend=backend, model_sha256=model, samples=count, side=side, legacy=False)

@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T17:00:36+08:00 · 未参与训练和筛选的 MOT 连续观测对照
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `4cf89996033ee73e6a9a272354bdcd81033f16c1`。本条提交用 `git log -1 --format=%H -S '未参与训练和筛选的 MOT 连续观测对照' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.mot prepare --root "$A" --data /home/u20/dataset --out "$A/mot-v1"` 只选全清晰时有 346 条轨迹、骑行者 2 条，`identity.json` 为 `44c97fb73bf4c68d4d00932c72c3a60c2a9ca391168fc8e7777dcb21acaf5189`。在模型评分前改用独立 `A/mot-v2` 和 `--include-partial` 并追加 `--check-only` 重算。`identity.json` 为 `bb3dfae0f1f74f89d70e7da9f28a95784d6dd2e57f984990d144639c0cf9723b`，`mot.jsonl` 为 `9af5defb6d5b83444647d3cf352e61413a0ddf7e0a895d8dc3f52292c3ddc482`，`trace.jsonl` 为 `2b84983c93474cdacd5c86e56c297b492c42cbbf94b2e4eff13757a8914fb900`。VisDrone2019-MOT-test-dev 排除五个序列，扫描剩余 12 个，10 个父组出现合格轨迹，人/骑/车各 189/34/285，共 1,524 个位置。
+- `road3.mot predict --root "$A/mot-v2" --out "$A/mot/legacy" --model "$OLD" --legacy` 及 `road3.mot check` 通过，旧 ONNX `b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8` 同上，`A/mot/legacy/report.json` 为 `3596dd64c1837d63deeb8f2ee16a3cb101b0e1c09856a101adba53ae04a0c762`。清晰命中 177/423、5/8、574/615，清晰连续三次均中 45/141、1/2、186/205。轻遮挡中心误差≤标注对角线 1/4 各 93/144、34/94、174/240。最近同类框仅供诊断，自动框可能不准确。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 207 passed / 1 skipped。`A/legacy-mot.log` 记录 Toolkit 环境缺 PIL，改为只在构建输入时加载 PIL，已另起 `legacy-mot-r1`。
+
+### Handoff
+
+保持训练诊断和板端证据分离。人员 141/189 条轨迹来自同一父组，骑行清晰轨迹仅两条，不用其估计总体召回。待完成配对模拟和微调，不更新公共契约。
+
 ## 2026-12-18T16:46:49+08:00 · 保留九类原始候选的 C++ 点选对照
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

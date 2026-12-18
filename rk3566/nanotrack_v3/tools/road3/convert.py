@@ -45,6 +45,10 @@ def simulate(rknn, dataset, out, side, count, model, classes, probe=None, split=
         from .recrop import verify
         if verify(dataset)["samples"] != count:
             raise ValueError("require the complete click trace")
+    elif split == "mot":
+        from .mot import read_identity
+        if read_identity(dataset)["samples"] != count:
+            raise ValueError("require the complete MOT trace")
     else:
         from .review import inputs, locked
         if not blind:
@@ -117,6 +121,11 @@ def run_simulator(rknn, args, out, side, model, classes):
         from .recrop import verify
         count = verify(args.recrop, args.dataset)["samples"]
         simulate(rknn, args.recrop, out/"recrop", side, count, model, classes, args.probe, "recrop")
+    if args.mot:
+        from .mot import read_identity, score
+        count = read_identity(args.mot)["samples"]
+        simulate(rknn, args.mot, out/"mot", side, count, model, classes, args.probe, "mot")
+        score(args.mot, out/"mot")
     if args.review or args.cache_review:
         from .review import COUNTS
         dataset = args.review or args.cache_review
@@ -137,7 +146,7 @@ def convert(args):
     smoke = meta["smoke_only"]
     loop = live.options(args, False)
     if smoke and (args.probe or args.unmasked or args.review or args.cache_review or
-                  args.vehicle or args.recrop or loop):
+                  args.vehicle or args.recrop or args.mot or loop):
         raise ValueError("COCO smoke only supports --simulate")
     checkpoint = Path(meta["checkpoint"])
     if (digest(onnx_path) != meta["onnx_sha256"] or digest(labels) != meta["labels_sha256"]
@@ -222,6 +231,8 @@ def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq, selection_sh
 
 def simulation_args(p):
     live.flags(p)
+    p.add_argument("--mot", type=lambda path: Path(path).resolve(),
+                   help="held-out MOT triplets for detector-only training diagnostics")
     p.add_argument("--recrop", type=lambda path: Path(path).resolve(),
                    help="recentered clicks on automatic training proxy targets only")
     p.add_argument("--simulate", type=int, default=0, help="host-only Toolkit inference sample count")

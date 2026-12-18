@@ -688,3 +688,16 @@ TAG=yolo11s_screen_r1-640
 ```
 
 `--check-only` 逐目标重放校验。旧模型使用原九类框，不合并人体、车或骑乘工具，类别确认按九类处理。三类用自己的输出，均经 C++ `LongTermRuntime::initialize`。继续使用逐目标重裁、固定 128 初框，保留所有高于 0.50 的竞争框。旧模型维持 0.25/0.50，新模型做与重裁章节相同的预设试验。该对照只数实际采用检测框后与自动目标的 IoU≥0.5、IoU<0.5、未采用三种情况。IoU 达标可能类别错误，未采用时仍可用原框起跟。三类预测的类别错误另列，不将旧 ID 1 视作 rider。新增和消除的低 IoU 样本 ID 均保留，净减少不能证明没有新错误。旧九类归并后按类评分的表格保持单列。
+
+## 训练期保留的 MOT 三次采样
+
+```bash
+"$P" -m road3.mot prepare --root "$A" --data /home/u20/dataset --out "$A/mot-v2" --include-partial
+"$P" -m road3.mot predict --root "$A/mot-v2" --out "$A/mot/legacy" --model "$OLD" --legacy
+"$P" -m road3.mot predict --root "$A/mot-v2" --out "$A/mot/$TAG" --model "$A/onnx/$TAG/detector.onnx"
+"$P" -m road3.mot check --root "$A/mot-v2" --out "$A/mot/$TAG"
+```
+
+`prepare` 可追加 `--check-only`。用 `road3.convert` 或 `road3.baseline` 追加 `--mot "$A/mot-v2" --probe "$PROBE"`，用 `mot check` 指向转换目录下的 `mot` 重算。仅用于训练期检验泛化，模型和 checkpoint 的选择、训练和标定不使用这些输入。无需调用 NanoTrack。排除 VisDrone2019-MOT-test-dev 中与全部 DET/MOT train 或 val 父组重叠的视频，并对比本次已用原始帧 SHA-256。仍不能排除异名、异编码的近似场景。
+
+同一序列轨迹一次，允许原编号 0，使用相距 3 个原始帧的三个位置。三次均要求无截断、原图短边 32–160、全框在当前裁剪内，优先取全清晰三帧，否则允许轻遮挡。以合格起始帧中位位置复现。第一次按目标中心放 416 裁剪，其余用上次标注中心，比较模型用同一输入。默认 0.25 候选，旧九类按上述固定规则合并。三个清晰位置中同类 IoU≥0.5 命中 0、1、2、3 次的轨迹数见 `histogram`。全体清晰帧的 `hits/visible` 也含混合轨迹中的清晰位置。轻遮挡单列最近同类框中心距标注中心不超过标注对角线 1/4 的次数，未检出计未命中。VisDrone 遮挡标记及自动合成框无法证明精确可见区域。没有完整负例、错误身份、误重捕、板端或现场结论。
