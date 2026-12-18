@@ -421,3 +421,18 @@ Toolkit2 需对 `road3.baseline` 与两次 `road3.convert` 各使用独立新输
 ```
 
 评测报告只描述训练期单帧能力。若无可行标定点，先查看标注一致性与模型失败案例，不在冻结集上继续调参。带实测阈值的包须另行协调验证，当前独立 Debug 均保留默认值。
+
+## 主机模拟 SDK 调用
+
+`road3_engine_probe` 是单独的测试可执行文件，编入 `src/yolo_rknn_engine.cpp` 和只在测试内提供的 RKNN 调用桩。沿用上文开启 `BUILD_A8_ADAPTER_TESTS` 且关闭 `ENABLE_RKNN_RUNTIME` 的主机 Debug 配置。它读实际工件字节、校验 manifest、模型及标签，构造有行跨度且偏置的 BGR 输入，检查 RGB、114 填边、NHWC UINT8、SDK 浮点输出请求、DFL 解码及原图坐标。两次正常调用分别使用初始化和恢复请求。另模拟七类失败，核对何时应释放输出、销毁上下文以及释放失败后不会重复释放。
+
+```bash
+cmake --build "$A/host-debug" --target road3_engine_probe -j2
+ldd "$A/host-debug/road3_engine_probe"
+for D in "$A"/staged/*
+do
+  "$A/host-debug/road3_engine_probe" "$D/detector-manifest.json" || exit 1
+done
+```
+
+输出 `host-mock-only passed=8` 为接口单测。桩根据清单建立预期的 FP16 或 INT8 张量，人工合成含 1 个高分格点的输出。它不能读取模型内部的物理张量，也无法验证 Runtime 1.6.0、驱动 0.7.2 的真实返回方式。开发板需加载真实文件，记录实际张量、量化参数、SDK 与驱动版本，核对旧九类与三类模型并执行实际推理。

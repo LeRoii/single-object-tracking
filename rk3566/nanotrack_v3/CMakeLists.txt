@@ -175,6 +175,14 @@ if(BUILD_TESTING)
     target_link_libraries(test_detector_profile PRIVATE nanotrack_sha256 nanotrack_cli ${OpenCV_LIBS})
     target_compile_options(test_detector_profile PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME detector_profile COMMAND test_detector_profile)
+    # This standalone host probe provides mock RKNN entry points. No SDK library.
+    add_executable(road3_engine_probe EXCLUDE_FROM_ALL
+      tests/road3_engine_probe.cpp src/yolo_rknn_engine.cpp)
+    target_include_directories(road3_engine_probe PRIVATE include
+      ${RKNN_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(road3_engine_probe PRIVATE nanotrack_detector_adapter
+      nanotrack_yolov8_postprocess nanotrack_sha256 ${OpenCV_LIBS})
+    target_compile_options(road3_engine_probe PRIVATE -Wall -Wextra -Wpedantic)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       find_package(Python3 REQUIRED COMPONENTS Interpreter)
       add_test(NAME a8_stop COMMAND ${Python3_EXECUTABLE}

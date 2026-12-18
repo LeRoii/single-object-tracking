@@ -1,5 +1,19 @@
 # Detector 训练任务进度
 
+## 2026-12-18T14:18:39+08:00 · 覆盖原生检测引擎接口和异常清理
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `430f690ed516cee2f5d9d67d886507b03e9e0779`。本条提交用 `git log -1 --format=%H -S '覆盖原生检测引擎接口和异常清理' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 主机 `cmake --build "$A/host-debug" --target road3_engine_probe -j2`，使用 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122/rknn_api.h` SHA-256 `c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a`。`A/host-debug/road3_engine_probe` SHA-256 `23e0b0c736bd915871298161a768339be9746fec97345a05304c45ffa7d5c62b`，`ldd` 无 RKNN Runtime。生产目标没有链接测试桩。
+- 逐一输入 `A/staged/{legacy,yolo11n_screen-640-{fp16,int8},yolov8n_screen-640-{fp16,int8}}/detector-manifest.json`。`cd "$A" && sha256sum staged/*/SHA256SUMS > mock-screen.sha256` 的清单 SHA-256 `a8118ba5f3d97c6a4f50585229f1318f8ebe37221c59a72fa23f3ba2684138ff`。5 个包各 8 项通过。真实引擎读取工件，合成 SDK 张量测试裁剪、RGB、浮点输出请求、坐标反变换、7 类故障与资源回收。执行主机完整构建，`ctest --test-dir "$A/host-debug" --output-on-failure` 34/34 通过，部署引擎、主程序和固定 ROI 工具的 `g++ -fsyntax-only` 通过。
+
+### Handoff
+
+接口桩不执行模型，无法据此确认 NPU 原生张量类型或速度。继续真实导出、模拟和主机统计。板端恢复后仍需开发板原生 Debug，不触发交叉编译与吊舱部署。
+
 ## 2026-12-18T14:13:52+08:00 · 锁定标定结果复算和旧模型身份核验
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
