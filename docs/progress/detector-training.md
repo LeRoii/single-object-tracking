@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T22:55:21+08:00 · 按同一实例复核两组 INT8 的得失
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `699937d80079f3b8b0b92e8eb9eaaa274c439f55`。本条提交用 `git log -1 --format=%H -S '按同一实例复核两组 INT8 的得失' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 新增 `road3.quantization`。按复现文档的命令分别指定 `--tag yolo11s_refine-512` 与 `--tag yolov8n_refine_r1-640`，不传 `--retry`，输出为 `A/quantization/<TAG>-int8.json`。两者 `--check-only` 退出 0。`A/unmasked/proxy.jsonl` SHA-256 `388a003682b18a15486a02987be7ef64c449c99cc5a99abbac1b2d458962e3ab`。逐图匹配复现了 `A/predictions/<TAG>-int8-plain-sim-v2.json` 的默认命中数，原报告哈希按上述顺序为 `49471ba6d20eb88ff6db00f001eae974825722d640aa280a949f5fa38b59e42d` 和 `171fbb37f671a0d7577187c7a438e3b00e2dc496c19f2d94ebd18fbea9bfb3ca`。
+- `A/rknn/<TAG>-int8/detector-rk3588-int8.rknn` 及同目录 `detector-manifest.json`。11s 512 为 `0429851b3f5a561c324cf7f65ceb49409f296c476d81309539cc6d5d576b074a` 和 `e6b478b52bd347317e65efb510746b2d2ce6d4f44f79fd89aafed82b956c7528`。8n 640 为 `37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0` 和 `ba08bb997ddc6b03c3679af1a7d48d2f7451b6b0e61ae37cb8c8b8dfbfb2d339`。同源 11s 512 FP16 为 `A/rknn/yolo11s_refine-512-fp16/detector-rk3588-fp16.rknn`，`8f3372f91e7efa2e63113eaec23a8e72138473b44236d4b44268eeb06f1f6d99`，清单 `f0025dbac617515cff3f0fc785d248647c2cd4b4d62c06cb2f70fe20683f62d1`。8n FP16 见上次记录。
+- `A/quantization/yolo11s_refine-512-int8.json` 为 `883a48ffc2d3a507757dc84174c3792f67194e7c9d412bdb3d7827c8655c6478`。骑行者两侧均命中 437/623，共同 422，失去 15，新增 15。
+- `A/quantization/yolov8n_refine_r1-640-int8.json` 为 `b4bad0e1bd58efb6971c6417d1b4d7d41ac033b148e8fdcab015a2c419e7f2c8`。433→414，损失 3.05 个百分点。失去 23，新增 4。短边不足 32 像素失 18 增 4，32–160 失 5 增 0。失去的 23 个中有 17 个仍有低分匹配（9 个在 [0.20,0.25)），5 个有高分异类重叠，1 个同类达分框 IoU 介于 0.40–0.50。无法证明具体量化层或真实场景误差。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 为 251 passed / 1 skipped。
+
+### Handoff
+
+8n INT8 在此自动标注诊断集的骑行者量化损失超过 2 个百分点，暂保留同源 FP16 对照。继续 11s 640 与 11n 的配对、所有候选闭环与缓存核验。阈值不变，非板端结论，无需改公共契约。
+
 ## 2026-12-18T22:32:05+08:00 · 三种结构均已完成两阶段训练和四组浮点图对照
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

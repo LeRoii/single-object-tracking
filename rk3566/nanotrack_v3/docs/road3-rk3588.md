@@ -1029,3 +1029,18 @@ PYTHONPATH="$W/rk3566/nanotrack_v3/tools" OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS
 ```
 
 `SUSPECTED_GUARD` 日志中的 `confidence` 对应同类候选里与来源跟踪框 IoU 最大者（`guard_best_confidence`）。解读时与复核通过数、跟踪框、实际目标真值分开。不能将此字段当成所有检测的最高分或最终身份标签。
+
+## 量化前后逐个核对目标
+
+`road3.quantization` 只读取原像素自动标注诊断集。先执行 `road3.evaluate --split proxy`，生成两次转换配对的 `*-plain-sim-v2.json`。前文的 `--retry 1` 用于本次 11s 640 的第二次转换。其余三个 TAG 省略 `--retry`。命令实际用到 `data-v2`、`unmasked`、两份 `rknn` 目录和 INT8 对照报告。
+
+```bash
+TAG=yolo11s_refine-640
+PAIR=(--root "$A" --tag "$TAG" --retry 1 --out "$A/quantization/$TAG-int8-r1.json")
+"$P" -m road3.quantization "${PAIR[@]}"
+"$P" -m road3.quantization "${PAIR[@]}" --check-only
+```
+
+按同一图、同一标注索引和同一类别，分别对两个模型的 NMS 结果按分数降序一对一匹配。低分预测不能挤掉更高分的匹配。以 0.25 为界统计都命中、都漏掉、仅 FP16 命中、仅 INT8 命中，并回查两侧命中总数与原报告一致。短边不足 32、32–160、大于 160 像素分别计数。`changed` 只列两边命中不同的实例，索引从 0 开始。
+
+对 FP16 命中而 INT8 漏检的实例，按顺序只记一种现象。先看 0.001 以上有无一对一匹配的低分同类框（另标 0.20–0.25），再看同类框是否被其他实例占用、异类框是否达分且 IoU≥0.5、同类达分框 IoU 是否在 [0.4,0.5)，其余记 `other`。这些现象可能同时出现，只描述保留的框，不能确定哪层发生量化误差。指标不会写回阈值或触发模型切换。
