@@ -29,6 +29,28 @@ export MPLCONFIGDIR="$A/mpl" PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 OPENBLA
 cd "$A/weights"
 ```
 
+## 第一次筛选的配对检查
+
+`A`、`W`、`R`、`P`、`RK`、`OLD` 使用上文定义。`data-v1` 自动验证中的 323 张图片遮过部分像素。以下步骤从原图重取同样的窗口，保留有效目标和忽略区，只改变输入像素。未遮罩样本必须与原编码一致。重新编码、漏标及忽略区仍可能影响误报。此处的 proxy 只用于研发。
+
+```bash
+"$P" -m road3.unmasked --dataset "$A/data-v1" --out "$A/unmasked"
+"$P" -m road3.predict --root "$A/unmasked" --split proxy --legacy --model "$OLD" --out "$A/predictions/legacy-unmasked"
+"$P" -m road3.occ --root "$R/data/occ_video_1" --model "$OLD" --legacy --out "$A/occ/legacy"
+TAG=yolov8n_screen-640
+"$P" -m road3.export --weights "$A/runs/yolov8n_screen/weights/best.pt" --dataset "$A/data-v1" --side 640 --count 64 --out "$A/onnx/$TAG"
+"$P" -m road3.predict --root "$A/data-v1" --split proxy --model "$A/onnx/$TAG/detector.onnx" --out "$A/predictions/$TAG"
+"$P" -m road3.predict --root "$A/unmasked" --split proxy --model "$A/onnx/$TAG/detector.onnx" --out "$A/predictions/$TAG-unmasked"
+"$P" -m road3.occ --root "$R/data/occ_video_1" --model "$A/onnx/$TAG/detector.onnx" --out "$A/occ/$TAG"
+PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.convert --source "$A/onnx/$TAG" --dataset "$A/data-v1" --out "$A/rknn/$TAG-fp16" --simulate 480 --source-commit 862e410b3a9a0aa05755eb9362bfcbe33d5caaa8 --training-commit c98397a6a7df523158ca5f639dd20e736aa74343
+"$A/host-debug/test_detector_profile" "$A/rknn/$TAG-fp16/detector-manifest.json"
+"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/predictions/legacy-proxy" --candidate "$A/predictions/$TAG" --out "$A/predictions/$TAG-metrics.json"
+"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/predictions/legacy-proxy" --candidate "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-fp16-metrics.json"
+"$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/predictions/legacy-unmasked" --candidate "$A/predictions/$TAG-unmasked" --out "$A/predictions/$TAG-unmasked-metrics.json"
+```
+
+在统一的 `occ_video_1`，仅考察给定裁剪的 car_001 车辆检测上限。首帧以该帧中心初始化，其后裁剪使用上一可见标注中心。在 169–181 帧保持最后可见中心并排除估计框。文件帧号从 0 开始。每帧命中条件为至少一个车辆候选与目标 IoU≥0.5。保留所有候选及坐标，不根据它们跟随。其他车辆无完整真值，不统计这里的误报、跟踪、重捕或控制。`rois.txt` 独立于推理结果，可用于板端定序检测耗时对照。
+
 权重来自 [Ultralytics v8.3.0 发布页](https://github.com/ultralytics/assets/releases/tag/v8.3.0)，按文件名从该版本下载并核验。旧 YOLOv8n 采用已归档的公开初始权重。环境使用 torch 2.4.0+cu121、torchvision 0.19.0、numpy 1.26.4 和 Python 3.10。目录优先级隔离原 Rockchip Ultralytics 分支。
 
 | 文件 | SHA-256 |

@@ -1,5 +1,40 @@
 # Detector 训练任务进度
 
+## 2026-12-18T12:27:45+08:00 · YOLOv8n 首轮对照和原图裁剪诊断
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `862e410b3a9a0aa05755eb9362bfcbe33d5caaa8`。本条提交用 `git log -1 --format=%H -S 'YOLOv8n 首轮对照和原图裁剪诊断' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 运行 `road3.train` 30/30 轮，`$A/runs/yolov8n_screen/weights/best.pt` SHA-256
+  `28547d2e006c3953d0c6b6a51dfdb626f55298300e41e9545be8cc369ab658c8`，同目录上级
+  `completed.json` 为 `5dfa110e576b8b786ee1ee665be14934804b383a018ecc740323236d018c80a6`。
+  `road3.export` 的 `$A/onnx/yolov8n_screen-640/detector.onnx` 为
+  `3e00ee681d253bee783679ccea751a425d5b75088b141a9a16b8d437f66805e5`，64 图匹配 545/545。
+- `road3.convert` 生成 `$A/rknn/yolov8n_screen-640-fp16/` 下 `detector-rk3588-fp16.rknn`
+  `816839fdde02efdf5f4244efb7bdb1a608c33fa6e4023def0991726317a17e70`，
+  `detector-manifest.json` 为 `b2476784174b3b63398e3c5f5227fa20f00e3bd8b916dbbf8f8dd143a585fcdb`，
+  `road3.txt` 为 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。
+  主机 C++ 读清单通过。`road3.predict` / `evaluate` 对 480 个自动 proxy 的人/骑行者/车召回
+  ONNX 为 63.38/66.77/78.23%，内存 FP16 模拟为 63.34/66.61/78.23%。
+- `road3.unmasked` 的 `$A/unmasked/proxy.jsonl` 为
+  `388a003682b18a15486a02987be7ef64c449c99cc5a99abbac1b2d458962e3ab`。
+  `$A/predictions/yolov8n_screen-640-unmasked-metrics.json` 为
+  `7838a8bad70c605827921ef458e4c98625276522496ec4de0612bad81f376c2f`。同图旧/新 ONNX
+  召回 53.26/27.93/73.65% 与 60.85/66.77/77.73%，误报每百次 350.63→219.58。
+  模拟中心点选 128 初框错误 64→84，人员召回增幅及错误数未到目标。未用它标定正式阈值。
+- `road3.occ` 主机车辆专项，`$A/occ/{legacy,yolov8n_screen-640}/rois.txt`
+  `e553bb20513f750471fcbddf160b6910727d446d6eeb29dd01296491036a9718`。
+  258 可见帧命中 255→257，平均最佳 IoU 0.782→0.761，遮挡后首次命中 184→182。
+  两份 `report.json` 分别为 `3dc0f5fe0fab4451177bdd6fa52d42e3109b6df8ea56fed3d8858c82e6aa7ba8`
+  和 `22d897495b5d4c38ddd4f6558b874ccb8d3021453b79331d00639d7fdf583c56`。不推断实际跟踪成功。
+
+### Handoff
+
+不切换模型，不更新公共契约。下一步比较 YOLO11n/s、挖掘训练集困难样本及检查误选。
+人工标定和冻结集待审核，开发板离线，按用户要求先做主机。无板端或真实吊舱验收结论。
+
 ## 2026-12-18T12:14:44+08:00 · 主机 RK3588 转换与类别适配
 
 同一分支 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
