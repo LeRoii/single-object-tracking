@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T21:31:49+08:00 · 首帧和后续交换后端定位 11s 512 的串车风险
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `de77df943794f837ba45cb2116ba804ce88d33bb`。本条提交用 `git log -1 --format=%H -S '首帧和后续交换后端定位 11s 512 的串车风险' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 在上一条的 `car_004`、初框、探针、原始图和模型身份上执行复现文档 `road3.crossover`，同一主机可执行文件和 ORT 1.23.2，四组均走同一通信、解码和跟踪路径。A/onnx/yolo11s_refine-512/detector.onnx SHA-256 `5085528cb05a7b53ae23bf1821aab84bba18c0c8559c45fb4f0d019d9c67e995`，A/host-simulator/road3_host_replay `432fda0390b9098b405fe8a74d955077911510b896b2f5330902356551e805fd`。内存重建 FP16，未加载导出的 RKNN 文件推理。四组输出 A/crossover-2/{onnx,fp16}_{onnx,fp16}/car_004，A/crossover-2/report.json `d54a9b863a258206de079dc1a98fcaf4bad68e67a9cba1cf78abefc698da332f`，`--check-only` 通过。两次独立运行四组结果相符，第一次 A/crossover-1/report.json `802ef079552a9ad086919a302e69f670ff3ea2bb9ab8ccd5a585267c79cd286f`。
+- 纯 ONNX 和纯 FP16 复现各自跟踪记录的关键字段，纯 FP16 的 70 个请求与原记录哈希完全一致。两个交叉组都能在后续相同像素上校验所用后端。首帧 ONNX 后接 ONNX、FP16 分别为全可见平均跟踪 IoU 0.83365、0.83333，均在内部 144 帧重捕原车。首帧 FP16 后接 ONNX、FP16 分别为 0.48655、0.48660，均在 143–215 帧误跟 car_003，73 帧中没有重捕事件。四组均未通过既有跟踪评测器全部检查。
+- `road3.crossover --inspect 0 139 142 --probe "$A/host-debug/road3_decoder_probe"`，探针 `f7bd9a82d20a6d95945c5b12c35aca1f2f6d3a9a3e6c3083fb8958643b1a799a`。A/crossover-guard-r2/report.json `0cfd67cfa6fd01c22b5d352162b4fcca02b8f9756afa59c723d206244ca3b17c`。三次输入和输出张量均复现，C++ 45 框最大坐标差 0.000077 px。139 和 142 两次 car_004 同类框分数为 0.753418/0.670410，IoU 0.723/0.760。car_003 为 0.443604/0.635742，IoU 0.653/0.785。140 和 143 的 `guard_best_confidence` 与邻车分数一致，所记来源 IoU 为对跟踪观测的重叠。原车两帧均有较高分候选。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 248 passed, 1 skipped。
+
+### Handoff
+
+该例支持首帧检测差异会经跟踪状态放大的判断，不证明某个坐标、模型层或置信度是唯一原因。建议跟踪任务在同一场景复查起框细微扰动、遮挡后原目标与邻车的轨迹和身份约束。不能用最高检测分直接重捕。保留上条暂缓意见、旧模型和公共契约，继续其他主机对照，人工标定及板端仍待验证。
+
 ## 2026-12-18T21:09:58+08:00 · 逐帧排查被接受的错误观测和邻车重叠
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

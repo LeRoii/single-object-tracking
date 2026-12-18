@@ -992,3 +992,38 @@ done
 ```
 
 回放程序不访问控制硬件。`SUSPECTED_GUARD` 中 `applied` 表示本帧使用了疑似复核且接受了跟踪观测。复核的候选数与对跟踪框的几何一致性都不能保证该框仍是原目标。
+
+## 只交换首帧检测后端
+
+当 ONNX 与浮点模拟的行为不一致时，`road3.crossover` 把首帧与后续的检测器分别设成 ONNX 或 Toolkit2 FP16，做四次单目标回放。必须先完成同一环境的两次普通回放，使用相同的 ONNX 图、检测清单、C++ 可执行文件、跟踪器、视频、实测初框、自动类别、固定延迟 1 帧、关闭相机运动和真值版本。四组均经相同的 C++ 模拟接口、ROI 请求和解码器。新建一次内存模拟会话，无硬件访问。`HOST_TOOLKIT` 在这里标明 C++ 进程的通信接口，实际张量来源由报告的首帧和后续两个字段组合表示。
+
+```bash
+CROSS=(--root "$R/data/occ_video_1" --trace "$A/vehicle-v1" --target car_004
+       --tracker "$R/artifacts/rk3588-debug-deploy/nanotrack"
+       --controller "$OLD_DIR/../../config/controller.conf"
+       --binary "$A/host-simulator/road3_host_replay"
+       --reference "$A/closed-loop/ort123-yolo11s_refine-512-d1"
+       --onnx "$A/onnx/yolo11s_refine-512/detector.onnx"
+       --bundle "$A/rknn/yolo11s_refine-512-fp16" --out "$A/crossover-2")
+cross_check() {
+  PYTHONPATH="$W/rk3566/nanotrack_v3/tools" OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2 \
+    "$RK" -u -m road3.crossover "${CROSS[@]}" "$@"
+}
+cross_check
+cross_check --check-only
+```
+
+每个组合按 `首帧_后续` 命名。保留每次请求的 RGB 输入与六个输出张量的哈希。纯后端各自必须复现原始回放的跟踪框、状态、请求、控制框和标志，纯 FP16 还要求全部请求记录逐字节相同。首帧输入相同，交叉组首帧输出必须与相应纯后端相同。后续轨迹可以分开，只在输入字节相同时核对所选后端的输出。`--check-only` 仅读取记录、重新计分和检查哈希。它不重新执行推理。单目标交叉结果只用于定位差异发生阶段，不能据此推断其他视频和设备上的因果关系。
+
+也可以独立核对指定检测请求。以下命令用 `--inspect` 重新生成这些源帧的 FP16 输出，校验原像素和输出张量哈希，按默认阈值解码并与 C++ 解码器逐框比较。保留图像原坐标系的车辆框及其与每个可见实测车辆的 IoU。此模式需要实际重新推理，使用新的输出目录。
+
+```bash
+PYTHONPATH="$W/rk3566/nanotrack_v3/tools" OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2 \
+  "$RK" -u -m road3.crossover --root "$R/data/occ_video_1" --trace "$A/vehicle-v1" --target car_004 \
+  --tracker "$R/artifacts/rk3588-debug-deploy/nanotrack" --controller "$OLD_DIR/../../config/controller.conf" \
+  --binary "$A/host-simulator/road3_host_replay" --onnx "$A/onnx/yolo11s_refine-512/detector.onnx" \
+  --bundle "$A/rknn/yolo11s_refine-512-fp16" --probe "$A/host-debug/road3_decoder_probe" \
+  --inspect 0 139 142 --out "$A/crossover-guard-r2"
+```
+
+`SUSPECTED_GUARD` 日志中的 `confidence` 对应同类候选里与来源跟踪框 IoU 最大者（`guard_best_confidence`）。解读时与复核通过数、跟踪框、实际目标真值分开。不能将此字段当成所有检测的最高分或最终身份标签。
