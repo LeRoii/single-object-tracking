@@ -469,3 +469,17 @@ done
 ```
 
 主机回放不打开串口、不发送控制。上述命令在本地 Python 3.10 环境下执行，ONNX Runtime 1.19.2 使用 CPU provider。可见框与状态机差异须待 RK3588 原生执行复查。
+
+## 历史 A8 耗时复核
+
+```bash
+"$P" -m road3.historical --root /tmp/sot1217review \
+  --controller "$OLD_DIR/../../config/controller.conf" --out "$A/historical-a8.json"
+```
+
+该命令只重算 12 月 16–17 日已存档日志。检查 12 轮的已记录输入清单、配置、CPU 亲和性、调用顺序、时间差、提交 ID 与完成 ID、416×416×3 字节、各帧接收批次和原始时间戳。`inputs.sha256` 中没有 detector 标签、manifest 或输入画面的哈希，不能声称同一画面的新旧实测。历史日志不运行新模型。每个日志本身的 SHA-256 也保留在报告中。
+
+- 运行中检测耗时取 `AI_DET_INFER.wall_ms`，排除初始化请求。另列提交和线程 CPU 时间。这里一次调用按一次实际执行的检测统计，不摊到所有跟踪帧。
+- `CALL_END.callback_us` 按同序日志及 INIT、TRACKING、SUSPECTED、SEARCHING 分开。吞吐量以同一跟踪段内非初始化回调相邻开始时刻的间隔计算，区间总数除以总秒数。不能把它解释为视频输出帧率。
+- 过期只统计有接收记录的异步检测结果，沿用归档 `detector_stale_ms=150`。来源帧到接收帧的间隔表示视频进度。没有接收帧的请求单列，不默认未过期。
+- 历史日志均为 `AI_CAMERA_MOTION=0`、`AI_CONTROL_LIMIT=0`、`AI_DEBUG_IMAGES=0`。开发板正式对照仍需同板、同设置、相同视频输入并完成预热，独立统计实际回调 P95、FPS、检测超时和未交付批次。

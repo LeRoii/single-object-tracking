@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T14:44:15+08:00 · 历史 A8 异步计时与接收帧复核
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `08ddd342af9eda2858791c3ae21eba31cf6f2c8a`。本条提交用 `git log -1 --format=%H -S '历史 A8 异步计时与接收帧复核' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.historical --root /tmp/sot1217review --controller "$OLD_DIR/../../config/controller.conf" --out "$A/historical-a8.json"`。输出 SHA-256 `908c00745e6176658eb58e3c5e9f6b7931adcdf80af52442b6862db299756f24`。12 轮 `inputs.sha256` SHA-256 一致为 `05a5e0f6e4a292d08975f94fa69113d9b153624780285ade6cd51c8d910017de`。其中 `/app/nanotrack_rk3588_main_5e24d55_20261216/bin/viewlink_app` 为 `86460fda9d552dc7dcbfdd43aa93faa8c544b321e48ab76848c3f61d4e5f03a3`，`models/detector/yolov8n-visdrone9-rk3588-fp16.rknn` 为 `8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c`。保留逐日志路径和哈希，未回到设备取证。
+- 56,108 帧与回调完整对齐，1,819 对推理和提交。390 次初始化平均 46.334 ms，1,429 次运行中检测平均 50.662、P95 53.416 ms。正常跟踪回调 46,661 次，P95 28.942 ms。同段剔除 INIT 后的 55,328 个调用起点间隔约合 28.856 次/秒。有接收记录的 1,423 个结果，0/1/2 帧间隔分别 65/1,321/37，最大批次年龄 106 ms，超过 150 ms 为 0。其余 6 次均落在跟踪段末帧，不作过期判定。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 163 passed / 1 skipped。原固定 ROI 工具 1,000 次的最低统计要求保留。
+
+### Handoff
+
+仅归档日志统计。无视频输入哈希和新模型同设备配对，不能证明新模型满足耗时约束。主机补充与历史一致关闭相机运动估计、延迟 1 帧的车辆诊断，板端后续另行测量，暂不调整公共契约。
+
 ## 2026-12-18T14:40:07+08:00 · 主机十车闭环及固定两帧延迟首轮对照
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

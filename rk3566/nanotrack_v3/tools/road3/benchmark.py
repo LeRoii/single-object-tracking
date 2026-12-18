@@ -52,11 +52,11 @@ def keyed(lines, name, field):
     return out
 
 
-def stats(samples):
+def stats(samples, minimum=1000):
     values = sorted(samples)
-    if (len(values) < 1000 or
+    if (minimum < 1 or len(values) < minimum or
             not all(math.isfinite(v) and v >= 0 for v in values)):
-        raise ValueError("expected 1000 or more valid observations")
+        raise ValueError(f"expected {minimum} or more valid observations")
     return dict(count=len(values), mean=statistics.mean(values),
                 p50=statistics.median(values), p95=values[math.ceil(.95*len(values))-1],
                 p99=values[math.ceil(.99*len(values))-1], maximum=max(values))
