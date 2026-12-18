@@ -82,7 +82,7 @@ class FixedDelay final : public DetectorAdapter {
   std::optional<DetectorBatch> pending_;
 };
 
-void replay(char** argv) {
+void replay(char** argv, bool camera_enabled) {
   const std::string model_dir = argv[1];
   auto controller = load_controller_config(argv[2]);
   YoloRknnEngineConfig cfg;
@@ -120,9 +120,9 @@ void replay(char** argv) {
     const ImageView image{frame.data, frame.cols, frame.rows, frame.step[0], 3};
     detector.begin_frame(i);
     if (i == 0) {
-      motion.reset(frame);
+      if (camera_enabled) motion.reset(frame);
       const auto init = runtime.initialize(image, seed, i, ts, {},
-          controller.tracking_instance_guide_enabled
+          camera_enabled && controller.tracking_instance_guide_enabled
               ? std::optional<CameraTranslation>(motion.reference()) : std::nullopt);
       if (!init.detector_error.empty() || !init.batch)
         throw std::runtime_error("initial detector failed: " + init.detector_error);
@@ -131,7 +131,8 @@ void replay(char** argv) {
       std::cout << "HOST_INIT seed=" << init.tracker_seed_reason
                 << " adopted=" << init.detector_aligned_seed << '\n';
     } else {
-      const auto camera = motion.update(frame);
+      std::optional<CameraTranslation> camera;
+      if (camera_enabled) camera = motion.update(frame);
       if (!motion.error.empty()) throw std::runtime_error(motion.error);
       // The current runtime computes its own lower-band evidence.
       const auto result = runtime.process_frame(image, i, ts, false, camera);
@@ -148,16 +149,17 @@ void replay(char** argv) {
   }
   file.close();
   if (i != 271 || !detector.submitted()) throw std::runtime_error("incomplete replay");
-  std::cout << "HOST_END frames=" << i << " delay=" << delay
+  std::cout << "HOST_END frames=" << i << " delay=" << delay << " camera=" << camera_enabled
             << " submitted=" << detector.submitted() << " delivered=" << detector.received() << '\n';
 }
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
-    if (argc != 13) throw std::invalid_argument(
-        "expected tracker-dir controller.conf model.onnx manifest labels video x y w h delay csv");
-    replay(argv);
+    if (argc != 13 && !(argc == 14 && std::string(argv[13]) == "--camera-off"))
+      throw std::invalid_argument(
+          "expected tracker-dir controller.conf model.onnx manifest labels video x y w h delay csv [--camera-off]");
+    replay(argv, argc == 13);
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "host replay failed: " << e.what() << '\n';

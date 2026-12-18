@@ -483,3 +483,32 @@ done
 - `CALL_END.callback_us` 按同序日志及 INIT、TRACKING、SUSPECTED、SEARCHING 分开。吞吐量以同一跟踪段内非初始化回调相邻开始时刻的间隔计算，区间总数除以总秒数。不能把它解释为视频输出帧率。
 - 过期只统计有接收记录的异步检测结果，沿用归档 `detector_stale_ms=150`。来源帧到接收帧的间隔表示视频进度。没有接收帧的请求单列，不默认未过期。
 - 历史日志均为 `AI_CAMERA_MOTION=0`、`AI_CONTROL_LIMIT=0`、`AI_DEBUG_IMAGES=0`。开发板正式对照仍需同板、同设置、相同视频输入并完成预热，独立统计实际回调 P95、FPS、检测超时和未交付批次。
+
+### 关闭相机估计和 128 像素起框
+
+历史日志可对齐的 1,423 个运行中结果中，1,321 个相隔一帧。因此增加关闭相机运动估计、固定延迟一帧的对照。第一组使用第 0 帧实测框。第二组用第 0 帧目标中心四舍至最近整数（恰好半像素时取偶数），在 1920×1080 视频上生成 128×128 初框并限制在图内。后者是点选尺度压力测试。十辆车初始尺寸约 29–45 像素，历史 4K 画面里目标的像素尺寸未必相同。初始化之后不把真值传入运行时。检查 `init.adopted`、`init.seed`、`initial_class` 及首帧实际跟踪框，区分分类、采用检测框和成功跟踪。
+
+```bash
+cmake -S rk3566/nanotrack_v3/tools/road3_host -B "$A/host-onnx-camera" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$A/host-onnx-camera" --target road3_host_replay -j2
+road3_camera_off() {
+  "$P" -u -m road3.replay --root "$R/data/occ_video_1" \
+    --binary "$A/host-onnx-camera/road3_host_replay" \
+    --tracker "$R/artifacts/rk3588-debug-deploy/nanotrack" \
+    --controller "$OLD_DIR/../../config/controller.conf" --delay 1 --camera-off "$@"
+}
+for MODE in off center
+do
+  OPT=()
+  if [ "$MODE" = center ]; then OPT=(--center128); fi
+  road3_camera_off "${OPT[@]}" --bundle "$A/staged/legacy" --onnx "$OLD" \
+    --out "$A/closed-loop/$MODE-legacy-d1"
+  for TAG in yolov8n_screen-640 yolo11n_screen-640 yolo11s_screen_r1-640
+  do
+    road3_camera_off "${OPT[@]}" --bundle "$A/staged/$TAG-fp16" --onnx "$A/onnx/$TAG/detector.onnx" \
+      --baseline "$A/closed-loop/$MODE-legacy-d1/report.json" --out "$A/closed-loop/$MODE-$TAG-d1"
+  done
+done
+```
+
+新建实验时旧模型与候选须用同一可执行文件、相机开关、延迟和初始化方式。已归档的相机开启实验使用首次主机回放版本的二进制。

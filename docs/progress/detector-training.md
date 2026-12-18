@@ -1,5 +1,22 @@
 # Detector 训练任务进度
 
+## 2026-12-18T15:00:44+08:00 · 首轮 11s 640 量化、关闭相机估计的闭环对照
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `7524d62cc009a5bfe2fbb981c73c2454545ddcc0`。本条提交用 `git log -1 --format=%H -S '首轮 11s 640 量化、关闭相机估计的闭环对照' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.convert --source "$A/onnx/yolo11s_screen_r1-640" --dataset "$A/data-v1" --simulate 480 --source-commit 2633341da3249f9ff8d59cf4462f3f6f43e65fac --training-commit ef0e5544afa4723679fc6eae71f9e4f826f239a5 --probe "$A/host-debug/road3_decoder_probe" --unmasked "$A/unmasked"`，FP16 与 `--ptq "$A/ptq-v1"` INT8 分别写 `--out "$A/rknn/yolo11s_screen_r1-640-{fp16,int8}"`。`road3.stage` 至 `A/staged` 下同名目录，模型 `detector-rk3588-{fp16,int8}.rknn` SHA-256 分别为 `961a2599c97a4dfc6493ccd7d103b5b03bb0c7e9457431dfae319c6644b3f65a`、`f90f524d490aa2a6095b96907eda6e17ac3cda40adadd5d6a6ee83fc5b624fe4`，`detector-manifest.json` 为 `d600f4344662ee3a0d548ab98ffcf949500e45682c28801985be938a216393ec`、`a08ee813c13c5fa8068a9fc9519ee13276683e3fd16e5420bd36d5a7ad2df480`，`road3.txt` 均为 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。`road3_engine_probe` 两次各通过 8 个桩测试。
+- `road3.evaluate --split proxy` 分别核对遮罩及未遮罩 480 个 ROI，`A/predictions/yolo11s_screen_r1-640-int8-plain-sim-v2.json` SHA-256 `cfc72ff8dab17b1565baf78176184b575b8bd84e6112631af6fa26189043dc6f`。同 Toolkit2 2.3.2 内存模拟，旧九类重建参考 `7fc43a2bf5f3b93959be1868c611a502e547ace4726fea5e3870fa305b15f804` 召回 53.31/27.77/73.61%，FP16 64.14/66.77/77.53%，INT8 63.69/68.22/76.79%，单类量化最大降幅 0.74 个百分点。INT8 短边 32–160 为 86.67/84.28/79.70%，每 100 幅未匹配框 233.33，旧 350.63。
+- `road3.clicks` 与 `road3.sensitivity` 的 INT8 结果 `A/{clicks,sensitivity}/yolo11s_screen_r1-640-int8.json` 为 `c8b97efd3d9d19086d4b5a7c80825d408d9879ac4e8ccc322eee225360528117`、`919e933840d79b48d6281dbdd8ab0f0fe4e980a4f4f2dbe26b72afc4093bd854`。模拟点选正确/错误采用 804/94，旧 496/70，错误增加 24。统一确认阈值 0.60 的压力场景为 767/69。去掉单一父组时人的召回增益最低仅 8.68 个百分点。保持默认门槛，不从代理结果确定生产参数。
+- 按复现文档 `cmake --build "$A/host-onnx-camera" --target road3_host_replay -j2`，输出 SHA-256 `b5dbe9f5c246adb4cc550b1fc610964efe5d5044029aca2347a596d1cef2f412`。`road3.replay --camera-off --delay 1` 与原开启相机运动估计 1/2 帧共 12 个报告，`A/closed-loop-screen.sha256` SHA-256 `319006ed393f114402fc13432ac1c398b50a75db69136a6f81b99d96903e29d7`。关闭时旧/8n/11n/11s 的 2,491 个实测可见框平均 IoU 0.8302/0.8376/0.8151/0.8154，完全遮挡或出画仍采纳观测 20/22/18/21，重捕事件 6/7/6/6，缺少实测 IoU 的事件 0/1/0/1。11n `car_004` 帧号 146–215 累计 70 帧有效观测 IoU <0.45，旧模型同车为 0。十车通过既有全门槛数 0/0/1/0。模型、跟踪器使用 ONNX，不能外推到 RKNN。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 164 passed / 1 skipped。补充 `--center128` 第一帧位置与配置错配检查，单列点选压力回放。
+
+### Handoff
+
+候选和基线均未通过全链路验收。下一步核对数据隔离、完成 512 模拟、三模型精调与对照。需人工复核和后续 RK3588 原生实测，当前不修改公共契约。
+
 ## 2026-12-18T14:44:15+08:00 · 历史 A8 异步计时与接收帧复核
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

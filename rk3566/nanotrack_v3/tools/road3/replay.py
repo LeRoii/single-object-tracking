@@ -25,6 +25,17 @@ BRIDGE = "12180fa3940e1de6efbb4f5d697754f9f446e31d3130327584055c6d73fe7f13"
 SCOPE = "occ_video_1 host ONNX Runtime closed loop with fixed return delay, host only"
 
 
+def initial_box(box, center128):
+    x, y, r, b = box
+    if not (0 <= x < r <= 1920 and 0 <= y < b <= 1080):
+        raise ValueError("invalid first frame truth")
+    if not center128:
+        return [x, y, r-x, b-y]
+    cx, cy = center(box)
+    return [min(max(0, round(cx)-64), 1920-128),
+            min(max(0, round(cy)-64), 1080-128), 128, 128]
+
+
 def inputs(a):
     import onnxruntime as ort
     tracker = {k: digest(a.tracker/k) for k in TRACKER}
@@ -36,7 +47,9 @@ def inputs(a):
     return dict(tracker=tracker, controller=cfg, video=video, bridge=bridge, truth=VERSION,
                 evaluator=digest(EVALUATOR), overlay=OVERLAY, binary=digest(a.binary),
                 backend="onnxruntime_cpu", version=ort.__version__, delay=a.delay,
-                camera="phase", initialization="frame zero measured box, automatic class")
+                camera="off" if a.camera_off else "phase",
+                initialization=("frame zero center 128px, automatic class" if a.center128
+                                else "frame zero measured box, automatic class"))
 
 
 def host_manifest(bundle, onnx, legacy):
@@ -107,19 +120,21 @@ def overview(items):
 def run_one(a, ev, name, labels, manifest, env):
     contract = ev.load_contract(a.root, name, VERSION)
     trace = list(trajectory(name, ev.load_truth(contract)))
-    x, y, r, b = trace[0]["truth"]
-    seed = [x, y, r-x, b-y]
+    seed = initial_box(trace[0]["truth"], a.center128)
     out = a.out/name
     out.mkdir()
     log = out/"frames.csv"
     cmd = [str(q) for q in (a.binary, a.tracker, a.controller, a.onnx, manifest,
                             labels, a.root/"1.mp4", *seed, a.delay, log)]
+    if a.camera_off:
+        cmd.append("--camera-off")
     with (out/"stdout.log").open("x") as stdout, (out/"stderr.log").open("x") as stderr:
         subprocess.run(cmd, stdout=stdout, stderr=stderr, timeout=900, check=True, env=env)
     lines = (out/"stdout.log").read_text().splitlines()
     init = fields("INIT "+single(lines, "HOST_INIT"))
     end = {k: int(v) for k, v in fields("END "+single(lines, "HOST_END")).items()}
-    if (end["frames"] != 271 or end["delay"] != a.delay or not 1 <= end["delivered"] <= end["submitted"]
+    if (end.get("camera", 1) != int(not a.camera_off)
+            or end["frames"] != 271 or end["delay"] != a.delay or not 1 <= end["delivered"] <= end["submitted"]
             or end["submitted"]-end["delivered"] > 1):
         raise ValueError("wrong replay summary")
     rows = ev.load_tracking_csv(log)
@@ -179,11 +194,11 @@ def main(a):
             if (json.loads((base/"result.json").read_text()) != result or
                     any(digest(base/k) != v for k, v in result["files"].items())):
                 raise ValueError("changed baseline outputs")
+    if sys.version_info[:2] != (3, 10):
+        raise ValueError("use the Python 3.10 bridge environment")
     a.out.mkdir(parents=True, exist_ok=False)
     manifest = a.out/"host-manifest.json"
     dump(manifest, data)
-    if sys.version_info[:2] != (3, 10):
-        raise ValueError("use the Python 3.10 bridge environment")
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=str(Path(sys.prefix)/"lib/python3.10/site-packages"),
                OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
@@ -207,4 +222,7 @@ if __name__ == "__main__":
         p.add_argument("--"+key, type=lambda v: Path(v).resolve(), required=True)
     p.add_argument("--baseline", type=Path, help="required for every three-class run")
     p.add_argument("--delay", type=int, choices=(1, 2), required=True)
+    p.add_argument("--camera-off", action="store_true", help="omit camera motion, as in the A8 reference")
+    p.add_argument("--center128", action="store_true",
+                   help="stress test a 128px square at the rounded first-frame target center")
     main(p.parse_args())

@@ -6,7 +6,16 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 
-from road3.replay import LEGACY_ONNX, SCOPE, TARGETS, compare, score, overview
+from road3.replay import LEGACY_ONNX, SCOPE, TARGETS, compare, score, overview, initial_box
+
+
+def test_centered_128_is_an_explicit_alternative_to_the_measured_box():
+    box = [110.25, 160, 150, 200]
+    assert initial_box(box, False) == [110.25, 160, 39.75, 40]
+    assert initial_box(box, True) == [66, 116, 128, 128]
+    assert initial_box([0, 1050, 30, 1080], True) == [0, 952, 128, 128]
+    with pytest.raises(ValueError, match="first frame"):
+        initial_box([0, 0, 30, 1920], True)
 
 
 def sequence():
@@ -62,8 +71,9 @@ def test_compare_closed_loop_requires_matched_inputs():
     result = compare(before, after)["car_001"]
     assert result["new_failed_checks"] == ["other"]
     assert result["resolved_checks"] == ["continuity"]
-    with pytest.raises(ValueError, match="matched"):
-        compare(before, dict(after, identity=dict(delay=2)))
+    for change in (dict(delay=2), dict(camera="off"), dict(initialization="center128")):
+        with pytest.raises(ValueError, match="matched"):
+            compare(before, dict(after, identity={**after["identity"], **change}))
     after["targets"]["car_001"]["seed"] = [1, 2, 4, 4]
     with pytest.raises(ValueError, match="initialization"):
         compare(before, after)
