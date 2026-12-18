@@ -602,3 +602,23 @@ road3_toolkit baseline --model "$OLD" --legacy "$OLD_DIR" --dataset "$A/data-v2"
 ```
 
 精调版在上述组合转换时另加 `--recrop "$RC"`。用 `road3.recrop score --root "$RC" --out "$A/rknn/$TAG-$PREC/recrop" --binary "$RCP" --baseline "$A/rknn/legacy-recrop/recrop/clicks.json"` 比较，`PREC` 为 `fp16` 或 `int8`。给 `score` 追加 `--check-only` 可重放初始化选择并核对已存报告。
+
+## 十车并发检测与跟踪耗时
+
+`road3_async_benchmark` 在 `road3_roi_benchmark` 固定裁剪之外测量检测频率变化与跟踪器资源竞争。与原生交互式 Debug 程序使用相同的跟踪器、异步检测器和控制器源码。输入视频、十车初框、三个 NanoTrack 权重和 manifest、控制器、检测器三件套、可执行文件、源码版本、平台和 SDK 均绑定身份。首帧框由 `full_object_estimates_v1` 的第 0 帧实测框生成，控制器使用历史 A8 归档版本。主机准备种子文件，再随同其他输入交板端验证对话。操作对象仅限开发板。
+
+```bash
+"$P" -m road3.concurrent seeds --trace "$A/vehicle-v1/trace.jsonl" --out "$A/async-seeds.txt"
+
+# 开发板已有上文的原生 Debug 构建目录，使用全新结果目录。
+cmake --build "$BUILD" --target nanotrack_v3 road3_roi_benchmark road3_async_benchmark -j2
+PYTHONPATH="$PWD/rk3566/nanotrack_v3/tools" python3 -B -m road3.concurrent board \
+  --binary "$BUILD/road3_async_benchmark" --commit "$(git rev-parse HEAD)" \
+  --video "$VIDEO" --seeds "$SEEDS" --tracker "$TRACKER" --controller "$CONTROLLER" \
+  --legacy "$OLD_DIR" --candidate "$NEW_DIR" --rounds 5 --out "$ASYNC_OUT"
+```
+
+- 每个进程先完整回放 car_001 预热，随后按 car_001 至 car_010 顺序跑 5 轮。每个模型的运行中检测和 TRACKING 回调分别至少 1,000 次。数量不足时保留原始文件，另选新目录等量增加双方轮数。检测线程绑定 CPU 4–7，OpenCV 单线程，关闭相机运动估计。进程内保持同一个工作线程，轨迹之间仅在尾帧后排空异步队列。变化接近门槛时应重跑并关注温度、频率和后台负载。
+- 输入按 1080p 视频顺序读取，不丢帧，不加帧率限制，时间取单调时钟。检测器实际处理何时提交的哪个裁剪取决于当次跟踪结果。每次处理从读取图像之后起计，包含 `process_frame` 与模板撤销确认，不含视频解码、A8 图像预处理、日志落盘、UART 和吊舱回调的其他成本。吞吐按同一段内相邻非初始化帧开始时刻计算，包含视频读取。开发板上还需原生交互式调试和正确性验证。
+- `AI_DET_INFER.wall_ms` 逐次配对提交和实际返回，初始化另列。记录运行中每次平均、P95、每非初始化帧平均工作线程占用、请求比例、TRACKING 回调 P95、吞吐与进程峰值 RSS。`age_ms` 取提交帧与返回帧开始时间戳之差，严格大于 150 ms 为过期，分母仅含实际交付的运行中结果。末帧后排空的批次计入工时并单列，未记为已交付。两组各轮独立和汇总统计都保留。比较结果不自动发布模型。
+- 主机检查使用 `tools/road3_host` 构建同名程序，运行参数为 `1.mp4 async-seeds.txt 跟踪模型目录 controller.conf detector.onnx host-manifest.json 标签文件 1`。主机进程使用 x86 ONNX 桥，不能绑定 RK3588 核，`parse(..., host=True)` 的结果被板端比较器拒绝。

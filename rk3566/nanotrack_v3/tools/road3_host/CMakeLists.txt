@@ -40,12 +40,19 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${nt}/src/nanotr
 file(READ "${nt}/src/nanotrack_v3.cpp" tracker)
 string(REPLACE ".rknn\"" ".onnx\"" tracker "${tracker}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/tracker_onnx.cpp" "${tracker}")
-add_executable(road3_host_replay replay.cpp
+add_library(road3_host_runtime STATIC
   "${nt}/src/yolo_rknn_engine.cpp" "${nt}/src/rknn_model.cpp"
   "${CMAKE_CURRENT_BINARY_DIR}/tracker_onnx.cpp" "${CMAKE_CURRENT_BINARY_DIR}/rknn_api_onnx.cpp")
-target_include_directories(road3_host_replay PRIVATE
+target_include_directories(road3_host_runtime PUBLIC
   "${CMAKE_CURRENT_BINARY_DIR}" "${nt}/include" ${OpenCV_INCLUDE_DIRS})
-target_compile_definitions(road3_host_replay PRIVATE X86_BRIDGE_SOURCE_DIR="${CMAKE_CURRENT_BINARY_DIR}")
-target_compile_options(road3_host_replay PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(road3_host_replay PRIVATE nanotrack_detector_adapter
+target_compile_definitions(road3_host_runtime PRIVATE X86_BRIDGE_SOURCE_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(road3_host_runtime PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(road3_host_runtime PUBLIC nanotrack_detector_adapter
   nanotrack_yolov8_postprocess nanotrack_sha256 Python3::Python ${OpenCV_LIBS} dl)
+
+add_executable(road3_host_replay replay.cpp)
+add_executable(road3_async_benchmark ../road3_async_benchmark.cpp)
+foreach(target IN ITEMS road3_host_replay road3_async_benchmark)
+  target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+  target_link_libraries(${target} PRIVATE road3_host_runtime)
+endforeach()

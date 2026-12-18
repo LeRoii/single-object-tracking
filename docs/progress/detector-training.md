@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T16:23:32+08:00 · 异步实耗、过期与每帧检测负担测量工具
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `b53f71a8ef1a61eb6aa7d13069086d4119c3ffb7`。本条提交用 `git log -1 --format=%H -S '异步实耗、过期与每帧检测负担测量工具' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.concurrent seeds --trace vehicle-v1/trace.jsonl --out async-seeds-from-trace.txt` 与同格式的 `A/async-seeds.txt` 逐字节一致，SHA-256 `52fed467a4b9d4bd2a60e6fc285c3b6a255911ed1664fac322c3942f2e4c752b`。主机 `tools/road3_host` 的 `host-async` Release 构建 `road3_async_benchmark road3_host_replay -j3`，前者 SHA-256 `e2a97a3db95333a7f66197f287ce03d39c8c36025dba44580d1892af95c6a6d8`。主机原生 SDK 头 `g++ -std=c++17 -Wall -Wextra -Wpedantic -fsyntax-only` 同时检查引擎、主程序及两个基准工具通过。
+- 使用 `A/host-async/road3_async_benchmark`、`data/occ_video_1/1.mp4`、上述种子、`artifacts/rk3588-debug-deploy/nanotrack`、`artifacts/pod-main-5e24d55-20261215/payload/config/controller.conf`，最后四个参数分别取 `legacy` / `yolov8n_screen-640` 的 ONNX、`A/closed-loop/off-<名>-d1/host-manifest.json`、`A/staged` 中对应标签和 1。各一段预热后十车 2,710 帧，`A/async-{legacy,yolov8n_screen-640}-r1.{stdout,stderr}`。主机 `parse(..., host=True)` 校验提交、完成、收取及末尾排空。旧/新异步 144/205 次，收到 138/197 次，均超过 150ms，终止后排空 6/8。`A/async-host-r1.sha256` 自身 `004dfe56b468f132873e793c4af062e92aa07ef64f8cf5d48f3de70f8bc631d2`，6 项复验通过。
+- `ctest --test-dir "$A/host-integration" --output-on-failure` 全新主机 Debug 构建 34/34。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 199 passed / 1 skipped，异步比较器拒绝主机结果和不足样本。
+
+### Handoff
+
+开发板恢复后由板端任务同板原生 Debug 验证固定 ROI 及异步工具。后者默认 5 轮十车，检测工作线程和正常跟踪各至少 1,000 次，单独统计过期与尾帧排空。主机结果只确认工具行为。开发板、真实吊舱及历史 A8 回调的测量范围有差异，暂不变更公共契约。
+
 ## 2026-12-18T16:21:40+08:00 · 逐目标重裁与 C++ 点选初始化诊断
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
