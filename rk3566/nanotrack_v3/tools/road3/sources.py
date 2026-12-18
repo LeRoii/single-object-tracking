@@ -19,6 +19,8 @@ class Frame:
     labels: list
     ignored: list
     cycles: list
+    source_objects: tuple = ()
+    rider_groups: dict = None
 
 
 def group(path):
@@ -60,22 +62,25 @@ def parse(path):
             yield list(map(int, row.rstrip(", ").split(",")))
 
 
-def make_frame(path, parent, task, objects, neighbors=()):
+def make_frame(path, parent, task, objects, neighbors=(), *, trace=False):
     with Image.open(path) as image:
         w, h = image.size
-    labels, ignored, empty = road_labels([o for o in objects if area(o.box)], neighbors)
+    kept = [o for o in objects if area(o.box)]
+    riders = {} if trace else None
+    labels, ignored, empty = road_labels(kept, neighbors, rider_groups=riders)
     bounds = 0, 0, w, h
     labels = [(c, intersect(b, bounds), t) for c, b, t in labels if area(intersect(b, bounds))]
-    return Frame(path, parent, task, w, h, labels, ignored, empty)
+    return Frame(path, parent, task, w, h, labels, ignored, empty,
+                 tuple(kept) if trace else (), riders)
 
 
-def frames(data, partition_name, groups):
+def frames(data, partition_name, groups, *, trace=False):
     split = "val" if partition_name == "review" else "train"
     root = directory(data, "DET", split)
     for path in sorted((root/"annotations").glob("*.txt")):
         if group(path) in groups:
             objects = [object_row(v, i) for i, v in enumerate(parse(path))]
-            yield make_frame(root/"images"/(path.stem+".jpg"), group(path), "det", objects)
+            yield make_frame(root/"images"/(path.stem+".jpg"), group(path), "det", objects, trace=trace)
 
     root = directory(data, "MOT", split)
     for path in sorted((root/"annotations").glob("*.txt")):
@@ -88,4 +93,4 @@ def frames(data, partition_name, groups):
             image = root/"sequences"/path.stem/f"{frame:07d}.jpg"
             near = [{o.track: o for o in offsets[n] if o.cat}
                     for n in (frame-5, frame-2, frame+2, frame+5) if n in offsets]
-            yield make_frame(image, group(path), "mot", offsets[frame], near)
+            yield make_frame(image, group(path), "mot", offsets[frame], near, trace=trace)

@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T17:38:06+08:00 · 拆分骑行工具、乘员数、车辆细类和疑似空车的覆盖
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `5d9b58847d2678cd22ef569057a7abc8a054b7b5`。本条提交用 `git log -1 --format=%H -S '拆分骑行工具、乘员数、车辆细类和疑似空车的覆盖' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 运行 `road3.subgroups --data /home/u20/dataset`、`--index` 两组配对及 `--check-only`，路径、算法与限制见复现文档。`A/proxy-subgroups.json` 为 `8fac89c516c5a81b5c1b4e300684a42e402e33e53826cc53f47513914c54fc14`，含本机 CPU 运行的 YOLO11m 和姿态输出及其权重哈希。日志 `A/prepare-subgroups.log`、`A/check-subgroups.log`。只读重建未遮罩 proxy 的 480 个 ROI，未修改训练标签或人工复核数据。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 211 passed / 1 skipped。
+- `A/subgroups/yolo11s_refine-640.json`（`bfc462b50980d82e9bc8fa27cab2bae29af59354418deef2a1a3c3507679d2ff`）。ONNX 按原九类几何归并 / 新三类配对，骑自行车 18→110 /181，摩托 148→300 /384，敞开三轮 8→38 /58。多人框 19→38 /44，步行与车框相交 110→142 /219。货车 163→166 /257，其中 32–160 为 128→126 /198。新模型命中骑行者 448 次，42 次还包含预测人框，可能有相邻行人。模型不能排除人车双报。
+- `A/subgroups/yolo11s_refine-640-fp16.json`（`40deb5a2631aea26053cceb7085eacd06080a3e8bac92fbe8b2edf7d89ea3d83`），同批 FP16 Toolkit 模拟命中 448 次，41 次含人框。两后端各自在 84 个孤立车体中出现骑行者关联 6→31，只有 5 个符合辅助网络疑似空车条件，这 5 个均无关联。未标驾驶人不能等同空车。
+
+### Handoff
+
+请保留空车、推车、同乘、相邻行人及货车专项人工复核，避免用自动标注保证覆盖，暂无契约变更。下一步并行完成其他候选和十车框偏差分析。
+
 ## 2026-12-18T17:22:56+08:00 · 区分已确认类别、实际换框和保留人工框的风险
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

@@ -79,7 +79,7 @@ def temporal(person, bike, neighbors):
     return votes >= 2
 
 
-def road_labels(objects, neighbors=()):
+def road_labels(objects, neighbors=(), *, rider_groups=None):
     """Return (class, box, source_id), masked regions and empty-cycle proposals.
 
     A non-standing person is not automatically a rider. Multiple plausible bikes
@@ -87,6 +87,7 @@ def road_labels(objects, neighbors=()):
     single cycle contribute to just one envelope. A category-1 pusher stays a
     pedestrian. A lone cycle is *unknown* until confirmed by offline teachers.
     """
+    # Optional trace of the source occupants, without changing label generation.
     people = [o for o in objects if o.cat in (1, 2)]
     cycles = [o for o in objects if o.cat in (3, 7, 10)]
     cars = [o for o in objects if o.cat in (4, 5, 6, 8, 9)]
@@ -129,6 +130,8 @@ def road_labels(objects, neighbors=()):
         for person in riders:
             box = union(box, person.box)
         labels.append((1, box, bike.track))
+        if rider_groups is not None:
+            rider_groups[bike.track] = [person.track for person in riders]
     return labels, ignored, uncertain
 
 

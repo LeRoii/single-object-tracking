@@ -770,3 +770,23 @@ NATIVE_NEW=$A/recrops/$TAG
 ```
 
 追加 `--check-only` 重跑并核对。每组的 `selected_labels_with_unknown` 行按人、骑行者、车排序，列按相应模型原生 ID 排序，最后一列为未确认。`class_only` 表示有类别、未换框。只有三类候选记录已换框和未换框的类别错误。采用与索引使用 C++ 的决策，几何由原始候选坐标或居中起框重算。`final_aligned` 统计最终输入框和目标 IoU≥0.5 的个数，`gained/lost` 记录与始终用原 128 框相比跨越该门槛的目标。未采用的框不会计入 `adopted_low`。两种口径不能互相抵消。
+
+## 原始类别及空车风险
+
+按 VisDrone 原始标注类别拆解同一批未遮罩代理图结果。`--data` 模式在取预测之前重建所有标注，校验父组、原 ROI、忽略区和图像哈希。它只读取训练用代理集。之后 `--index` 比较同一后端旧模型与候选，使用冻结的三类归并和默认阈值。两条命令各追加 `--check-only` 可复算，第一条复用已有辅助检测与姿态输出。需要重新跑辅助网络时指定新的索引输出文件。
+
+```bash
+"$P" -m road3.subgroups --root "$A" --data /home/u20/dataset --out "$A/proxy-subgroups.json"
+NAME=yolo11s_refine-640
+BASE="$A/predictions/legacy-unmasked"
+NEW="$A/predictions/$NAME-unmasked"
+# 若处理同一转换会话的模拟输出，NAME 加 -fp16 或 -int8，并改用
+# BASE="$A/rknn/legacy-rebuilt/unmasked"
+# NEW="$A/rknn/$NAME/unmasked"
+"$P" -m road3.subgroups --root "$A" --index "$A/proxy-subgroups.json" --legacy "$BASE" \
+  --candidate "$NEW" --out "$A/subgroups/$NAME.json"
+```
+
+- 整体结果按原始源类别拆开，`multi_rider` 计同一工具确立两位或以上乘员，`pedestrian_touches_cycle` 仅表示步行者与车框相交。两组都与前面原始类别重复计数。图像可含重复目标，不能把这些数量当独立行程或人工确认的推车、载人案例。源数据无法单独标识电瓶车。
+- `person_inside` 指已正确匹配到骑行者的框中，至少有一个预测人体框的 80% 面积位于其中，包含其他行人投影重叠的可能。人和骑行者仍按类分别 NMS。未经人工核验，不自动抑制跨类别候选，也不减少初始化歧义计数。
+- `isolated` 是两轮车原始框中未标交叠人员、四周留有检查空间、邻近遮罩与已知目标较少的部分。同帧同车只取首个合格窗口。`likely_vacant` 进一步要求 YOLO11m 检出车体及原始标注、辅助检测和姿态均无乘员证据。若骑行者预测覆盖车体至少一半且 IoU≥0.20，计一次 `with_rider`。该项仅提示误报风险，不据此把未配对车辆全部记为负例。
