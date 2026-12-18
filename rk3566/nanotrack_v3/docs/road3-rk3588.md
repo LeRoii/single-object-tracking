@@ -790,3 +790,20 @@ NEW="$A/predictions/$NAME-unmasked"
 - 整体结果按原始源类别拆开，`multi_rider` 计同一工具确立两位或以上乘员，`pedestrian_touches_cycle` 仅表示步行者与车框相交。两组都与前面原始类别重复计数。图像可含重复目标，不能把这些数量当独立行程或人工确认的推车、载人案例。源数据无法单独标识电瓶车。
 - `person_inside` 指已正确匹配到骑行者的框中，至少有一个预测人体框的 80% 面积位于其中，包含其他行人投影重叠的可能。人和骑行者仍按类分别 NMS。未经人工核验，不自动抑制跨类别候选，也不减少初始化歧义计数。
 - `isolated` 是两轮车原始框中未标交叠人员、四周留有检查空间、邻近遮罩与已知目标较少的部分。同帧同车只取首个合格窗口。`likely_vacant` 进一步要求 YOLO11m 检出车体及原始标注、辅助检测和姿态均无乘员证据。若骑行者预测覆盖车体至少一半且 IoU≥0.20，计一次 `with_rider`。该项仅提示误报风险，不据此把未配对车辆全部记为负例。
+
+## 十车共同命中的框几何
+
+独立验证两份固定 ROI 报告，再以同帧、同车、相同后端配对。仅在完全可见且双方都存在 IoU≥0.50 车辆框时，分别选最高 IoU 框分析中心和尺寸。不同模型对同一目标新增、丢失的命中保留 ID 单列。该比较使用真值，只用于拆解检测偏差。实际跟踪没有真值选框。
+
+```bash
+NAME=yolo11s_refine-640
+BASE="$A/vehicles/legacy"
+NEW="$A/vehicles/$NAME"
+# Toolkit 模拟时 NAME 加 -fp16 或 -int8，并改用
+# BASE="$A/rknn/legacy-vehicles/vehicle"
+# NEW="$A/rknn/$NAME/vehicle"
+"$P" -m road3.vehicle_geometry --root "$A/vehicle-v1" --legacy "$BASE" --candidate "$NEW" \
+  --out "$A/vehicle-geometry/$NAME.json"
+```
+
+追加 `--check-only` 重算。`dx/dy` 是相对真值的平均有符号偏移，`center_px` 是欧氏距离平均值，`p95_center_px` 用向上取整的排序位置，单位为 1080p 源像素。宽、高、面积比对每个样本分别求比值后取均值。`iou_if_center_exact` 假设仅中心与真值一致，尺寸保持预测值。`iou_if_size_exact` 假设仅宽高与真值一致，中心保持预测值。两种假设的差异不能直接相加。

@@ -6,6 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from road3.vehicle import frame_result, summarize, trajectory
+from road3.vehicle_geometry import closest, paired
 
 
 def observed(i, x=300):
@@ -51,3 +52,26 @@ def test_legacy_vehicle_mapping_and_edge_crop():
         list(trajectory("car", [dict(observed(0), estimated=True)]))
     with pytest.raises(ValueError, match="missing"):
         list(trajectory("car", [observed(0), observed(2)]))
+
+
+def test_geometry_only_uses_common_visible_hits_and_separates_size_and_center():
+    track = next(trajectory("car", [observed(0)]))
+    bigger = frame_result(track, [[2, .8, 184, 184, 232, 232]], False)
+    offset = frame_result(track, [[2, .7, 191, 192, 231, 232]], False)
+    missed = frame_result(track, [], False)
+    hidden = dict(track, state="full_occlusion", truth=None)
+    out = paired([bigger, dict(missed, id="a"), dict(bigger, id="b"), hidden],
+                 [offset, dict(offset, id="a"), dict(missed, id="b"), hidden])
+    assert out["gained"] == ["a"] and out["lost"] == ["b"]
+    assert out["priority"] == out["common"] and out["common"]["n"] == 1
+    assert out["under32"]["n"] == 0
+    assert out["common"]["legacy"]["area_ratio"] == pytest.approx(1.44)
+    assert out["common"]["legacy"]["iou_if_size_exact"] == 1
+    assert out["common"]["candidate"]["iou_if_center_exact"] == 1
+    assert out["common"]["candidate"]["p95_center_px"] == 5
+    with pytest.raises(ValueError, match="unpaired"):
+        paired([offset], [hidden])
+    with pytest.raises(ValueError, match="visible"):
+        closest(dict(track, state="partial_occlusion"))
+    with pytest.raises(ValueError, match="inconsistent"):
+        closest(dict(bigger, best_iou=1))

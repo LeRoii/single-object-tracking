@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T17:40:38+08:00 · 在同一批完全可见车辆上拆解中心偏差和框大小
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `41c1ab8183d6626426e737d73aebd2a165d39424`。本条提交用 `git log -1 --format=%H -S '在同一批完全可见车辆上拆解中心偏差和框大小' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 用 `road3.vehicle_geometry` 和 `--check-only` 重算 `A/vehicle-v1` 十车固定裁剪。原图记录、索引、真值版本和命令见复现文档。`A/vehicles/{legacy,yolo11s_refine-640}/report.json` 分别为 `5d5f488ef6996c1c41080413a47b09251ba7e1b9bb1b446d70a1604bb79d325d`、`3dfc20844d1afa3887c0de3bd84016c7914547a0fc3633dc154b1e2d5eb0b006`。主机 ONNX 同位置检测，完全可见 2,491 次中命中 2,447→2,482，新增 40、失去 5。仅以置信度最高车辆计算时命中 136→99。
+- `A/vehicle-geometry/yolo11s_refine-640.json` 为 `767bf9ee6a2d9a140cc650cf9df86da7d857bdf9419d9e53bf27cf008f9a66ba`。共同命中 2,442 次，最佳 IoU 均值 0.9065→0.8262，中心误差均值 1.20→1.66 px，面积比均值 1.033→1.185。候选只替换中心为真值可得 0.8393、只替换宽高可得 0.9092，偏大影响更明显，短边 <32 的 365 次上尤其突出。结果限于同一视频同一裁剪协议，未涉及遮挡期间 IoU 或用真值选框参与实际跟踪。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 212 passed / 1 skipped。后续各尺寸及精度保留独立几何报告。
+
+### Handoff
+
+不根据固定视频直接缩放车辆框，不放宽重捕门槛。后续检查真实 C++ 控制器和跟踪器接到各模型候选后的时序结果。公共契约与默认模型保持现状。
+
 ## 2026-12-18T17:38:06+08:00 · 拆分骑行工具、乘员数、车辆细类和疑似空车的覆盖
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
