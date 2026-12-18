@@ -1,5 +1,22 @@
 # Detector 训练任务进度
 
+## 2026-12-18T23:13:56+08:00 · 核对量化实际场景及源数据分区
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `1a23cb72aa3ea1f3b736fd8edd9022315cb20fd5`。本条提交用 `git log -1 --format=%H -S '核对量化实际场景及源数据分区' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 执行 `road3.attributes --root "$A" --data /home/u20/dataset --out "$A/ptq-attributes.json"`，再以 `--check-only` 重算成功。A/audit-v2.json `0088cb89fac1daa65a2252824289e3693301cc7774d37acb83585ed412c7ecb4`，A/data-v2/train.jsonl `2211c0fddffc5f36b6d9f7f3a835a51be0ee97b8f394456a8e59abf4d03a86e5`，A/ptq-v2/samples.jsonl `5ca3fcd29353045fb15491d338884e96d952778d324856e2b2add123ce91477c`。输出 `71023e705082a1a107ae595542b8313c011e07b517f0c3f5bc2dab9cc573af6c`，逐文件列出属性来源及哈希。量化选样与已转模型均未变。
+- 1,000 个 PTQ 裁剪来自 VisDrone DET 625、MOT 242、LaSOT 65、UAV123 35、UAVDT 33。150 个裁剪没有自动标注目标。VisDrone 可查到主目标的 708 个中，353 个未遮挡、306 个标 1、49 个标 2。人、骑、车自动框短边 96–160 px 仅 12、24、240 个。UAVDT 的 M_attr 文件记录 20 个白天、10 个夜间、3 个雾天。夜间为车辆样本，没有独立的夜间骑行者结论。
+- 项目补充数据仅进训练，UAVDT 自身 test 文件夹下的属性对应 16 段视频、89 张训练图，其中 11 张进入 PTQ。项目人工评测集不含任何 UAVDT 图。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 为 253 passed / 1 skipped。
+- 同期 `road3.quantization --tag yolo11s_refine-640 --retry 1` 复核主候选。`A/staged/yolo11s_refine-640-int8-r1/detector-rk3588-int8.rknn` 为 `e2910ea33d5a7c5538a668e8abfce1104f6644d7e5163bcc61fd71a01b93f816`，同目录清单 `b2c8a452a9e51ad5f8ae280375fee7a2fc216c58e5b01ffb594590f83285d790`。`A/predictions/yolo11s_refine-640-int8-r1-plain-sim-v2.json` 为 `96e95dbda9caff8afb8b62501d94fd15ea7805eb9173611af28ad7a345b87c4e`，`A/quantization/yolo11s_refine-640-int8-r1.json` 为 `913d43bd45805436a3e1418ee8a398eb767478969a851a50fffc021732c3fbe2`。Toolkit 内存模拟骑行者 448→452，失 8 增 12，32–160px 失 1 增 5，默认 128 居中误选 92 对旧 70。
+- 11s 512 INT8 `A/rknn/yolo11s_refine-512-int8/loop/report.json` 为 `c8d89f665f28caaa5e7bbb57445f879f6142aaacae6289503dbeb45b2e900839`。`road3.disjoint` 及 `--check-only` 输出 `A/disjoint-v2/yolo11s_refine-512-int8.json` 为 `87d2ae650f424cdfc8ae3fa0763e1d8b0e44605d7d25ae302b4615b795b2a1c1`。car_004 144–215 帧接受了与原车不重叠且与 car_003 平均 IoU 0.8593 的 72 个观测。全部 control_valid，无重捕事件，无硬件输出。模型身份见上条。
+
+### Handoff
+
+继续完成主机对照。评测应排除已参与训练的外部来源，勿引用 UAVDT 官方 test 为独立证据。512 的串车风险在两种精度下均出现，请保持旧模型和授权条件，暂无公共契约变更。
+
 ## 2026-12-18T22:55:21+08:00 · 按同一实例复核两组 INT8 的得失
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
