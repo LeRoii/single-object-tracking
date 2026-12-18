@@ -6,7 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 
-from road3.replay import LEGACY_ONNX, SCOPE, TARGETS, compare, score, overview, initial_box
+from road3.replay import LEGACY_ONNX, SCOPE, SIM_SCOPE, TARGETS, compare, score, overview, initial_box
 
 
 def test_centered_squares_are_explicit_alternatives_to_the_measured_box():
@@ -74,6 +74,8 @@ def test_compare_closed_loop_requires_matched_inputs():
     result = compare(before, after)["car_001"]
     assert result["new_failed_checks"] == ["other"]
     assert result["resolved_checks"] == ["continuity"]
+    with pytest.raises(ValueError, match="matched"):
+        compare(before, dict(after, scope=SIM_SCOPE))
     for change in (dict(delay=2), dict(camera="off"), dict(initialization="center128")):
         with pytest.raises(ValueError, match="matched"):
             compare(before, dict(after, identity={**after["identity"], **change}))

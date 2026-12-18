@@ -1,10 +1,11 @@
-// No board, host camera commands or control I/O. Models run in ONNX Runtime.
+// No board, host camera commands or control I/O. NanoTrack runs in ONNX Runtime.
 // The controller receives detections after a fixed number of video frames.
 #include "controller_config.hpp"
 #include "detector_manifest.hpp"
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
 #include "phase_camera_motion.hpp"
+#include "simulator.hpp"
 #include "tracking_log.hpp"
 #include "yolo_detector_adapter.hpp"
 #include "yolo_rknn_engine.hpp"
@@ -82,7 +83,7 @@ class FixedDelay final : public DetectorAdapter {
   std::optional<DetectorBatch> pending_;
 };
 
-void replay(char** argv, bool camera_enabled) {
+void replay(char** argv, bool camera_enabled, bool simulate) {
   const std::string model_dir = argv[1];
   auto controller = load_controller_config(argv[2]);
   YoloRknnEngineConfig cfg;
@@ -91,21 +92,32 @@ void replay(char** argv, bool camera_enabled) {
   cfg.labels_path = argv[5];
   const BBox seed{std::stof(argv[7]), std::stof(argv[8]), std::stof(argv[9]), std::stof(argv[10])};
   const int delay = std::stoi(argv[11]);
-  if ((delay != 1 && delay != 2) || fs::path(cfg.model_path).extension() != ".onnx" ||
-      fs::exists(argv[12]) || detector_manifest::load_manifest(cfg).quantized)
-    throw std::invalid_argument("only a new host ONNX run with 1 or 2 frames of delay is allowed");
+  const auto manifest = detector_manifest::load_manifest(cfg);
+  if ((delay != 1 && delay != 2) || fs::exists(argv[12]) ||
+      fs::path(cfg.model_path).extension() != (simulate ? ".rknn" : ".onnx") ||
+      (!simulate && manifest.quantized))
+    throw std::invalid_argument("invalid model, delay or existing host output");
   cv::setNumThreads(1);
   cv::VideoCapture capture(argv[6]);
   if (!capture.isOpened()) throw std::runtime_error("video open failed");
   MonotonicVideoClock clock(capture.get(cv::CAP_PROP_FPS));
   NanoTrackV3 tracker(model_dir);
-  auto engine = std::make_unique<YoloRknnEngine>(cfg);
-  if (engine->api_version() != "ONNXRuntime" || engine->driver_version() != "x86 CPU")
-    throw std::runtime_error("host ONNX bridge expected");
+  std::unique_ptr<DetectorEngine> engine;
+  if (simulate) {
+    detector_manifest::verify_files(cfg, manifest);
+    std::cout << "HOST_TOOLKIT in_memory=1 side=" << manifest.input_size
+              << " classes=" << manifest.class_count << std::endl;
+    engine = std::make_unique<road3_host::Simulator>(manifest);
+  } else {
+    auto onnx = std::make_unique<YoloRknnEngine>(cfg);
+    if (onnx->api_version() != "ONNXRuntime" || onnx->driver_version() != "x86 CPU")
+      throw std::runtime_error("host ONNX bridge expected");
+    engine = std::move(onnx);
+  }
   TargetClassRuntimeConfig classes;
-  classes.class_count = engine->labels().size();
-  classes.match_config.detector_profile = engine->detector_profile();
-  controller.detector_vocabulary = engine->detector_profile().vocabulary;
+  classes.class_count = manifest.class_count;
+  classes.match_config.detector_profile = manifest.profile;
+  controller.detector_vocabulary = manifest.profile.vocabulary;
   FixedDelay detector(std::move(engine), delay);
   LongTermRuntime runtime(controller, tracker, detector, classes);
   PhaseCameraMotion motion;
@@ -129,7 +141,7 @@ void replay(char** argv, bool camera_enabled) {
       file << tracking_csv_row(make_initial_log_row(i, ts, seed, true, detector.can_submit(),
           controller.detector_target_mode, init.target_class, init.display_bbox)) << '\n';
       std::cout << "HOST_INIT seed=" << init.tracker_seed_reason
-                << " adopted=" << init.detector_aligned_seed << '\n';
+                << " adopted=" << init.detector_aligned_seed << std::endl;
     } else {
       std::optional<CameraTranslation> camera;
       if (camera_enabled) camera = motion.update(frame);
@@ -156,10 +168,11 @@ void replay(char** argv, bool camera_enabled) {
 
 int main(int argc, char** argv) {
   try {
-    if (argc != 13 && !(argc == 14 && std::string(argv[13]) == "--camera-off"))
+    const bool toolkit = argc == 15 && std::string(argv[14]) == "--toolkit";
+    if (argc != 13 && !((argc == 14 || toolkit) && std::string(argv[13]) == "--camera-off"))
       throw std::invalid_argument(
-          "expected tracker-dir controller.conf model.onnx manifest labels video x y w h delay csv [--camera-off]");
-    replay(argv, argc == 13);
+          "expected tracker-dir controller.conf model manifest labels video x y w h delay csv [--camera-off [--toolkit]]");
+    replay(argv, argc == 13, toolkit);
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "host replay failed: " << e.what() << '\n';

@@ -23,6 +23,7 @@ TRACKER = {"head.onnx": "72ac584b821b2dc96c75a2691190df4052e08d8c54084bb4026fad1
 CONTROLLER = "838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38"
 BRIDGE = "12180fa3940e1de6efbb4f5d697754f9f446e31d3130327584055c6d73fe7f13"
 SCOPE = "occ_video_1 host ONNX Runtime closed loop with fixed return delay, host only"
+SIM_SCOPE = "occ_video_1 host ONNX tracker and Toolkit in-memory detector, fixed return delay"
 
 
 def initial_box(box, side):
@@ -119,7 +120,8 @@ def overview(items):
                 evaluator_pass=sum(v["verdict"] == "PASS" for v in items.values()),
                 failures=dict(Counter(k for v in items.values() for k in v["failed_checks"])))
 
-def run_one(a, ev, name, labels, manifest, env, verify=False):
+
+def run_one(a, ev, name, labels, manifest, env, verify=False, simulator=None):
     contract = ev.load_contract(a.root, name, VERSION)
     trace = list(trajectory(name, ev.load_truth(contract)))
     seed = initial_box(trace[0]["truth"], a.click)
@@ -127,13 +129,19 @@ def run_one(a, ev, name, labels, manifest, env, verify=False):
     if not verify:
         out.mkdir()
     log = out/"frames.csv"
-    cmd = [str(q) for q in (a.binary, a.tracker, a.controller, a.onnx, manifest,
+    model = a.onnx if simulator is None else simulator.model
+    cmd = [str(q) for q in (a.binary, a.tracker, a.controller, model, manifest,
                             labels, a.root/"1.mp4", *seed, a.delay, log)]
     if a.camera_off:
         cmd.append("--camera-off")
+    if simulator is not None:
+        cmd.append("--toolkit")
     if not verify:
         with (out/"stdout.log").open("x") as stdout, (out/"stderr.log").open("x") as stderr:
-            subprocess.run(cmd, stdout=stdout, stderr=stderr, timeout=900, check=True, env=env)
+            if simulator is None:
+                subprocess.run(cmd, stdout=stdout, stderr=stderr, timeout=900, check=True, env=env)
+            else:
+                simulator.run(cmd, out, env, stdout, stderr)
     lines = (out/"stdout.log").read_text().splitlines()
     init = fields("INIT "+single(lines, "HOST_INIT"))
     end = {k: int(v) for k, v in fields("END "+single(lines, "HOST_END")).items()}
@@ -160,6 +168,8 @@ def run_one(a, ev, name, labels, manifest, env, verify=False):
                   verdict=checks["verdict"], evaluator_reacquisition=checks["reacquisition"],
                   failed_checks=[k for k, v in checks["gates"].items() if not v["passed"]],
                   files={p: digest(out/p) for p in ("stdout.log", "stderr.log", "frames.csv", "evaluator.json")})
+    if simulator is not None:
+        result["files"]["requests.jsonl"] = simulator.check(out, lines, end, trace[0])
     if verify:
         if json.loads((out/"result.json").read_text()) != result:
             raise ValueError(f"changed replay result for {name}")
@@ -172,8 +182,8 @@ def run_one(a, ev, name, labels, manifest, env, verify=False):
 
 
 def compare(before, new):
-    if (before["identity"] != new["identity"] or before["scope"] != SCOPE
-            or new["scope"] != SCOPE or before["onnx_sha256"] != LEGACY_ONNX
+    if (before["identity"] != new["identity"] or before["scope"] not in (SCOPE, SIM_SCOPE)
+            or new["scope"] != before["scope"] or before["onnx_sha256"] != LEGACY_ONNX
             or new["onnx_sha256"] == LEGACY_ONNX or set(before["targets"]) != set(TARGETS)
             or set(new["targets"]) != set(TARGETS)):
         raise ValueError("expected a matched baseline and candidate")
@@ -189,12 +199,23 @@ def compare(before, new):
     return differences
 
 
-def main(a, verify=False):
+def main(a, verify=False, simulator=None):
     ev = evaluator()
     if digest(ev.FULL_OBJECT_OVERLAY_PATH) != OVERLAY:
         raise ValueError("wrong full object revision")
-    data, bundle, labels = host_manifest(a.bundle, a.onnx, not a.baseline)
-    identity = inputs(a)
+    def model_info():
+        if simulator is None:
+            return host_manifest(a.bundle, a.onnx, not a.baseline)
+        return simulator.manifest(a)
+
+    def input_identity():
+        identity = inputs(a)
+        if simulator is not None:
+            identity.update(backend="onnx_tracker_toolkit_detector", toolkit=simulator.toolkit)
+        return identity
+
+    data, bundle, labels = model_info()
+    identity = input_identity()
     legacy = None
     if a.baseline:
         legacy = json.loads(a.baseline.read_text())
@@ -219,13 +240,16 @@ def main(a, verify=False):
                PYTHONPATH=str(Path(sys.prefix)/"lib/python3.10/site-packages"),
                OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
                OPENBLAS_NUM_THREADS="1")
-    results = {key: run_one(a, ev, key, labels, manifest, env, verify) for key in TARGETS}
-    if (inputs(a) != identity or digest(a.onnx) != data["artifact"]["sha256"]
-            or host_manifest(a.bundle, a.onnx, not a.baseline)[1] != bundle):
+    results = {key: run_one(a, ev, key, labels, manifest, env, verify, simulator) for key in TARGETS}
+    if (input_identity() != identity or model_info() != (data, bundle, labels)
+            or digest(a.onnx) != data["provenance"]["source_sha256"]):
         raise ValueError("input identity changed during replay")
-    report = dict(scope=SCOPE, promotion=False, identity=identity, targets=results,
+    report = dict(scope=SCOPE if simulator is None else SIM_SCOPE,
+                  promotion=False, identity=identity, targets=results,
                   manifest_sha256=digest(manifest), onnx_sha256=digest(a.onnx),
                   reference=bundle, summary=overview(results))
+    if simulator is not None:
+        report["simulated_rknn_sha256"] = data["artifact"]["sha256"]
     if legacy:
         report.update(baseline_sha256=digest(a.baseline), differences=compare(legacy, report))
     if verify:

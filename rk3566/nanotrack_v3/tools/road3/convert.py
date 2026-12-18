@@ -17,6 +17,7 @@ from convert_yolov8_rk3566 import PINNED_TOOLKIT_VERSION, build_detector_manifes
 from verify_detector_manifest import load_and_verify_manifest
 
 from . import CLASSES
+from . import live
 from .decoder import Decoder
 from .inference import decode, postprocess, preprocess
 from .io_utils import digest, dump, read_image, rows
@@ -98,6 +99,8 @@ def run_simulator(rknn, args, out, side, model, classes):
         simulate(rknn, args.vehicle, out/"vehicle", side, verify(args.vehicle)["frames"], model,
                  classes, args.probe, "vehicle")
         score(args.vehicle, out/"vehicle")
+    if live.options(args, classes == 9):
+        live.run(rknn, args, out, side, model, classes)
     if args.review:
         for split, size in (("calibration", 300), ("frozen", 600)):
             simulate(rknn, args.review, out/split, side, size, model, classes, args.probe, split)
@@ -113,7 +116,8 @@ def convert(args):
     side, quant = meta["input_side"], args.ptq is not None
     labels, onnx_path = src/"labels.txt", src/"detector.onnx"
     smoke = meta["smoke_only"]
-    if smoke and (args.probe or args.unmasked or args.review or args.vehicle):
+    loop = live.options(args, False)
+    if smoke and (args.probe or args.unmasked or args.review or args.vehicle or loop):
         raise ValueError("COCO smoke only supports --simulate")
     checkpoint = Path(meta["checkpoint"])
     if (digest(onnx_path) != meta["onnx_sha256"] or digest(labels) != meta["labels_sha256"]
@@ -164,7 +168,7 @@ def convert(args):
         else:
             bundle(args, model, onnx_path, labels, side, checkpoint, audit, calibration,
                    meta.get("selection_sha256"))
-        if args.simulate or args.unmasked or args.review or args.vehicle:
+        if args.simulate or args.unmasked or args.review or args.vehicle or loop:
             run_simulator(rknn, args, out, side, model, len(names))
     finally:
         rknn.release()
@@ -197,6 +201,7 @@ def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq, selection_sh
 
 
 def simulation_args(p):
+    live.flags(p)
     p.add_argument("--simulate", type=int, default=0, help="host-only Toolkit inference sample count")
     p.add_argument("--probe", type=lambda path: Path(path).resolve(), help="compiled host C++ decoder")
     p.add_argument("--unmasked", type=lambda path: Path(path).resolve(), help="paired original pixels")
@@ -215,4 +220,5 @@ if __name__ == "__main__":
     simulation_args(p)
     a = p.parse_args()
     a.dataset = a.dataset.resolve()
+    a.source = a.source.resolve()
     convert(a)

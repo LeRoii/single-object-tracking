@@ -11,6 +11,7 @@ from verify_detector_manifest import load_and_verify_manifest
 from .benchmark import verify_bundle
 from .convert import check, run_simulator, simulation_args
 from .io_utils import digest, dump
+from .live import options
 
 
 def main(a):
@@ -23,7 +24,8 @@ def main(a):
     prov = manifest["provenance"]
     if prov["toolkit_version"] != PINNED_TOOLKIT_VERSION or prov["source_sha256"] != digest(src):
         raise ValueError("wrong archived model")
-    if not (a.simulate or a.unmasked or a.review or a.vehicle):
+    loop = options(a, True)
+    if not (a.simulate or a.unmasked or a.review or a.vehicle or loop):
         raise ValueError("a simulator evaluation is required")
     out.mkdir(parents=True, exist_ok=False)
     os.chdir(out)
@@ -54,4 +56,6 @@ if __name__ == "__main__":
     simulation_args(p)
     args = p.parse_args()
     args.dataset = args.dataset.resolve()
+    args.legacy = args.legacy.resolve()
+    args.model = args.model.resolve()
     main(args)

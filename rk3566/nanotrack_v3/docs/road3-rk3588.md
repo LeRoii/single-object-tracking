@@ -540,3 +540,36 @@ done
 在原 `road3.replay` 参数后添加 `--check-only`，会复查当前输入、命令、所有输出哈希、延迟、现存逐帧记录、原始评估报告和每项目标统计，任何变化均报错。此模式不执行推理或修改文件。静态十车记录可用 `road3.vehicle.score(root, output, check_only=True)` 从原始检测重算。
 
 起框诊断里，`make_initial_log_row` 保存的是输入框，检测框采用情况以单列的 `HOST_INIT` 为准。控制器从第二帧才有常规跟踪结果。全序列统计保留第 0 帧，因此 64 及 128 的首帧都会拉低 IoU 和全量通过率。另看第 1–270 帧，避免初框本身导致低 IoU 的误读。
+
+## Toolkit 内存模拟与实际跟踪请求对照
+
+检测器在 `rknn.build`、`export_rknn` 后仍驻留同一个 Toolkit2 进程，用无硬件目标的 `init_runtime()` 做模拟。NanoTrack 使用当前转换环境中的 ONNX Runtime CPU。每次由 C++ 跟踪器和实际异步适配器生成 416 裁剪，按目标输入大小双线性缩放、BGR 转 RGB 后传给模拟器。C++ 接收浮点逻辑输出并执行正式解码器。布局、实际板端输出类型和量化参数、RKNN 运行库与 NPU 耗时仍须分别在开发板上验证。主机从未通过读取已导出 RKNN 字节执行推理。
+
+统一关闭相机估计，首帧实测框初始化，固定一帧延迟。两组分别记录 `requests.jsonl`，保留每次请求的帧、左上角、用途、RGB 和响应的 SHA-256。`road3.live` 只读重算逐帧报告，并从视频独立重建每次 RGB 字节。它复核已保存记录和响应摘要，不重新执行网络。输入必须和当时的二进制、解释器及模型一致。不同 ONNX Runtime 版本或纯 ONNX 闭环不可混作同一对照。重建的九类模型 SHA-256 单列，不替代归档模型。闭环与人工复核集合不得在同一次转换中运行。
+
+```bash
+cd "$W"
+cmake -S rk3566/nanotrack_v3/tools/road3_host -B "$A/host-simulator" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$A/host-simulator" --target road3_host_replay -j2
+road3_toolkit() {
+  local module="$1"
+  shift
+  env PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=2 \
+    PYTHONPATH="$W/rk3566/nanotrack_v3/tools" "$RK" -u -m "road3.$module" "$@"
+}
+LOOP=(--loop-binary "$A/host-simulator/road3_host_replay" \
+  --loop-tracker "$R/artifacts/rk3588-debug-deploy/nanotrack" \
+  --loop-controller "$OLD_DIR/../../config/controller.conf" --loop-root "$R/data/occ_video_1")
+REF=(--model "$OLD" --legacy "$OLD_DIR" --out "$A/rknn/legacy-loop")
+road3_toolkit baseline "${REF[@]}" --dataset "$A/data-v2" "${LOOP[@]}"
+road3_toolkit live "${REF[@]}" "${LOOP[@]}"
+PAIRED=("${LOOP[@]}" --loop-baseline "$A/rknn/legacy-loop/loop/report.json")
+TAG=yolov8n_screen-640
+NEW=(--source "$A/onnx/$TAG" --out "$A/rknn/$TAG-int8-loop")
+road3_toolkit convert "${NEW[@]}" --dataset "$A/data-v1" --ptq "$A/ptq-v1" --simulate 0 \
+  --source-commit 39c21297d3143877f7178547231537c0c930b99f \
+  --training-commit c98397a6a7df523158ca5f639dd20e736aa74343 "${PAIRED[@]}"
+road3_toolkit live "${NEW[@]}" "${PAIRED[@]}"
+```
+
+`-int8-loop` 是对首轮图的另一次导出，仅用于验证流程。精调版本把 `"${PAIRED[@]}"` 与 `--simulate 480 --probe "$PROBE" --unmasked "$A/unmasked" --vehicle "$A/vehicle-v1"` 同时交给一次转换，固定裁剪和动态请求都绑定到该次导出的模型。

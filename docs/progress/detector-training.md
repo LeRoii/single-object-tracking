@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T15:56:58+08:00 · Toolkit 内存模拟十车动态请求及像素核验
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `18e0d37a6f5b1c9c30a040d7161373b874bcc24d`。本条提交用 `git log -1 --format=%H -S 'Toolkit 内存模拟十车动态请求及像素核验' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 按复现文档 `Toolkit 内存模拟与实际跟踪请求对照` 的 `cmake -S rk3566/nanotrack_v3/tools/road3_host -B "$A/host-simulator" -DCMAKE_BUILD_TYPE=Release` 和 `cmake --build "$A/host-simulator" --target road3_host_replay -j2` 构建。`A/host-simulator/road3_host_replay` SHA-256 `432fda0390b9098b405fe8a74d955077911510b896b2f5330902356551e805fd`。转换环境 ONNX Runtime 1.23.2 跑 NanoTrack，Toolkit2 2.3.2 模拟检测器。`occ_video_1/1.mp4` 及控制器、跟踪权重、命令、逐车日志与哈希在各 `loop/report.json`。关闭相机运动估计，实测框起跟，延迟一帧。
+- `road3.baseline` 重建 `/home/u20/single-object-tracking/artifacts/yolov8-visdrone9/export/yolov8n-visdrone9-rkopt.onnx`（`b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8`），`A/rknn/legacy-loop/host-rebuilt-legacy.rknn` 为 `277d3889ee65788004eb05dc965f6869060dc71ed72385dbbcc40cbc9dbaafb7`，归档模型为 `8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c`。`A/rknn/legacy-loop/loop/report.json` 为 `ad81353522d465d0a53b25a76aa21a2d5f926403fe844601051449cd20e6dbfe`。
+- `road3.convert --simulate 0` 附加闭环参数，用 `A/onnx/yolov8n_screen-640/detector.onnx`（`3e00ee681d253bee783679ccea751a425d5b75088b141a9a16b8d437f66805e5`）及 `ptq-v1` 单独导出。`A/rknn/yolov8n_screen-640-int8-loop` 内 `detector-rk3588-int8.rknn`、`detector-manifest.json`、`road3.txt` 的 SHA-256 分别为 `3ff08ca7fb1e6e0a96f21ed42a9caaec16f86e97a25f364aa238aaf755b9ac54`、`84dcbf30a853038bd2241866b1b709ad78e64ed1c428513fd8b506e51566b146`、`77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。`loop/report.json` 为 `4463a0a0df6c06d0df1eaaab5e7b65163492fd681d47c56e3ae5fa2269bc1f94`。
+- `road3.live` 由视频独立重建旧/新全部 364/505 个请求的 RGB 像素，SHA-256 一致，重算全部评估与报告通过。2,491 个全可见帧 IoU 0.83038/0.84760，已采纳的低 IoU 帧 2/2，完全遮挡或出画仍观测 18/27。两组各有 7 个重捕事件，均有实测框且 IoU≥0.50，车号和时刻不完全相同。两组全项通过皆 0/10。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 182 passed / 1 skipped。
+
+### Handoff
+
+两次模拟均未执行已导出的 RKNN 字节。请求总量增加约 39%，同板还要检查单位帧负担、过期率和跟踪吞吐量。保持旧模型和公共契约，精调版将一次转换绑定静态、动态两类诊断。
+
 ## 2026-12-18T15:38:25+08:00 · 11s 512 量化与十车起框尺寸诊断
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
