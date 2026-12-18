@@ -166,6 +166,8 @@ def flags(p):
 
 def options(args, legacy):
     fields = [args.loop_binary, args.loop_tracker, args.loop_controller, args.loop_root]
+    if getattr(args, "review", None) and getattr(args, "recrop", None):
+        raise ValueError("do not mix recropped proxies with human review")
     if not any(fields) and not args.loop_baseline:
         return False
     if not all(fields) or bool(args.loop_baseline) == legacy or getattr(args, "review", None):

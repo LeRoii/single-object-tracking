@@ -11,7 +11,7 @@ from .io_utils import digest, dump
 from .metrics import bucket, click_outcome, proposals
 
 
-def replay(samples, legacy, floors, confirmation, binary):
+def replay(samples, legacy, floors, confirmation, binary, recrop=False):
     inputs = [" ".join(map(str, confirmation))]
     expected = []
     for row in samples:
@@ -21,7 +21,10 @@ def replay(samples, legacy, floors, confirmation, binary):
             if not 1 <= bucket(target[1:]) <= 3:
                 continue
             x, y = center(target[1:])
-            inputs.append(f"{len(candidates)} {x} {y} {boxes}")
+            source = ""
+            if recrop:
+                source = " ".join(map(str, [*row["frame_size"], *row["roi"][:2]])) + " "
+            inputs.append(f"{len(candidates)} {x} {y} {source}{boxes}")
             detail = {}
             outcome = click_outcome(target, candidates, confirmation, detail)
             index = candidates.index(detail["best"]) if "best" in detail else -1
@@ -29,7 +32,8 @@ def replay(samples, legacy, floors, confirmation, binary):
     if not expected:
         raise ValueError("no priority click candidates")
     ref = digest(binary)
-    run = subprocess.run([str(binary.resolve())], input="\n".join(inputs)+"\n",
+    cmd = [str(binary.resolve())] + (["--recrop"] if recrop else [])
+    run = subprocess.run(cmd, input="\n".join(inputs)+"\n",
                          text=True, capture_output=True, timeout=180)
     lines = run.stdout.splitlines()
     if run.returncode != 0 or len(lines) != len(expected) or digest(binary) != ref:

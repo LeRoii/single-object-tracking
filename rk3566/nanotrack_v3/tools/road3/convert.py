@@ -39,6 +39,10 @@ def simulate(rknn, dataset, out, side, count, model, classes, probe=None, split=
         from .vehicle import verify
         if verify(dataset)["frames"] != count:
             raise ValueError("require the complete vehicle trace")
+    elif split == "recrop":
+        from .recrop import verify
+        if verify(dataset)["samples"] != count:
+            raise ValueError("require the complete click trace")
     else:
         from .review import locked
         # Only permit post-review runs. Predictions never receive ground truth.
@@ -101,6 +105,10 @@ def run_simulator(rknn, args, out, side, model, classes):
         score(args.vehicle, out/"vehicle")
     if live.options(args, classes == 9):
         live.run(rknn, args, out, side, model, classes)
+    if args.recrop:
+        from .recrop import verify
+        count = verify(args.recrop, args.dataset)["samples"]
+        simulate(rknn, args.recrop, out/"recrop", side, count, model, classes, args.probe, "recrop")
     if args.review:
         for split, size in (("calibration", 300), ("frozen", 600)):
             simulate(rknn, args.review, out/split, side, size, model, classes, args.probe, split)
@@ -117,7 +125,7 @@ def convert(args):
     labels, onnx_path = src/"labels.txt", src/"detector.onnx"
     smoke = meta["smoke_only"]
     loop = live.options(args, False)
-    if smoke and (args.probe or args.unmasked or args.review or args.vehicle or loop):
+    if smoke and (args.probe or args.unmasked or args.review or args.vehicle or args.recrop or loop):
         raise ValueError("COCO smoke only supports --simulate")
     checkpoint = Path(meta["checkpoint"])
     if (digest(onnx_path) != meta["onnx_sha256"] or digest(labels) != meta["labels_sha256"]
@@ -168,7 +176,7 @@ def convert(args):
         else:
             bundle(args, model, onnx_path, labels, side, checkpoint, audit, calibration,
                    meta.get("selection_sha256"))
-        if args.simulate or args.unmasked or args.review or args.vehicle or loop:
+        if args.simulate or args.unmasked or args.review or args.vehicle or args.recrop or loop:
             run_simulator(rknn, args, out, side, model, len(names))
     finally:
         rknn.release()
@@ -202,6 +210,8 @@ def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq, selection_sh
 
 def simulation_args(p):
     live.flags(p)
+    p.add_argument("--recrop", type=lambda path: Path(path).resolve(),
+                   help="recentered clicks on automatic training proxy targets only")
     p.add_argument("--simulate", type=int, default=0, help="host-only Toolkit inference sample count")
     p.add_argument("--probe", type=lambda path: Path(path).resolve(), help="compiled host C++ decoder")
     p.add_argument("--unmasked", type=lambda path: Path(path).resolve(), help="paired original pixels")

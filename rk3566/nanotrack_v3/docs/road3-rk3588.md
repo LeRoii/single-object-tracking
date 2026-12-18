@@ -573,3 +573,32 @@ road3_toolkit live "${NEW[@]}" "${PAIRED[@]}"
 ```
 
 `-int8-loop` 是对首轮图的另一次导出，仅用于验证流程。精调版本把 `"${PAIRED[@]}"` 与 `--simulate 480 --probe "$PROBE" --unmasked "$A/unmasked" --vehicle "$A/vehicle-v1"` 同时交给一次转换，固定裁剪和动态请求都绑定到该次导出的模型。
+
+## 从原图重新裁剪的点选对照
+
+`road3.recrop` 从 `data-v2` 与 `unmasked` 成对的 480 个训练期代理样本中，取短边 32–160 像素的标注框。排除触及原裁剪边界、完整 128 像素点选区域超出原图、目标超出新裁剪的样本。按源文件、类别和原图框去重，相邻帧仍可能来自同一轨迹。以标注框的几何中心（保留半像素）模拟理想点击，从原始未遮罩画面按 `detector_crop_roi` 规则取 416×416 无损 PNG。预测只读取 `recrop.jsonl`，原始目标、父视频和源图哈希单列于 `trace.jsonl`。通过 `prepare --check-only` 从头核对图像和标签。
+
+在 `road3_click_probe --recrop` 中重建原图大小和坐标系，检查 `LongTermRuntime::initialize` 请求的实际 ROI。给它预先检测到的结果并核对所选候选索引与检测框是否被采用。NanoTrack 用只记录起框的替身，未执行后续跟踪。旧九类使用 `road3.predict.legacy` 合并后再进相同初始化规则，不能视作线上旧版点选表现。统计只针对被点目标，正确要求类别正确且 IoU≥0.5。重新裁剪后的其他目标未做穷尽标注，此处不计算 FP/100 或 AP。
+
+固定报告默认 0.25/0.50 以及人、骑行者、车辆候选门槛 0.20/0.20/0.25 配合统一确认门槛 0.50、0.60、0.65、0.70 的四组压力测试。追踪 `new_errors` 与 `removed_errors` 的目标 ID，区分错误总数与新增错误。`probe.mismatches` 必须为空。不得用自动标签、这些阈值或车辆回放替代人工标定。各输出根目录须为新目录。以下命令中构建使用与前述 `host-debug` 一致的 CMake 参数，把构建路径换为 `host-recrop`，仅构建 `road3_click_probe`。
+
+```bash
+cmake --build "$A/host-recrop" -j3 --target road3_click_probe
+RCP="$A/host-recrop/road3_click_probe"
+RC="$A/recrop-v1"
+"$P" -m road3.recrop prepare --dataset "$A/data-v2" --plain "$A/unmasked" --out "$RC"
+"$P" -m road3.recrop prepare --dataset "$A/data-v2" --plain "$A/unmasked" --out "$RC" --check-only
+"$P" -m road3.recrop predict --root "$RC" --out "$A/recrops/legacy" --model "$OLD" --legacy
+"$P" -m road3.recrop score --root "$RC" --out "$A/recrops/legacy" --binary "$RCP"
+for TAG in yolov8n_screen-640 yolo11n_screen-640 yolo11s_screen_r1-640 yolo11s_screen_r1-512
+do
+  "$P" -m road3.recrop predict --root "$RC" --out "$A/recrops/$TAG" --model "$A/onnx/$TAG/detector.onnx"
+  "$P" -m road3.recrop score --root "$RC" --out "$A/recrops/$TAG" --binary "$RCP" \
+    --baseline "$A/recrops/legacy/clicks.json"
+done
+road3_toolkit baseline --model "$OLD" --legacy "$OLD_DIR" --dataset "$A/data-v2" \
+  --out "$A/rknn/legacy-recrop" --probe "$PROBE" --recrop "$RC"
+"$P" -m road3.recrop score --root "$RC" --out "$A/rknn/legacy-recrop/recrop" --binary "$RCP"
+```
+
+精调版在上述组合转换时另加 `--recrop "$RC"`。用 `road3.recrop score --root "$RC" --out "$A/rknn/$TAG-$PREC/recrop" --binary "$RCP" --baseline "$A/rknn/legacy-recrop/recrop/clicks.json"` 比较，`PREC` 为 `fp16` 或 `int8`。给 `score` 追加 `--check-only` 可重放初始化选择并核对已存报告。

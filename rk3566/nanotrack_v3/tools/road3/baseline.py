@@ -25,7 +25,7 @@ def main(a):
     if prov["toolkit_version"] != PINNED_TOOLKIT_VERSION or prov["source_sha256"] != digest(src):
         raise ValueError("wrong archived model")
     loop = options(a, True)
-    if not (a.simulate or a.unmasked or a.review or a.vehicle or loop):
+    if not (a.simulate or a.unmasked or a.review or a.vehicle or a.recrop or loop):
         raise ValueError("a simulator evaluation is required")
     out.mkdir(parents=True, exist_ok=False)
     os.chdir(out)

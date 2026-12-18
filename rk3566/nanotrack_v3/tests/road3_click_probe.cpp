@@ -1,5 +1,6 @@
 // Replay the exact automatic-class and seed gates. Only the detector batch
-// and inert tracker are fixtures. A fixed batch is not a re-crop per click.
+// and inert tracker are fixtures. In --recrop mode check the request geometry
+// against the original frame coordinates before releasing any candidates.
 #include "long_term_runtime.hpp"
 
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <utility>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -15,11 +17,15 @@ using namespace nanotrack;
 class BatchSource final : public DetectorAdapter {
  public:
   std::vector<DetectorCandidate> boxes;
+  std::optional<BBox> expected_crop;
   bool available() const override { return true; }
   bool can_submit() const override { return !pending_; }
   void submit(const ImageView&, const DetectorRequest& request) override {
     if (pending_ || request.purpose != DetectorRequestPurpose::kInitialization)
       throw std::logic_error("unexpected detector request");
+    if (expected_crop && (request.roi.x != expected_crop->x || request.roi.y != expected_crop->y ||
+                          request.roi.width != 416 || request.roi.height != 416))
+      throw std::logic_error("runtime requested a different detector crop");
     DetectorBatch batch;
     batch.request_id = request.frame_id;
     batch.source_frame_id = request.frame_id;
@@ -54,12 +60,10 @@ class SeedOnly final : public ShortTermTracker {
   BBox seed{};
 };
 
-void replay() {
+void replay(bool recrop) {
   // Translate the 416 crop into a larger frame so a click near a crop
   // boundary still has an unclipped 128x128 initialization box.
-  constexpr int offset = 208;
-  std::vector<std::uint8_t> pixels(832*832*3, 114);
-  ImageView image{pixels.data(), 832, 832, 832*3, 3};
+  std::vector<std::uint8_t> pixels;
   ControllerConfig config;
   config.detector_aligned_initialization_enabled = true;
   config.detector_target_mode = DetectorTargetMode::kFullObject;
@@ -80,6 +84,18 @@ void replay() {
     float cx, cy;
     if (n < 0 || n > 10000 || !(std::cin >> cx >> cy))
       throw std::runtime_error("invalid click");
+    int width = 832, height = 832, x = 208, y = 208;
+    if (recrop) {
+      if (!(std::cin >> width >> height >> x >> y) ||
+          width < 416 || width > 8192 || height < 416 || height > 8192 ||
+          x < 0 || x > width-416 || y < 0 || y > height-416 ||
+          cx < 64 || cy < 64 || cx > 352 || cy > 352)
+        throw std::runtime_error("invalid source frame or crop");
+      detector.expected_crop = BBox{float(x), float(y), 416.F, 416.F};
+    }
+    const auto bytes = static_cast<std::size_t>(width)*height*3;
+    if (pixels.size() < bytes) pixels.resize(bytes, 114);
+    const ImageView image{pixels.data(), width, height, static_cast<std::size_t>(width)*3, 3};
     detector.boxes.clear();
     for (int i = 0; i < n; ++i) {
       DetectorCandidate c;
@@ -88,10 +104,10 @@ void replay() {
           c.class_id < 0 || c.class_id >= 3 || c.confidence < 0 || c.confidence > 1 ||
           left < 0 || top < 0 || right <= left || bottom <= top || right > 416 || bottom > 416)
         throw std::runtime_error("invalid detection");
-      c.bbox = {offset+left, offset+top, right-left, bottom-top};
+      c.bbox = {x+left, y+top, right-left, bottom-top};
       detector.boxes.push_back(c);
     }
-    const BBox roi{offset+cx-64, offset+cy-64, 128, 128};
+    const BBox roi{x+cx-64, y+cy-64, 128, 128};
     ++sequence;
     const auto result = runtime.initialize(image, roi, sequence, sequence*40);
     const auto& chosen = result.target_class.selected_candidate;
@@ -108,9 +124,11 @@ void replay() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   try {
-    replay();
+    if (argc != 1 && (argc != 2 || std::string(argv[1]) != "--recrop"))
+      throw std::invalid_argument("usage: road3_click_probe [--recrop]");
+    replay(argc == 2);
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

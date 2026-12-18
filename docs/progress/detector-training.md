@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T16:21:40+08:00 · 逐目标重裁与 C++ 点选初始化诊断
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `1103d8e0225523edf91d1cc71fe40169e688ba0f`。本条提交用 `git log -1 --format=%H -S '逐目标重裁与 C++ 点选初始化诊断' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `cmake --build "$A/host-recrop" -j3 --target road3_click_probe`（配置同 `host-debug`）。`A/host-recrop/road3_click_probe` SHA-256 `c73f9bf0590484e765f751bb551ebb8ea2d82820f1d89202f0d5d61f341ea44a`。`road3.recrop prepare --dataset "$A/data-v2" --plain "$A/unmasked" --out "$A/recrop-v1"` 并加 `--check-only` 重验。`identity.json` 为 `dd213557c7e3f5a88870a8d069714659c2dbb70987b86e2cb1f67be62ce72522`，`recrop.jsonl` 为 `94f8f6636eeb81f0a95c2328ae90a134d792d97c587deba3a8f2df29ee45d4b4`，`trace.jsonl` 为 `b37dae34fec6531eddbc8cc19e8b83eadb7b00bc749d2738820a131d387f0ea7`。剔除边界框 467、同图同类同框重复 273、起框或目标不完整 83，剩余 1,482 个自动标注点击（人 379、骑行者 145、车 958），共 19 个父组，非独立同分布。
+- `road3.baseline --dataset "$A/data-v2" --recrop "$A/recrop-v1" --probe "$A/host-debug/road3_decoder_probe"`，九类 ONNX 同前。`A/rknn/legacy-recrop/host-rebuilt-legacy.rknn` SHA-256 `b50e5dbec9c82c61994585bf0fa5846be8b76177868fe9eacb7c8dd723c28c57`，`recrop/clicks.json` 为 `c9f5271bb73fc0b2d886456b2d6cb8b20fea53cfc37b99a758b925eb2e7b011e`。C++ 对齐 30,996 个框，主机模拟 323 次正确采用、31 次误选。
+- `road3.recrop predict / score` 用上述九类和前四个三类 ONNX 逐一测量。输入与 `A/recrops/{legacy,yolov8n_screen-640,yolo11n_screen-640,yolo11s_screen_r1-640,yolo11s_screen_r1-512}/clicks.json` 的哈希在 `A/recrop-screen.sha256`（`e84d5e22b52093f0f7b7ca60b6ca4c5b78747f7f8031f181b2c599f5711ae077`）。上述顺序，默认门槛正确 324/520/506/518/532，错误 31/47/43/43/50。三类候选 0.20/0.20/0.25、确认 0.65 时分别正确 467/450/470/484、错误 27/30/28/29，较旧版仍有 20/24/21/23 个新增错误 ID。`score --check-only` 重算通过，全部点击结果与 C++ 选择索引和是否采用一致。新增裁剪测试后 `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 187 passed / 1 skipped。
+
+### Handoff
+
+自动点选只评几何中心和指定目标，九类预测先映射为三类，邻居未穷尽标注。不能用这种结果选线上阈值，不能据此宣称无新增误点。保留默认配置和公共契约，精调后继续同条件对照。
+
 ## 2026-12-18T15:56:58+08:00 · Toolkit 内存模拟十车动态请求及像素核验
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
