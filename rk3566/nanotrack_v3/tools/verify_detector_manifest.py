@@ -125,6 +125,8 @@ def _validate_training(value: Any) -> None:
     _validate_training_artifact(training["checkpoint"], "training.checkpoint")
     _validate_training_artifact(training["config"], "training.config")
     _validate_training_artifact(training["dataset_audit"], "training.dataset_audit")
+    if "selection_sha256" in training:
+        _require_sha256(training["selection_sha256"], "training.selection_sha256")
     repository = _require_mapping(training["repository"], "training.repository")
     _require_keys(repository, ("url", "commit"), "training.repository")
     if not isinstance(repository["url"], str) or not repository["url"]:

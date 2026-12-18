@@ -229,6 +229,8 @@ inline DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
     read_floors(thresholds, "recovery", profile.recovery);
     profile.validate();
     const auto training = require_node(root, "training", "manifest");
+    if (!training["selection_sha256"].empty())
+      require_hash(training, "selection_sha256");
     for (const auto key : {"checkpoint", "config", "dataset_audit"})
       require_hash(require_node(training, key, "training"), "sha256");
     if (manifest.quantized) {

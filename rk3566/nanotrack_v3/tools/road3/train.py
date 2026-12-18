@@ -94,6 +94,8 @@ def train(args, run):
                   translate=.1, degrees=3., fliplr=.5, hsv_v=.35, hsv_s=.5,
                   save_period=5, deterministic=True, cache=False, verbose=False)
     yolo = YOLO(args.model)
+    if args.warmup_bias_lr is not None:
+        params["warmup_bias_lr"] = args.warmup_bias_lr
     resume = None
     if args.resume:
         from ultralytics.models.yolo.detect import DetectionTrainer
@@ -136,6 +138,8 @@ def main():
         p.add_argument("--"+field, type=Path, required=True)
     p.add_argument("--epochs", type=int, default=30)
     p.add_argument("--lr", type=float, default=.001)
+    p.add_argument("--warmup-bias-lr", type=float,
+                   help="use a small bias LR on a trained head instead of a fresh-head warmup")
     p.add_argument("--device", default="0")
     p.add_argument("--workers", type=int, default=3)
     p.add_argument("--batch", type=int, choices=(2, 4, 8), default=8)

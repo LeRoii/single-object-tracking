@@ -21,10 +21,15 @@ def split_head(self, x):
     return tuple(outputs)
 
 
-def export(weights, side, out, dataset, count, smoke):
+def export(weights, side, out, dataset, count, smoke, selection=None):
     import torch
     import onnx
     from ultralytics import YOLO
+    if not smoke:
+        from .checkpoint import verified
+        verified(weights.resolve(), dataset.resolve(), selection)
+    if count < 1 or (smoke and selection):
+        raise ValueError("require a nonempty parity test and a valid training selection")
     torch.set_num_threads(2)
     model = YOLO(weights).model.cpu().float().eval()
     labels = [model.names[i] for i in range(len(model.names))]
@@ -85,6 +90,8 @@ def export(weights, side, out, dataset, count, smoke):
                 smoke_only=smoke, output_shapes=names, opset=12, proxy_sha256=digest(proxy),
                 parity=dict(samples=count, seed=42, max_xywh=max_xywh, max_score=max_score,
                             matched=matched, pt=total, onnx=total_onnx))
+    if selection:
+        meta.update(selection=str(selection.resolve()), selection_sha256=digest(selection))
     dump(out/"export.json", meta)
     print(meta)
 
@@ -95,6 +102,7 @@ if __name__ == "__main__":
         p.add_argument("--"+name, type=Path, required=True)
     p.add_argument("--side", type=int, choices=(512, 640), default=640)
     p.add_argument("--count", type=int, default=64)
+    p.add_argument("--selection", type=Path, help="checkpoint report produced by road3.select")
     p.add_argument("--smoke", action="store_true", help="public COCO checkpoint for host conversion only")
     a = p.parse_args()
-    export(a.weights, a.side, a.out, a.dataset, a.count, a.smoke)
+    export(a.weights, a.side, a.out, a.dataset, a.count, a.smoke, a.selection)

@@ -261,3 +261,26 @@ cd "$A/weights"
 ```
 
 本次 `yolo11s_screen` 停在完成第 14 轮后，`yolo11s_screen_r1` 以同一参数从第 15 轮恢复。复现时正常完成的 30 轮不需要主动中断。
+
+### 已保存权重的筛选和微调
+
+`road3.select` 只看训练期的未遮罩自动 proxy。确认它与训练时的 proxy 保持同一分组、原始 ROI、类别、框及忽略区域。旧图用 SHA-256 锁定的九类 ONNX 预测，新图用各次保存的 PyTorch FP32 权重，二者复用相同后处理。先检查车辆召回、误报预算以及 32–160 像素目标模拟正确点选数，优先通过全部目标的权重，再按是否满足上述条件、模拟误选、达标项数、全尺度与重点尺度的等权宏召回以及点选和误报情况排序。完全相同时优先默认 best.pt。没有符合要求的模型也输出诊断候选，`promotion` 永远为 false。入围权重继续同后端验证，指标不能以选择时的异后端结果替代。
+
+所有传入的 pt 都应来自可信的本机训练。记录训练状态、CSV 连续性、实际训练参数、训练来源及每个已记录检查点的哈希。第一批 8n、11n 训练完成时只记录了 best/last 两个文件，筛选范围据此限制。恢复后的 11s 和之后的新版本还记录每 5 轮的周期权重。非默认权重必须经 `--selection` 关联到对应训练、类别和筛选结果。不会改写原本的 best.pt。
+
+```bash
+cd "$A/weights"
+RUN=yolov8n_screen
+"$P" -u -m road3.select --run "$A/runs/$RUN" --dataset "$A/data-v1" \
+  --unmasked "$A/unmasked" --legacy "$A/predictions/legacy-unmasked" \
+  --out "$A/selection/$RUN.json" --device cpu --batch 4
+```
+
+正式微调从同一骨干的筛选训练权重开始，另开 AdamW 调度。保留 AMP、EMA、批量 8 和 nbs 16，最后 15 轮关闭 Mosaic。已有训练头使用 `--warmup-bias-lr 0.0` 防止初始偏置步长过大。总计执行 30+90 轮，若选中某一周期权重，应另列其具体训练进度。筛选可用 `--device cuda:0`。声明非默认权重时导出附加 `--selection "$A/selection/$RUN.json"`，转换从 export.json 取该文件哈希并复核。
+
+复查旧的 8n FP16 时沿用上面的 11n 补充对照转换命令，只将 TAG 改为 `yolov8n_screen-640` 并单独执行 `PREC=fp16-check`。评测调用如下。
+
+```bash
+TAG=yolov8n_screen-640
+"$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/rknn/legacy-rebuilt/unmasked" --candidate "$A/rknn/$TAG-fp16-check/unmasked" --out "$A/predictions/$TAG-fp16-plain-sim-v2.json"
+```

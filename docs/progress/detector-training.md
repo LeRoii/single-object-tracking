@@ -1,5 +1,34 @@
 # Detector 训练任务进度
 
+## 2026-12-18T13:27:42+08:00 · 训练权重筛选、导出追溯及三类 YOLOv8n 未遮罩基线
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `ef0e5544afa4723679fc6eae71f9e4f826f239a5`。本条提交用 `git log -1 --format=%H -S '训练权重筛选、导出追溯及三类 YOLOv8n 未遮罩基线' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.select --device cpu --batch 4` 在未遮罩 480 图上核对完成记录和检查点，
+  `$A/selection/yolov8n_screen.json` SHA-256 `edff75d127e5aa1c21f13794453664cec09f6ce0eae5c056fe94e87f2723f5e1`。
+  两个已登记权重召回和点选计数相同，保留 `$A/runs/yolov8n_screen/weights/best.pt`
+  `28547d2e006c3953d0c6b6a51dfdb626f55298300e41e9545be8cc369ab658c8`。
+  导出和转换复核训练参数、数据索引、权重和可选筛选报告。有误选或召回缺口仍仅可用于对照。
+- `road3.convert` 在改动导出器前用 `47b6a8ee25ee3f96e0827d7dca82e4a4af44c248` 相同逻辑
+  补跑 `$A/rknn/yolov8n_screen-640-fp16-check/detector-rk3588-fp16.rknn`
+  `b07d0ff93d0963ca4f75d3ab079fc2efdf37a88e55cf4792a8189913d40c890d`，
+  清单 `174cb5b29d3b7d8f4f3cc6b36fd6a24ced3958ad454caa09ed73ff03b90a53e1`，
+  标签 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。
+  遮罩图原始输出与第一次构建一致。C++ 遮罩/未遮罩 4,843/5,734 框通过。
+  `road3.evaluate` 输出 `$A/predictions/yolov8n_screen-640-fp16-plain-sim-v2.json`
+  `854ae2a0897280661b11683e7ef42a807f300f651e07e2354a3ffb2fd2d31a15`。
+  同后端召回 60.99/66.77/77.73%，旧 53.31/27.77/73.61%，模拟正确 827 对 496，错 84 对 70。
+- `$A/host-debug/test_detector_profile` 为 `9efd9f8a211f8e915d2b545126b92dad15ee5ffa7dfcf68e7772b657bcc9556e`，
+  主机三份新旧清单、C++ 语法、CTest 34/34、pytest 145 passed、1 skipped。
+
+### Handoff
+
+11s 仍在训练。计划在困难集追加微调，继续使用未标定的固定阈值作对照。板端离线、人审未完成，
+不更新公共契约。
+
 ## 2026-12-18T13:20:39+08:00 · 中断续训实测和未遮罩 YOLO11n 量化复核
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

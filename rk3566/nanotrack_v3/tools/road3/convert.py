@@ -124,11 +124,14 @@ def convert(args):
     if data["proxy"]["sha256"] != meta["proxy_sha256"]:
         raise ValueError("wrong data for model")
     if not smoke:
-        run = checkpoint.parents[1]
-        if (json.loads((run/"inputs.json").read_text())["data_sha256"] != digest(audit)
-                or json.loads((run/"completed.json").read_text())["sha256"]["weights/best.pt"]
-                != digest(checkpoint)):
-            raise ValueError("not the completed training run's best checkpoint")
+        from .checkpoint import verified
+        if not re.fullmatch(r"[a-f0-9]{40}", args.training_commit or ""):
+            raise ValueError("training commit required")
+        selection = Path(meta["selection"]) if "selection" in meta else None
+        if selection and digest(selection) != meta["selection_sha256"]:
+            raise ValueError("training checkpoint selection changed")
+        if verified(checkpoint, args.dataset, selection) != meta["checkpoint_sha256"]:
+            raise ValueError("wrong training checkpoint")
     out.mkdir(parents=True, exist_ok=False)
     list_path, calibration = None, None
     if quant:
@@ -150,14 +153,15 @@ def convert(args):
             dump(out/"smoke.json", dict(sha256=digest(model), ptq=calibration, smoke_only=True,
                                        source=meta, toolkit=PINNED_TOOLKIT_VERSION))
         else:
-            bundle(args, model, onnx_path, labels, side, checkpoint, audit, calibration)
+            bundle(args, model, onnx_path, labels, side, checkpoint, audit, calibration,
+                   meta.get("selection_sha256"))
         if args.simulate or args.unmasked or args.review:
             run_simulator(rknn, args, out, side, model, len(names))
     finally:
         rknn.release()
 
 
-def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq):
+def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq, selection_sha256=None):
     root = model.parent
     repo = "https://github.com/LeRoii/single-object-tracking"
     local_labels = root/"road3.txt"
@@ -171,6 +175,8 @@ def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq):
         training_commit=args.training_commit, training_config=checkpoint.parents[1]/"args.yaml",
         dataset_audit=audit)
     manifest["profile"] = "road3_v1"
+    if selection_sha256:
+        manifest["training"]["selection_sha256"] = selection_sha256
     manifest["thresholds"] = dict(candidate=[.25]*3, initialization=[.50]*3, recovery=[.25]*3)
     manifest["conversion"]["quantized"] = ptq is not None
     if ptq:
