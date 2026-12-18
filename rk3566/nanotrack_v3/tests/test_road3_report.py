@@ -46,3 +46,21 @@ def test_refuse_invalid_tags_and_false_boolean_matches(tmp_path):
         report.verify(tmp_path, "../unrelated-640", "int8")
     with pytest.raises(ValueError, match="unsupported"):
         report.verify(tmp_path, "screen-640", "fp16", "data-v1")
+
+
+def test_retries_pair_only_their_own_conversion(tmp_path, monkeypatch):
+    tag = "detector_r1-640"
+    assert report.conversion_name(tag, "fp16", 0) == tag+"-fp16"
+    for retry in [1, 2]:
+        def inspect(args):
+            for key, precision in (("candidate", "int8"), ("floating", "fp16")):
+                name = f"{tag}-{precision}-r{retry}"
+                assert getattr(args, key) == tmp_path/"rknn"/name/"unmasked"
+            raise RuntimeError("received correct pair")
+        monkeypatch.setattr(report.evaluate, "measure", inspect)
+        with pytest.raises(RuntimeError, match="correct pair"):
+            report.proxy_scores(tmp_path, tag, "int8", True, retry)
+    for model, precision, retry in [(tag, "onnx", 1), ("legacy", "fp16", 1),
+                                    (tag, "fp16", -1), (tag, "int8", True)]:
+        with pytest.raises(ValueError, match="retry"):
+            report.check_cache(tmp_path, model, precision, retry)

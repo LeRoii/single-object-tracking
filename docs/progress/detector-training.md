@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T19:29:36+08:00 · 隔离重复转换与 8n 中断续训复核
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `062b08f6d5acca03092397985cdf0a79ac2c6ba8`。本条提交用 `git log -1 --format=%H -S '隔离重复转换与 8n 中断续训复核' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 两项长任务收到 SIGTERM（退出 143，原因未确认）。`A/runs/yolov8n_refine` 训练到 86/90，`weights/last.pt` SHA-256 `8e0552345e0891da9015d788b862fa5ba3940b574b75a1a259620b62f6a87314`。以 `road3.train --resume` 续入 `A/runs/yolov8n_refine_r1`，核对继承的检查点与原始逐轮记录，完成至 90/90。`completed.json` `49cfb375db3244fe793678d45ebb291ea305f989e18c10f4d9c716ddb4c63e84`，`checkpoint.finished` 核对 20 个权重。原精调代码 `e50a6966059388c86c6eb15003bd7abffaaa16bc`，续跑 `062b08f6d5acca03092397985cdf0a79ac2c6ba8`。
+- `A/rknn/yolo11s_refine-640-fp16`（`f73236649ed21d74a7d6550fccc287de8cff43f8403cfd3be446e8f0f0256498`）在 MOT 内存模拟中断。旧产物及旧报告保留原路径，已有的闭环仅属于该次转换。相同 ONNX 重建到 `A/rknn/yolo11s_refine-640-fp16-r1`，`detector-rk3588-fp16.rknn` SHA-256 `8d5955b8991cbdd2485d0c9b999ad12e22af4c40078e7cd3cf7414722045748a`、`detector-manifest.json` `b471ba8e7668a91721f6a96fcbdd522d4f1fdfe0051fd8066e43af925c421549`、`road3.txt` `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。`A/staged/yolo11s_refine-640-fp16-r1` 主机 `stage --check-only`、`test_detector_profile` 和 `road3_engine_probe` 9 项通过。新模拟进行中，`road3.report --retry 1` 将配对两次精度的同号重试，禁止回退或混用。修复单独请求缓存或 MOT 时遗漏模拟的问题。
+- `A/verified/yolo11s_refine-512-onnx.json`、`…-onnx-cache.json` 用 `road3.report.verify/check_cache` 复算一致，SHA-256 `bdd97c18e8eecaa16361d0e7a77bcb1cd8d6f533b6ce3e499019ae3135aa2b3f` / `dd92b79321cef2b526efc981757e70b682b63cc6368ba07ca16b78ed8680b3fb`。默认 1482 次重新裁剪并按原类别实际初始化，ONNX 旧 315/27、11s 640 532/41、512 542/36（被采用且 IoU≥0.5/被采用且 IoU<0.5，不要求同类）。MOT 512 三类全可见命中 397/423、8/8、606/615，骑行者仅 2 条三次均可见轨迹。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 230 passed / 1 skipped。
+- `road3.select --run "$A/runs/yolov8n_refine_r1" --dataset "$A/data-v2" --unmasked "$A/unmasked" --legacy "$A/predictions/legacy-unmasked" --out "$A/selection/yolov8n_refine_r1.json" --device cuda:0 --batch 8` 选中 `weights/epoch70.pt`（第二阶段第 71 轮），SHA-256 `9ff6984eceef8f402d3858eabeff9c5ece92713a76f841d76f121953fa3ad3df`，选择文件 SHA-256 `dc5361c599c07396cab3015873d3caaccbbd058f967bfad9d7e8c70dd054a3db`。原像素代理召回 65.02/69.50/79.63%，32–160 像素 87.68/84.28/82.86%，224.58 FP/百张，居中点选 846 对 82 错。20 个检查点最少也有 80 错，超出旧模型的 67。
+
+### Handoff
+
+8n 暂作保底对照。11s 640 FP16 首次工件仅用于历史诊断，完整链路候选从本次 `-r1` 起复核。下一步为 11n 第二阶段、同源 PT/ONNX/Toolkit 比对和主机回放。暂不要求协调对话变更契约。
+
 ## 2026-12-18T19:18:50+08:00 · 人审标定到独立调试包的身份校验
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

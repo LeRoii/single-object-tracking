@@ -197,7 +197,8 @@ def convert(args):
         else:
             bundle(args, model, onnx_path, labels, side, checkpoint, audit, calibration,
                    meta.get("selection_sha256"))
-        if args.simulate or args.unmasked or args.review or args.vehicle or args.recrop or loop:
+        if (args.simulate or args.unmasked or args.review or args.cache_review
+                or args.vehicle or args.recrop or args.mot or loop):
             run_simulator(rknn, args, out, side, model, len(names))
     finally:
         rknn.release()

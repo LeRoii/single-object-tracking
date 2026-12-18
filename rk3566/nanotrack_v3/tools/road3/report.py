@@ -83,8 +83,16 @@ def exported(root, tag, data, audit):
     return evidence
 
 
-def converted(root, data, audit, tag, precision, export):
-    name = tag+"-"+precision
+def conversion_name(tag, precision, retry):
+    """Keep interrupted conversions intact and pair only the requested retry."""
+    if (type(retry) is not int or retry < 0 or retry > 999
+            or retry and (tag == "legacy" or precision not in ("int8", "fp16"))):
+        raise ValueError("invalid RKNN conversion retry")
+    return tag+"-"+precision+(f"-r{retry}" if retry else "")
+
+
+def converted(root, data, audit, tag, precision, export, retry):
+    name = conversion_name(tag, precision, retry)
     src = root/"rknn"/name
     bundle = stage(src, root/"staged"/name, check_only=True)
     info = read(src/"detector-manifest.json")
@@ -110,9 +118,9 @@ def converted(root, data, audit, tag, precision, export):
                 conversion_commit=info["provenance"]["source_commit"])
 
 
-def proxy_scores(root, tag, precision, plain):
+def proxy_scores(root, tag, precision, plain, retry):
     predictions = root/"predictions"
-    name = tag if precision == "onnx" else tag+"-"+precision
+    name = tag if precision == "onnx" else conversion_name(tag, precision, retry)
     floating = None
     if precision == "onnx":
         candidate = predictions/(tag+("-unmasked" if plain else ""))
@@ -123,7 +131,7 @@ def proxy_scores(root, tag, precision, plain):
         candidate = root/"rknn"/name/directory
         legacy = root/"rknn/legacy-rebuilt"/directory
         if precision == "int8":
-            floating = root/"rknn"/(tag+"-fp16")/directory
+            floating = root/"rknn"/conversion_name(tag, "fp16", retry)/directory
         path = predictions/(name+("-plain" if plain else "")+"-sim-v2.json")
     dataset = root/("unmasked" if plain else "data-v1")
     args = argparse.Namespace(root=dataset, legacy=legacy, candidate=candidate, floating=floating,
@@ -145,11 +153,12 @@ def proxy_scores(root, tag, precision, plain):
     return evidence, report
 
 
-def verify(root, tag, precision, dataset="data-v2"):
+def verify(root, tag, precision, dataset="data-v2", retry=0):
     if not re.fullmatch(r"[a-zA-Z0-9_]+-(?:512|640)", tag):
         raise ValueError("expected run name followed by input side")
     if precision not in ("onnx", "fp16", "int8") or (dataset != "data-v2" and precision != "onnx"):
         raise ValueError("unsupported host verification")
+    name = conversion_name(tag, precision, retry)
     data = root/dataset
     audit = read(root/"audit-v2.json")
     result = exported(root, tag, data, audit)
@@ -160,9 +169,11 @@ def verify(root, tag, precision, dataset="data-v2"):
     binary = root/"host-debug/road3_decoder_probe"
     sim = precision != "onnx"
     if sim:
-        result.update(converted(root, data, audit, tag, precision, export))
+        result.update(converted(root, data, audit, tag, precision, export, retry))
+        if retry:
+            result["conversion_retry"] = retry
         model = result["staged"]["model"]
-        src = root/"rknn"/(tag+"-"+precision)
+        src = root/"rknn"/name
         cars, crops = src/"vehicle", src/"recrop"
         base = root/"rknn/legacy-recrop/recrop"
     else:
@@ -174,11 +185,11 @@ def verify(root, tag, precision, dataset="data-v2"):
                           model=str(root/"onnx"/tag/"detector.onnx"), backend="onnx_cpp_host")
     outputs = {}
     for key in ("simulator", "unmasked"):
-        evidence, report = proxy_scores(root, tag, precision, key == "unmasked")
+        evidence, report = proxy_scores(root, tag, precision, key == "unmasked", retry)
         result[key] = evidence
         outputs[key] = report["candidate"]["identity"]
         if precision == "int8":
-            fp = root/"rknn"/(tag+"-fp16")
+            fp = root/"rknn"/conversion_name(tag, "fp16", retry)
             require(report["floating"], identity=read(fp/key/"predictions.json"))
     vehicle_report = vehicle.score(root/"vehicle-v1", cars, check_only=True)
     result["vehicle_sha256"] = digest(cars/"report.json")
@@ -209,14 +220,15 @@ def verify(root, tag, precision, dataset="data-v2"):
     return result
 
 
-def check_cache(root, tag, precision):
+def check_cache(root, tag, precision, retry=0):
     """Check only model, image and prediction identities. Never measure withheld examples."""
     if not re.fullmatch(r"[a-zA-Z0-9_]+-(?:512|640)|legacy", tag):
         raise ValueError("invalid cache name")
     sim, old = precision != "onnx", tag == "legacy"
     if old and precision == "int8":
         raise ValueError("expected the floating VisDrone reference")
-    src = root/"rknn"/("legacy-cache" if old else tag+"-"+precision)
+    name = conversion_name(tag, precision, retry)
+    src = root/"rknn"/("legacy-cache" if old else name)
     if sim and not old:
         identity = stage(src, root/"staged"/src.name, check_only=True)
         model = identity["model"]
@@ -233,6 +245,8 @@ def check_cache(root, tag, precision):
     require(audit, review_selection=digest(dataset/"selection.json"))
     results = dict(model_sha256=model, inputs=audit["review_selection"], precision=precision,
                    tag=tag, scored=False, promotion=False)
+    if retry:
+        results["conversion_retry"] = retry
     for split in review.COUNTS:
         records, sha = review.inputs(dataset, split)
         directory = src/split if sim else root/"predictions"/(tag+"-"+split)
@@ -264,11 +278,13 @@ if __name__ == "__main__":
     p.add_argument("--dataset", choices=("data-v1", "data-v2"), default="data-v2")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--check-only", action="store_true")
+    p.add_argument("--retry", type=int, default=0,
+                   help="read matching RKNN -rN conversion and paired reference, never fall back")
     p.add_argument("--cache-only", action="store_true",
                    help="only bind blind predictions to their inputs and models, no scoring")
     a = p.parse_args()
-    result = (check_cache(a.root.resolve(), a.tag, a.precision) if a.cache_only
-              else verify(a.root.resolve(), a.tag, a.precision, a.dataset))
+    result = (check_cache(a.root.resolve(), a.tag, a.precision, a.retry) if a.cache_only
+              else verify(a.root.resolve(), a.tag, a.precision, a.dataset, a.retry))
     if a.check_only:
         if read(a.out) != result:
             raise ValueError("changed host evidence")

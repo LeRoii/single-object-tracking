@@ -911,3 +911,23 @@ R_ARGS=(--source "$B8" --out "$REVIEWED" --review-root "$A/review-v1"
 两次打包命令均复算人审记录、模型与评估报告，核对 C++ 128 像素居中点选的采用结果与候选索引，不读取冻结真值。输出的 `manifest` 哈希连同人审记录、报告和探针身份一起保存，模型与标签不变。用途仍为 `function_only_board_unverified`。`detector.conf` 留有全局默认值，Road3 的每类门槛来自清单。重捕额外门槛保持 0.25，实际搜索取候选和重捕门槛的较大值。须用连续序列检查恢复，禁止用静态点选结果授权控制。
 
 默认 `road3.benchmark` 固定 ROI 仍只比较 0.25 的原始包。开发板验证对话可在 `road3.concurrent board` 使用单独目录及 `--candidate "$REVIEWED" --reviewed-manifest-sha256 "$REVIEWED_SHA"`，其中 `REVIEWED_SHA` 必须来自主机已复核的 `--check-only` 输出。分别记录默认与标定结果。未验证的标定包不能替换默认包。
+
+## 训练续跑与转换重试
+
+训练、ONNX 导出、RKNN 转换分开保留身份。训练中断时只从尚无 `completed.json`、优化器状态与逐轮记录一致的 `last.pt` 续跑。将该模型作为 `--model`，加 `--resume` 并改用新输出路径。训练参数和数据集不变。例如本次 8n 使用以下命令，后续选择与导出使用 `RUN=yolov8n_refine_r1`。
+
+```bash
+cd "$A/weights"
+"$P" -u -m road3.train --data "$A/data-v2" --out "$A/runs/yolov8n_refine_r1" \
+  --model "$A/runs/yolov8n_refine/weights/last.pt" --resume \
+  --epochs 90 --patience 90 --lr .00035 --warmup-bias-lr 0 --batch 8
+```
+
+Toolkit 的内存模拟不能接续中断的转换。使用原 ONNX 重新转换，FP16 与 INT8 两个目录均加同一后缀。本次 11s 640 使用 `TAG=yolo11s_refine-640` 和 `NAME=$TAG-$PREC-r1`。转换命令中的 `--source` 保持不变。`--out "$A/rknn/$NAME"` 和后续 `staged`、`predictions`、`clicks`、`sensitivity`、`subgroups`、`vehicle-geometry`、`initialization`、`native-clicks`、`verified` 内的模型名均带 `-r1`。INT8 配对的 `--floating` 路径也使用 `-fp16-r1`。`road3.report` 传原 `--tag "$TAG" --precision "$PREC"` 并加 `--retry 1`，`--cache-only` 和 `--check-only` 同理。不自动查找其他轮次。训练续跑路径中的 `_r1` 与转换重试后缀 `-r1` 含义不同。
+
+```bash
+"$P" -m road3.report --root "$A" --tag "$TAG" --precision "$PREC" --retry 1 \
+  --out "$A/verified/$NAME.json"
+"$P" -m road3.report --root "$A" --tag "$TAG" --precision "$PREC" --retry 1 \
+  --cache-only --out "$A/verified/$NAME-cache.json"
+```
