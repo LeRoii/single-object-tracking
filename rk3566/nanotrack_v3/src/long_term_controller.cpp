@@ -712,11 +712,28 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
                           plan.recovery_paired_tracker_probe
                           ? config_.detector_search_scale
                           : search_scale_for(mode_, timestamp_ms);
-  // For an unclassified target there is no detector box to correct a
-  // large-search bias. Test the localized hypothesis at tracking scale
-  // before staging it. The two heads may be aliases, so retain every
-  // independent frame and identity requirement.
+  // A localized UNKNOWN candidate has no detector box to correct a
+  // large-search bias. Neither local crop bypasses confirmation.
   if (guarded_unknown && plan.recovery_paired_tracker_probe) {
+    plan.search_scale = 1.0F;
+  } else if (guarded_unknown && probe && !plan.recovery_motion_audit &&
+             config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+             recovery_candidates_.size() == 1 && !recovery_candidates_.conflicted() &&
+             !probe->has_detector_supported_hit() && !probe->subtarget_carrier &&
+             probe->key.source != RecoveryCandidateSource::kDetector &&
+             probe->preferred_evidence().frame_id + 1 == frame_id &&
+             timestamp_ms - probe->preferred_evidence().timestamp_ms <= config_.motion_max_dt_ms &&
+             plan.motion_prediction_confident && probe->hits() >= 2 &&
+             plan.search_scale >= config_.search_local_initial &&
+             predicted.width >= 1.30F * motion_predicted.width &&
+             predicted.height >= 1.30F * motion_predicted.height &&
+             !touches_image_boundary(predicted, frame_size_)) {
+    // Both sides are near the 1.33x clamp. Check the proposed center at
+    // the last trusted scale before allowing a wide crop to teach a template.
+    plan.predicted_bbox = centered_box(predicted.x + .5F * predicted.width,
+                                       predicted.y + .5F * predicted.height,
+                                       motion_predicted, frame_size_);
+    plan.recovery_probe_shape_held = true;
     plan.search_scale = 1.0F;
   } else if (guarded_unknown && mode_ == TrackingMode::kAssistedRecovery &&
              loss_start_ms_ && !probe && source == HypothesisSource::kMotion &&
@@ -1325,8 +1342,15 @@ void LongTermController::complete_frame(const SearchPlan& plan,
         plan.timestamp_ms - last_timestamp_ms_ > config_.motion_max_dt_ms) {
       square_seed_.reset();
     } else {
+      // A relative margin dip alone can pause learning even when every
+      // absolute response metric is reliable. Permit geometry corroboration
+      // only with ample peak separation, never on the alignment frame.
+      const bool isolated_margin = output.unknown_absolute_failure_mask == 0 &&
+          output.unknown_relative_failure_mask == 8 && !output.unknown_geometry_reason &&
+          output.selected_metrics.raw_score >= 0.95F &&
+          output.selected_metrics.peak_margin >= 2 * config_.reliable_peak_margin;
       square_seed_->previous_reliable = output.quality == QualityLevel::kReliable &&
-          !output.unknown_learning_paused;
+          (!output.unknown_learning_paused || isolated_margin);
     }
   }
   last_frame_id_ = plan.frame_id;
@@ -1856,7 +1880,7 @@ LongTermController::RecentDisposition LongTermController::assess_unknown_grace(
     const std::optional<EvaluatedObservation>& safe,
     const ResponseBaselineEvaluation& response, ControllerOutput& output) {
   // This path is selected only for an UNKNOWN initialization and an ordinary
-  // committed recent template. Geometry and the raw-score floor remain hard.
+  // committed recent template. A geometry hold never accepts the measurement.
   const auto& observation = recent.observation;
   const auto& metrics = observation.metrics;
   const auto bounded = constrain_tracker_observation_dimensions(
@@ -1871,6 +1895,51 @@ LongTermController::RecentDisposition LongTermController::assess_unknown_grace(
       observation.bbox.height < bounded.height ? "HEIGHT" :
       !recent.align_initial_shape && raw.width < raw_bound.width ? "RAW_WIDTH" :
       !recent.align_initial_shape && raw.height < raw_bound.height ? "RAW_HEIGHT" : nullptr;
+  // A mild one-sided undershoot can precede a rebound. Keep one
+  // untrusted observation only. complete_frame consumes the square seed
+  // on this non-acceptance, so repeated shrinkage cannot extend the hold.
+  if (geometry_failure && square_seed_ && square_seed_->previous_reliable &&
+      square_seed_->aligned_axis == SquareSeed::ShortAxis::kUnset &&
+      plan.timestamp_ms - square_seed_->timestamp_ms < kSeedWindowMs &&
+      plan.tracking_phase == TrackingPhase::kTracking && !unknown_grace_since_ms_ &&
+      !unknown_grace_gap_pending_ && !loss_start_ms_ && !motion_freeze_since_ms_ &&
+      !plan.visual_occlusion_search && !plan.recovery_probe && !plan.detector_candidate_id &&
+      !recent_probation_ && !recovery_probation_ && !safe &&
+      plan.frame_id == last_frame_id_ + 1 &&
+      plan.timestamp_ms - last_timestamp_ms_ <= config_.motion_max_dt_ms &&
+      recent.center_gate && recent.area_gate && recent.aspect_gate &&
+      recent.center_residual <= 0.10F && metrics.raw_score >= 0.95F &&
+      metrics.psr >= config_.weak_psr && metrics.apce >= config_.reliable_apce &&
+      metrics.peak_margin >= config_.reliable_peak_margin &&
+      !response.psr_drop && !response.apce_drop &&
+      !observation.edge_clip && !observation.appearance_unconfirmed &&
+      observation.decoded_bbox && observation.prior_visual_bbox &&
+      observation.bbox.width >= bounded.width && observation.bbox.height >= bounded.height) {
+    const auto& prior = *observation.prior_visual_bbox;
+    const bool narrow = raw.width < raw_bound.width;
+    const float short_ratio = narrow ? raw.width / current_bbox_.width
+                                     : raw.height / current_bbox_.height;
+    const bool growing = narrow ? raw.height >= 1.05F * prior.height
+                                : raw.width >= 1.05F * prior.width;
+    const float area_ratio = raw.width * raw.height / (initial_bbox_.width * initial_bbox_.height);
+    // With a marginal PSR require the full area floor. With an intact
+    // response allow a small area undershoot, without accepting it.
+    const bool marginal_psr = metrics.psr < config_.reliable_psr &&
+        area_ratio >= 0.75F && area_ratio <= 1.0F;
+    const bool marginal_area = recent.score_gate && area_ratio >= 0.65F && area_ratio < 0.75F;
+    if (short_ratio >= 2.F / 3 && short_ratio < 0.75F && growing &&
+        (marginal_psr || marginal_area) &&
+        !touches_image_boundary(prior, frame_size_) && !touches_image_boundary(raw, frame_size_) &&
+        bbox_iou(prior, raw) >= 0.70F && area_log_delta(raw, prior) <= 0.10F &&
+        aspect_log_delta(raw, prior) <= 0.30F) {
+      suspected_since_ms_ = plan.timestamp_ms;
+      output.unknown_geometry_reason = "INITIAL_SHAPE_HOLD";
+      output.unknown_geometry_reference = current_bbox_;
+      output.motion_gate_reason = "ADJACENT_SHAPE_HOLD";
+      output.unknown_learning_paused = true;
+      return RecentDisposition::kTentative;
+    }
+  }
   if (plan.visual_occlusion_search || unknown_grace_gap_pending_ ||
       metrics.raw_score < config_.weak_score || geometry_failure) {
     output.unknown_grace_exit_reason = unknown_grace_gap_pending_ ? "INPUT_GAP" :
@@ -2702,6 +2771,32 @@ LongTermController::verify_recovery_candidate(
             recovery_recent->observation.bbox, recovery_safe->observation.bbox)) {
       output.recovery_reason = "RECOVERY_HEAD_GEOMETRY_DISAGREEMENT";
       return std::nullopt;
+    }
+    // At a distant location after an identity conflict, a second peak
+    // can be just below the PSR floor yet strongly favor another object.
+    // Never let a clipped extent conceal that split. Discard the hit chain
+    // without permanently locking out tracker-only recovery.
+    if (!known_target_class && config_.guarded_visual_tracking_enabled &&
+        config_.unknown_response_grace_ms > 0 && recovery_conflict_seen_ &&
+        config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+        !plan.motion_prediction_confident && recovery_recent && recovery_safe) {
+      const auto& a = recovery_recent->observation;
+      const auto& b = recovery_safe->observation;
+      const auto& first = a.decoded_bbox ? *a.decoded_bbox : a.bbox;
+      const auto& second = b.decoded_bbox ? *b.decoded_bbox : b.bbox;
+      const auto supported_peak = [&](const ResponseMetrics& metrics) {
+        return metrics.raw_score >= config_.reliable_score &&
+            metrics.apce >= config_.reliable_apce &&
+            metrics.peak_margin >= config_.weak_peak_margin;
+      };
+      if (!motion_center_aligned(recent_confirmed ? recovery_recent : recovery_safe) &&
+          supported_peak(a.metrics) && supported_peak(b.metrics) &&
+          !candidates.geometry_consistent(first, second)) {
+        candidates.clear();
+        output.search_hint.reset();
+        output.recovery_reason = "DISTANT_RECOVERY_HEAD_SPLIT";
+        return std::nullopt;
+      }
     }
     // A live detector-supported hit is identity evidence for its own region,
     // not for every later shape reached by a gradual tracker-only drift.

@@ -7055,6 +7055,21 @@ void test_unknown_square_seed_alignment() {
                 step(c, 2, 99, orient(prior), orient(first)).accepted,
                 "square seed accepts initial smooth measurements");
   };
+  for (const float minimum : {0.10F, 0.12F}) {
+    auto policy = cfg;
+    policy.reliable_peak_margin = minimum;
+    ResolvedControllerFixture c(policy);
+    c.initialize(seed, 0, 10000, frame);
+    step(c, 1, 67, first, {});
+    for (int i = 0; i < 24; ++i)
+      c.response_baseline_.observe_trusted(ResponseMetrics{0.99F, 0.90F, 10.F, 12.F, 0.30F});
+    const auto dip = step(c, 2, 99, prior, first);
+    expect_true(dip.accepted && dip.unknown_relative_failure_mask == 8 &&
+                    dip.unknown_absolute_failure_mask == 0 && dip.unknown_learning_paused &&
+                    !dip.template_transition && c.square_seed_ &&
+                    c.square_seed_->previous_reliable == (minimum == 0.10F),
+                "only an isolated relative dip with twice the absolute margin can support shape");
+  }
   for (const bool transpose : {false, true}) {
     ResolvedControllerFixture c(cfg);
     prepare(c, transpose);
@@ -7145,7 +7160,124 @@ void test_unknown_square_seed_alignment() {
   }
 }
 
+void test_guarded_seed_undershoot() {
+  using namespace nanotrack;
+  for (int variant = 0; variant < 6; ++variant) {
+    ControllerConfig cfg;
+    cfg.guarded_visual_tracking_enabled = true;
+    cfg.motion_search_enabled = true;
+    cfg.motion_scale_rate_limit_per_s = .5F;
+    cfg.unknown_response_grace_ms = 1500;
+    cfg.unknown_response_recovery_ms = 60;
+    cfg.unknown_suspect_min_failed_metrics = 3;
+    cfg.weak_psr = 4;
+    cfg.reliable_psr = 4.2F;
+    ResolvedControllerFixture c(cfg);
+    const FrameSize frame{640, 480};
+    const auto box = [](float w, float h) { return BBox{320-w/2, 240-h/2, w, h}; };
+    c.initialize(box(128, 128), 0, 0, frame);
+    auto previous = box(128, 128);
+    const auto step = [&](int i, const BBox& raw, float psr) {
+      auto plan = c.begin_frame(i, i*33, false);
+      auto obs = constrain_tracker_observation(
+          reliable_observation(plan, TemplateKind::kRecent, raw, i), c.current_bbox(), frame);
+      obs.metrics.raw_score = 0.99F;
+      obs.metrics.psr = psr;
+      obs.prior_visual_bbox = previous;
+      previous = raw;
+      return c.finish_frame(plan, {obs}, std::nullopt);
+    };
+    const bool marginal_psr = variant == 4;
+    const auto first = step(1, box(128, 112), 4.6F);
+    const auto second = step(2, box(marginal_psr ? 148 : 125, 96), 4.6F);
+    expect_true(first.accepted && second.accepted, "continuous reliable seed history");
+    const auto raw = variant == 2 ? box(135, 68) : variant == 3 ? box(122, 84) :
+                     marginal_psr ? box(160, 90) : box(136, 84);
+    const auto out = step(3, raw, variant == 5 ? 3.8F : marginal_psr ? 4.1F : 4.6F);
+    if (variant == 2 || variant == 3 || variant == 5) {
+      expect_true(out.tracking_phase == TrackingPhase::kSearching,
+                  "large collapse, both sides shrinking or low PSR must still search");
+      continue;
+    }
+    expect_true(out.tracking_phase == TrackingPhase::kSuspected &&
+                    !out.accepted && !out.control_valid && !out.motion_update_valid &&
+                    out.unknown_learning_paused && !out.template_transition &&
+                    !c.square_seed_ && c.last_trusted_timestamp_ms_ == 66,
+                "first mild undershoot gets one untrusted frame with frozen history");
+    const auto next = step(4, variant == 1 ? box(128, 110) : raw, 4.6F);
+    if (variant == 1) {
+      expect_true(next.accepted && !next.reacquired,
+                  "a rebound continues the initial track");
+    } else {
+      expect_true(!next.accepted && next.tracking_phase == TrackingPhase::kSearching,
+                  "a second undershoot must not rearm the hold");
+    }
+  }
+}
+
+void test_guarded_recovery_scale_and_identity() {
+  using namespace nanotrack;
+  for (int variant = 0; variant < 6; ++variant) {
+    ControllerConfig cfg;
+    cfg.guarded_visual_tracking_enabled = variant != 4;
+    cfg.motion_search_enabled = true;
+    cfg.search_reacquisition_min_age_ms = 0;
+    cfg.unknown_response_grace_ms = 1500;
+    cfg.recovery_confirmation_required = 3;
+    cfg.search_local_initial = cfg.search_uncertain = 2;
+    ResolvedControllerFixture c(cfg);
+    const BBox initial{300, 200, 60, 60};
+    c.initialize(initial, 0, 0, {800, 600});
+    reject_frame(c, 1, 40);
+    const bool distant = variant >= 2;
+    c.recovery_conflict_seen_ = variant != 3;
+    for (int i = 2; i <= 4; ++i) {
+      const auto ms = i * 40 + (distant ? 3200 : 0);
+      const auto plan = c.begin_frame(i, ms, false,
+          SearchMotionHint{initial, distant ? 0 : ms - 40, ms});
+      if (!distant && i == 4) {
+        expect_true(plan.recovery_probe_shape_held == (variant == 0) &&
+                        plan.search_scale == (variant == 0 ? 1.F : 2.F),
+                    "only saturation on both axes requests the trusted extent");
+        if (variant == 0) {
+          expect_near(plan.predicted_bbox.width, initial.width, 0.01F, "trusted width");
+          expect_near(plan.predicted_bbox.x + 30, 388, 0.01F, "retain proposed center");
+          expect_true(!plan.observation_valid, "narrowing alone never authorizes control");
+        }
+        c.finish_frame(plan, {}, std::nullopt);
+        break;
+      }
+      const auto raw = distant ? BBox{435, 200, 60, 60}
+                               : BBox{343, 185, 90, variant == 0 ? 90.F : 60.F};
+      auto recent = constrain_tracker_observation(
+          reliable_observation(plan, TemplateKind::kRecent, raw, i), initial, {800, 600});
+      auto safe = recent;
+      safe.template_kind = TemplateKind::kSafe;
+      if (distant) {
+        safe.metrics.psr = 3.9F;
+        if (variant != 5) {
+          safe.bbox.y += 40;
+          safe.decoded_bbox->y += 40;
+        }
+      }
+      const auto out = c.finish_frame(plan, {recent, safe}, std::nullopt);
+      if (!distant || i < 4) continue;
+      if (variant == 2) {
+        expect_true(!out.accepted && !out.reacquired && !out.search_hint &&
+                        c.recovery_candidates_.size() == 0 &&
+                        std::string(out.recovery_reason) == "DISTANT_RECOVERY_HEAD_SPLIT",
+                    "a distant split after conflict must clear the confirmation chain");
+      } else {
+        expect_true(out.reacquired, "preserve agreement, disabled and no-conflict controls");
+      }
+    }
+  }
+}
+
+
 int main() {
+  test_guarded_seed_undershoot();
+  test_guarded_recovery_scale_and_identity();
   test_unknown_square_seed_alignment();
   test_recognized_response_continuity_grace();
   test_detector_focus_preserves_verified_pair();
