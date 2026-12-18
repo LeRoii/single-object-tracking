@@ -29,8 +29,7 @@ def windows(annotations, include_partial=False):
         return
     by_frame, ids, states = defaultdict(list), defaultdict(dict), {}
     for f, track, *v in parse(annotations):
-        # This split uses track zero as a real object. Shift to positive IDs for temporal().
-        obj = object_row(v, track+1)
+        obj = object_row(v, track)
         by_frame[f].append(obj)
         if obj.cat in range(1, 11):
             if track < 0 or obj.track in ids[f]:
@@ -71,7 +70,7 @@ def windows(annotations, include_partial=False):
             box, state = positions[f]
             if fraction(box, roi) != 1:
                 break
-            triplet.append(dict(group=group(annotations), sequence=seq.name, track=k-1, frame=f,
+            triplet.append(dict(group=group(annotations), sequence=seq.name, track=k, frame=f,
                                 **(dict(partial=bool(state)) if include_partial else {}),
                                 source_image=str(seq/f"{f:07d}.jpg"), roi=roi, target=c,
                                 box=local_box(box, roi), width=width, height=height))

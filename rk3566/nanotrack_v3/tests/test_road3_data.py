@@ -10,7 +10,7 @@ from road3.dataset import verify_groups
 from road3.geometry import Object, crop_labels, road_labels
 from road3.io_utils import mask_uncertain
 from road3.prepare_review import flat
-from road3.sources import group
+from road3.sources import frames, group, track_zero
 from road3.supplement import choose
 
 
@@ -47,6 +47,31 @@ def test_temporal_consistency():
     assert road_labels([PERSON, BIKE], [good, good])[0][0][0] == 1
     other = {**good, 9: Object(3, (0, 0, 9, 9), 9)}
     assert not road_labels([PERSON, BIKE], [good, other])[0]
+
+
+@pytest.mark.parametrize("person,bike", [(0, 9), (5, 0)])
+def test_mot_track_zero_uses_temporal_evidence_with_original_ids(tmp_path, person, bike):
+    from PIL import Image
+    root = tmp_path/"VisDrone2019-MOT/VisDrone2019-MOT-train"
+    seq = root/"sequences/uav0000011_00001_v"
+    seq.mkdir(parents=True)
+    (root/"annotations").mkdir()
+    Image.new("RGB", (416, 416)).save(seq/"0000001.jpg")
+    data = "".join(f"{i},{person},20,0,25,50,1,2,0,0\n{i},{bike},10,20,50,45,1,3,0,0\n"
+                   for i in (1, 3, 6))
+    (root/"annotations"/(seq.name+".txt")).write_text(data)
+    args = (tmp_path, "train", {"visdrone/11"})
+    current, = frames(*args, trace=True)
+    assert current.labels == [(1, (10, 0, 60, 65), bike)]
+    assert current.rider_groups == {bike: [person]}
+    archived, = frames(*args, trace=True, include_track_zero=track_zero({}))
+    assert not archived.labels and len(archived.ignored) == 2
+    assert track_zero({"mot_track_zero": True}) is True
+    with pytest.raises(ValueError):
+        track_zero({"mot_track_zero": "false"})
+    invalid = Object(3, BIKE.box, -1)
+    near = {PERSON.track: PERSON, -1: invalid}
+    assert not road_labels([PERSON, invalid], [near, near])[0]
 
 
 def test_pedestrian_and_seated_inside_closed_vehicle():

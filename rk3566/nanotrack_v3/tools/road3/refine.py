@@ -14,6 +14,7 @@ from .io_utils import digest, dump, mask_uncertain, read_image, rows, save_sampl
 from .mine import fetch, training_groups
 from .supplement import batches, predictions
 from .train import verify_data
+from .sources import track_zero
 
 # These are upper limits. Never fill a quota with unverified examples.
 QUOTAS = dict(cycle=330, person=450, person_small=430, rider=350, rider_small=250,
@@ -179,6 +180,8 @@ def run(args):
                   original=str(src), original_sha256=prior, additions=additions,
                   mining=str(args.mining.resolve()), mining_sha256=digest(args.mining/"mining.json"),
                   teacher_audit_sha256=digest(out/"teacher.jsonl"))
+    if track_zero(meta):
+        report["mot_track_zero"] = True
     dump(out/"report.json", report)
     print("verified", verify_data(out), additions, flush=True)
 

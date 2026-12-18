@@ -74,7 +74,15 @@ def make_frame(path, parent, task, objects, neighbors=(), *, trace=False):
                  tuple(kept) if trace else (), riders)
 
 
-def frames(data, partition_name, groups, *, trace=False):
+def track_zero(report):
+    """Unversioned Road3 training sets omitted track 0 from temporal evidence."""
+    enable = report.get("mot_track_zero", False)
+    if type(enable) is not bool:
+        raise ValueError("invalid MOT track-zero setting")
+    return enable
+
+
+def frames(data, partition_name, groups, *, trace=False, include_track_zero=True):
     split = "val" if partition_name == "review" else "train"
     root = directory(data, "DET", split)
     for path in sorted((root/"annotations").glob("*.txt")):
@@ -91,6 +99,8 @@ def frames(data, partition_name, groups, *, trace=False):
             offsets[frame].append(object_row(v, track))
         for frame in sorted(offsets)[::15]:
             image = root/"sequences"/path.stem/f"{frame:07d}.jpg"
-            near = [{o.track: o for o in offsets[n] if o.cat}
+            # Keep original IDs in labels and anchors, including ID 0. Old
+            # reports require the same neighbor evidence used to build them.
+            near = [{o.track: o for o in offsets[n] if o.cat and (include_track_zero or o.track != 0)}
                     for n in (frame-5, frame-2, frame+2, frame+5) if n in offsets]
             yield make_frame(image, group(path), "mot", offsets[frame], near, trace=trace)

@@ -11,7 +11,7 @@ import cv2
 from .dataset import distribution, verify_groups
 from .geometry import crop_labels, iou
 from .io_utils import digest, dump, read_image, rows, save_image, write_rows
-from .sources import frames, group, partition
+from .sources import frames, group, partition, track_zero
 
 
 def flat(image):
@@ -32,7 +32,7 @@ def select(args):
     out.mkdir(parents=True, exist_ok=False)
     (out/"images").mkdir()
     parts = partition(args.data)
-    pool = list(frames(args.data, "review", parts["review"]))
+    pool = list(frames(args.data, "review", parts["review"], include_track_zero=track_zero(report)))
     seen = {row["image_sha256"] for k in ("train", "proxy") for row in splits[k]}
     rng = random.Random(42)
     occupied = defaultdict(list)

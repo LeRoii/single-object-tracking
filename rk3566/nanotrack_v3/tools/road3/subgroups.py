@@ -10,7 +10,7 @@ from .io_utils import digest, dump, read_image
 from .metrics import eligible, greedy, proposals
 from .refine import evidence, occupants
 from .select import proxy
-from .sources import frames, partition
+from .sources import frames, partition, track_zero
 from .supplement import batches, predictions
 
 # Use the source annotation categories. The released data has no distinct e-bike label.
@@ -68,7 +68,9 @@ def describe_all(root, data, records):
     if sorted(groups) != json.loads((root/"data-v2/groups.json").read_text())["proxy"]:
         raise ValueError("proxy parents changed")
     wanted = {row["source_image"] for row in records}
-    sources = {str(f.path): f for f in frames(data, "proxy", groups, trace=True)
+    include_zero = track_zero(json.loads((root/"data-v2/report.json").read_text()))
+    sources = {str(f.path): f for f in frames(data, "proxy", groups, trace=True,
+                                             include_track_zero=include_zero)
                if str(f.path) in wanted}
     if set(sources) != wanted:
         raise ValueError("unexpected proxy sources")

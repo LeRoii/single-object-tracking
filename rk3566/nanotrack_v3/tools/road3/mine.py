@@ -12,7 +12,7 @@ from .dataset import negative_windows, roi_around
 from .geometry import (area, crop_labels, fraction, intersect, iou, local_box, short)
 from .inference import Onnx
 from .io_utils import digest, dump, read_image, rows, save_image, write_rows
-from .sources import frames, partition
+from .sources import frames, partition, track_zero
 
 
 def training_groups(data, dataset):
@@ -37,7 +37,8 @@ def candidates(data, dataset):
         if row["source"] == "mot" and row.get("anchor"):
             c, _, track = row["anchor"]
             tracks[str(Path(row["source_image"]).parent), c, track] += 1
-    for f in frames(data, "train", groups):
+    include_zero = track_zero(json.loads((dataset/"report.json").read_text()))
+    for f in frames(data, "train", groups, include_track_zero=include_zero):
         if f.group not in groups or min(f.width, f.height) < 416:
             continue
         # Limit crowded images to one proposal per stratum before global sampling.

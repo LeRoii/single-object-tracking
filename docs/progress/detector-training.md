@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T23:57:06+08:00 · 修正 MOT 零号轨迹的跨帧证据并复现历史索引
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `ae7632f5f2b15f2cbceb2ba2a26796a855056152`。本条提交用 `git log -1 --format=%H -S '修正 MOT 零号轨迹的跨帧证据并复现历史索引' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+新建 `road3.dataset` 默认使用真实的 VisDrone MOT 编号 0 作跨帧关联，负号无效。老 `report.json` 未声明 `mot_track_zero` 时复用旧行为。本轮训练和量化不变。历史重建命令加 `--legacy-positive-tracks`。固定 ROI 比较脚本见复现文档的 MOT 轨迹编号核查。
+
+- `$A/mot-track-zero.json` SHA-256 `2d71b128a9f095935c2a867235bac15c28d579c322eeb5e6bf6505da3fcf503b`。教师过滤前 1,271 个 MOT 训练裁剪中新增 5 个骑行者建议框，另 1 个仅更改遮罩。2 个涉及量化，原像素不变。188 个 MOT 诊断图中 1 个变化。标定/冻结原 ROI 53/150 个 MOT 裁剪未变。不外推到重新抽样。
+- `$P -m road3.subgroups --root "$A" --data /home/u20/dataset --out "$A/proxy-subgroups.json" --check-only` 恢复历史结果 57/84/5，SHA-256 `8fac89c516c5a81b5c1b4e300684a42e402e33e53826cc53f47513914c54fc14`。`$P -m road3.mot prepare --root "$A" --data /home/u20/dataset --out "$A/mot-v2" --include-partial --check-only` 保持 1,524 个裁剪，189/34/285 条人/骑行者/车轨迹，索引 `bb3dfae0f1f74f89d70e7da9f28a95784d6dd2e57f984990d144639c0cf9723b`。`$P -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 257 通过，1 跳过。
+
+### Handoff
+
+请保留本轮历史标签版本和现用九类契约。下一步完成三类模型量化和模拟链路汇总，待真实人工复核、同板耗时及身份回归。主机模拟无法确认板端性能或吊舱验收。协调消息接口上次仍不可达。
+
 ## 2026-12-18T23:30:32+08:00 · 改善小目标复核并核对四组 ONNX 的初始框影响
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

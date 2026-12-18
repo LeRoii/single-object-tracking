@@ -14,7 +14,7 @@ from .io_utils import digest, dump, read_image, rows
 from .ptq import stratify, validate
 from .review import COUNTS, latest, locked, read_index
 from .select import proxy
-from .sources import group, partition
+from .sources import group, partition, track_zero
 from .train import verify_data
 
 
@@ -100,7 +100,8 @@ def audit(root, data):
                     supplement=digest(root/"supplement/accepted.jsonl"))
     mining = root/"mining-v1/mining.json"
     selection = review/"selection.json"
-    if (audit["teacher"] != teachers or audit["teacher_audit_sha256"] != digest(train/"teacher.jsonl")
+    if (track_zero(audit) != track_zero(json.loads((original/"report.json").read_text()))
+            or audit["teacher"] != teachers or audit["teacher_audit_sha256"] != digest(train/"teacher.jsonl")
             or audit["mining_sha256"] != digest(mining)
             or json.loads(mining.read_text())["training_data"] != checks["data-v1"]
             or str(original) != audit["original"] or audit["original_sha256"] != checks["data-v1"]

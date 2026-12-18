@@ -268,7 +268,8 @@ def run(args):
     out.mkdir(parents=True, exist_ok=False)
     dump(out/"groups.json", {k: sorted(v) for k, v in parts.items()})
     (out/"review/images").mkdir(parents=True)
-    review = list(frames(args.data, "review", parts["review"]))
+    track_options = dict(include_track_zero=not args.legacy_positive_tracks)
+    review = list(frames(args.data, "review", parts["review"], **track_options))
     calibration = split_review(review)
     splits = {}
     for split, size, seed in (("calibration", 300, 43), ("frozen", 600, 44),
@@ -277,7 +278,7 @@ def run(args):
         if split in ("calibration", "frozen"):
             pool = [f for f in review if (f.group in calibration) == (split == "calibration")]
         else:
-            pool = list(frames(args.data, split, parts[split]))
+            pool = list(frames(args.data, split, parts[split], **track_options))
             for kind in ("images", "labels"):
                 (out/kind/split).mkdir(parents=True)
         print(f"selecting {split} from {len(pool)} frames", flush=True)
@@ -306,6 +307,8 @@ def run(args):
                              supplement=digest(args.supplement/"accepted.jsonl"))
     report["groups_sha256"] = digest(out/"groups.json")
     report["review_status"] = "unreviewed_proposals_only"
+    if not args.legacy_positive_tracks:
+        report["mot_track_zero"] = True
     (out/"data.yaml").write_text(yaml.safe_dump(dict(path=str(out), train="images/train",
                                                     val="images/proxy", names=list(CLASSES))))
     dump(out/"report.json", report)
@@ -319,6 +322,8 @@ def main():
     parser.add_argument("--proxy", type=int, default=480)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", default="0")
+    parser.add_argument("--legacy-positive-tracks", action="store_true",
+                        help="reproduce the first training set's positive-ID-only association")
     run(parser.parse_args())
 
 

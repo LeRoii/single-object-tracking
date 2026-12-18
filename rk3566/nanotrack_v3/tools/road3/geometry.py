@@ -62,7 +62,7 @@ def associate(human, bike):
 
 def temporal(person, bike, neighbors):
     """Require the *same* two track IDs, appropriate geometry and shared motion."""
-    if not neighbors or person.track <= 0 or bike.track <= 0:
+    if not neighbors or person.track < 0 or bike.track < 0:
         return False
     dx, dy = center(person.box)
     x, y = center(bike.box)

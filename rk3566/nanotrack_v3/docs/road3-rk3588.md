@@ -45,9 +45,11 @@ cd "$A/weights"
 
 ## 数据构建和训练
 
+下方命令的 `--legacy-positive-tracks` 只用于重建本轮历史样本。新训练请省略，说明见文末 MOT 轨迹编号核查。
+
 ```bash
 "$P" -u -m road3.supplement --data /home/u20/dataset --det "$A/weights/yolo11m.pt" --pose "$A/weights/yolo11m-pose.pt" --out "$A/supplement"
-"$P" -u -m road3.dataset --data /home/u20/dataset --det "$A/weights/yolo11m.pt" --pose "$A/weights/yolo11m-pose.pt" --supplement "$A/supplement" --out "$A/data-v1"
+"$P" -u -m road3.dataset --data /home/u20/dataset --det "$A/weights/yolo11m.pt" --pose "$A/weights/yolo11m-pose.pt" --supplement "$A/supplement" --out "$A/data-v1" --legacy-positive-tracks
 "$P" -m road3.prepare_review --data /home/u20/dataset --dataset "$A/data-v1" --out "$A/review-v1"
 "$P" -u -m road3.train --data "$A/data-v1" --out "$A/runs/yolov8n_screen" --model "$R/artifacts/yolov8-visdrone9/source/yolov8n.pt"
 ```
@@ -1068,3 +1070,61 @@ COVERAGE=(--root "$A" --data /home/u20/dataset --out "$A/ptq-attributes.json")
 ```
 
 用 `data-v2/report.json` 中的辅助检测器和同一份 `unmasked` 训练期诊断索引。RTX 2060，PyTorch FP16，batch 4，640 输入。不运行姿态网络。在全部 80 类上取最大分数，仅保留 person、bicycle、car、motorcycle、bus、truck，再将其依次映射到 VisDrone9 通道 0、1、2、8、7、4。按旧基线相同的关联、合框及二次 NMS 计算三类指标。两轮车没有足够人体证据时无法计为骑行者。`--check-only` 需要相同 CUDA 环境重新推理。跨后端参考不进入候选排名、标定、量化对照或部署清单。
+
+## MOT 轨迹编号核查
+
+VisDrone MOT 的轨迹号可以为 0。新数据集默认允许零号参与跨帧运动关联，负号仍无效。`report.json` 中的 `mot_track_zero` 记录选择。后续挖样、复核、分组诊断使用同口径，老版本报告缺字段按旧行为处理。重建本轮 `data-v1` 时使用 `--legacy-positive-tracks`。不要在同一路径混用两种数据。
+
+以下复核在现有固定 ROI 上比较教师筛选前的原始建议框和遮罩。`mot-track-zero.json` 的 SHA-256 为 `2d71b128a9f095935c2a867235bac15c28d579c322eeb5e6bf6505da3fcf503b`。1,271 个 MOT 训练裁剪中 5 个新增骑行者，1 个仅改变遮罩。命中 2 个量化裁剪，原像素不变。188 个 MOT 诊断裁剪中 `proxy_00070` 从忽略变为一个骑行者候选。本轮未重写标签和指标。标定与冻结池中的 53 和 150 个 MOT 裁剪均未变。重新抽样可能产生其他差异。
+
+```bash
+A="$A" "$P" - <<'PY'
+import os
+from pathlib import Path
+A = Path(os.environ["A"])
+from collections import defaultdict
+from road3.io_utils import digest, rows, dump
+from road3.sources import frames, partition
+from road3.geometry import crop_labels
+from road3.report import read
+from pathlib import Path
+root = Path("/home/u20/dataset")
+parts = partition(root)
+sets = {"train": "data-v2/train", "proxy": "unmasked/proxy", "calibration": "review-v1/calibration", "frozen": "review-v1/frozen"}
+ptq = {v["id"] for v in rows(A/"ptq-v2/samples.jsonl")}
+summary = {}
+for split,name in sets.items():
+    group = split if split in ("train","proxy") else "review"
+    idx=A/(name+".jsonl")
+    inputs = defaultdict(list)
+    for v in rows(idx):
+        if v["source"] == "mot":
+            inputs[v["source_image"]].append(v)
+    changes = []
+    seen = set()
+    kwargs = (root, group, parts[group])
+    legacy = frames(*kwargs, include_track_zero=False)
+    current = frames(*kwargs)
+    for old,new in zip(legacy,current,strict=True):
+        assert old.path == new.path
+        path = str(old.path)
+        for row in inputs.get(path,()):
+            seen.add(row['id'])
+            boxes,masked = crop_labels(old.labels,old.ignored,row["roi"])
+            other,ignored = crop_labels(new.labels,new.ignored,row["roi"])
+            if row.get("kind") != "mined":
+                assert boxes == row["boxes"] and (masked == row["masks"] or row.get('cycle'))
+            if (boxes,masked) != (other,ignored):
+                changes.append(dict(id=row["id"],ptq=row["id"] in ptq,new=[b for b in other if b not in boxes],
+                                    removed=[b for b in boxes if b not in other],
+                                    added_masks=[b for b in ignored if b not in masked],
+                                    removed_masks=[b for b in masked if b not in ignored]))
+    assert len(seen) == sum(map(len,inputs.values()))
+    summary[split] = dict(index_sha256=digest(idx), mot_crops=len(seen), changes=changes)
+    print(split,len(seen),len(changes),sum(len(v["new"]) for v in changes),flush=True)
+out=A/"mot-track-zero.json"
+if out.exists():assert read(out)==summary
+else:dump(out,summary)
+print(digest(out))
+PY
+```
