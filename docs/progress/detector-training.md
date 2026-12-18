@@ -1,5 +1,22 @@
 # Detector 训练任务进度
 
+## 2026-12-18T18:55:21+08:00 · 区分起框替换、类别确立和后续异步检测负担
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `abc8f80b503e81c9304f1a8c30bf7d15f1148145`。本条提交用 `git log -1 --format=%H -S '区分起框替换、类别确立和后续异步检测负担' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 按文档“分开比较初始框、类别和请求频率”`cmake -S rk3566/nanotrack_v3/tools/road3_host -B "$A/host-isolate" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-Werror=switch`，`cmake --build "$A/host-isolate" --target road3_host_replay -j2`。二进制 `63fa5d67647c450bd0119e3cacb905c5755aadcf8f1dd48a93658cfb4bd213da`。同一 `data/occ_video_1/1.mp4`，旧九类 ONNX `b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8` 和 `A/onnx/yolo11s_refine-640/detector.onnx`（`a18fb223f48ecc4fbf195067d4548374088c0b97582826a2908d385c780b1001`），两者均配套原浮点包检查身份。
+- `road3.replay --camera-off --delay 1` 加默认、`--isolate keep-seed`、`--isolate fixed-car` 三种初始化各跑两模型十车，所有结果逐项 `--check-only` 成功。`A/closed-loop/{auto-seed,keep-seed,fixed-car}-{legacy,yolo11s_refine-640}-d1/report.json` 与二进制哈希见 `A/isolate-11s640.sha256`（`c7389a9e3112db02d5a92f6fdf328b191da331cf9e74d933853556b6f8f9122b`，`sha256sum -c --quiet` 成功）。第一组各自重现之前 `off` 汇总，旧和新的 2,491 个完全可见框平均 IoU 分别为 0.8302→0.8111、0.8408→0.8618、0.8749→0.8618。三组隐藏时接受观测分别 20→20、18→12、12→12。第一组新增 `car_003` 150–160 共 11 帧接受但 IoU<0.45，保留原实测框后该现象消失。这两组都能确认该车类别。同一实测初框及固定类别时新模型仍新增 `car_002` 预测连续性失败。
+- 核对请求用途、帧号、交付间隔及提交数。2,700 非初始化帧上三组异步请求分别 350→510、349→489、508→489。默认旧模型 `car_003/004/009` 未确认类别且后续零请求，候选确认后分别 61/54/45 次。若板端默认请求比也为 510/350，满足每帧工作量增幅 ≤10% 需要单次均值 ≤旧的 75.49%。这是估算，客观限制仍要按同板输入实测。对照模式只在 x86 回放内启用。
+- 同期 `road3.live` 重算 `A/rknn/yolo11s_refine-640-fp16/loop/report.json`（`793a477fa89ef55c53f9e8cb5b9b0fcb15e567a5f32e607989de4358910bb6a7`）成功，504 次输入像素核对。Toolkit2 内存模拟配 ONNX 跟踪，旧模型同后端 `A/rknn/legacy-loop/loop/report.json`（`ad81353522d465d0a53b25a76aa21a2d5f926403fe844601051449cd20e6dbfe`）。去初始化异步 354→494，IoU 0.8304→0.8206，隐藏观测 18→23。新模型 7 个重捕事件中 `car_002` 第 229 帧部分遮挡，无可见 IoU。两者各 0/10 通过已有全门槛。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 228 passed / 1 skipped。
+
+### Handoff
+
+初始化类别、是否采用检测框、后续检测质量需要分别验收。实测框对照不能代表 128 点选。继续精调、模拟及多模型配对，暂不更改控制、默认模型和公共契约。
+
 ## 2026-12-18T18:07:53+08:00 · 真实视频入口与浮点端口兼容性核对
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

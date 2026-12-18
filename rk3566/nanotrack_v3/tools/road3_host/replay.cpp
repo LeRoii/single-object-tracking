@@ -83,7 +83,7 @@ class FixedDelay final : public DetectorAdapter {
   std::optional<DetectorBatch> pending_;
 };
 
-void replay(char** argv, bool camera_enabled, bool simulate) {
+void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, bool fixed_car) {
   const std::string model_dir = argv[1];
   auto controller = load_controller_config(argv[2]);
   YoloRknnEngineConfig cfg;
@@ -117,6 +117,16 @@ void replay(char** argv, bool camera_enabled, bool simulate) {
   TargetClassRuntimeConfig classes;
   classes.class_count = manifest.class_count;
   classes.match_config.detector_profile = manifest.profile;
+  // Host-only ablations. Do not change the controller file, detection
+  // vocabulary or rules for verifying a later observation.
+  if (keep_seed || fixed_car) {
+    if (!controller.detector_aligned_initialization_enabled ||
+        controller.tracking_instance_guide_enabled ||
+        (manifest.class_count != 3 && manifest.class_count != 9))
+      throw std::runtime_error("unexpected isolation profile");
+    controller.detector_aligned_initialization_enabled = false;
+    if (fixed_car) classes.requested_class_id = 2;
+  }
   controller.detector_vocabulary = manifest.profile.vocabulary;
   FixedDelay detector(std::move(engine), delay);
   LongTermRuntime runtime(controller, tracker, detector, classes);
@@ -136,8 +146,18 @@ void replay(char** argv, bool camera_enabled, bool simulate) {
       const auto init = runtime.initialize(image, seed, i, ts, {},
           camera_enabled && controller.tracking_instance_guide_enabled
               ? std::optional<CameraTranslation>(motion.reference()) : std::nullopt);
-      if (!init.detector_error.empty() || !init.batch)
+      if (!init.detector_error.empty() || init.batch.has_value() == fixed_car)
         throw std::runtime_error("initial detector failed: " + init.detector_error);
+      if (keep_seed || fixed_car) {
+        const auto& b = init.tracker_seed_bbox;
+        if (init.detector_aligned_seed || b.x != seed.x || b.y != seed.y ||
+            b.width != seed.width || b.height != seed.height ||
+            (fixed_car && (init.target_class.status != TargetClassStatus::kFixed ||
+                           init.target_class.target_class_id != 2 || detector.submitted() != 0)))
+          throw std::runtime_error("incorrect isolated initialization");
+        std::cout << "HOST_ISOLATION seed=measured class=" << (fixed_car ? "fixed-car" : "automatic")
+                  << " requests=" << detector.submitted() << std::endl;
+      }
       file << tracking_csv_row(make_initial_log_row(i, ts, seed, true, detector.can_submit(),
           controller.detector_target_mode, init.target_class, init.display_bbox)) << '\n';
       std::cout << "HOST_INIT seed=" << init.tracker_seed_reason
@@ -160,7 +180,7 @@ void replay(char** argv, bool camera_enabled, bool simulate) {
     ++i;
   }
   file.close();
-  if (i != 271 || !detector.submitted()) throw std::runtime_error("incomplete replay");
+  if (i != 271 || (!fixed_car && !detector.submitted())) throw std::runtime_error("incomplete replay");
   std::cout << "HOST_END frames=" << i << " delay=" << delay << " camera=" << camera_enabled
             << " submitted=" << detector.submitted() << " delivered=" << detector.received() << '\n';
 }
@@ -169,10 +189,14 @@ void replay(char** argv, bool camera_enabled, bool simulate) {
 int main(int argc, char** argv) {
   try {
     const bool toolkit = argc == 15 && std::string(argv[14]) == "--toolkit";
-    if (argc != 13 && !((argc == 14 || toolkit) && std::string(argv[13]) == "--camera-off"))
+    const bool keep_seed = argc == 15 && std::string(argv[14]) == "--keep-seed";
+    const bool fixed_car = argc == 15 && std::string(argv[14]) == "--fixed-car";
+    if (argc != 13 && !((argc == 14 || toolkit || keep_seed || fixed_car) &&
+                        std::string(argv[13]) == "--camera-off"))
       throw std::invalid_argument(
-          "expected tracker-dir controller.conf model manifest labels video x y w h delay csv [--camera-off [--toolkit]]");
-    replay(argv, argc == 13, toolkit);
+          "expected tracker-dir controller.conf model manifest labels video x y w h delay csv "
+          "[--camera-off [--toolkit|--keep-seed|--fixed-car]]");
+    replay(argv, argc == 13, toolkit, keep_seed, fixed_car);
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "host replay failed: " << e.what() << '\n';

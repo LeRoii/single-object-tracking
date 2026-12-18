@@ -39,6 +39,51 @@ def initial_box(box, side):
             min(max(0, round(cy)-side//2), 1080-side), side, side]
 
 
+def initialization(a):
+    mode = getattr(a, "isolate", None)
+    if mode is None:
+        return (f"frame zero center {a.click}px, automatic class" if a.click
+                else "frame zero measured box, automatic class")
+    if mode not in ("keep-seed", "fixed-car") or a.click or not a.camera_off or a.delay != 1:
+        raise ValueError("isolate initialization only with measured boxes, camera off and delay 1")
+    return "frame zero measured box retained, " + (
+        "automatic class" if mode == "keep-seed" else "fixed car class 2")
+
+
+def check_isolated_init(mode, init, row, lines):
+    fixed = mode == "fixed-car"
+    expected = "seed=measured class=" + ("fixed-car requests=0" if fixed else "automatic requests=1")
+    if (single(lines, "HOST_ISOLATION") != expected or init != {"seed": "DISABLED", "adopted": "0"}
+            or (fixed and (row["target_class_status"], row["target_class_id"]) != ("FIXED", "2"))
+            or (not fixed and row["target_class_status"] not in ("UNKNOWN", "ESTABLISHED"))):
+        raise ValueError("unexpected isolated initialization")
+
+
+def requests(frame_rows, end, fixed=False):
+    """Count asynchronous work from the trace, excluding synchronous initialization."""
+    sent, received = {}, {}
+    purposes = {"DISPLAY_REFRESH", "SUSPECTED_VALIDATION", "SEARCH_RECOVERY", "VISUAL_OCCLUSION"}
+    for i, frame in enumerate(frame_rows):
+        if int(frame["frame_id"]) != i or frame["detector_requested"] not in ("0", "1"):
+            raise ValueError("wrong replay frame or request flag")
+        if frame["detector_requested"] == "1":
+            purpose = frame["detector_request_purpose"]
+            if not i or frame["detector_request_frame_id"] != str(i) or purpose not in purposes:
+                raise ValueError("invalid asynchronous detector request")
+            sent[i] = purpose
+        if frame["detector_batch_frame_id"]:
+            src = int(frame["detector_batch_frame_id"])
+            if i-src != end["delay"] or src not in sent or frame["detector_batch_purpose"] != sent[src]:
+                raise ValueError("wrong returned frame or purpose")
+            received[src] = sent[src]
+    init = 0 if fixed else 1
+    if (len(frame_rows) != end["frames"] or len(sent)+init != end["submitted"]
+            or len(received)+init != end["delivered"]
+            or any(i+end["delay"] < len(frame_rows) for i in sent.keys()-received.keys())):
+        raise ValueError("inconsistent asynchronous detector counts")
+    return Counter(sent.values())
+
+
 def inputs(a):
     import onnxruntime as ort
     tracker = {k: digest(a.tracker/k) for k in TRACKER}
@@ -51,8 +96,7 @@ def inputs(a):
                 evaluator=digest(EVALUATOR), overlay=OVERLAY, binary=digest(a.binary),
                 backend="onnxruntime_cpu", version=ort.__version__, delay=a.delay,
                 camera="off" if a.camera_off else "phase",
-                initialization=(f"frame zero center {a.click}px, automatic class" if a.click
-                                else "frame zero measured box, automatic class"))
+                initialization=initialization(a))
 
 
 def host_manifest(bundle, onnx, legacy):
@@ -134,6 +178,11 @@ def run_one(a, ev, name, labels, manifest, env, verify=False, simulator=None):
                             labels, a.root/"1.mp4", *seed, a.delay, log)]
     if a.camera_off:
         cmd.append("--camera-off")
+    mode = getattr(a, "isolate", None)
+    if mode:
+        if simulator is not None:
+            raise ValueError("isolated initialization is an ONNX-only experiment")
+        cmd.append("--"+mode)
     if simulator is not None:
         cmd.append("--toolkit")
     if not verify:
@@ -146,17 +195,17 @@ def run_one(a, ev, name, labels, manifest, env, verify=False, simulator=None):
     init = fields("INIT "+single(lines, "HOST_INIT"))
     end = {k: int(v) for k, v in fields("END "+single(lines, "HOST_END")).items()}
     if (end.get("camera", 1) != int(not a.camera_off)
-            or end["frames"] != 271 or end["delay"] != a.delay or not 1 <= end["delivered"] <= end["submitted"]
+            or end["frames"] != 271 or end["delay"] != a.delay
+            or not int(mode != "fixed-car") <= end["delivered"] <= end["submitted"]
             or end["submitted"]-end["delivered"] > 1):
         raise ValueError("wrong replay summary")
     rows = ev.load_tracking_csv(log)
     result = score(rows, trace)
     with log.open() as stream:
         frame_rows = list(csv.DictReader(stream))
-    for frame in frame_rows:
-        src = frame["detector_batch_frame_id"]
-        if src and int(frame["frame_id"])-int(src) != a.delay:
-            raise ValueError("wrong returned frame")
+    if mode:
+        check_isolated_init(mode, init, frame_rows[0], lines)
+    requests(frame_rows, end, mode == "fixed-car")
     checks = ev.evaluate(contract, rows, "full")
     if verify:
         if json.loads((out/"evaluator.json").read_text()) != json.loads(json.dumps(checks)):
@@ -267,6 +316,8 @@ if __name__ == "__main__":
     p.add_argument("--baseline", type=Path, help="required for every three-class run")
     p.add_argument("--delay", type=int, choices=(1, 2), required=True)
     p.add_argument("--camera-off", action="store_true", help="omit camera motion, as in the A8 reference")
+    p.add_argument("--isolate", choices=("keep-seed", "fixed-car"),
+                   help="retain the measured box with auto class or force vehicle 2, no initial detection")
     p.add_argument("--check-only", action="store_true", help="verify and rescore a saved run without writing")
     clicks = p.add_mutually_exclusive_group()
     for size in (64, 128):

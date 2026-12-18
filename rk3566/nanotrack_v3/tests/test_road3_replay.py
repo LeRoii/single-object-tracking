@@ -9,6 +9,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from road3.replay import LEGACY_ONNX, SCOPE, SIM_SCOPE, TARGETS, compare, score, overview, initial_box
 
 
+def test_separate_the_measured_seed_and_initial_class_on_host():
+    from argparse import Namespace
+    from road3.replay import initialization, check_isolated_init
+    a = Namespace(isolate="fixed-car", click=None, delay=1, camera_off=True)
+    known = initialization(a)
+    a.isolate = "keep-seed"
+    auto = initialization(a)
+    a.isolate = None
+    assert len({known, auto, initialization(a)}) == 3
+    for opts in (dict(click=128), dict(delay=2), dict(camera_off=False)):
+        with pytest.raises(ValueError, match="isolate"):
+            initialization(Namespace(**{**vars(a), "isolate": "keep-seed", **opts}))
+    kept = dict(seed="DISABLED", adopted="0")
+    fixed = dict(target_class_status="FIXED", target_class_id="2")
+    lines = ["HOST_ISOLATION seed=measured class=fixed-car requests=0"]
+    check_isolated_init("fixed-car", kept, fixed, lines)
+    with pytest.raises(ValueError, match="isolated"):
+        check_isolated_init("fixed-car", kept, dict(fixed, target_class_id="1"), lines)
+    with pytest.raises(ValueError, match="isolated"):
+        check_isolated_init("keep-seed", kept, fixed, lines)
+    rows = ["HOST_ISOLATION seed=measured class=automatic requests=1"]
+    unknown = dict(target_class_status="UNKNOWN")
+    check_isolated_init("keep-seed", kept, unknown, rows)
+    with pytest.raises(ValueError, match="isolated"):
+        check_isolated_init("keep-seed", dict(kept, adopted="1"), unknown, rows)
+
+
 def test_centered_squares_are_explicit_alternatives_to_the_measured_box():
     box = [110.25, 160, 150, 200]
     assert initial_box(box, None) == [110.25, 160, 39.75, 40]
@@ -19,6 +46,26 @@ def test_centered_squares_are_explicit_alternatives_to_the_measured_box():
         initial_box(box, 63)
     with pytest.raises(ValueError, match="first frame"):
         initial_box([0, 0, 30, 1920], 64)
+
+
+def test_request_rate_excludes_initialization_and_counts_pending_terminal_call():
+    from road3.replay import requests
+    frames = [dict(frame_id=str(i), detector_requested="0", detector_batch_frame_id="") for i in range(4)]
+    for i in (1, 3):
+        frames[i].update(detector_requested="1", detector_request_frame_id=str(i),
+                         detector_request_purpose="SEARCH_RECOVERY")
+    frames[2].update(detector_batch_frame_id="1", detector_batch_purpose="SEARCH_RECOVERY")
+    end = dict(delay=1, frames=4, submitted=3, delivered=2)
+    assert requests(frames, end) == {"SEARCH_RECOVERY": 2}
+    assert requests(frames, dict(end, submitted=2, delivered=1), fixed=True) == {"SEARCH_RECOVERY": 2}
+    with pytest.raises(ValueError, match="counts"):
+        requests(frames, end, fixed=True)
+    frames[2]["detector_batch_purpose"] = "DISPLAY_REFRESH"
+    with pytest.raises(ValueError, match="purpose"):
+        requests(frames, end)
+    frames[2]["detector_batch_frame_id"] = ""
+    with pytest.raises(ValueError, match="counts"):
+        requests(frames, dict(end, delivered=1))
 
 
 def sequence():

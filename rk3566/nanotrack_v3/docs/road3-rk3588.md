@@ -863,3 +863,33 @@ done
 浮点端口的物理类型限 FP16/FP32，可使用 NONE 或零点 0、比例 1 的 AFFINE。依据是开发板历史 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-conflict-trace-20261122/runs/conflict-trace-20261122/on-5/car_003/run.log` 的旧九类端口记录，非此次板测。对 INT8 要求有符号或无符号 8 位端口、合法零点及有限正比例。接口桩新增浮点恒等变换用例，FP 包应显示 `passed=9`，INT8 为 `passed=8`。不能据此推断该板运行时实际能打开新包。
 
 主机复测还可沿用前述 `host-debug` 的 CMake 参数，将构建目录换成 `host-v17` 并增加 `-DCMAKE_CXX_FLAGS=-Werror=switch`。执行 `ctest --test-dir "$A/host-v17" --output-on-failure`。独立编译 `road3_engine_probe` 后按上文逐包测试。
+
+## 分开比较初始框、类别和请求频率
+
+为避免初始化时三个因素一起变化，增加三组主机对照。使用同一 Debug 可执行文件、实测初框、关闭相机估计和固定一帧返回。`auto-seed` 沿用实际初始化。`keep-seed` 仍用检测器确认类别，保留实测初框。`fixed-car` 用已知类别 2（旧模型的小汽车，新模型的车辆），并保留实测初框，跳过首帧检测。后两项是针对十辆已知小汽车的诊断。仅由主机回放入口在内存中设置，不写配置，不修改后续跟踪、重捕和控制判定。
+
+```bash
+cd "$W"
+cmake -S rk3566/nanotrack_v3/tools/road3_host -B "$A/host-isolate" \
+  -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-Werror=switch
+cmake --build "$A/host-isolate" --target road3_host_replay -j2
+road3_isolate() {
+  "$P" -u -m road3.replay --root "$R/data/occ_video_1" \
+    --binary "$A/host-isolate/road3_host_replay" --tracker "$R/artifacts/rk3588-debug-deploy/nanotrack" \
+    --controller "$OLD_DIR/../../config/controller.conf" --delay 1 --camera-off "$@"
+}
+for MODE in auto-seed keep-seed fixed-car
+do
+  OPT=()
+  if [ "$MODE" != auto-seed ]; then OPT=(--isolate "$MODE"); fi
+  REF="$A/closed-loop/$MODE-legacy-d1"
+  road3_isolate "${OPT[@]}" --bundle "$A/staged/legacy" --onnx "$OLD" --out "$REF"
+  for TAG in yolo11s_refine-640 yolo11s_refine-512 yolov8n_refine-640 yolo11n_refine-640
+  do
+    road3_isolate "${OPT[@]}" --bundle "$A/staged/$TAG-fp16" --onnx "$A/onnx/$TAG/detector.onnx" \
+      --out "$A/closed-loop/$MODE-$TAG-d1" --baseline "$REF/report.json"
+  done
+done
+```
+
+复用既有输出时在函数中追加 `--check-only`。用 `frames.csv` 的 `detector_requested`、来源帧和用途重算异步请求，与 `HOST_END` 的提交和已交付数核对。计入最后一帧已发出而尚未返回的请求，扣掉同步初始化，每组分母均为 10×270。若板上新旧请求频率分别为 r1、r0，且 r1>0，要同时满足每次和每帧检测开销均值增幅不超过 10%，运行中单次耗时比值最多为 `min(1.10, 1.10 × r0 / r1)`。主机请求频率仅供估算。真实请求与延迟、线程忙闲、过期均有关，需用 `road3.concurrent` 在同一开发板测量。
