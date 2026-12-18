@@ -508,7 +508,13 @@ for schema_case in valid no_decode missing_safe_raw no_decode_with_raw missing_t
                    accepted_no_decode live_slot_replaced live_slot_disappeared valid_retry_revocation staged_head_at_stage staged_head_at_retry wrong_revoked_slot missing_revoked_slot \
                    revocation_without_live_slot revocation_without_reason unrecorded_reinitialization valid_reinitialized valid_commit valid_rejected_recovery_commit \
                    valid_rollback valid_failed_rollback companion_cross_directory companion_alias json_mismatch \
-                   json_missing_field valid_two_retry_revocations; do
+                   json_missing_field v17_search v17_bad_hold v17_bad_conflict v17_bad_window \
+                   v17_bad_authority v17_bad_purpose v17_wrong_backend valid_two_retry_revocations; do
+  if [[ "$schema_case" == v17_* ]]; then
+    export EXPECTED_TRACKING_SCHEMA=17
+  else
+    export EXPECTED_TRACKING_SCHEMA=13
+  fi
   python3 - "$artifact_dir" "$schema_case" <<'PY'
 import csv
 import json
@@ -698,6 +704,33 @@ if case == "valid_two_retry_revocations":
     run_log = root / "run.log"
     run_log.write_text(run_log.read_text().replace("tracked_frames=2", "tracked_frames=3"))
 
+if case.startswith("v17_"):
+    metadata.update(schema_version=17, display_static_anchor_enabled=True, recovery_confirmation_required=3)
+    defaults.update(schema_version="17", motion_correction_applied="0", motion_input_frozen="0",
+                    motion_freeze_started="0", motion_freeze_cleared="0", motion_freeze_age_ms="0",
+                    motion_gate_reason="NONE", unknown_grace_active="0", unknown_grace_age_ms="0",
+                    unknown_grace_reliable_ms="0", unknown_grace_exit_reason="NONE",
+                    unknown_grace_stable_ms="0", unknown_grace_peak_clean_frames="0")
+    for row in rows:
+        row.update({k: v for k, v in defaults.items() if k not in row or k == "schema_version"})
+    rows[1].update(detector_request_purpose="SUSPECTED_VALIDATION", display_box_source="STATIC_IMAGE_ANCHOR")
+    rows[2].update(motion_prediction_confident="0")
+    if case != "v17_bad_hold":
+        rows[2].update(state="ASSISTED_RECOVERY", detector_request_purpose="VISUAL_OCCLUSION",
+                       display_box_source="SEARCH_APPEARANCE", occlusion_coast_age_frames="0",
+                       occlusion_hold_remaining_frames="0", tracker_skipped="0", tracker_ms="1",
+                       detector_suppressed_by_hold="0", recovery_conflict="0", detector_same_class_ambiguous="0",
+                       recovery_reason="AWAITING_CONFIRMATION", recovery_confirmation_hits="3")
+    if case == "v17_bad_conflict":
+        rows[2].update(recovery_conflict="1", recovery_reason="IDENTITY_CONFLICT")
+    if case == "v17_bad_window":
+        metadata["recovery_confirmation_required"] = 2
+    if case == "v17_bad_authority":
+        rows[2]["motion_control_authorized"] = "0"
+    if case == "v17_bad_purpose":
+        rows[1]["detector_request_purpose"] = "UNRECOGNIZED"
+    if case == "v17_wrong_backend":
+        metadata.update(rknn_api_version="ONNXRuntime", rknn_driver_version="x86 CPU")
 shared = set(defaults) | {
     "frame_id", "timestamp_ms", "state", "tracking_phase", "observation_valid", "accepted",
     "reacquired", "control_valid", "control_source", "motion_control_authorized",
@@ -727,6 +760,8 @@ json_path.write_text("".join(json.dumps(frame) + "\n" for frame in frames))
 (root / "session-metadata.json").write_text(json.dumps(metadata))
 PY
   case "$schema_case" in
+    v17_search)
+      bash "$verify_script" "$artifact_dir" "$model_dir" 3 16 16 ;;
     valid_two_retry_revocations)
       ffmpeg -y -loglevel error -f lavfi -i color=size=16x16:rate=1 \
         -frames:v 4 "$artifact_dir/output.avi"
@@ -735,7 +770,7 @@ PY
       bash "$verify_script" "$artifact_dir" "$model_dir" 3 16 16 ;;
     *)
       if bash "$verify_script" "$artifact_dir" "$model_dir" 3 16 16 >/dev/null 2>&1; then
-        echo "verify_board accepted invalid v11 case: $schema_case" >&2
+        echo "verify_board accepted invalid case: $schema_case" >&2
         exit 1
       fi ;;
   esac

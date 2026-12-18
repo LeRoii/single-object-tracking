@@ -1,5 +1,22 @@
 # Detector 训练任务进度
 
+## 2026-12-18T18:07:53+08:00 · 真实视频入口与浮点端口兼容性核对
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `5f826340772c81c429f35c03c2ec043ce3da73f4`。本条提交用 `git log -1 --format=%H -S '真实视频入口与浮点端口兼容性核对' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 使用文档“主机视频入口和板端日志校验”的命令，在 `$A/host-cli2` 编译 `-DROAD3_HOST_CLI=ON`。运行 `road3_host_cli` 的真实 `src/main.cpp` 视频入口、异步线程、x86 ONNX 桥接。程序 `ef22af21060fc7f914445b62495d0d804a6223a097f9aebb00abb93196f77359`。`$A/host-cli2.sha256` 为 `5c8fb197edd549b4120e4d6241586d26c3b70ccec0bad4b94f01fa0ea98a08a2`，在 A 内 `sha256sum -c --quiet host-cli2.sha256` 成功，包括 NanoTrack 三图、桥接、控制配置、`data/occ_video_1/1.mp4`、CLI 输出视频、CSV/JSONL、运行日志、模型清单和探针。
+- 同一 car_001 首帧真值初始化，`--detector-class-id -1 --camera-motion false --replay-fps 0`。旧 `/home/u20/single-object-tracking/artifacts/yolov8-visdrone9/export/yolov8n-visdrone9-rkopt.onnx`（`b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8`）和 `$A/onnx/yolo11s_refine-640/detector.onnx`（`a18fb223f48ecc4fbf195067d4548374088c0b97582826a2908d385c780b1001`）均初始为各自模型中的 2。`$A/cli-v17-old` 请求/完成/错误为 29/28/0，`$A/cli-v17-11s` 为 12/11/0。主机异步数随调度变化，不能作性能对比。`CHECK_HOST_ONNX=1 EXPECTED_RKNN_TARGET=rk3588 EXPECTED_TRACKING_SCHEMA=17 bash rk3566/nanotrack_v3/scripts/verify_board.sh …` 各通过 271 行/270 跟踪帧的主机文件检查。去掉主机标记拒绝新日志。历史 `cli-video-1`、`cli-old-1` 与初次校验失败也保留。
+- 旧板端冲突追踪原始日志路径见文档，SHA-256 为 `5dbb86e127ff79e12fb8cdb6bcc8b783e3205d9413e77dfbebcfe1e8057e5e3b`。2.1.0/0.9.8 的 FP16 可带 AFFINE(0,1)。更正本分支前期仅接受 NONE 导致的兼容问题，拒绝其他非恒等浮点量化。`cmake --build "$A/host-profile2" --target road3_engine_probe -j2` 后，探针 `1f3d4ac584167ab42991915f5a43d7ea7eb5449612d7fc846a942427c7472d47` 针对当时 10 个 `$A/staged/*` 包逐个模拟，通过 6×9+4×8 项。`profile2-10.txt` 为 `a3c4c564baeb7a81d60a2d86b58c9b7efdc6b274f6096bbc56a53659bf9f68eb`。仅 RKNN API 桩，不证明设备可加载。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 得 226 通过、1 跳过。`host-v17` 用 `-DCMAKE_CXX_FLAGS=-Werror=switch` 的主机 Debug，`ctest --test-dir "$A/host-v17" --output-on-failure` 34/34，通过单独运行的 `tests/test_verify_board_schema.sh` 老版本、v17 正反例。A8 日志补齐 `paired_tracklet_reanchor`，适配器测试 `876fdedf95a5f30cc8613db58228957ed03e973b8ad880209b57ecf45fb5cd61`，未动控制逻辑。保留既有 recovery_candidates 的 4 个初始化警告。
+- `road3.report` 核对精调 11s 640 ONNX，`verified/yolo11s_refine-640-onnx.json` 为 `3c75bd932a15813cfffc3f1496e48de273081d0878ec00c30978550ed4ecec84`，`-onnx-cache.json` 为 `4656866925511211f1e97275187f0c75c74fabbf9058686b9751af38b6aa98c9`。900 个盲预测只缓存，不是已复核目标。其余精调、模拟器和闭环回放仍在运行。
+
+### Handoff
+
+请协调者在候选原生调试时保留 v17 校验依赖，实际核对端口元数据和旧包回退。文件一致性与恢复真值分开，不能把主机通过当成开发板或吊舱结果。无公共契约更新。
+
 ## 2026-12-18T17:40:38+08:00 · 在同一批完全可见车辆上拆解中心偏差和框大小
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

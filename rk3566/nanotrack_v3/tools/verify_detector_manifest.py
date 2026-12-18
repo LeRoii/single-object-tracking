@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
@@ -38,12 +39,8 @@ def _require_keys(value: Dict[str, Any], keys: Iterable[str], name: str) -> None
 
 
 def _require_sha256(value: Any, name: str) -> str:
-    if not isinstance(value, str) or len(value) != 64:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value):
         raise ManifestError(f"{name} must be 64 hexadecimal characters")
-    try:
-        int(value, 16)
-    except ValueError as error:
-        raise ManifestError(f"{name} must be hexadecimal") from error
     return value.lower()
 
 
@@ -335,6 +332,64 @@ def load_and_verify_manifest(
     elif names == ["person", "rider", "vehicle"] or "thresholds" in manifest:
         raise ManifestError("Road3 labels require the road3_v1 profile")
     return manifest
+
+
+def verify_session_detector(manifest, detector, log, host=False):
+    """Bind telemetry to the manifest and RKNN's physical, pre-dequantization ports."""
+    quantized = manifest["conversion"]["quantized"]
+    if host:
+        if (manifest.get("host_execution_backend") != "ONNX Runtime CPU" or quantized
+                or manifest["artifact"]["sha256"] != manifest["provenance"]["source_sha256"]
+                or not manifest["artifact"]["file"].endswith(".onnx")
+                or detector["rknn_api_version"] != "ONNXRuntime"
+                or detector["rknn_driver_version"] != "x86 CPU"):
+            raise ManifestError("expected the host-only ONNX bridge")
+        _require_sha256(manifest.get("reference_rknn_sha256"), "reference RKNN")
+    elif ("host_execution_backend" in manifest or "reference_rknn_sha256" in manifest
+          or not manifest["artifact"]["file"].endswith(".rknn")
+          or detector["rknn_api_version"] in {"ONNXRuntime", "mock-api"}
+          or detector["rknn_driver_version"] in {"x86 CPU", "mock-driver"}):
+        raise ManifestError("host or simulated detector cannot be board evidence")
+
+    model = [s for s in log.splitlines() if s.startswith("YOLO_RKNN_MODEL ")]
+    suffix = (f" api={detector['rknn_api_version']} driver={detector['rknn_driver_version']}"
+              f" target={manifest['conversion']['target_platform']} quantized={int(quantized)}"
+              f" outputs={len(manifest['outputs'])}")
+    if len(model) != 1 or not model[0].endswith(suffix):
+        raise ManifestError("wrong detector runtime or precision in run log")
+    tensors = [s for s in log.splitlines() if s.startswith("YOLO_RKNN_TENSOR ")]
+    descriptions = [detector["input_tensor_description"], *detector["output_tensor_descriptions"]]
+    ports = [manifest["input"], *manifest["outputs"]]
+    if len(ports) != len(tensors) or len(ports) != len(descriptions):
+        raise ManifestError("incomplete detector tensor list")
+    for i, (tensor, description, spec) in enumerate(zip(tensors, descriptions, ports)):
+        direction = "output" if i else "input"
+        prefix = f"YOLO_RKNN_TENSOR direction={direction} index={max(i-1, 0)} description={description} "
+        if not tensor.startswith(prefix):
+            raise ManifestError("inconsistent detector tensor description or order")
+        try:
+            _, shape, dtype, layout, size = description.rsplit(",", 4)
+            qnt, zp, scale = tensor[len(prefix):].split()
+            if not qnt.startswith("qnt=") or not zp.startswith("zp=") or not scale.startswith("scale="):
+                raise ValueError("missing quantization metadata")
+            zero, factor = int(zp[3:]), float(scale[6:])
+        except (ValueError, AttributeError) as exc:
+            raise ManifestError("malformed detector tensor") from exc
+        if quantized:
+            low = -128 if dtype == "INT8" else 0
+            if (dtype not in ("INT8", "UINT8") or qnt != "qnt=AFFINE"
+                    or not low <= zero < low+256 or not math.isfinite(factor) or factor <= 0):
+                raise ManifestError("invalid affine quantization parameters")
+            width = 1
+        else:
+            identity = not host and qnt == "qnt=AFFINE" and zero == 0 and factor == 1.
+            if (dtype not in (("FLOAT32",) if host else ("FP16", "FP32"))
+                    or (qnt != "qnt=NONE" and not identity)):
+                raise ManifestError("unexpected floating tensor")
+            width = 2 if dtype == "FP16" else 4
+        if (shape != "x".join(map(str, spec["shape"])) or layout != spec["layout"]
+                or size != f"bytes={math.prod(spec['shape'])*width}"):
+            raise ManifestError("wrong physical detector dimensions, layout or byte count")
 
 
 def main() -> int:

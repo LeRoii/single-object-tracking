@@ -18,7 +18,7 @@
 
 namespace {
 using namespace nanotrack;
-enum class Fault { none, init, layout, quantization, run, outputs, size, release };
+enum class Fault { none, fp_identity, init, layout, quantization, run, outputs, size, release };
 struct Fixture {
   Fault fault;
   int side;
@@ -83,6 +83,10 @@ int rknn_query(rknn_context c, rknn_query_cmd cmd, void* data, uint32_t size) {
   a.qnt_type = f.quantized ? RKNN_TENSOR_QNT_AFFINE_ASYMMETRIC : RKNN_TENSOR_QNT_NONE;
   a.zp = f.quantized ? -128 : 0;
   a.scale = f.quantized ? 1.F / 255.F : 0.F;
+  if (f.fault == Fault::fp_identity) {
+    a.qnt_type = RKNN_TENSOR_QNT_AFFINE_ASYMMETRIC;
+    a.scale = 1.F;
+  }
   if (cmd == RKNN_QUERY_INPUT_ATTR && a.index == 0) {
     a.fmt = RKNN_TENSOR_NHWC;
     a.dims[1] = a.dims[2] = f.side;
@@ -221,6 +225,7 @@ int main(int argc, char** argv) {
     cfg.model_path = (dir / m.model_file).string();
     cfg.labels_path = (dir / m.labels_file).string();
     exercise(cfg, m, Fault::none, "", 2);
+    if (!m.quantized) exercise(cfg, m, Fault::fp_identity, "", 2);
     exercise(cfg, m, Fault::init, "stage=init ", 0);
     exercise(cfg, m, Fault::layout, "rank/layout mismatch", 0);
     exercise(cfg, m, Fault::quantization, m.quantized ? "invalid 8-bit affine" : "expected FP", 0);
@@ -228,7 +233,7 @@ int main(int argc, char** argv) {
     exercise(cfg, m, Fault::outputs, "stage=outputs_get ", 0);
     exercise(cfg, m, Fault::size, "float output size mismatch", 1);
     exercise(cfg, m, Fault::release, "stage=outputs_release ", 1);
-    std::cout << "host-mock-only passed=8 classes=" << m.class_count
+    std::cout << "host-mock-only passed=" << (m.quantized ? 8 : 9) << " classes=" << m.class_count
               << " side=" << m.input_size << " quantized=" << m.quantized
               << " model=" << m.model_sha256 << '\n';
   } catch (const std::exception& e) {

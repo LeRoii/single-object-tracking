@@ -203,6 +203,8 @@ void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
 }  // namespace
 int main() {
   cv::setNumThreads(1);
+  check(std::string(accepted_path_name(nanotrack::AcceptedObservationPath::kPairedTrackletReanchor)) ==
+            "paired_tracklet_reanchor", "A8 logging must name the v17 reanchor path");
   cv::Mat base(180,320,CV_8UC3); cv::RNG rng(143);
   rng.fill(base,cv::RNG::UNIFORM,0,255);
   {

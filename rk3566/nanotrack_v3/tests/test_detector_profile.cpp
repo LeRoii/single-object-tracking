@@ -51,8 +51,15 @@ int main(int argc, char** argv) {
     attr.type = RKNN_TENSOR_FLOAT16;
     attr.qnt_type = RKNN_TENSOR_QNT_NONE;
     if (rejects(attr, false) || !rejects(attr, true)) return 1;
-    attr.type = RKNN_TENSOR_INT8;
     attr.qnt_type = RKNN_TENSOR_QNT_AFFINE_ASYMMETRIC;
+    attr.scale = 1.F;
+    if (rejects(attr, false) || !rejects(attr, true)) return 9;
+    attr.zp = 1;
+    if (!rejects(attr, false)) return 10;
+    attr.zp = 0;
+    attr.scale = .5F;
+    if (!rejects(attr, false)) return 11;
+    attr.type = RKNN_TENSOR_INT8;
     attr.zp = -128;
     attr.scale = 1.0F / 255.0F;
     if (rejects(attr, true) || !rejects(attr, false)) return 2;

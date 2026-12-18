@@ -56,3 +56,14 @@ foreach(target IN ITEMS road3_host_replay road3_async_benchmark)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
   target_link_libraries(${target} PRIVATE road3_host_runtime)
 endforeach()
+
+# Exercise the real video CLI and its metadata/CSV writers without board I/O.
+# The CLI also checks for the tracker's original RKNN files beside the ONNXs.
+option(ROAD3_HOST_CLI "Build the ONNX-only video entry point for host tests" OFF)
+if(ROAD3_HOST_CLI)
+  find_package(OpenCV REQUIRED COMPONENTS core imgproc video videoio highgui imgcodecs)
+  add_executable(road3_host_cli "${nt}/src/main.cpp")
+  target_compile_options(road3_host_cli PRIVATE -Wall -Wextra -Wpedantic)
+  target_link_libraries(road3_host_cli PRIVATE road3_host_runtime nanotrack_cli
+    nanotrack_interactive_control nanotrack_debug_telemetry ${OpenCV_LIBS})
+endif()

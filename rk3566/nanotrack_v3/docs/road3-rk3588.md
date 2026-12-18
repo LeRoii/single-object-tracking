@@ -807,3 +807,59 @@ NEW="$A/vehicles/$NAME"
 ```
 
 追加 `--check-only` 重算。`dx/dy` 是相对真值的平均有符号偏移，`center_px` 是欧氏距离平均值，`p95_center_px` 用向上取整的排序位置，单位为 1080p 源像素。宽、高、面积比对每个样本分别求比值后取均值。`iou_if_center_exact` 假设仅中心与真值一致，尺寸保持预测值。`iou_if_size_exact` 假设仅宽高与真值一致，中心保持预测值。两种假设的差异不能直接相加。
+
+## 主机视频入口和板端日志校验
+
+在独立工作树根目录运行。沿用前述 `P`、`PYTHONPATH`、`A`，`T` 是现有 NanoTrack 的成套 ONNX、RKNN 和两份清单。这里的 Debug 目标使用 x86 上的 ONNX 桥接，复用 `src/main.cpp`、异步检测线程、日志与视频写出。它只用于检查软件接口。摄像机运动补偿关闭，框和日志均按 1920×1080 源视频计，显示输出缩为 640×360。
+
+```bash
+N=rk3566/nanotrack_v3
+T=/home/u20/single-object-tracking/artifacts/rk3588-debug-deploy/nanotrack
+CFG=/home/u20/single-object-tracking/artifacts/pod-main-5e24d55-20261215/payload/models/detector/../../config/controller.conf
+CLIP=/home/u20/single-object-tracking/data/occ_video_1/1.mp4
+TAG=yolo11s_refine-640
+cmake -S "$N/tools/road3_host" -B "$A/host-cli2" -DCMAKE_BUILD_TYPE=Debug -DROAD3_HOST_CLI=ON
+cmake --build "$A/host-cli2" --target road3_host_cli -j2
+# 每次复测选择未使用的 RUN，保留所有原始文件
+for KIND in old 11s; do
+  RUN="$A/cli-v17-$KIND"
+  if [ "$KIND" = old ]; then
+    REF="$A/staged/legacy"
+    GRAPH=/home/u20/single-object-tracking/artifacts/yolov8-visdrone9/export/yolov8n-visdrone9-rkopt.onnx
+    LABEL="$REF/visdrone9.txt"
+  else
+    REF="$A/staged/$TAG-fp16"
+    GRAPH="$A/onnx/$TAG/detector.onnx"
+    LABEL="$REF/road3.txt"
+  fi
+  mkdir "$RUN" || exit 1
+  cp "$T/manifest.json" "$RUN/"
+  "$P" - "$REF" "$GRAPH" "$KIND" "$RUN" <<'PY'
+from pathlib import Path
+import sys
+from road3.replay import host_manifest
+from road3.io_utils import dump
+ref, graph, kind, run = sys.argv[1:]
+metadata, *_ = host_manifest(Path(ref), Path(graph), kind == "old")
+dump(Path(run)/"host-manifest.json", metadata)
+PY
+  env PYTHONPATH=/home/u20/single-object-tracking/.venvs/yolov8-visdrone/lib/python3.10/site-packages \
+    PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+    OPENCV_FOR_THREADS_NUM=1 "$A/host-cli2/road3_host_cli" \
+      --model-dir "$T" --controller-config "$CFG" --detector-model "$GRAPH" \
+      --detector-labels "$LABEL" --detector-manifest "$RUN/host-manifest.json" \
+      --video "$CLIP" --bbox 992.448960,582.138900,36.600960,39.416760 \
+      --camera-motion false --detector-class-id -1 --replay-fps 0 --output-size 640x360 \
+      --output-video "$RUN/output.avi" --output-boxes "$RUN/bboxes.csv" \
+      --session-metadata "$RUN/session-metadata.json" --max-frames 271 > "$RUN/run.log" 2>&1 || exit 1
+  CHECK_HOST_ONNX=1 EXPECTED_RKNN_TARGET=rk3588 EXPECTED_TRACKING_SCHEMA=17 \
+    bash "$N/scripts/verify_board.sh" "$RUN" "$T" 271 1920 1080 \
+      "$GRAPH" "$RUN/host-manifest.json" "$LABEL" || exit 1
+done
+```
+
+仅主机命令加 `CHECK_HOST_ONNX=1`。主机校验读 `export_metadata.json` 并对三份跟踪图重新计算哈希。板端需要保留原 `scripts/` 与 `tools/` 相对目录，复制 `verify_detector_manifest.py` 与 `rknn_targets.py`。板端默认拒绝 ONNX 桥接和模拟日志，使用设备真实 RKNN 文件、对应清单和标签。核对 v17 的候选来源、模板事务、阶段、显示来源、日志端口顺序、物理类型、量化元数据与字节数。只验证日志能证明的条件，例如三击窗口下三方一致可两击确认，CSV 不提供独立重建一致性的全部信息。搜索预测置信度下降与运动控制授权分开记录，短时 hold 的约束另行保留。文件通过不能替代真值回归、计时或控制验收。
+
+浮点端口的物理类型限 FP16/FP32，可使用 NONE 或零点 0、比例 1 的 AFFINE。依据是开发板历史 `/home/u20/single-object-tracking/artifacts/board-validation/ten-car-conflict-trace-20261122/runs/conflict-trace-20261122/on-5/car_003/run.log` 的旧九类端口记录，非此次板测。对 INT8 要求有符号或无符号 8 位端口、合法零点及有限正比例。接口桩新增浮点恒等变换用例，FP 包应显示 `passed=9`，INT8 为 `passed=8`。不能据此推断该板运行时实际能打开新包。
+
+主机复测还可沿用前述 `host-debug` 的 CMake 参数，将构建目录换成 `host-v17` 并增加 `-DCMAKE_CXX_FLAGS=-Werror=switch`。执行 `ctest --test-dir "$A/host-v17" --output-on-failure`。独立编译 `road3_engine_probe` 后按上文逐包测试。

@@ -15,6 +15,8 @@ detector_model=${6:-}
 detector_manifest=${7:-}
 detector_labels=${8:-}
 expected_rknn_target=${EXPECTED_RKNN_TARGET:-rk3566}
+check_host_onnx=${CHECK_HOST_ONNX:-0}
+tools_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../tools
 
 case "$expected_rknn_target" in
   rk3566|rk3588) ;;
@@ -52,7 +54,7 @@ if grep -Eqi 'GTK|selectROI|imshow|cannot open display|RKNN:.*(error|unsupported
   exit 1
 fi
 
-python3 - "$artifact_dir" "$model_dir" "$expected_frames" "$frame_width" "$frame_height" "$detector_model" "$detector_manifest" "$detector_labels" "$expected_rknn_target" "${EXPECTED_TRACKING_SCHEMA:-16}" <<'PY'
+python3 -B - "$artifact_dir" "$model_dir" "$expected_frames" "$frame_width" "$frame_height" "$detector_model" "$detector_manifest" "$detector_labels" "$expected_rknn_target" "${EXPECTED_TRACKING_SCHEMA:-17}" "$tools_dir" "$check_host_onnx" <<'PY'
 import csv
 import hashlib
 import json
@@ -71,10 +73,21 @@ detector_manifest_path = pathlib.Path(sys.argv[7]) if sys.argv[7] else None
 detector_labels = pathlib.Path(sys.argv[8]) if sys.argv[8] else None
 expected_rknn_target = sys.argv[9]
 EXPECTED_TRACKING_SCHEMA = int(sys.argv[10])
-if EXPECTED_TRACKING_SCHEMA not in {10, 11, 12, 13, 14, 15, 16}:
-    raise SystemExit("expected tracking schema must be 10, 11, 12, 13, 14, 15, or 16")
+if EXPECTED_TRACKING_SCHEMA not in range(10, 18):
+    raise SystemExit("expected tracking schema must be between 10 and 17")
+if sys.argv[12] not in ("0", "1"):
+    raise SystemExit("CHECK_HOST_ONNX must be 0 or 1")
+host = sys.argv[12] == "1"
+if host and (EXPECTED_TRACKING_SCHEMA != 17 or not detector_model):
+    raise SystemExit("host CLI check requires a v17 detector session")
+sys.path.insert(0, sys.argv[11])
 VALID_TARGET_MODES = {"FULL_OBJECT", "SUBTARGET"}
 metadata = json.loads((artifact_dir / "session-metadata.json").read_text())
+if EXPECTED_TRACKING_SCHEMA == 17 and type(metadata.get("display_static_anchor_enabled")) is not bool:
+    raise SystemExit("missing v17 static display anchor metadata")
+if (metadata.get("rknn_api_version") == "ONNXRuntime") != host or (
+        metadata.get("rknn_driver_version") == "x86 CPU") != host:
+    raise SystemExit("tracker backend does not match requested verification scope")
 for key, low, high in [
     ("occlusion_hold_frames", 1, 300), ("occlusion_reference_window", 3, 60),
     ("occlusion_trigger_consecutive_unreliable", 1, 10),
@@ -144,6 +157,10 @@ if not isinstance(metadata.get("search_reacquisition_requires_detector"), bool):
     raise SystemExit("invalid metadata search_reacquisition_requires_detector")
 if not isinstance(metadata.get("controller_config_identity"), str) or not metadata["controller_config_identity"]:
     raise SystemExit("invalid metadata controller_config_identity")
+recovery_window = metadata.get("recovery_confirmation_required") if EXPECTED_TRACKING_SCHEMA >= 17 else 2
+if type(recovery_window) is not int or recovery_window not in (2, 3):
+    raise SystemExit("invalid metadata recovery_confirmation_required")
+possible_hits = {str(n) for n in range(recovery_window + 1)}
 
 manifest = json.loads((artifact_dir / "manifest.json").read_text())
 manifest_target = manifest.get("provenance", {}).get("target_platform")
@@ -156,6 +173,21 @@ for model in manifest["models"].values():
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if digest != model["sha256"]:
         raise SystemExit(f"model hash mismatch: {path}")
+if host:
+    # The x86 CLI consumes the ONNX siblings. Hash the actual inputs too.
+    export = json.loads((model_dir / "export_metadata.json").read_text())
+    if (export.get("weight_sha256") != manifest["provenance"]["weight_sha256"] or
+            set(export["graphs"]) != {"head", "template_backbone", "search_backbone"}):
+        raise SystemExit("tracker export does not match reference")
+    runtime_paths = [line for line in (artifact_dir / "run.log").read_text(errors="replace").splitlines()
+                     if line.startswith("RKNN_MODEL path=")]
+    if len(runtime_paths) != 3:
+        raise SystemExit("expected three host tracker graphs")
+    for name, graph in export["graphs"].items():
+        file = name + ".onnx"
+        if (graph["file"] != file or hashlib.sha256((model_dir / file).read_bytes()).hexdigest() != graph["sha256"]
+                or not any(line.endswith(f"/{file} api=ONNXRuntime driver=x86 CPU") for line in runtime_paths)):
+            raise SystemExit(f"tracker graph mismatch: {file}")
 
 with (artifact_dir / "bboxes.csv").open(newline="") as stream:
     rows = list(csv.DictReader(stream))
@@ -255,19 +287,27 @@ def verify_recent_safe(row, index, last_transaction, staged_slot, reinitialized)
                            "SEARCHING": "MOTION_PREDICTION"}[phase]
         if row["rect0_source"] != expected_source:
             reject("rect0 source disagrees with tracking phase")
-    if row["state_change_reason"] not in {
+    state_reasons = {
         "NONE", "INITIALIZED", "RESPONSE_DEGRADED", "SUSPICION_ENTERED",
         "SUSPICION_CONTINUES", "SUSPICION_CLEARED", "SUSPICION_ESCALATED",
         "OBSERVATION_CONFIRMED", "OBSERVATION_LOST", "SEARCH_MODE_CHANGED",
         "RECOVERY_PREPARE_FAILED", "RECOVERY_COMMIT_REJECTED",
-    }:
+    }
+    if EXPECTED_TRACKING_SCHEMA == 17:
+        state_reasons.update({"VISUAL_OCCLUSION_SEARCH", "RECOVERY_STATE_RESTORED"})
+    if row["state_change_reason"] not in state_reasons:
         reject("invalid state change reason")
-    if row["recovery_reason"] not in {
+    recovery_reasons = {
         "NONE", "SEARCH_MIN_AGE", "PROBE_EXPIRED", "IDENTITY_CONFLICT",
         "RECOVERY_CONFIRMED", "AWAITING_CONFIRMATION", "NO_ELIGIBLE_CANDIDATE",
         "RECOVERY_STAGED", "RECOVERY_PREPARE_FAILED", "RECOVERY_COMMITTED",
         "RECOVERY_COMMIT_REJECTED", "RECOVERY_PROBATION_REJECTED",
-    }:
+    }
+    if EXPECTED_TRACKING_SCHEMA == 17:
+        recovery_reasons.update({"UNKNOWN_APPEARANCE_MISMATCH", "RECOVERY_HEAD_GEOMETRY_DISAGREEMENT",
+                                 "DISTANT_RECOVERY_HEAD_SPLIT", "AMBIGUOUS_DETECTOR_SHAPE",
+                                 "RECOVERY_SUPPORT_CENTER_DISAGREEMENT"})
+    if row["recovery_reason"] not in recovery_reasons:
         reject("invalid recovery reason")
     if row["active_template"] != "RECENT" or row["selected_template"] not in {"ANCHOR", "RECENT", "SAFE", "STAGED"}:
         reject("invalid template role")
@@ -401,13 +441,15 @@ def verify_recent_safe(row, index, last_transaction, staged_slot, reinitialized)
     elif not all(probe_box) or not all(math.isfinite(float(v)) for v in probe_box) or any(float(v) <= 0 for v in probe_box[2:]):
         reject("invalid recovery probe box")
     hits = row["recovery_confirmation_hits"]
-    if hits not in {"0", "1", "2"} or (hits != "0" and row["candidate_source"] == "NONE"):
+    if hits not in possible_hits or (hits != "0" and row["candidate_source"] == "NONE"):
         reject("invalid recovery confirmation hits")
     if row["recovery_conflict"] == "1" and (hits != "0" or row["reacquired"] == "1" or
                                              row["control_source"] == "OBSERVATION"):
         reject("conflicted candidate confirmed an observation")
+    # A detector-supported triad can confirm at two tracker hits even with
+    # a three-hit window. The CSV records hit count, not triad membership.
     if row["accepted_observation_path"] == "search_reacquisition" and not (
-            hits == "2" and row["candidate_source"] != "NONE" and row["recovery_conflict"] == "0" and
+            hits in {"2", str(recovery_window)} and row["candidate_source"] != "NONE" and row["recovery_conflict"] == "0" and
             action == "STAGE_RECENT" and applied and recovery and row["reacquired"] == "1"):
         reject("reacquisition lacks confirmed applied stage")
     return last_transaction, staged_slot
@@ -475,6 +517,8 @@ for index, row in enumerate(rows):
     if EXPECTED_TRACKING_SCHEMA >= 11:
         enums["state"].add("SUSPECTED")
         enums["tracking_phase"].add("SUSPECTED")
+    if EXPECTED_TRACKING_SCHEMA == 17:
+        enums["accepted_observation_path"].add("paired_tracklet_reanchor")
     for key, valid in enums.items():
         if row[key] not in valid:
             raise SystemExit(f"invalid {key} at row {index}")
@@ -525,21 +569,19 @@ for index, row in enumerate(rows):
         if int(row["motion_freeze_age_ms"]) < 0 or not row["motion_gate_reason"]:
             raise SystemExit(f"invalid motion freeze diagnostics at row {index}")
     if EXPECTED_TRACKING_SCHEMA >= 13:
-        if row["detector_request_purpose"] not in {"NONE", "SEARCH_RECOVERY", "INITIALIZATION", "DISPLAY_REFRESH"}:
-            raise SystemExit(f"invalid detector request purpose at row {index}")
-        if row["detector_batch_purpose"] not in {"NONE", "SEARCH_RECOVERY", "INITIALIZATION", "DISPLAY_REFRESH"}:
-            raise SystemExit(f"invalid detector batch purpose at row {index}")
-        if row["display_box_source"] not in {
-                "CONTROLLER_FALLBACK", "TRACKER_PROPAGATED", "DETECTOR_INITIALIZED",
-                "DETECTOR_CONFIRMED", "SUSPECTED_FROZEN", "SEARCH_PREDICTED",
-                "REACQUISITION_BLEND"}:
+        purposes = {"NONE", "SEARCH_RECOVERY", "INITIALIZATION", "DISPLAY_REFRESH"}
+        sources = {"CONTROLLER_FALLBACK", "TRACKER_PROPAGATED", "DETECTOR_INITIALIZED",
+                   "DETECTOR_CONFIRMED", "SUSPECTED_FROZEN", "SEARCH_PREDICTED", "REACQUISITION_BLEND"}
+        if EXPECTED_TRACKING_SCHEMA == 17:
+            purposes.update({"SUSPECTED_VALIDATION", "VISUAL_OCCLUSION"})
+            sources.update({"STATIC_IMAGE_ANCHOR", "SEARCH_APPEARANCE"})
+        if row["detector_request_purpose"] not in purposes or row["detector_batch_purpose"] not in purposes:
+            raise SystemExit(f"invalid detector purpose at row {index}")
+        if row["display_box_source"] not in sources:
             raise SystemExit(f"invalid display box source at row {index}")
         for key in ("display_correction_pending", "display_correction_applied", "display_refresh_paused"):
             if row[key] not in {"0", "1"}:
                 raise SystemExit(f"invalid {key} at row {index}")
-    if row["control_source"] == "MOTION_SEARCH":
-        if row["tracking_phase"] != "SEARCHING" or row["motion_control_authorized"] != "1" or row["motion_prediction_confident"] != "1":
-            raise SystemExit(f"invalid motion-search control at row {index}")
     optional_gates = [key for key in required if key.startswith("occlusion_probe_") and
                       (key.endswith("_gate") or key.endswith("_reliable") or
                        key in {"occlusion_probe_cross_iou", "occlusion_probe_cross_center",
@@ -600,8 +642,7 @@ for index, row in enumerate(rows):
     if hint_present:
         if row["search_hint_used"] not in {"0", "1"} or row["search_hint_rejection"] not in {"NONE", "EXPIRED", "CONFLICT", "ABORTED"}:
             raise SystemExit(f"invalid search hint status at row {index}")
-        confirmation_count = int(row["search_hint_confirmation_count"])
-        if confirmation_count not in {1, 2}:
+        if row["search_hint_confirmation_count"] not in possible_hits - {"0"}:
             raise SystemExit(f"invalid search hint confirmation count at row {index}")
         hint_box = [float(row["search_hint_projected_" + suffix]) for suffix in ("x", "y", "width", "height")]
         if not all(math.isfinite(value) for value in hint_box) or hint_box[2] <= 0 or hint_box[3] <= 0:
@@ -619,12 +660,22 @@ for index, row in enumerate(rows):
     auth = row["motion_control_authorized"] == "1"
     hold = row["state"] == "OCCLUSION_HOLD"
     coast_budget = min(12, metadata["occlusion_hold_frames"])
+    # LongTermController::search_control_live permits continued prediction
+    # after confidence decays. This never applies to the bounded hold.
+    continuing_search = (
+        EXPECTED_TRACKING_SCHEMA == 17 and metadata["motion_search_enabled"] and
+        row["state"] in {"UNCERTAIN", "LOCAL_RECOVERY", "ASSISTED_RECOVERY"} and
+        motion_age >= 0 and row["rect0_source"] == "MOTION_PREDICTION" and
+        row["observation_present"] == row["observation_valid"] == row["accepted"] == "0"
+    )
     semantic_motion_search = (
         row["tracking_phase"] == "SEARCHING" and
         row["control_source"] == "MOTION_SEARCH" and
-        row["motion_prediction_confident"] == "1" and
+        (row["motion_prediction_confident"] == "1" or continuing_search) and
         row["control_valid"] == "1"
     )
+    if row["control_source"] == "MOTION_SEARCH" and not (auth and semantic_motion_search):
+        raise SystemExit(f"invalid motion-search control at row {index}")
     if (age > coast_budget or (hold and (age == 0 or not auth)) or
             (auth and not semantic_motion_search)):
         raise SystemExit(f"invalid coast authorization at row {index}")
@@ -845,8 +896,21 @@ else:
         raise SystemExit(
             f"detector manifest target mismatch: expected {expected_rknn_target}, got {detector_target}"
         )
-    if declared["conversion"].get("quantized") is not False:
-        raise SystemExit("detector manifest must describe FP16 conversion")
+    if "profile" in declared or host:
+        if EXPECTED_TRACKING_SCHEMA != 17:
+            raise SystemExit("Road3 requires tracking schema v17")
+        from verify_detector_manifest import ManifestError, load_and_verify_manifest, verify_session_detector
+        try:
+            manifest = load_and_verify_manifest(detector_manifest_path, detector_model, detector_labels,
+                                                expected_rknn_target)
+            verify_session_detector(manifest, detector, (artifact_dir / "run.log").read_text(errors="replace"), host)
+        except ManifestError as error:
+            raise SystemExit(str(error))
+    elif declared["conversion"].get("quantized") is not False:
+        raise SystemExit("legacy detector manifest must describe FP16 conversion")
+    elif (detector["rknn_api_version"] == "ONNXRuntime" or detector["rknn_driver_version"] == "x86 CPU"
+          or "host_execution_backend" in declared):
+        raise SystemExit("host detector is not board evidence")
     model_digest = hashlib.sha256(detector_model.read_bytes()).hexdigest()
     labels_digest = hashlib.sha256(detector_labels.read_bytes()).hexdigest()
     manifest_digest = hashlib.sha256(detector_manifest_path.read_bytes()).hexdigest()
@@ -895,4 +959,8 @@ if [[ "$video_frames" != "$expected_frames" ]]; then
   exit 1
 fi
 
-echo "PASS board artifacts output_frames=$expected_frames tracked_frames=$((expected_frames - 1))"
+if [[ "$check_host_onnx" == 1 ]]; then
+  echo "PASS x86 ONNX file checks only output_frames=$expected_frames tracked_frames=$((expected_frames - 1))"
+else
+  echo "PASS board artifacts output_frames=$expected_frames tracked_frames=$((expected_frames - 1))"
+fi

@@ -307,8 +307,13 @@ inline DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
 inline void validate_model_tensor(const rknn_tensor_attr& attr, bool quantized,
                                   const std::string& role) {
   if (!quantized) {
+    // RK3588 runtime 2.1.0 also describes FP16 ports with an identity
+    // affine transform. Check the physical type before accepting that case.
+    const bool identity_affine =
+        attr.qnt_type == RKNN_TENSOR_QNT_AFFINE_ASYMMETRIC &&
+        attr.zp == 0 && attr.scale == 1.F;
     if ((attr.type != RKNN_TENSOR_FLOAT32 && attr.type != RKNN_TENSOR_FLOAT16) ||
-        attr.qnt_type != RKNN_TENSOR_QNT_NONE)
+        (attr.qnt_type != RKNN_TENSOR_QNT_NONE && !identity_affine))
       throw std::runtime_error("expected FP tensor for " + role);
     return;
   }

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import json
 
 from convert_yolov8_rk3566 import build_detector_manifest
-from verify_detector_manifest import ManifestError, load_and_verify_manifest
+from verify_detector_manifest import ManifestError, load_and_verify_manifest, verify_session_detector
 from road3.inference import decode, expected_outputs, postprocess, preprocess
 from road3.metrics import ap_summary, click_outcome, compare, evaluate, tune
 from road3.predict import legacy
@@ -137,6 +137,84 @@ def quantized_fixture(tmp_path):
     data["conversion"].update(quantized=True, ptq=dict(count=1000, source="train", train_sha256="b"*64,
                                                      samples_sha256="c"*64, list_sha256="d"*64))
     return data
+
+
+def tensor_log(data, dtype, quantization, host=False):
+    from math import prod
+    api, driver = ("ONNXRuntime", "x86 CPU") if host else ("2.1.0 (fixture)", "0.9.8")
+    ports = [data["input"], *data["outputs"]]
+    descriptions, lines = [], []
+    width = {"UINT8": 1, "INT8": 1, "FP16": 2, "FP32": 4, "FLOAT32": 4}[dtype]
+    for i, port in enumerate(ports):
+        shape = "x".join(map(str, port["shape"]))
+        desc = f"p{i},{shape},{dtype},{port['layout']},bytes={prod(port['shape'])*width}"
+        descriptions.append(desc)
+        direction = "output" if i else "input"
+        lines.append(f"YOLO_RKNN_TENSOR direction={direction} index={max(0, i-1)} "
+                     f"description={desc} {quantization}")
+    quantized = int(data["conversion"]["quantized"])
+    lines.append(f"YOLO_RKNN_MODEL path=fixture api={api} driver={driver} target=rk3588 "
+                 f"quantized={quantized} outputs={len(ports)-1}")
+    detector = dict(rknn_api_version=api, rknn_driver_version=driver,
+                    input_tensor_description=descriptions[0], output_tensor_descriptions=descriptions[1:])
+    return detector, "\n".join(lines)
+
+
+@pytest.mark.parametrize("dtype,quantized,quantization", [
+    ("FP16", False, "qnt=AFFINE zp=0 scale=1"),
+    ("FP32", False, "qnt=NONE zp=0 scale=0"),
+    ("INT8", True, "qnt=AFFINE zp=-128 scale=0.00392"),
+    ("UINT8", True, "qnt=AFFINE zp=255 scale=0.00392"),
+])
+def test_tensor_session_identity(tmp_path, dtype, quantized, quantization):
+    data = quantized_fixture(tmp_path)
+    data["conversion"]["quantized"] = quantized
+    detector, log = tensor_log(data, dtype, quantization)
+    verify_session_detector(data, detector, log)
+    for wrong in (log.split("\n", 1)[-1], log.replace("index=1", "index=2", 1),
+                  log.replace("target=rk3588", "target=rk3566"), log+"\n"+log):
+        with pytest.raises(ManifestError):
+            verify_session_detector(data, detector, wrong)
+    for field, value in (("layout", "NHWC"), ("shape", [1, 10, 80, 80])):
+        bad = dict(data, outputs=[dict(data["outputs"][0], **{field: value}), *data["outputs"][1:]])
+        with pytest.raises(ManifestError, match="dimensions"):
+            verify_session_detector(bad, detector, log)
+    with pytest.raises(ManifestError, match="simulated"):
+        verify_session_detector(data, dict(detector, rknn_api_version="mock-api"), log)
+
+
+@pytest.mark.parametrize("dtype,quantized,quantization", [
+    ("FP16", False, "qnt=AFFINE zp=1 scale=1"),
+    ("FP16", False, "qnt=AFFINE zp=0 scale=0.5"),
+    ("FP16", True, "qnt=AFFINE zp=0 scale=1"),
+    ("INT8", True, "qnt=AFFINE zp=128 scale=1"),
+    ("INT8", True, "qnt=AFFINE zp=0 scale=nan"),
+    ("INT8", True, "qnt=AFFINE zp=0 scale=0"),
+    ("UINT8", True, "qnt=AFFINE zp=-1 scale=1"),
+    ("UINT8", True, "qnt=NONE zp=0 scale=1"),
+    ("INT8", False, "qnt=AFFINE zp=0 scale=1"),
+])
+def test_tensor_session_rejects_physical_port_mismatch(tmp_path, dtype, quantized, quantization):
+    data = quantized_fixture(tmp_path)
+    data["conversion"]["quantized"] = quantized
+    with pytest.raises(ManifestError):
+        verify_session_detector(data, *tensor_log(data, dtype, quantization))
+
+
+def test_tensor_session_host_only(tmp_path):
+    data = quantized_fixture(tmp_path)
+    data.update(host_execution_backend="ONNX Runtime CPU", reference_rknn_sha256="e"*64)
+    data["conversion"]["quantized"] = False
+    data["artifact"]["file"] = "input.onnx"
+    detector, log = tensor_log(data, "FLOAT32", "qnt=NONE zp=0 scale=1", host=True)
+    verify_session_detector(data, detector, log, host=True)
+    with pytest.raises(ManifestError, match="simulated"):
+        verify_session_detector(data, detector, log)
+    with pytest.raises(ManifestError, match="hexadecimal"):
+        verify_session_detector(dict(data, reference_rknn_sha256=" "+"a"*63), detector, log, host=True)
+    data["provenance"]["source_sha256"] = "d"*64
+    with pytest.raises(ManifestError, match="ONNX bridge"):
+        verify_session_detector(data, detector, log, host=True)
 
 
 def test_staging_checks_exact_bundle_and_omits_training_files(tmp_path):

@@ -157,6 +157,8 @@ const char* accepted_path_name(nanotrack::AcceptedObservationPath path) {
       return "occlusion_probe_recovery";
     case nanotrack::AcceptedObservationPath::kSearchReacquisition:
       return "search_reacquisition";
+    case nanotrack::AcceptedObservationPath::kPairedTrackletReanchor:
+      return "paired_tracklet_reanchor";
   }
   return "unknown";
 }
