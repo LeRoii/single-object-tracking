@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T16:44:45+08:00 · 保留同一次模型转换的盲预测并隔离人工评分
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `c2f3b6d77221a245e52edeae513bd882369c9a23`。本条提交用 `git log -1 --format=%H -S '保留同一次模型转换的盲预测并隔离人工评分' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.predict --legacy --root "$A/review-v1" --split calibration|frozen` 和 `road3.baseline --dataset "$A/data-v2" --cache-review "$A/review-v1" --probe "$A/host-debug/road3_decoder_probe"`，原 ONNX `/home/u20/single-object-tracking/artifacts/yolov8-visdrone9/export/yolov8n-visdrone9-rkopt.onnx` 为 `b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8`。`A/rknn/legacy-cache/host-rebuilt-legacy.rknn` 为 `81e47da4dc4a28ae49b689ee45998d1448d978245f696aed6acc311de0c2f063`，与旧板端二进制不同，日志 `A/legacy-cache.log`。
+- `A/review-v1/selection.json` 同前。`road3.report --cache-only --root "$A" --tag legacy --precision onnx|fp16`，各 300 + 600 个输入，追加 `--check-only` 一致。`A/verified/legacy-onnx-cache.json` 为 `4a62f123a232cf362ea6d8d483ec72b760cfb6f92e09b0dbe46021f3fa7fe9db`，`A/verified/legacy-fp16-cache.json` 为 `03c476b47c67ef78684243bbb8fbd3adf989bcc59711277044a6a15868d47a6e`，含 `A/predictions/legacy-{calibration,frozen}` 和 `A/rknn/legacy-cache/{calibration,frozen}` 的预测文件身份。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 204 passed / 1 skipped，另 `ROAD3_BROWSER_TEST=1` 合成界面复验 11 passed。未锁定时评分仍拒绝，盲推理只接收图片路径、ID 和摘要。不记录预测结果作真值。
+
+### Handoff
+
+复核状态 0/300、0/600。先保存候选对应盲预测供复核后使用，开发板离线，未评分、未标定，不更改契约。
+
 ## 2026-12-18T16:35:50+08:00 · 跨训练、选权重、导出和主机预测的证据复算
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

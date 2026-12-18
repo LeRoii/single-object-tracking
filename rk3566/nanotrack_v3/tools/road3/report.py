@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from . import CLASSES, checkpoint, clicks, evaluate, ptq, recrop, select, sensitivity, vehicle
+from . import CLASSES, checkpoint, clicks, evaluate, ptq, recrop, review, select, sensitivity, vehicle
 from .inference import expected_outputs
 from .io_utils import digest, dump, rows
 from .stage import stage
@@ -200,6 +200,53 @@ def verify(root, tag, precision, dataset="data-v2"):
     return result
 
 
+def check_cache(root, tag, precision):
+    """Check only model, image and prediction identities. Never measure withheld examples."""
+    if not re.fullmatch(r"[a-zA-Z0-9_]+-(?:512|640)|legacy", tag):
+        raise ValueError("invalid cache name")
+    sim, old = precision != "onnx", tag == "legacy"
+    if old and precision == "int8":
+        raise ValueError("expected the floating VisDrone reference")
+    src = root/"rknn"/("legacy-cache" if old else tag+"-"+precision)
+    if sim and not old:
+        identity = stage(src, root/"staged"/src.name, check_only=True)
+        model = identity["model"]
+        require(read(src/"detector-manifest.json")["conversion"], quantized=precision == "int8")
+    elif sim:
+        model = digest(src/"host-rebuilt-legacy.rknn")
+    elif not old:
+        model = digest(root/"onnx"/tag/"detector.onnx")
+    else:
+        from . import LEGACY_ONNX
+        model = LEGACY_ONNX
+    audit = read(root/"audit-v2.json")
+    dataset = root/"review-v1"
+    require(audit, review_selection=digest(dataset/"selection.json"))
+    results = dict(model_sha256=model, inputs=audit["review_selection"], precision=precision,
+                   tag=tag, scored=False, promotion=False)
+    for split in review.COUNTS:
+        records, sha = review.inputs(dataset, split)
+        directory = src/split if sim else root/"predictions"/(tag+"-"+split)
+        if any(digest(dataset/r["image"]) != r["image_sha256"] for r in records):
+            raise ValueError("changed review image")
+        _, meta = evaluate.aligned(records, sha, directory, split)
+        require(meta, model_sha256=model, legacy=old, backend="toolkit_in_memory" if sim else "onnx")
+        evaluate.verify_backend(meta)
+        results[split] = dict(samples=len(records), input_sha256=sha,
+                              metadata_sha256=digest(directory/"predictions.json"),
+                              raw_sha256=meta["raw_sha256"])
+        if sim:
+            cpp = read(directory/"cpp.json")
+            require(cpp, model_sha256=model, samples=len(records), input_sha256=sha,
+                    classes=9 if old else 3, side=meta["side"], score=.25, nms=.45,
+                    binary_sha256=digest(root/"host-debug/road3_decoder_probe"),
+                    backend="toolkit_in_memory")
+            if not (0 <= cpp["max_pixels"] <= .01 and 0 <= cpp["max_score"] <= 1.e-5):
+                raise ValueError("decoder disagreement")
+            results[split]["cpp_sha256"] = digest(directory/"cpp.json")
+    return results
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", type=Path, required=True)
@@ -208,12 +255,15 @@ if __name__ == "__main__":
     p.add_argument("--dataset", choices=("data-v1", "data-v2"), default="data-v2")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--check-only", action="store_true")
+    p.add_argument("--cache-only", action="store_true",
+                   help="only bind blind predictions to their inputs and models, no scoring")
     a = p.parse_args()
-    result = verify(a.root.resolve(), a.tag, a.precision, a.dataset)
+    result = (check_cache(a.root.resolve(), a.tag, a.precision) if a.cache_only
+              else verify(a.root.resolve(), a.tag, a.precision, a.dataset))
     if a.check_only:
         if read(a.out) != result:
             raise ValueError("changed host evidence")
     else:
         a.out.parent.mkdir(parents=True, exist_ok=True)
         dump(a.out, result)
-    print(a.out, digest(a.out), result["unmasked"]["delta"]["checks"])
+    print(a.out, digest(a.out), "unscored" if a.cache_only else result["unmasked"]["delta"]["checks"])

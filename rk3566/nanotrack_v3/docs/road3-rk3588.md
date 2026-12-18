@@ -649,3 +649,26 @@ done
 ```
 
 仅处理上述目录布局和固定样本数。重新核对两阶段训练、选择记录和标签、64 张 PyTorch/ONNX 及 C++ 结果的数值误差和哈希、模拟输出的 C++ 框计数、PTQ 文件、RKNN 与独立目录。由原始预测重新计算两版 480 张对照、敏感性、C++ 选框、2,710 车辆帧和 1,482 个重新裁剪的点选结果。重算使用归档的预测和一致性记录，模型前向、源图隔离和闭环时序另按相应章节复验。固定 `host-debug` 和 `host-recrop` 探针路径，勿将重新编译的二进制写入这些归档路径。若使用第一轮指定权重的 `yolo11s_screen_r1-640` 或 `yolo11s_screen_r1-512`，追加 `--dataset data-v1`，仅支持其 ONNX 证据。`promotion=false`，不会生成已验收模型。
+
+## 同一转换会话保留待复核图的预测
+
+为避免后续重建模型产生不同文件哈希，可在转换时追加 `--cache-review "$A/review-v1"`，仍需保留 `--probe "$PROBE"`。旧模型用 `road3.baseline` 和单独的 `--out "$A/rknn/legacy-cache"`。该选项与 `--review` 互斥。推理只取得图像路径、ID 和 SHA-256，输出仅保存在训练工件目录 `calibration/` 和 `frozen/`，与界面、人审记录、实际闭环输入隔离。对照组及候选都不查看预测来改选图、改标注或调参。
+
+```bash
+TAG=yolo11s_refine-640
+for SPLIT in calibration frozen
+do
+  "$P" -m road3.predict --root "$A/review-v1" --split "$SPLIT" \
+    --model "$A/onnx/$TAG/detector.onnx" --out "$A/predictions/$TAG-$SPLIT"
+  # 以下旧模型命令整个批次只运行一次
+  "$P" -m road3.predict --root "$A/review-v1" --split "$SPLIT" --legacy \
+    --model "$OLD" --out "$A/predictions/legacy-$SPLIT"
+done
+for PREC in onnx fp16 int8
+do
+  "$P" -m road3.report --cache-only --root "$A" --tag "$TAG" --precision "$PREC" \
+    --out "$A/verified/$TAG-$PREC-cache.json"
+done
+```
+
+旧模型将 `TAG` 设为 `legacy`，仅使用 `onnx` 和 `fp16`。`--cache-only` 校验图像、预测对齐、原始文件 SHA-256、模型身份及模拟器的 C++ 误差记录，结果固定 `scored=false`。缓存不替代复核、锁定、标定或冻结评测。人工锁定后可用上述配对评测命令，把新旧 ONNX 的目录换为 `$A/predictions/{模型名}-$SPLIT`、模拟器 `B0=$A/rknn/legacy-cache`、`B8=$A/rknn/$TAG-int8`、`BF=$A/rknn/$TAG-fp16`。建议在使用冻结集前记录所选模型、协议、标定报告和阈值，冻结结果只做最终评估。

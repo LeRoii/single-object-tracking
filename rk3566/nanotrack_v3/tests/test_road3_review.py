@@ -81,6 +81,39 @@ def test_lock_and_detect_tampering(tmp_path, monkeypatch):
         locked(tmp_path, "calibration")
 
 
+def test_cache_review_uses_only_image_identity_and_cannot_score(tmp_path, monkeypatch):
+    from road3 import convert, evaluate
+    monkeypatch.setitem(COUNTS, "calibration", 1)
+    item = example(tmp_path)
+    path = tmp_path/"calibration.jsonl"
+    write_rows(path, [item])
+    dump(tmp_path/"selection.json", dict(splits={"calibration": {"sha256": digest(path)}}))
+    model = tmp_path/"model.rknn"
+    model.write_bytes(b"fixture")
+    result = tmp_path/"predictions"
+
+    def inference(_, records, dataset, side, classes, decoder):
+        assert records == [{k: item[k] for k in ("id", "image", "image_sha256")}]
+        return [dict(id=item["id"], image_sha256=item["image_sha256"], raw=[])]
+    monkeypatch.setattr(convert, "forward", inference)
+    with pytest.raises(ValueError, match="human-reviewed"):
+        convert.simulate(None, tmp_path, result, 640, 1, model, 3, split="calibration")
+    convert.simulate(None, tmp_path, result, 640, 1, model, 3, split="calibration", blind=True)
+    assert json.loads((result/"predictions.json").read_text())["input_sha256"] == digest(path)
+    assert not (tmp_path/"revisions").exists()
+    with pytest.raises(ValueError, match="human-reviewed"):
+        evaluate.truth(tmp_path, "calibration")
+    with pytest.raises(ValueError, match="incomplete"):
+        convert.simulate(None, tmp_path, result, 640, 2, model, 3, split="calibration", blind=True)
+    good = confirmation(item)
+    good["boxes"] += [[1, 20, 20, 40, 60], [2, 1, 1, 10, 20]]
+    record_review(tmp_path, item, good)
+    freeze(tmp_path, "calibration")
+    records, sha, _ = evaluate.truth(tmp_path, "calibration")
+    samples, _ = evaluate.aligned(records, sha, result, "calibration")
+    assert samples[0]["boxes"] == good["boxes"] and not samples[0]["raw"]
+
+
 def test_review_browser(tmp_path, monkeypatch):
     """Opt in via ROAD3_BROWSER_TEST, exercising a completely synthetic snapshot."""
     import os

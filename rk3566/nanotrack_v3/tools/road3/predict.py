@@ -43,13 +43,15 @@ def predict(root, split, model, out, is_legacy, threads):
     idx = root/f"{split}.jsonl"
     if split == "proxy":
         wanted = json.loads((root/"report.json").read_text())[split]["sha256"]
+        records = rows(idx)
     else:
-        wanted = json.loads((root/"selection.json").read_text())["splits"][split]["sha256"]
+        from .review import inputs
+        records, wanted = inputs(root, split)
     if digest(idx) != wanted:
         raise ValueError("index hash mismatch")
     engine = Onnx(model, 9 if is_legacy else 3, threads)
     outputs = []
-    for item in rows(idx):
+    for item in records:
         path = root/item["image"]
         if digest(path) != item["image_sha256"]:
             raise ValueError("image changed")

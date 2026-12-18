@@ -30,8 +30,10 @@ def check(code, stage):
         raise RuntimeError(f"RKNN {stage} returned {code}")
 
 
-def simulate(rknn, dataset, out, side, count, model, classes, probe=None, split="proxy"):
+def simulate(rknn, dataset, out, side, count, model, classes, probe=None, split="proxy", blind=False):
     idx = dataset/f"{split}.jsonl"
+    records = None
+    sha = digest(idx)
     if split == "proxy":
         if digest(idx) != json.loads((dataset/"report.json").read_text())["proxy"]["sha256"]:
             raise ValueError("modified proxy set")
@@ -44,21 +46,27 @@ def simulate(rknn, dataset, out, side, count, model, classes, probe=None, split=
         if verify(dataset)["samples"] != count:
             raise ValueError("require the complete click trace")
     else:
-        from .review import locked
-        # Only permit post-review runs. Predictions never receive ground truth.
-        locked(dataset, split)
-    records = list(rows(idx))
+        from .review import inputs, locked
+        if not blind:
+            locked(dataset, split)
+        records, sha = inputs(dataset, split)
+        if len(records) != count:
+            raise ValueError("incomplete review input")
+    if records is None:
+        records = list(rows(idx))
     if not 0 < count <= len(records):
         raise ValueError("invalid simulator sample count")
     context = Decoder(probe, side, classes) if probe else nullcontext()
     with context as decoder:
         outputs = forward(rknn, records[:count], dataset, side, classes, decoder)
+    if digest(idx) != sha:
+        raise ValueError("detector index changed during simulation")
     out.mkdir()
     save(out, outputs, split if len(outputs) == len(records) else "smoke",
-         model, digest(idx), classes == 9, side, "toolkit_in_memory")
+         model, sha, classes == 9, side, "toolkit_in_memory")
     if probe:
         dump(out/"cpp.json", dict(**decoder.summary(), model_sha256=digest(model),
-                                  input_sha256=digest(idx), backend="toolkit_in_memory"))
+                                  input_sha256=sha, backend="toolkit_in_memory"))
 
 
 def forward(rknn, records, dataset, side, classes, decoder):
@@ -109,9 +117,12 @@ def run_simulator(rknn, args, out, side, model, classes):
         from .recrop import verify
         count = verify(args.recrop, args.dataset)["samples"]
         simulate(rknn, args.recrop, out/"recrop", side, count, model, classes, args.probe, "recrop")
-    if args.review:
-        for split, size in (("calibration", 300), ("frozen", 600)):
-            simulate(rknn, args.review, out/split, side, size, model, classes, args.probe, split)
+    if args.review or args.cache_review:
+        from .review import COUNTS
+        dataset = args.review or args.cache_review
+        for split, size in COUNTS.items():
+            simulate(rknn, dataset, out/split, side, size, model, classes, args.probe, split,
+                     blind=bool(args.cache_review))
 
 
 def convert(args):
@@ -125,7 +136,8 @@ def convert(args):
     labels, onnx_path = src/"labels.txt", src/"detector.onnx"
     smoke = meta["smoke_only"]
     loop = live.options(args, False)
-    if smoke and (args.probe or args.unmasked or args.review or args.vehicle or args.recrop or loop):
+    if smoke and (args.probe or args.unmasked or args.review or args.cache_review or
+                  args.vehicle or args.recrop or loop):
         raise ValueError("COCO smoke only supports --simulate")
     checkpoint = Path(meta["checkpoint"])
     if (digest(onnx_path) != meta["onnx_sha256"] or digest(labels) != meta["labels_sha256"]
@@ -215,7 +227,10 @@ def simulation_args(p):
     p.add_argument("--simulate", type=int, default=0, help="host-only Toolkit inference sample count")
     p.add_argument("--probe", type=lambda path: Path(path).resolve(), help="compiled host C++ decoder")
     p.add_argument("--unmasked", type=lambda path: Path(path).resolve(), help="paired original pixels")
-    p.add_argument("--review", type=lambda path: Path(path).resolve(), help="locked human split root")
+    review = p.add_mutually_exclusive_group()
+    review.add_argument("--review", type=lambda path: Path(path).resolve(), help="locked human split root")
+    review.add_argument("--cache-review", type=lambda path: Path(path).resolve(),
+                        help="save blind predictions for later scoring against human-locked labels")
     p.add_argument("--vehicle", type=lambda path: Path(path).resolve(),
                    help="fixed ten-vehicle crops from verified occ_video_1")
 

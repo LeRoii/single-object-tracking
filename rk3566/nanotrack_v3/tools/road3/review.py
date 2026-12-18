@@ -32,6 +32,12 @@ def read_index(root, split, images=False):
     return values, sha
 
 
+def inputs(root, split):
+    """The detector may cache predictions before review, without seeing proposals."""
+    records, sha = read_index(root, split)
+    return [{k: item[k] for k in ("id", "image", "image_sha256")} for item in records], sha
+
+
 def validate_boxes(boxes, is_ignore=False):
     if not isinstance(boxes, list) or len(boxes) > 500:
         raise ValueError("invalid annotation count")
