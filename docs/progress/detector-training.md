@@ -1,5 +1,42 @@
 # Detector 训练任务进度
 
+## 2026-12-18T13:01:41+08:00 · YOLO11n 三类筛选和部署解码器逐框核对
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `40da260940f54f3ecb8bb8164e31aba9e3bc1f13`。本条提交用 `git log -1 --format=%H -S 'YOLO11n 三类筛选和部署解码器逐框核对' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.train` 训练 30/30 轮。`$A/runs/yolo11n_screen/weights/best.pt` SHA-256
+  `52add79ecf35daba2178dc73f714eaaad831c8f6bab3615247cbe34c97a1a3d6`，
+  `completed.json` 为 `52a3892dba355666e6ecc6ebeb644ab3e07353e74bebfb2888d0ec00645e0194`。
+  `$A/onnx/yolo11n_screen-640/detector.onnx` 为 `4b4ffb933c5b833a1bc259104cc1dae7ccf02ac673fd38f7aae6c1dc1d362a73`。
+  `road3.export` 64 图 538/538，最大坐标差 0.00599 px。`road3.occ` 258/258，平均最佳 IoU 0.763，
+  首次再命中 182，`$A/occ/yolo11n_screen-640/report.json` 为
+  `df59d156af691d44bf3d211c3d5e83ea60f96eaaacddfdb76eaf9a100e4a24ee`。
+- `$A/rknn/yolo11n_screen-640-fp16/detector-rk3588-fp16.rknn` 为
+  `e83d544a9c54dfcfa1f5573992a4bf6d682651a9bf84b3d14aa987e64f4d2b81`，
+  清单 `detector-manifest.json` 为 `a6f0e74eacde8568463e97f3c1ea0397cad6a517a15aa350bcd416da53f3ea97`，
+  `road3.txt` 为 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。
+  主机清单双重校验通过。`$A/predictions/yolo11n_screen-640-plain-v2.json`
+  `eabde8de6752ceb1b087ef057c670e84e55627020e6ed358d40294e5e6a425ad`。
+  未遮罩 ONNX 召回 59.48/62.12/75.63%，误选 108，均逊于本轮三类 YOLOv8n。
+- `cmake --build "$A/host-debug" --target road3_decoder_probe -j2` 生成
+  `$A/host-debug/road3_decoder_probe` 为 `f7bd9a82d20a6d95945c5b12c35aca1f2f6d3a9a3e6c3083fb8958643b1a799a`。
+  `road3.decoder` 对旧/8n/11n ONNX 各 64 图，659/545/538 框匹配，最大偏差 <0.0001 px。
+  pytest 125 passed、1 skipped。`road3.baseline` 产生的 `$A/rknn/legacy-rebuilt/host-rebuilt-legacy.rknn`
+  `7fc43a2bf5f3b93959be1868c611a502e547ace4726fea5e3870fa305b15f804` 与存档不同。
+  同一源图重建后 480 图 FP16 内存模拟 5,708 框通过 C++ 对照，`simulator/cpp.json` 为
+  `769a7c41f7455b081bca60d77ee30f003801d6411e46f611c77de139e43bb524`。
+- `road3.evaluate` 自动 proxy 上同后端 FP16 人/骑/车召回，旧 54.24/29.05/74.23%，
+  8n 63.34/66.61/78.23%，11n 62.27/64.04/75.63%。`$A/predictions/yolo11n_screen-640-fp16-sim-v2.json`
+  `73a0e9073fba4098f226c7b64f94745dca9d24176b434e1cd4d853b4078b9300`。
+
+### Handoff
+
+保留旧板端包，当前结果限主机，不能更新公共契约。继续 YOLO11s、11n INT8 和重复核对其他候选。
+板端及人工审核仍待完成。协调工具重试失败，提交可按分支和路径核对。
+
 ## 2026-12-18T12:49:35+08:00 · 训练集内挖掘、确认阈值和固定 ROI 计时工具
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

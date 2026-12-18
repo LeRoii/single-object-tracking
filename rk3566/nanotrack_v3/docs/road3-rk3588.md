@@ -170,3 +170,40 @@ PYTHONPATH="$PWD/rk3566/nanotrack_v3/tools" python3 -B -m road3.benchmark --bina
 - 工具校验输入 SHA-256，限定 RK3588。对相同 271 个 416×416 ROI 反复解码，跳过第一遍预热，后四遍异步工作线程和初始化各 1,084 次。每帧交替先后顺序，单次只发一个请求，用源程序默认阈值 0.25 和 NMS 0.45。CPU 4–7。无命中也保留。每个模型独立进程，峰值 RSS 含解码器。仅统计第一轮顺序仍可能有温度偏差，临界结果需重复核对。
 - 日志 `AI_DET_INFER.wall_ms` 统计工作线程推理调用全过程，不计解码、排队或回调，和历史指标同界。另列预处理、推理取数、后处理、提交、线程 CPU 时间和请求至取得答复的时间。异步平均和 P95、初始化平均分别计算新旧比，目标 ≤1.10。55.73 / 58.76 / 50.97 ms 仅为历史参考。
 - 归档 `comparison.json`、标准输出/错误、两份输入清单及板端上下文。`--commit` 来自编译时的干净源码，脚本记录该值，无法独立认证源与二进制关联。板端还要在相同 NanoTrack 模型、配置和输入下运行完整异步链路，检查回调 P95、帧率、过期率、恢复及误重捕。单模块结果不推断上述指标或授权控制。
+
+## 同一模型的 Python 与部署解码器对照
+
+先从独立代码树按前文生成 host-debug。`road3_decoder_probe` 只链接现有 C++ 后处理，喂入主机内存中的真实 float 张量。用非零的裁剪原点还原坐标。逐图核对分数 ≥0.25 的候选个数、顺序、类别、置信度、四个边界。置信度差不能超过 1e-5，边界不能相差超过 0.01 像素。九类按原类别检查，然后才在评估端合框。无运行库、NPU 或时延推断。
+
+```bash
+cmake --build "$A/host-debug" --target road3_decoder_probe -j2
+PROBE="$A/host-debug/road3_decoder_probe"
+"$P" -m road3.decoder --binary "$PROBE" --model "$OLD" --legacy --dataset "$A/data-v1" --samples 64 --out "$A/predictions/legacy-cpp.json"
+for TAG in yolov8n_screen-640 yolo11n_screen-640
+do
+  "$P" -m road3.decoder --binary "$PROBE" --model "$A/onnx/$TAG/detector.onnx" --dataset "$A/data-v1" --samples 64 --out "$A/predictions/$TAG-cpp.json"
+done
+OLD_DIR="$R/artifacts/pod-main-5e24d55-20261215/payload/models/detector"
+PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.baseline --dataset "$A/data-v1" --legacy "$OLD_DIR" --model "$OLD" --out "$A/rknn/legacy-rebuilt" --simulate 480 --probe "$PROBE" --unmasked "$A/unmasked"
+```
+
+基线从核对过的原始图和转换参数重新 build。只用内存模拟器做同后端对照。生成的 `host-rebuilt-legacy.rknn` 即使同尺寸也有独立身份，不能替换板端存档。转换新增的 `--unmasked` 复用同一个内存模型，`--probe` 将解码结果逐图和 C++ 对齐，`--review` 只有在人工锁定后使用。`simulator`、`unmasked` 中的 `raw.jsonl` 为相同像素下不同后端对照的原始预测。`cpp.json` 是对应原始张量核对摘要。
+
+### YOLO11n 和 YOLO11s 的筛选命令
+
+```bash
+cd "$A/weights"
+"$P" -u -m road3.train --data "$A/data-v1" --out "$A/runs/yolo11n_screen" --model "$A/weights/yolo11n.pt"
+"$P" -u -m road3.train --data "$A/data-v1" --out "$A/runs/yolo11s_screen" --model "$A/weights/yolo11s.pt" --batch 8
+```
+
+复用「第一次筛选的配对检查」的导出、预测、评测和统一车辆诊断步骤，以各自 `runs` 目录和 `TAG` 为准，输出使用独立的 `$TAG-{new,plain,fp16}-v2.json`。首个 YOLO11n 的 FP16 使用 `--source-commit 40da260940f54f3ecb8bb8164e31aba9e3bc1f13 --training-commit c98397a6a7df523158ca5f639dd20e736aa74343`，在新增模拟器解码核对选项之前完成。
+
+在同后端重算 FP16 对照时，仅更换基线来源和输出名。自动评测始终按图索引和预测 SHA-256 对齐。
+
+```bash
+for TAG in yolov8n_screen-640 yolo11n_screen-640
+do
+  "$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/rknn/legacy-rebuilt/simulator" --candidate "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-fp16-sim-v2.json"
+done
+```

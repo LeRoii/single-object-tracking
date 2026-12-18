@@ -1,5 +1,6 @@
 """Build RK3588-only candidate bundles and evaluate the host RKNN simulator."""
 import argparse
+from contextlib import nullcontext
 from importlib.metadata import version
 import json
 import os
@@ -16,6 +17,7 @@ from convert_yolov8_rk3566 import PINNED_TOOLKIT_VERSION, build_detector_manifes
 from verify_detector_manifest import load_and_verify_manifest
 
 from . import CLASSES
+from .decoder import Decoder
 from .inference import decode, postprocess, preprocess
 from .io_utils import digest, dump, read_image, rows
 from .predict import save
@@ -27,37 +29,69 @@ def check(code, stage):
         raise RuntimeError(f"RKNN {stage} returned {code}")
 
 
-def simulate(rknn, dataset, out, side, count, model, classes):
-    idx = dataset/"proxy.jsonl"
-    if digest(idx) != json.loads((dataset/"report.json").read_text())["proxy"]["sha256"]:
-        raise ValueError("modified proxy set")
-    # init_runtime with no hardware target runs the in-memory Toolkit simulator.
-    check(rknn.init_runtime(), "init simulator")
-    outputs = []
+def simulate(rknn, dataset, out, side, count, model, classes, probe=None, split="proxy"):
+    idx = dataset/f"{split}.jsonl"
+    if split == "proxy":
+        if digest(idx) != json.loads((dataset/"report.json").read_text())["proxy"]["sha256"]:
+            raise ValueError("modified proxy set")
+    else:
+        from .review import locked
+        # Only permit post-review runs. Predictions never receive ground truth.
+        locked(dataset, split)
     records = list(rows(idx))
-    for i, item in enumerate(records[:count]):
+    if not 0 < count <= len(records):
+        raise ValueError("invalid simulator sample count")
+    context = Decoder(probe, side, classes) if probe else nullcontext()
+    with context as decoder:
+        outputs = forward(rknn, records[:count], dataset, side, classes, decoder)
+    out.mkdir()
+    save(out, outputs, split if len(outputs) == len(records) else "smoke",
+         model, digest(idx), classes == 9, side, "toolkit_in_memory")
+    if probe:
+        dump(out/"cpp.json", dict(**decoder.summary(), model_sha256=digest(model),
+                                  input_sha256=digest(idx), backend="toolkit_in_memory"))
+
+
+def forward(rknn, records, dataset, side, classes, decoder):
+    outputs = []
+    for i, item in enumerate(records):
         path = dataset/item["image"]
         if digest(path) != item["image_sha256"]:
             raise ValueError("proxy image mismatch")
         rgb, tr = preprocess(read_image(path), side)
         raw = rknn.inference(inputs=[rgb[None]], data_format=["nhwc"])
-        if not raw or len(raw) != 6:
+        if not raw or len(raw) != (9 if classes == 9 else 6):
             raise ValueError("RKNN simulator did not return the expected maps")
         if i == 0:
             print("simulator", [(v.shape, str(v.dtype), float(v.min()), float(v.max())) for v in raw])
         # Tiny arithmetic drift around sigmoid bounds is allowed, not bad scores.
-        for scores in raw[1::2]:
+        for scores in raw[1::3 if classes == 9 else 2]:
             if scores.min() < -1e-5 or scores.max() > 1.00001:
                 raise ValueError("invalid simulated probabilities")
             np.clip(scores, 0., 1., out=scores)
         predictions = postprocess(*decode(raw, side, classes), tr)
+        if decoder:
+            decoder.verify(raw, predictions, item["id"])
         outputs.append(dict(id=item["id"], image_sha256=item["image_sha256"], raw=predictions))
         if (i+1) % 50 == 0:
             print("simulator samples", i+1, flush=True)
-    pred_dir = out/"simulator"
-    pred_dir.mkdir()
-    save(pred_dir, outputs, "proxy" if len(outputs) == len(records) else "smoke",
-         model, digest(idx), False, side, "toolkit_in_memory")
+    return outputs
+
+
+def run_simulator(rknn, args, out, side, model, classes):
+    # init_runtime with no hardware target runs the in-memory Toolkit simulator.
+    check(rknn.init_runtime(), "init simulator")
+    if args.simulate:
+        simulate(rknn, args.dataset, out/"simulator", side, args.simulate, model, classes, args.probe)
+    if args.unmasked:
+        info = json.loads((args.unmasked/"report.json").read_text())
+        if info["source_sha256"] != digest(args.dataset/"proxy.jsonl"):
+            raise ValueError("unpaired unmasked proxy")
+        simulate(rknn, args.unmasked, out/"unmasked", side, info["proxy"]["samples"], model,
+                 classes, args.probe)
+    if args.review:
+        for split, size in (("calibration", 300), ("frozen", 600)):
+            simulate(rknn, args.review, out/split, side, size, model, classes, args.probe, split)
 
 
 def convert(args):
@@ -70,6 +104,8 @@ def convert(args):
     side, quant = meta["input_side"], args.ptq is not None
     labels, onnx_path = src/"labels.txt", src/"detector.onnx"
     smoke = meta["smoke_only"]
+    if smoke and (args.probe or args.unmasked or args.review):
+        raise ValueError("COCO smoke only supports --simulate")
     checkpoint = Path(meta["checkpoint"])
     if (digest(onnx_path) != meta["onnx_sha256"] or digest(labels) != meta["labels_sha256"]
             or digest(checkpoint) != meta["checkpoint_sha256"]):
@@ -115,8 +151,8 @@ def convert(args):
                                        source=meta, toolkit=PINNED_TOOLKIT_VERSION))
         else:
             bundle(args, model, onnx_path, labels, side, checkpoint, audit, calibration)
-        if args.simulate:
-            simulate(rknn, args.dataset, out, side, args.simulate, model, len(names))
+        if args.simulate or args.unmasked or args.review:
+            run_simulator(rknn, args, out, side, model, len(names))
     finally:
         rknn.release()
 
@@ -145,6 +181,13 @@ def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq):
     print("verified", digest(path))
 
 
+def simulation_args(p):
+    p.add_argument("--simulate", type=int, default=0, help="host-only Toolkit inference sample count")
+    p.add_argument("--probe", type=lambda path: Path(path).resolve(), help="compiled host C++ decoder")
+    p.add_argument("--unmasked", type=lambda path: Path(path).resolve(), help="paired original pixels")
+    p.add_argument("--review", type=lambda path: Path(path).resolve(), help="locked human split root")
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("dataset", "source", "out"):
@@ -152,7 +195,7 @@ if __name__ == "__main__":
     p.add_argument("--ptq", type=Path, help="1000 training crops for W8A8")
     p.add_argument("--source-commit")
     p.add_argument("--training-commit")
-    p.add_argument("--simulate", type=int, default=0, help="host-only Toolkit inference sample count")
+    simulation_args(p)
     a = p.parse_args()
     a.dataset = a.dataset.resolve()
     convert(a)
