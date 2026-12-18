@@ -7275,7 +7275,129 @@ void test_guarded_recovery_scale_and_identity() {
 }
 
 
+void test_crowded_detector_recovery() {
+  using namespace nanotrack;
+  enum class Case { kAmbiguous, kIndependent, kUnique, kNearby, kSameShape,
+                    kNoConflict, kFreshMotion, kDisabled };
+  for (auto variant : {Case::kAmbiguous, Case::kIndependent, Case::kUnique, Case::kNearby,
+                       Case::kSameShape, Case::kNoConflict, Case::kFreshMotion, Case::kDisabled}) {
+    ControllerConfig cfg;
+    cfg.guarded_visual_tracking_enabled = variant != Case::kDisabled;
+    cfg.motion_search_enabled = true;
+    cfg.recovery_requires_detector_support = true;
+    cfg.recovery_confirmation_required = 3;
+    ResolvedControllerFixture c(cfg);
+    const FrameSize frame{800, 600};
+    const BBox previous{170, 170, 60, 60};
+    const float width = variant == Case::kSameShape ? 60.F : 100.F;
+    const float x = variant == Case::kNearby ? 208.F : 252.F;
+    const BBox target{x - 0.5F * width, 170, width, 60};
+    c.initialize(previous, 0, 0, frame, make_fixed_target_class(2, true));
+    reject_frame(c, 1, 40);
+    const int start = variant == Case::kFreshMotion ? 80 : 1500;
+    auto plan = c.begin_frame(2, start, false);
+    c.recovery_candidates_.observe(RecoveryCandidateSource::kDetector,
+                                   target, 0.42F, start, 2, false, 0.01F);
+    if (variant != Case::kUnique)
+      c.recovery_candidates_.observe(RecoveryCandidateSource::kDetector,
+                                     {420, 260, 60, 60}, 0.72F, start, 2, false, 0.9F);
+    c.finish_frame(plan, {}, std::nullopt);
+    c.recovery_conflict_seen_ = variant != Case::kNoConflict;
+    ControllerOutput result;
+    for (int i = 3; i <= 4; ++i) {
+      plan = c.begin_frame(i, start + (i - 2) * 33, false);
+      auto recent = constrain_tracker_observation(
+          reliable_observation(plan, TemplateKind::kRecent, target, i), previous, frame);
+      auto safe = recent;
+      safe.template_kind = TemplateKind::kSafe;
+      safe.paired_reanchor_eligible = variant == Case::kIndependent;
+      result = c.finish_frame(plan, {recent, safe}, std::nullopt);
+      if (i == 3) expect_true(!result.accepted, "one detector match cannot authorize recovery");
+    }
+    if (variant == Case::kAmbiguous) {
+      expect_true(!result.accepted && !result.reacquired && !result.search_hint &&
+                      !result.template_transition && c.recovery_candidates_.size() == 0 &&
+                      std::string(result.recovery_reason) == "AMBIGUOUS_DETECTOR_SHAPE",
+                  "a duplicate head cannot confirm a displaced new shape among neighbors");
+    } else {
+      expect_true(result.reacquired, "retain verified detector recovery for control case " +
+                                      std::to_string(static_cast<int>(variant)));
+    }
+  }
+}
+
+void test_rollback_recent_probe() {
+  using namespace nanotrack;
+  enum class Case { kMiss, kHit, kFrameGap, kTimeGap, kAbort };
+  for (auto variant : {Case::kMiss, Case::kHit, Case::kFrameGap, Case::kTimeGap, Case::kAbort}) {
+    ControllerConfig cfg;
+    cfg.guarded_visual_tracking_enabled = true;
+    cfg.motion_search_enabled = true;
+    cfg.unknown_response_grace_ms = 1500;
+    cfg.suspicion_enter_ms = 40;
+    cfg.uncertain_ms = 80;
+    ResolvedControllerFixture c(cfg);
+    const BBox prior{100, 100, 60, 60};
+    const BBox staged{153, 100, 60, 60};
+    const BBox recent{180, 100, 60, 60};
+    c.initialize(prior, 0, 0, {640, 480});
+    reject_frame(c, 1, 40);
+    ControllerOutput out;
+    for (int i = 2; i <= 3; ++i) {
+      const auto plan = c.begin_frame(i, 1500 + i * 40, false);
+      out = c.finish_frame(plan, {reliable_observation(plan, TemplateKind::kRecent, staged, i),
+                                  reliable_observation(plan, TemplateKind::kSafe, staged, i)},
+                           std::nullopt);
+    }
+    expect_true(out.reacquired, "prepare staged trial");
+    for (int i = 4; i <= 7; ++i) {
+      const auto plan = c.begin_frame(i, 1500 + i * 40, false);
+      out = c.finish_frame(plan, {reliable_observation(plan, TemplateKind::kRecent, recent, i),
+                                  reliable_observation(plan, TemplateKind::kStaged, staged, i)},
+                           std::nullopt);
+    }
+    expect_true(!out.accepted && out.template_action == TemplateAction::kRollbackRecent &&
+                    out.recovery_probation_geometry_conflict && c.current_bbox().x == prior.x,
+                "a prolonged split must still roll back both template and motion");
+    if (variant == Case::kAbort) c.abort_frame();
+    const int gap = variant == Case::kFrameGap ? 2 : 1;
+    const int ms = variant == Case::kTimeGap ? 2100 : 1780 + gap * 40;
+    const bool eligible = variant == Case::kMiss || variant == Case::kHit;
+    auto plan = c.begin_frame(7 + gap, ms, false);
+    expect_true(plan.rollback_recent_probe == eligible &&
+                    plan.predicted_bbox.x == (eligible ? recent.x : prior.x) &&
+                    plan.motion_predicted_bbox.x == prior.x && !plan.observation_valid,
+                "only the adjacent crop may follow recent after rollback");
+    if (variant == Case::kHit) {
+      const auto verify = [&] {
+        return c.finish_frame(plan,
+            {reliable_observation(plan, TemplateKind::kRecent, recent, plan.frame_id),
+             reliable_observation(plan, TemplateKind::kSafe, recent, plan.frame_id)},
+            std::nullopt);
+      };
+      out = verify();
+      expect_true(!out.accepted && !out.reacquired && !out.template_transition,
+                  "a hit on the private crop cannot inherit old confirmations");
+      plan = c.begin_frame(9, ms + 40, false);
+      out = verify();
+      expect_true(out.reacquired && out.template_action == TemplateAction::kStageRecent,
+                  "fresh hits can start a new probation");
+      continue;
+    }
+    out = c.finish_frame(plan, {}, std::nullopt);
+    expect_true(!out.accepted && !out.reacquired && out.control_bbox.x == prior.x,
+                "crop does not authorize or recenter control");
+    plan = c.begin_frame(8 + gap, ms + 40, false);
+    expect_true(!plan.rollback_recent_probe && plan.predicted_bbox.x == prior.x,
+                "a failed rollback probe is consumed exactly once");
+    c.finish_frame(plan, {}, std::nullopt);
+  }
+}
+
 int main() {
+  test_crowded_detector_recovery();
+  test_rollback_recent_probe();
+
   test_guarded_seed_undershoot();
   test_guarded_recovery_scale_and_identity();
   test_unknown_square_seed_alignment();

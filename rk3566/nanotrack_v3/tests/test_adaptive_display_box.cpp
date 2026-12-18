@@ -1180,7 +1180,43 @@ void test_detector_recovers_slightly_outside_tracker_center() {
               "nearby ambiguous car detections do not correct the display");
 }
 
+void test_display_rejects_neighbor_across_short_axis() {
+  using namespace nanotrack;
+  const BBox truck{220, 178, 160, 184};
+  const auto target = established(2, truck);
+  for (bool guarded : {false, true}) {
+    auto cfg = config();
+    cfg.guarded_visual_tracking_enabled = guarded;
+    AdaptiveDisplayBox display(cfg);
+    display.initialize(truck, target, {800, 600});
+    AdaptiveDisplayDiagnostics diag;
+    DetectorBatch batch;
+    batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+    const auto update = [&](int i, const BBox& box) {
+      batch.candidates = {{box, 0.88F, 2}};
+      batch.source_frame_id = i;
+      batch.source_timestamp_ms = i * 40;
+      auto output = tracking_output(truck);
+      output.frame_id = i;
+      output.timestamp_ms = i * 40;
+      display.ingest(batch, output, target);
+      display.update(output, target, diag);
+    };
+    const BBox neighbor{185, 360, 230, 126};
+    update(1, neighbor);
+    update(2, neighbor);
+    expect_true(diag.correction_applied == !guarded,
+                "two detections in the next lane cannot move a guarded display");
+    const BBox aligned{183, 212, 234, 120};
+    update(3, aligned);
+    update(4, aligned);
+    expect_true(diag.correction_applied, "a genuine aligned size change remains eligible");
+  }
+}
+
 int main() {
+  test_display_rejects_neighbor_across_short_axis();
+
   test_published_axis_recovery();
   test_detector_recovers_slightly_outside_tracker_center();
   test_visible_edge_display_only_limits_the_clipped_axis();

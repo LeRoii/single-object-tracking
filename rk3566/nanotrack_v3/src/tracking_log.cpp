@@ -1421,6 +1421,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PAIRED_TRACKER_PROBE";
   }
+  if (result.plan.rollback_recent_probe) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "ROLLBACK_RECENT_PROBE";
+  }
   if (result.plan.recovery_probe_shape_held) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PROBE_SHAPE_HELD";

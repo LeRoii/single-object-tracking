@@ -253,6 +253,7 @@ void LongTermController::initialize(const BBox& initial_bbox,
   recovery_probation_ = false;
   rollback_pending_ = false;
   resume_search_after_rollback_ = false;
+  rollback_recent_crop_.reset();
   probation_reliable_frames_ = 0;
   recovery_probation_detector_hits_ = 0;
   last_recovery_probation_detector_source_.reset();
@@ -331,6 +332,8 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
       timestamp_ms - last_timestamp_ms_ > config_.motion_max_dt_ms) {
     unaccepted_since_ms_.reset();
   }
+  // Only the adjacent search frame can consume this untrusted crop.
+  const auto rollback_crop = std::exchange(rollback_recent_crop_, std::nullopt);
   if (unknown_grace_since_ms_ &&
       timestamp_ms - last_timestamp_ms_ > config_.motion_max_dt_ms) {
     unknown_grace_gap_pending_ = true;
@@ -714,7 +717,20 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
                           : search_scale_for(mode_, timestamp_ms);
   // A localized UNKNOWN candidate has no detector box to correct a
   // large-search bias. Neither local crop bypasses confirmation.
-  if (guarded_unknown && plan.recovery_paired_tracker_probe) {
+  if (guarded_unknown && rollback_crop && !probe && !plan.recovery_motion_audit &&
+      loss_start_ms_ && source == HypothesisSource::kMotion &&
+      !plan.motion_prediction_confident && frame_id == last_frame_id_ + 1 &&
+      timestamp_ms - last_timestamp_ms_ <= config_.motion_max_dt_ms &&
+      normalized_center_distance(*rollback_crop, motion_predicted) > 1.0F) {
+    // The restored motion may still extrapolate from before the occlusion.
+    // Test Recent once at the committed size. This never changes motion,
+    // control or the required number of fresh recovery hits.
+    plan.predicted_bbox = centered_box(rollback_crop->x + 0.5F * rollback_crop->width,
+                                       rollback_crop->y + 0.5F * rollback_crop->height,
+                                       motion_predicted, frame_size_);
+    plan.search_scale = std::min(plan.search_scale, config_.search_local_initial);
+    plan.rollback_recent_probe = true;
+  } else if (guarded_unknown && plan.recovery_paired_tracker_probe) {
     plan.search_scale = 1.0F;
   } else if (guarded_unknown && probe && !plan.recovery_motion_audit &&
              config_.detector_target_mode == DetectorTargetMode::kFullObject &&
@@ -821,6 +837,7 @@ SearchPlan LongTermController::begin_frame(std::uint64_t frame_id,
 }
 
 void LongTermController::abort_frame() noexcept {
+  rollback_recent_crop_.reset();
   if (pending_template_transition_) {
     resolve_template_transition(pending_template_transition_->transaction_id, false);
   }
@@ -1395,6 +1412,8 @@ bool LongTermController::resolve_template_transition(
       pending_template_transition_->transaction_id != transaction_id) return false;
 
   const auto request = *pending_template_transition_;
+  if (!applied || !request.recovery || request.action != TemplateAction::kRollbackRecent)
+    rollback_recent_crop_.reset();
   pending_template_transition_.reset();
   if (request.action == TemplateAction::kStageRecent && applied) {
     if (request.recovery) apply_recovery_acceptance();
@@ -2812,6 +2831,22 @@ LongTermController::verify_recovery_candidate(
         output.recovery_support_reference = reference;
         output.recovery_support_frame = candidate->detector_supported_hit_frame;
         const BBox raw = selected->observation.decoded_bbox.value_or(selected->observation.bbox);
+        // A reused Safe response is only one appearance match. In a
+        // crowded search after an identity conflict it cannot justify both
+        // a displaced center and a new aspect on a different vehicle.
+        const auto& motion = plan.motion_predicted_bbox;
+        if (config_.guarded_visual_tracking_enabled && recovery_conflict_seen_ &&
+            !plan.motion_prediction_confident && recovery_safe &&
+            !recovery_safe->observation.paired_reanchor_eligible &&
+            std::max(plan.detector_same_class_candidates, candidates.detector_count()) > 1 &&
+            normalized_center_distance(raw, motion) > 0.75F &&
+            aspect_log_delta(raw, motion) > config_.detector_confirmation_max_aspect_log_change &&
+            aspect_log_delta(*reference, motion) > config_.detector_confirmation_max_aspect_log_change) {
+          candidates.clear();
+          output.search_hint.reset();
+          output.recovery_reason = "AMBIGUOUS_DETECTOR_SHAPE";
+          return std::nullopt;
+        }
         if (normalized_center_distance(raw, *reference) >
             config_.detector_confirmation_center_distance) {
           output.recovery_reason = "RECOVERY_SUPPORT_CENTER_DISAGREEMENT";
@@ -5085,6 +5120,20 @@ ControllerOutput LongTermController::finish_frame(
     output.template_action = TemplateAction::kStageRecent;
   }
 
+  // A split between two strong, overlapping heads can outlast the
+  // probation budget. Discard Staged and its history as usual. Keep only
+  // Recent's position for a possible one-frame search crop after rollback.
+  if (output.template_action == TemplateAction::kRollbackRecent &&
+      recovery_probation_ && !rollback_pending_ && config_.guarded_visual_tracking_enabled &&
+      config_.unknown_response_grace_ms > 0 && target_class_.status == TargetClassStatus::kUnknown &&
+      config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+      output.recovery_probation_geometry_conflict && recent && staged &&
+      recent->quality == QualityLevel::kReliable && staged->quality == QualityLevel::kReliable &&
+      !recent->observation.appearance_unconfirmed && !plan.visual_occlusion_search &&
+      bbox_iou(recent->observation.bbox, staged->observation.bbox) >= 0.25F &&
+      !touches_image_boundary(recent->observation.bbox, frame_size_)) {
+    rollback_recent_crop_ = recent->observation.bbox;
+  }
   output.detector_candidates_queued = uses_unified_recovery()
       ? recovery_candidates_.detector_count() : detector_candidates_.size();
   complete_frame(plan, output);

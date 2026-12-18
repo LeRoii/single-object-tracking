@@ -470,3 +470,86 @@ eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d  /home/u20/sing
 ### Handoff
 
 未合入 main，未交叉编译或部署。当前只有第 04 轮录屏完成校验，待 16 日 06、05 及 17 日 04 等录屏传完再核对车辆身份。无法用叠框录屏代替原始输入，003、004 恢复及夜间强光仍有风险。后续需人工验证真实吊舱的身份连续性、回调耗时和搜索占比。
+
+## 2026-12-18T11:22:44+08:00 FIELD1217B 录屏确认换车与试用回退
+
+codex/field-1217，工作树 /home/u20/.codex/worktrees/field-1217/single-object-tracking，基线 c22a502329e5fbe68dfdefbcae49437839189f0a，结果为本条所在提交。现场为 5e24d55，模型、设备程序、压缩包和输入清单身份沿用上一条。核验五个录屏，并以第一轮候选为离线对照。详见 [录屏复核及改动](../evaluation/rk3588-field-video-20261217.md)。
+
+```bash
+R=/home/u20/single-object-tracking
+A=$R/artifacts/field-1217
+H=$A/followup
+P=$R/artifacts/field-review-20261215
+N=rk3566/nanotrack_v3
+B=/tmp/field1217
+PY=$R/.venvs/rknn-convert/bin/python
+sha256sum -c "$H/videos.sha256"
+sha256sum --quiet -c "$P/host-inputs.sha256"
+"$PY" -B "$H/screen.py"
+python3 -B "$H/inspectlog.py" | tee "$H/inspect.log"
+python3 -B "$H/snip.py"
+"$PY" -B "$H/reviewvideo.py"
+ffmpeg -v error -i "$H/field-review.mp4" -f null -
+# 改动前从 c22a502 构建目录保留旧库和匹配头文件
+cp "$B"/libnanotrack_{debug_telemetry,controller_support,math}.a "$H/old/"
+git archive HEAD "$N/include" | tar -x -C "$H/old"
+# 沿用上一条的 Release 配置
+cmake --build "$B" -j5 >"$H/build-final" 2>&1
+ctest --test-dir "$B" --output-on-failure >"$H/tests-final"
+bash "$A/compile.sh" v3 fresh
+bash "$A/compile.sh" v3confirm ""
+cmp "$A/v3confirm/replay" "$A/v3/replay"
+for V in old v3;do if [ "$V" = old ];then L=$H/old;I=$H/old/$N/include;else L=$B;I=$N/include;fi;g++ -std=c++17 -O2 -I"$I" "$H/testfield.cpp" "$L"/libnanotrack_{controller_support,math}.a -lpthread -o "$H/$V-field" && "$H/$V-field" "$N/config/visible-guarded-tracking.conf" "$H" > "$H/$V.field";head -5 "$H/$V.field";tail -2 "$H/$V.field";done
+python3 -B "$H/bench_cases.py"; for V in old v3; do if [ "$V" = old ]; then L=$H/old;I=$H/old/$N/include;else L=$B;I=$N/include;fi;g++ -std=c++17 -O3 -DNDEBUG -I"$I" "$H/bench_cases.cpp" "$L"/libnanotrack_{controller_support,math}.a -lpthread -o "$H/$V-cost" || exit 1;done;for V in old v3 v3 old;do echo "$V";"$H/$V-cost" "$N/config/visible-guarded-tracking.conf" "$H"|grep '^us ';done|tee "$H/cost.log"
+V=v3
+export BIN="$A/$V/replay" T="$A/$V/standard"; mkdir -p "$T"; printf '%s\n' seq1-edge seq2 seq4 seq5 seq6 seq7 car_001-edge car_004-edge | xargs -P 3 -n 1 python3 -B "$H/ab.py" > "$H/$V.standard" 2>&1; cat "$H/$V.standard"
+export PYTHONPATH="$A"
+"$PY" -B "$A/occ.py" v3 >"$H/v3.occ"
+"$PY" -B "$H/metrics.py" >"$H/metrics.log"
+python3 -B "$H/check.py" >"$H/check.log"
+python3 -B "$H/diff.py" | tee "$H/diff.log"
+python3 -B "$H/bench.py" >"$H/bench.log"
+python3 -B "$H/pipeline.py" >"$H/pipeline.log"
+```
+
+主机 CTest 26/26。16 日 05 #9 恢复片段重建由接受变为拒绝，去掉额外远处候选的 two.cpp 复核结果相同。06 #13 在试用回退后仅下一帧调整推理裁剪。8 段常规及 34 个构造样本非耗时字段一致，十车可见帧 IoU 均值保持 0.788304。控制器 P95 2.139 → 2.176 微秒，耗时范围见复查报告。对照输出在 A/v2，新结果在 A/v3，汇总及慢放在 H。下列 SHA-256 依次记录五段输入、模型、配置、可执行文件、离线关键实验与结果。
+
+```text
+CB4A8EC69CE92016439726F71974D950B61517B2EF795B6FCFED6A8C2539183F  /home/u20/share/20261216_04.mp4
+56E19439CC78EFD05B3E0C7E0DFDE11AC113A5F1F162DB3C6EE47D142F396E39  /home/u20/share/20261216_05.mp4
+45C48AC13395A968297B1438410637EF184035624093C345FF1806747479FDBC  /home/u20/share/20261216_06.mp4
+81F5C005D21F84B79BA4616E50E19AD09BED2ABEF8AAA19C4FC3503774D1CE0A  /home/u20/share/20261217_01.mp4
+21936D312ED8332F8C8C6B7CB974F3F4D920AAA8D9B36C57FEE071E58C35D595  /home/u20/share/20261217_04.mp4
+72ac584b821b2dc96c75a2691190df4052e08d8c54084bb4026fad1534ea0ee1  /home/u20/single-object-tracking/artifacts/rk3588-debug-deploy/nanotrack/head.onnx
+2a14ee5a35a45b4014be530a2a8b331349cfd28c190b716a75a2dcfdf21d996f  /home/u20/single-object-tracking/artifacts/rk3588-debug-deploy/nanotrack/search_backbone.onnx
+3865fdbd43b8df5fd1eee13d884777dd12f2e61e2e00ddab4ad3d1bc388308b0  /home/u20/single-object-tracking/artifacts/rk3588-debug-deploy/nanotrack/template_backbone.onnx
+3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261  /home/u20/single-object-tracking/artifacts/rk3588-debug-deploy/nanotrack/manifest.json
+43b80c6bbc6b3f1cf720f7633fa6dfe4c0a1df3b5e6a6a57cd8709abc25ccba4  /home/u20/single-object-tracking/artifacts/x86-debug-models/detector416/yolov8n-visdrone9-416.onnx
+e7fda96f477aad7e5e6a66b6a802cead17fada744d547f4eac8e7beeffdcec9e  /home/u20/single-object-tracking/artifacts/x86-debug-models/detector416/detector-manifest.json
+41942118d0d70371171f9cf215f5047a6e1ba253f5ae2cd612864085d0617992  /home/u20/single-object-tracking/artifacts/x86-debug-models/detector416/visdrone9.txt
+838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38  rk3566/nanotrack_v3/config/visible-guarded-tracking.conf
+78b79deda8747975f8b389d74e8a1e4e777eff4297e5e392ce11f62db16e4429  /home/u20/single-object-tracking/artifacts/field-1217/v2/replay
+6b47aac73e614a6a75ca748b719e09a1fbb974993cc583cd4499909a307dcfd7  /home/u20/single-object-tracking/artifacts/field-1217/v3/replay
+5f257d7a658c2819d731c2313df100658f16ba131e2ed4d3998bed3f121e2acc  /tmp/field1217/test_adaptive_display_box
+1cfb2b64214056256689c46f6b1c2982f8a00855948433b233740a0c0ce095ea  /tmp/field1217/test_long_term_controller
+531bc7b837e723b57eb86cba6b757383205db33fba4b6218104a1bfda5b69bca  /home/u20/single-object-tracking/artifacts/field-1217/followup/old-field
+6fef54d73b32342502f29177e163f4a0138839a8f867f9eabaf88f8bea6e94e7  /home/u20/single-object-tracking/artifacts/field-1217/followup/old-cost
+586b0763af5e522e475c2674ae05cc7dede44b2c5236dd2f80015bded48cea23  /home/u20/single-object-tracking/artifacts/field-1217/followup/old-two
+b8966fd8442a78391eb10d4ba48af657688cea75c11f49a25504b8e4b9d6ca3f  /home/u20/single-object-tracking/artifacts/field-1217/followup/v3-field
+8826ca4ab248e82c840d3dc6fb954deb917250a98d985f1358e3002ebbbcb0da  /home/u20/single-object-tracking/artifacts/field-1217/followup/v3-cost
+fc363797e02c9f7a0bd7a0498c4de67779942cc24ef8e987ec0eebd283af919d  /home/u20/single-object-tracking/artifacts/field-1217/followup/v3-two
+44b3ad0962196b8a9da2bfe84b2edc83959ed7f484ba0caf2bf1bc859d012913  /home/u20/single-object-tracking/artifacts/field-1217/followup/prior-bench
+8cfae74fecc4713356b915a4f036073dfc5f5b33c00f71b447d316924e784d2a  /home/u20/single-object-tracking/artifacts/field-1217/followup/v3-bench
+eebdf1ff6717c41594cf842784940e28a5eaa0dad9b739f428ff9df5c1a8f8cd  /home/u20/single-object-tracking/artifacts/field-1217/followup/field-review.mp4
+ad2732bd10280662b71b2de7cca17a353c5170279ad7a63b2e250e4a9dd8cd7f  /home/u20/single-object-tracking/artifacts/field-1217/followup/old.field
+a7b69c1eea0198bea987a671053938900b5a7613acd56b1160c2e3fbd1d42e49  /home/u20/single-object-tracking/artifacts/field-1217/followup/v3.field
+d263257368b4cdd9448aae9e155d1eca8bb7b1cd12b7395a9ce4a6130d27c953  /home/u20/single-object-tracking/artifacts/field-1217/followup/visibility.csv
+a02e261a5fc284b9466d59dec0399477db1858cfd0ae6809ab9fa786d9d11ad0  /home/u20/single-object-tracking/artifacts/field-1217/followup/diff.log
+b1491536ebe689b1b059391a7b972dbf6a85946c36147e16f5b47f88e9c3fa6b  /home/u20/single-object-tracking/artifacts/field-1217/followup/bench.log
+5e462cea9690fd489d85b386191e68358273e002628da045f97f22321fced78b  /home/u20/single-object-tracking/artifacts/field-1217/followup/cost.log
+7c5050cfdf748682354a6dffa991da79a5668a23f59bfb59596942db80ef1290  /home/u20/single-object-tracking/artifacts/field-1217/followup/pipeline.log
+```
+
+### Handoff
+
+本次仅修改本分支的显示候选、恢复复核、诊断标志与测试。未合入 main，未交叉编译或部署。五个源录屏是现场旧版输出，未当作原始算法输入。候选表和短片段状态只能近似重建，未证明新裁剪能持续锁住原车。夜间失锁、003/004 及拥挤场景恢复时长仍需复查。下一步在可用时由人工对照同色邻车、连续遮挡、夜间车灯，验证实际控制与耗时。

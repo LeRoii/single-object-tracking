@@ -368,6 +368,20 @@ AdaptiveDisplayBox::select_candidate(
     const float scale = std::max(24.0F,
         std::hypot(clipped.width, clipped.height));
     if (distance > 0.65F * scale) continue;
+    // A wide car in the next lane can pass the diagonal distance gate
+    // even when the boxes barely intersect vertically. Require a shared
+    // footprint with the tracker or its previously verified envelope.
+    const auto shares_axis = [](float center, float extent, float other, float size) {
+      return std::fabs(center - other) <=
+          0.5F * (extent + size) - 0.25F * std::min(extent, size);
+    };
+    const auto overlaps = [&](const BBox& prior) {
+      return shares_axis(center_x(prior), prior.width, center_x(clipped), clipped.width) &&
+             shares_axis(center_y(prior), prior.height, center_y(clipped), clipped.height);
+    };
+    if (*class_id == 2 && config_.guarded_visual_tracking_enabled &&
+        config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+        !overlaps(tracking_bbox) && !overlaps(expected)) continue;
     const float score = 0.50F * (1.0F - distance / scale) +
                         0.30F * intersection_over_union(expected, padded(clipped, class_id)) +
                         0.20F * candidate.confidence;

@@ -98,6 +98,7 @@ struct SearchPlan {
   std::optional<RecoveryCandidateKey> recovery_probe;
   bool recovery_motion_audit = false;
   bool recovery_probe_shape_held = false;
+  bool rollback_recent_probe = false;
   bool recovery_paired_tracker_probe = false;
   // Negative evidence only, supplied for a reused Recent/Safe response.
   bool unknown_appearance_mismatch = false;
@@ -674,6 +675,7 @@ class LongTermController {
   bool recovery_probation_ = false;
   bool rollback_pending_ = false;
   bool resume_search_after_rollback_ = false;
+  std::optional<BBox> rollback_recent_crop_;
   bool recovery_conflict_seen_ = false;
   bool conflict_detector_refresh_sent_ = false;
   int probation_reliable_frames_ = 0;
