@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T19:02:25+08:00 · 三类骑行者的真实运行时逻辑和旧类兼容回归
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `cf03c334acbca1a4797db20ae82cdbf62081cad7`。本条提交用 `git log -1 --format=%H -S '三类骑行者的真实运行时逻辑和旧类兼容回归' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 在 `test_long_term_runtime` 复用正常初始化、疑似复核路径，单测使用模拟观测。确认门槛等值时保留 UNKNOWN，单一可靠骑行者整体框可初始化，重叠且分数 >0.50 的人体即使没到自己的确认门槛也阻止换框。仅有检测未获得跟踪验证时不得授权控制或报重捕。相同的 ID 1 在三类中可参与两次新鲜复核，在旧九类中保持自行车的原语义。
+- `cmake -S rk3566/nanotrack_v3 -B $A/host-road3-rider -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-Werror=switch -DENABLE_RKNN_RUNTIME=OFF -DBUILD_TESTING=ON -DBUILD_A8_ADAPTER_TESTS=ON -DA8_SDK_INCLUDE_DIR=/home/u20/.codex/worktrees/rk3588-a8-cross-compile/single-object-tracking/artifacts/direction-debug-20261119 -DRKNN_INCLUDE_DIR=/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122`，先构建并单测 `test_long_term_runtime`，再 `cmake --build "$A/host-road3-rider" -j2`、`ctest --test-dir "$A/host-road3-rider" --output-on-failure`，x86 Debug 34/34。`A/host-road3-rider/test_long_term_runtime`（`4b055cce91e43a9b54877d8636a58588ff642ba435f6f5c123e04d4022161a51`）、`full-ctest.log`（`b6d08d0ab3acbfc075937b6a009ebb1b06b2a5ab89a7a808bb3d5708ae65d083`）。
+- 11s 精调同一 `epoch85.pt`，按文档“第二阶段精调、导出与复算”`road3.export --side 512 --count 64`、`road3.decoder --samples 64`，`A/onnx/yolo11s_refine-512/detector.onnx` SHA-256 `5085528cb05a7b53ae23bf1821aab84bba18c0c8559c45fb4f0d019d9c67e995`。PT 对 ONNX 匹配 618/618。`road3.predict` 和 `road3.evaluate` 在未遮罩自动 proxy 上的 `A/predictions/yolo11s_refine-512-plain-v2.json`（`8d27b9a763e82735e2c0f3f073974c05aa5cd72bf549126b325baf71a67347a9`）显示召回 67.02/70.14/80.33%，重点尺寸 88.08/82.10/84.00%，模拟点选正确/错误采用 838/92。与精调 640 的 836/100 相比错误较少，仍高于旧 ONNX 合类的 496/67。
+
+### Handoff
+
+单测仅验证实现，无法证明真实骑行者识别、点选或重捕。继续核对 512、轻量候选与量化，默认门槛和公共契约保持不变。
+
 ## 2026-12-18T18:55:21+08:00 · 区分起框替换、类别确立和后续异步检测负担
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

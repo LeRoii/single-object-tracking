@@ -1336,6 +1336,52 @@ void test_detector_aligned_initialization(const nanotrack::ImageView& image) {
               "clicked detector selection cannot hide same-class ambiguity");
 }
 
+void test_road3_rider_initialization(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox click{43, 33, 10, 10};
+  const BBox rider{40, 30, 20, 20};
+  ControllerConfig config;
+  config.detector_vocabulary = DetectorVocabulary::kRoad3;
+  config.detector_aligned_initialization_enabled = true;
+  TargetClassRuntimeConfig classes;
+  classes.class_count = 3;
+  auto& profile = classes.match_config.detector_profile;
+  profile.vocabulary = config.detector_vocabulary;
+  profile.initialization = {{.80F, .65F, .50F}};
+  profile.validate();
+  FakeTracker tracker;
+  FakeDetector detector;
+  detector.enabled = true;
+  DetectorBatch batch;
+  batch.candidates = {{rider, .65F, 1}};
+  detector.blocking_batch = batch;
+  LongTermRuntime runtime(config, tracker, detector, classes);
+  const auto weak = runtime.initialize(image, click, 0, 0);
+  expect_true(weak.target_class.status == TargetClassStatus::kUnknown &&
+                  !weak.detector_aligned_seed && same_bbox(tracker.committed_bbox, click),
+              "rider exactly at its confirmation threshold keeps the click and stays unknown");
+
+  // The person cannot establish its class at .60. It still occupies the
+  // click, even though the rider also exceeds its own confirmation floor.
+  detector.blocking_batch->candidates = {{rider, .75F, 1}, {click, .60F, 0}};
+  const auto overlap = runtime.initialize(image, click, 1, 40);
+  expect_true(overlap.target_class.target_class_id == 1 &&
+                  overlap.tracker_seed_reason == "AMBIGUOUS_CLICK_INSTANCES" &&
+                  !overlap.detector_aligned_seed && same_bbox(tracker.committed_bbox, click),
+              "class-specific thresholds cannot hide an overlapping person at a rider click");
+
+  detector.blocking_batch->candidates.resize(1);
+  const auto unique = runtime.initialize(image, click, 2, 80);
+  expect_true(unique.target_class.target_class_id == 1 && unique.detector_aligned_seed &&
+                  same_bbox(tracker.committed_bbox, rider),
+              "a unique rider seeds NanoTrack with the whole rider box");
+  tracker.emit_reliable = false;
+  const auto unverified = runtime.process_frame(image, 3, 120);
+  expect_true(unverified.initialization_seed_unverified && !unverified.output.control_valid &&
+                  !unverified.output.motion_control_authorized && !unverified.output.reacquired,
+              "an unverified rider seed cannot authorize control or count as recovery");
+}
+
 void test_continuous_instance_guide(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const BBox target{40,30,20,20};
@@ -3027,12 +3073,26 @@ void test_edge_support_is_current_unique_and_bounded() {
 
 void test_display_refresh_counts_on_suspicion_entry() {
   using namespace nanotrack;
-  for (int variant=0;variant<3;++variant) {
-    const bool enabled = variant!=0;
-    const bool initially_normal = variant==2;
+  struct Case {
+    DetectorVocabulary vocabulary;
+    int id;
+    bool enabled;
+    bool initially_normal;
+    bool participates;
+  };
+  const auto legacy = DetectorVocabulary::kLegacy;
+  const auto road3 = DetectorVocabulary::kRoad3;
+  for (const auto scenario : {Case{legacy, 2, false, false, false},
+                              Case{legacy, 2, true, false, true},
+                              Case{legacy, 2, true, true, true},
+                              Case{legacy, 1, true, false, false},
+                              Case{road3, 1, true, false, true},
+                              Case{road3, 1, true, true, true}}) {
+    const bool initially_normal = scenario.initially_normal;
     ControllerConfig config;
+    config.detector_vocabulary = scenario.vocabulary;
     config.recognized_suspect_min_failed_metrics = 1;
-    config.suspected_detector_guard_enabled = enabled;
+    config.suspected_detector_guard_enabled = scenario.enabled;
     config.suspected_detector_guard_required_hits = 2;
     config.reliable_psr = 5.0F;
     config.reliable_peak_margin = .04F;
@@ -3045,7 +3105,11 @@ void test_display_refresh_counts_on_suspicion_entry() {
     tracker.emit_recent_safe_roles = true;
     FakeDetector detector;
     detector.enabled = true;
-    LongTermRuntime runtime(config,tracker,detector,{2,9,{}});
+    TargetClassRuntimeConfig classes;
+    classes.class_count = scenario.vocabulary == road3 ? 3 : 9;
+    classes.requested_class_id = scenario.id;
+    classes.match_config.detector_profile.vocabulary = scenario.vocabulary;
+    LongTermRuntime runtime(config, tracker, detector, classes);
     std::vector<std::uint8_t> pixels(200*120*3,200);
     const ImageView image{pixels.data(),200,120,200*3,3};
     runtime.initialize(image,{40,30,20,20},0,0);
@@ -3063,16 +3127,16 @@ void test_display_refresh_counts_on_suspicion_entry() {
     first.source_frame_id=4;
     first.source_timestamp_ms=160;
     first.purpose=DetectorRequestPurpose::kDisplayRefresh;
-    first.candidates={{{40,30,20,20},.9F,2}};
+    first.candidates={{{40,30,20,20},.9F,scenario.id}};
     detector.ready=false;
     detector.next_batch=first;
     const auto entry=runtime.process_frame(image,5,200);
     expect_true(entry.output.tracking_phase==(initially_normal?TrackingPhase::kTracking:TrackingPhase::kSuspected) &&
                     !entry.suspected_detector_guard_applied && entry.output.accepted==initially_normal,
                 "one refresh on entry cannot rescue a suspected observation");
-    expect_true(entry.guard_reused_display==enabled &&
-                    entry.suspected_detector_guard_hits==static_cast<int>(enabled),
-                "entry-frame refresh contributes exactly one hit only when enabled");
+    expect_true(entry.guard_reused_display == scenario.participates &&
+                    entry.suspected_detector_guard_hits == static_cast<int>(scenario.participates),
+                "entry refresh counts for a Road3 rider and never for legacy bicycle ID 1");
     auto second=first;
     second.source_frame_id=5;
     second.source_timestamp_ms=200;
@@ -3080,8 +3144,8 @@ void test_display_refresh_counts_on_suspicion_entry() {
     detector.ready=false;
     detector.next_batch=second;
     const auto confirmed=runtime.process_frame(image,6,240);
-    expect_true(confirmed.suspected_detector_guard_applied==(enabled && !initially_normal) &&
-                    confirmed.output.accepted==(enabled && !initially_normal),
+    expect_true(confirmed.suspected_detector_guard_applied==(scenario.participates && !initially_normal) &&
+                    confirmed.output.accepted==(scenario.participates && !initially_normal),
                 "two fresh hits confirm on suspicion; normal-frame counts cannot carry into a new suspicion");
   }
 }
@@ -4895,6 +4959,7 @@ int main() {
   test_tracking_size_detector_evidence(image);
   test_position_verified_detector_scale(image);
   test_detector_aligned_initialization(image);
+  test_road3_rider_initialization(image);
   test_continuous_instance_guide(image);
   test_detector_full_object_crop(image);
   test_suspected_detector_crop(image);
