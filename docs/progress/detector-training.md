@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T15:38:25+08:00 · 11s 512 量化与十车起框尺寸诊断
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `ff58cd10544ba26cd028a48d0fb879b12d3a34be`。本条提交用 `git log -1 --format=%H -S '11s 512 量化与十车起框尺寸诊断' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 沿用 640 版本的 `road3.convert` 参数，输入改为 `A/onnx/yolo11s_screen_r1-512`，输出改为 `A/rknn/yolo11s_screen_r1-512-{fp16,int8}`。`road3.stage` 到 `A/staged` 下同名目录，`detector-rk3588-{fp16,int8}.rknn` SHA-256 分别为 `3a28923c068919f328426163bf2d0d32349206b1afa72ceb710211468e43c0fb`、`d1381b57f173c5760e21b33680469e7e87f8f6734f4c88ad3ad61006acef6191`，`detector-manifest.json` 为 `165aeaceceb566bd953e47271966a9c000095003e02723e7f89334e64898ac26`、`e73a65932f7ac9cbebad70366e9b62445cf0afef616fe05f6faeb79635459f92`，`road3.txt` 均为 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。SHA256SUMS 与解析通过，模拟 SDK 各 8 项通过。
+- `A/predictions/yolo11s_screen_r1-512-int8-plain-sim-v2.json` SHA-256 `fd2f02371eec96c61afd6bfbe2262dc46b7a7a7bc6a4658faa1dc1f04d560d82`。480 未遮罩 ROI 的 INT8 召回 61.07/64.53/75.79%，优先尺寸 86.46/84.72/79.76%，相对同源 FP16 最大下降 0.81 个百分点。点选代理正确 821、错误 99，人的全尺寸召回增益及误点选不达目标。未改门槛。
+- `road3.replay --camera-off --delay 1 --center128` 和 `--center64`，十车均按首帧中心。旧、8n、11n、11s 640、11s 512 顺序，128 起框采用 0/0/0/0/0，64 为 7/10/10/9/10，后者全可见帧平均 IoU 0.7522/0.8348/0.8123/0.8146/0.8380。128 组同输入位置查固定裁剪 ONNX 记录，所有分数 >0.5 且覆盖点击位置的车辆候选与初框的 IoU 最大约 0.129，低于 0.20。保持生产逻辑。首帧日志仍为输入框，十车首帧均计入低 IoU。实测框起跟时总检测调用（含初始化）分别 360/500/523/440/519，需同时关注每次耗时及每帧平均负担。
+- `A/closed-loop-screen5.sha256` SHA-256 `1601d6079873332a5d912f3e1a48398e81501bce848ad70e26f0af767fa07136`。5 个 ONNX 版本 × 5 种设置的 `--check-only` 逐项通过，`vehicle.score(..., check_only=True)` 重算固定 ROI 命中 2,447/2,466/2,464/2,464/2,463，共 2,491 个实测框。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 166 passed / 1 skipped。
+
+### Handoff
+
+仅说明当前 1080p 十车场景，不能把起框现象外推到 4K 或人和骑行者。后续在主机检查量化检测器对闭环的影响，保持公共契约。
+
 ## 2026-12-18T15:11:12+08:00 · 训练及复核源图互斥与量化像素重验
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

@@ -164,7 +164,7 @@ def summarize(frames):
                 returns=returns)
 
 
-def score(root, output):
+def score(root, output, check_only=False):
     from .evaluate import aligned
     identity = verify(root)
     records = list(rows(root/"vehicle.jsonl"))
@@ -178,7 +178,11 @@ def score(root, output):
             raise ValueError("detector input order changed")
         frames.append(frame_result(r, prediction["raw"], meta["legacy"]))
     targets = {name: summarize([r for r in frames if r["target"] == name]) for name in TARGETS}
-    write_rows(output/"detections.jsonl", frames)
+    if check_only:
+        if list(rows(output/"detections.jsonl")) != frames:
+            raise ValueError("changed per-frame vehicle results")
+    else:
+        write_rows(output/"detections.jsonl", frames)
     measured = sum(t["measured"] for t in targets.values())
     hits = sum(t["hits"] for t in targets.values())
     returns = [r for t in targets.values() for r in t["returns"]]
@@ -189,6 +193,10 @@ def score(root, output):
                   returns=len(returns), immediate=sum(r["delay"] == 0 for r in returns),
                   detections_sha256=digest(output/"detections.jsonl"),
                   scope="vehicle detector, held previous measured ROI, no tracking, identity or FP gate")
+    if check_only:
+        if json.loads((output/"report.json").read_text()) != report:
+            raise ValueError("changed vehicle report")
+        return report
     dump(output/"report.json", report)
     print("vehicle", hits, measured, report["top_score_hits"], report["immediate"], len(returns),
           digest(output/"report.json"))

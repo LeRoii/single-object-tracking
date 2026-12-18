@@ -522,3 +522,21 @@ done
 使用上面的 `data-v1`、`data-v2`、`unmasked`、`review-v1` 和 `ptq-v2` 目录约定。复查每个训练样本的图像和标签校验值，确认两阶段训练前缀和代理验证的对应关系，核对困难样本、辅助权重、父视频划分。按图像实际路径再次求父组，检查原始文件的 SHA-256 是否跨集重复，统计单组最大占比以及同一 MOT 序列、类别、轨迹作裁剪锚点的最大次数。原始文件哈希按路径排序后以 `sha256␠␠绝对路径换行` 形式合并再哈希，避免在 Git 保存数千条地址。不同文件编码或相近场景不能由这些检查彻底排除。重复出现在同一帧的次要目标不受锚点采样次数约束。
 
 对 PTQ 重新运行固定种子抽样，对应 1,000 个未遮罩原始裁剪，逐像素比对 512 和 640 PNG。量化校准只使用训练集。独立标定和冻结集的类别及尺寸统计均来自评审前建议，实际人工复核进度和锁定真值另记于 `review` 字段。复核状态变更后使用新的输出文件。
+
+### 点选尺寸压力对照及已有结果重算
+
+沿用 `road3_camera_off`，把 `--center128` 改为 `--center64`，将对应输出和基准路径中的 `center-` 都换成 `half-`。64 仅代表 128 像素在 4K 与 1080p 等比例缩放后的几何尺寸，416 裁剪和网络输入均不变。目标中心来自首帧实测框，未模拟手动点选误差。此处不将 64 或 128 用作训练、阈值或线上起框建议。
+
+```bash
+road3_camera_off --center64 --bundle "$A/staged/legacy" --onnx "$OLD" \
+  --out "$A/closed-loop/half-legacy-d1"
+for TAG in yolov8n_screen-640 yolo11n_screen-640 yolo11s_screen_r1-640 yolo11s_screen_r1-512
+do
+  road3_camera_off --center64 --bundle "$A/staged/$TAG-fp16" --onnx "$A/onnx/$TAG/detector.onnx" \
+    --baseline "$A/closed-loop/half-legacy-d1/report.json" --out "$A/closed-loop/half-$TAG-d1"
+done
+```
+
+在原 `road3.replay` 参数后添加 `--check-only`，会复查当前输入、命令、所有输出哈希、延迟、现存逐帧记录、原始评估报告和每项目标统计，任何变化均报错。此模式不执行推理或修改文件。静态十车记录可用 `road3.vehicle.score(root, output, check_only=True)` 从原始检测重算。
+
+起框诊断里，`make_initial_log_row` 保存的是输入框，检测框采用情况以单列的 `HOST_INIT` 为准。控制器从第二帧才有常规跟踪结果。全序列统计保留第 0 帧，因此 64 及 128 的首帧都会拉低 IoU 和全量通过率。另看第 1–270 帧，避免初框本身导致低 IoU 的误读。

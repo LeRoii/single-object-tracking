@@ -9,13 +9,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from road3.replay import LEGACY_ONNX, SCOPE, TARGETS, compare, score, overview, initial_box
 
 
-def test_centered_128_is_an_explicit_alternative_to_the_measured_box():
+def test_centered_squares_are_explicit_alternatives_to_the_measured_box():
     box = [110.25, 160, 150, 200]
-    assert initial_box(box, False) == [110.25, 160, 39.75, 40]
-    assert initial_box(box, True) == [66, 116, 128, 128]
-    assert initial_box([0, 1050, 30, 1080], True) == [0, 952, 128, 128]
+    assert initial_box(box, None) == [110.25, 160, 39.75, 40]
+    assert initial_box(box, 128) == [66, 116, 128, 128]
+    assert initial_box(box, 64) == [98, 148, 64, 64]
+    assert initial_box([0, 1050, 30, 1080], 128) == [0, 952, 128, 128]
+    with pytest.raises(ValueError, match="unsupported"):
+        initial_box(box, 63)
     with pytest.raises(ValueError, match="first frame"):
-        initial_box([0, 0, 30, 1920], True)
+        initial_box([0, 0, 30, 1920], 64)
 
 
 def sequence():

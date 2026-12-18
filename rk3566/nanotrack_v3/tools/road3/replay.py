@@ -25,15 +25,17 @@ BRIDGE = "12180fa3940e1de6efbb4f5d697754f9f446e31d3130327584055c6d73fe7f13"
 SCOPE = "occ_video_1 host ONNX Runtime closed loop with fixed return delay, host only"
 
 
-def initial_box(box, center128):
+def initial_box(box, side):
     x, y, r, b = box
     if not (0 <= x < r <= 1920 and 0 <= y < b <= 1080):
         raise ValueError("invalid first frame truth")
-    if not center128:
+    if side is None:
         return [x, y, r-x, b-y]
+    if side not in (64, 128):
+        raise ValueError("unsupported initial box size")
     cx, cy = center(box)
-    return [min(max(0, round(cx)-64), 1920-128),
-            min(max(0, round(cy)-64), 1080-128), 128, 128]
+    return [min(max(0, round(cx)-side//2), 1920-side),
+            min(max(0, round(cy)-side//2), 1080-side), side, side]
 
 
 def inputs(a):
@@ -48,7 +50,7 @@ def inputs(a):
                 evaluator=digest(EVALUATOR), overlay=OVERLAY, binary=digest(a.binary),
                 backend="onnxruntime_cpu", version=ort.__version__, delay=a.delay,
                 camera="off" if a.camera_off else "phase",
-                initialization=("frame zero center 128px, automatic class" if a.center128
+                initialization=(f"frame zero center {a.click}px, automatic class" if a.click
                                 else "frame zero measured box, automatic class"))
 
 
@@ -117,19 +119,21 @@ def overview(items):
                 evaluator_pass=sum(v["verdict"] == "PASS" for v in items.values()),
                 failures=dict(Counter(k for v in items.values() for k in v["failed_checks"])))
 
-def run_one(a, ev, name, labels, manifest, env):
+def run_one(a, ev, name, labels, manifest, env, verify=False):
     contract = ev.load_contract(a.root, name, VERSION)
     trace = list(trajectory(name, ev.load_truth(contract)))
-    seed = initial_box(trace[0]["truth"], a.center128)
+    seed = initial_box(trace[0]["truth"], a.click)
     out = a.out/name
-    out.mkdir()
+    if not verify:
+        out.mkdir()
     log = out/"frames.csv"
     cmd = [str(q) for q in (a.binary, a.tracker, a.controller, a.onnx, manifest,
                             labels, a.root/"1.mp4", *seed, a.delay, log)]
     if a.camera_off:
         cmd.append("--camera-off")
-    with (out/"stdout.log").open("x") as stdout, (out/"stderr.log").open("x") as stderr:
-        subprocess.run(cmd, stdout=stdout, stderr=stderr, timeout=900, check=True, env=env)
+    if not verify:
+        with (out/"stdout.log").open("x") as stdout, (out/"stderr.log").open("x") as stderr:
+            subprocess.run(cmd, stdout=stdout, stderr=stderr, timeout=900, check=True, env=env)
     lines = (out/"stdout.log").read_text().splitlines()
     init = fields("INIT "+single(lines, "HOST_INIT"))
     end = {k: int(v) for k, v in fields("END "+single(lines, "HOST_END")).items()}
@@ -146,12 +150,20 @@ def run_one(a, ev, name, labels, manifest, env):
         if src and int(frame["frame_id"])-int(src) != a.delay:
             raise ValueError("wrong returned frame")
     checks = ev.evaluate(contract, rows, "full")
-    dump(out/"evaluator.json", checks)
+    if verify:
+        if json.loads((out/"evaluator.json").read_text()) != json.loads(json.dumps(checks)):
+            raise ValueError("evaluator result changed")
+    else:
+        dump(out/"evaluator.json", checks)
     result.update(init=init, seed=seed, initial_class=frame_rows[0]["target_class_id"],
                   truth=contract["identity"]["hashes"], end=end, command=cmd,
                   verdict=checks["verdict"], evaluator_reacquisition=checks["reacquisition"],
                   failed_checks=[k for k, v in checks["gates"].items() if not v["passed"]],
-                  files={p.name: digest(p) for p in sorted(out.iterdir())})
+                  files={p: digest(out/p) for p in ("stdout.log", "stderr.log", "frames.csv", "evaluator.json")})
+    if verify:
+        if json.loads((out/"result.json").read_text()) != result:
+            raise ValueError(f"changed replay result for {name}")
+        return result
     dump(out/"result.json", result)
     print(name, result["verdict"], round(result["visible_iou"], 4), len(result["below_045"]),
           len(result["hidden_observations"]), [event["frame"] for event in result["reacquired"]],
@@ -177,7 +189,7 @@ def compare(before, new):
     return differences
 
 
-def main(a):
+def main(a, verify=False):
     ev = evaluator()
     if digest(ev.FULL_OBJECT_OVERLAY_PATH) != OVERLAY:
         raise ValueError("wrong full object revision")
@@ -196,14 +208,18 @@ def main(a):
                 raise ValueError("changed baseline outputs")
     if sys.version_info[:2] != (3, 10):
         raise ValueError("use the Python 3.10 bridge environment")
-    a.out.mkdir(parents=True, exist_ok=False)
     manifest = a.out/"host-manifest.json"
-    dump(manifest, data)
+    if verify:
+        if json.loads(manifest.read_text()) != data:
+            raise ValueError("changed replay manifest")
+    else:
+        a.out.mkdir(parents=True, exist_ok=False)
+        dump(manifest, data)
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=str(Path(sys.prefix)/"lib/python3.10/site-packages"),
                OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
                OPENBLAS_NUM_THREADS="1")
-    results = {key: run_one(a, ev, key, labels, manifest, env) for key in TARGETS}
+    results = {key: run_one(a, ev, key, labels, manifest, env, verify) for key in TARGETS}
     if (inputs(a) != identity or digest(a.onnx) != data["artifact"]["sha256"]
             or host_manifest(a.bundle, a.onnx, not a.baseline)[1] != bundle):
         raise ValueError("input identity changed during replay")
@@ -212,6 +228,10 @@ def main(a):
                   reference=bundle, summary=overview(results))
     if legacy:
         report.update(baseline_sha256=digest(a.baseline), differences=compare(legacy, report))
+    if verify:
+        if json.loads((a.out/"report.json").read_text()) != report:
+            raise ValueError("changed replay report")
+        return report
     dump(a.out/"report.json", report)
     print(report["summary"], digest(a.out/"report.json"))
 
@@ -223,6 +243,10 @@ if __name__ == "__main__":
     p.add_argument("--baseline", type=Path, help="required for every three-class run")
     p.add_argument("--delay", type=int, choices=(1, 2), required=True)
     p.add_argument("--camera-off", action="store_true", help="omit camera motion, as in the A8 reference")
-    p.add_argument("--center128", action="store_true",
-                   help="stress test a 128px square at the rounded first-frame target center")
-    main(p.parse_args())
+    p.add_argument("--check-only", action="store_true", help="verify and rescore a saved run without writing")
+    clicks = p.add_mutually_exclusive_group()
+    for size in (64, 128):
+        clicks.add_argument(f"--center{size}", action="store_const", dest="click", const=size,
+                            help=f"place a {size}px square at the rounded first-frame target center")
+    args = p.parse_args()
+    main(args, verify=args.check_only)
