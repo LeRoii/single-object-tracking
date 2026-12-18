@@ -132,7 +132,8 @@ TAG=yolov8n_screen-640
 PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.convert --source "$A/onnx/$TAG" --dataset "$A/data-v1" --out "$A/rknn/$TAG-fp16" --simulate 480 --source-commit 862e410b3a9a0aa05755eb9362bfcbe33d5caaa8 --training-commit c98397a6a7df523158ca5f639dd20e736aa74343
 "$A/host-debug/test_detector_profile" "$A/rknn/$TAG-fp16/detector-manifest.json"
 "$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/predictions/legacy-proxy" --candidate "$A/predictions/$TAG" --out "$A/predictions/$TAG-metrics.json"
-"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/predictions/legacy-proxy" --candidate "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-fp16-metrics.json"
+# 先按后文 road3.baseline 生成同后端旧模型参考，再执行模拟对照。
+"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/rknn/legacy-rebuilt/simulator" --candidate "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-fp16-sim-v2.json"
 "$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/predictions/legacy-unmasked" --candidate "$A/predictions/$TAG-unmasked" --out "$A/predictions/$TAG-unmasked-metrics.json"
 ```
 
@@ -144,7 +145,7 @@ PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.co
 
 - 只在锁定的 `calibration` 上搜索。候选阈值在 0.08–0.50 之间搜索。初始化确认阈值分别以 0.05 为步长在 0.50–0.90 之间扫描，要求正确采用数至少为 1 且不低于基线，误选总数不能增加，满足条件后优先正确采用数、较少误选、较低门槛。无可行点报错。静态数据不给出重捕阈值。
 - `detected_clicks` 是目标已正确检出时的初始化结果。`wrong_click_details` 按顺序区分另一已标目标、类别错误、IoU 不足。忽略区缺少目标真值，最后两项可能包含其他未标对象。候选 ROI 固定，未模拟点击移动引发的重新裁图、时序和跟踪结果。
-- 首批 v2 输出使用上节同样的 `road3.evaluate` 参数，分别替换输出路径为 `$A/predictions/yolov8n_screen-640-official-{new,fp16,plain}-v2.json`。new 对应自动验证 ONNX，fp16 对应内存模拟，plain 对应未遮罩 ONNX，三个都是研发对照。
+- 首批 v2 输出中的 `$A/predictions/yolov8n_screen-640-official-{new,fp16,plain}-v2.json` 保留历史。new 对应自动验证 ONNX，plain 对应未遮罩 ONNX，fp16 早期使用不同后端，仅记录诊断，不进入正式比较。新命令统一用 `legacy-rebuilt` 做模拟参考，代码拒绝混用后端。
 
 ## 仅用训练分区二次挖掘
 
@@ -385,3 +386,38 @@ TAG=yolov8n_screen-640
 ```
 
 `at_default` 按父视频给出实例数及同类匹配数，逐一移除一个包含该类真值的父视频，按剩余实例数重算新旧召回差值。只有单个来源时返回空范围。这个变化范围反映样本集中程度，不能解释为置信区间。相同协议可用于新候选，严禁作为人工标定集或冻结集。
+
+## 人工锁定后的配对流程
+
+只有经复核人逐张确认并分别锁定的 300/600 张才用于本节。每次加载均重算类别数量、场景覆盖、审核历史与真值哈希，冻结评分前检查父视频、原始帧和图像 SHA-256 互斥，强制重读单独的标定原始预测、锁定标签并重放整个标定报告。同模型、同后端、同协议、同阈值才能继续。保存标定原始目录，不要在中间移动它。模拟与 ONNX 分开出报告，量化和 FP16 配对使用相同阈值。失败时不回退到自动标签。
+
+```bash
+TAG=yolo11s_screen_r1-640
+D="$A/review-metrics/$TAG"
+mkdir -p "$D"
+for SPLIT in calibration frozen
+do
+  "$P" -m road3.predict --root "$A/review-v1" --split "$SPLIT" --legacy \
+    --model "$OLD" --out "$D/old-$SPLIT"
+  "$P" -m road3.predict --root "$A/review-v1" --split "$SPLIT" \
+    --model "$A/onnx/$TAG/detector.onnx" --out "$D/new-$SPLIT"
+done
+"$P" -m road3.evaluate --root "$A/review-v1" --split calibration \
+  --legacy "$D/old-calibration" --candidate "$D/new-calibration" --out "$D/calibration.json"
+"$P" -m road3.evaluate --root "$A/review-v1" --split frozen \
+  --legacy "$D/old-frozen" --candidate "$D/new-frozen" \
+  --operating-point "$D/calibration.json" --out "$D/frozen.json"
+```
+
+Toolkit2 需对 `road3.baseline` 与两次 `road3.convert` 各使用独立新输出目录，加入 `--review "$A/review-v1" --probe "$PROBE"`。对应目录设为 `B0`、`B8`、`BF`，分别为重建旧模型、候选 INT8、候选 FP16。不能复用不同模型哈希的标定报告。另一次转换的模型须重新记录身份。
+
+```bash
+"$P" -m road3.evaluate --root "$A/review-v1" --split calibration \
+  --legacy "$B0/calibration" --candidate "$B8/calibration" --floating "$BF/calibration" \
+  --out "$D/sim-calibration.json"
+"$P" -m road3.evaluate --root "$A/review-v1" --split frozen \
+  --legacy "$B0/frozen" --candidate "$B8/frozen" --floating "$BF/frozen" \
+  --operating-point "$D/sim-calibration.json" --out "$D/sim-frozen.json"
+```
+
+评测报告只描述训练期单帧能力。若无可行标定点，先查看标注一致性与模型失败案例，不在冻结集上继续调参。带实测阈值的包须另行协调验证，当前独立 Debug 均保留默认值。

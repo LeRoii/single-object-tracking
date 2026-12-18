@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .evaluate import aligned, truth
+from .evaluate import aligned, check_pair, truth
 from .io_utils import digest, dump
 from .metrics import evaluate
 
@@ -60,8 +60,7 @@ def run(a):
     records, index, checksum = truth(a.root, "proxy")
     base, old = aligned(records, index, a.legacy, "proxy")
     new, candidate = aligned(records, index, a.candidate, "proxy")
-    if not old["legacy"] or candidate["legacy"] or old["backend"] != candidate["backend"]:
-        raise ValueError("expected a same-backend legacy/candidate pair")
+    check_pair(old, candidate)
     report = json.loads(a.report.read_text())
     if (report.get("protocol") != "road3_v2" or report["split"] != "proxy"
             or report["truth_sha256"] != checksum or report["baseline"]["identity"] != old

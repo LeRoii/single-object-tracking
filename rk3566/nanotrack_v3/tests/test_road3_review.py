@@ -68,6 +68,12 @@ def test_lock_and_detect_tampering(tmp_path, monkeypatch):
     record_review(tmp_path, item, dict(good, revision=1, boxes=boxes))
     freeze(tmp_path, "calibration")
     assert locked(tmp_path, "calibration")[0][0]["boxes"] == boxes
+    manifest = tmp_path/"locked-calibration/manifest.json"
+    info = json.loads(manifest.read_text())
+    manifest.write_text(json.dumps(dict(info, classes={"0": 200})))
+    with pytest.raises(ValueError, match="coverage mismatch"):
+        locked(tmp_path, "calibration")
+    manifest.write_text(json.dumps(info))
     with pytest.raises(ValueError, match="locked"):
         record_review(tmp_path, item, good)
     (tmp_path/"locked-calibration/truth.jsonl").write_text("[]")

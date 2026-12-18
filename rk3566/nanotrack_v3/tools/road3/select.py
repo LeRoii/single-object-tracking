@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import CLASSES
+from . import CLASSES, LEGACY_ONNX
 from .checkpoint import finished
 from .evaluate import aligned, truth
 from .inference import postprocess, preprocess
@@ -14,7 +14,6 @@ from .metrics import compare, evaluate
 
 
 PROTOCOL = "road3_proxy_selection_v1"
-LEGACY_ONNX = "b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8"
 
 
 def proxy(root, plain):

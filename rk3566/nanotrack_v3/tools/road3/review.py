@@ -52,7 +52,8 @@ def validate_review(record):
         raise ValueError("invalid status")
     if not isinstance(record.get("reviewer"), str) or not 1 <= len(record["reviewer"].strip()) <= 80:
         raise ValueError("reviewer required")
-    if not isinstance(record.get("flags"), list) or any(f not in FLAGS for f in record["flags"]):
+    if (not isinstance(record.get("flags"), list) or any(f not in FLAGS for f in record["flags"])
+            or len(set(record["flags"])) != len(record["flags"])):
         raise ValueError("unknown scene flag")
     validate_boxes(record.get("boxes"))
     validate_boxes(record.get("ignore"), True)
@@ -93,18 +94,23 @@ def record_review(root, item, data):
     return new
 
 
-def freeze(root, split):
-    values, sha = read_index(root, split, images=True)
-    reviews = [latest(root, v) for v in values]
-    missing = [v["id"] for v, r in zip(values, reviews) if not r or r["status"] != "reviewed"]
-    if missing:
-        raise ValueError(f"{len(missing)} not confirmed by a human, first {missing[0]}")
+def coverage(reviews, split):
     counts = Counter(t[0] for r in reviews for t in r["boxes"])
     flags = Counter(f for r in reviews for f in r["flags"])
     if min(counts[c] for c in range(3)) < (100 if split == "frozen" else 1):
         raise ValueError("insufficient per-class human labels")
     if split == "frozen" and set(FLAGS)-flags.keys():
         raise ValueError(f"missing scene coverage {sorted(set(FLAGS)-flags.keys())}")
+    return {str(k): n for k, n in counts.items()}, dict(flags)
+
+
+def freeze(root, split):
+    values, sha = read_index(root, split, images=True)
+    reviews = [latest(root, v) for v in values]
+    missing = [v["id"] for v, r in zip(values, reviews) if not r or r["status"] != "reviewed"]
+    if missing:
+        raise ValueError(f"{len(missing)} not confirmed by a human, first {missing[0]}")
+    counts, flags = coverage(reviews, split)
     folder = root/f"locked-{split}"
     folder.mkdir(exist_ok=False)
     write_rows(folder/"truth.jsonl", reviews)
@@ -131,6 +137,8 @@ def locked(root, split):
     for item, value in zip(items, values):
         if latest(root, item) != value or value["status"] != "reviewed":
             raise ValueError("review history mismatch")
+    if coverage(values, split) != (info["classes"], info["flags"]):
+        raise ValueError("locked class or scene coverage mismatch")
     return values, sha, info["truth_sha256"]
 
 

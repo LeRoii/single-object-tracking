@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T14:13:52+08:00 · 锁定标定结果复算和旧模型身份核验
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `d02739730018d6f0b5dc01a8a4b99842699ceca0`。本条提交用 `git log -1 --format=%H -S '锁定标定结果复算和旧模型身份核验' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 评测工具固定旧 ONNX 身份 `b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8`，核对旧模拟器重建来源、原归档哈希、候选标签与导出，拒绝 ONNX 与工具模拟混用。`road3.evaluate.measure` 重放 `A/unmasked` 上原 ONNX 的 v8n、11n、11s 640/512，以及 8n、11n 量化和同源 FP16 的 6 份 v2 报告，逐字段对比均相等。早期跨后端浮点诊断只保留历史。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 153 passed / 1 skipped。另用 `ROAD3_BROWSER_TEST=1` 对 `test_road3_review.py` 的回环浏览器测试等 10/10 通过。临时合成数据验证重播及阻止篡改，真实 `A/review-v1` 尚未人工审核。
+- `road3.vehicle` 的 `A/vehicles/yolo11s_screen_r1-640/raw.jsonl` SHA-256 `96900c76c6ce884196a5bbc836f57ca8401295d2699e0e55f12ff3eaeef5a895`。运行中模块更新导致首次评分延迟导入出错，保留原始预测，另用 `road3.vehicle.score(A/"vehicle-v1", A/"vehicles/yolo11s_screen_r1-640")` 核验并计分。`report.json` `8f4e2f41a444f32f2aaa73b95496d3bc46ce11874db4cbe8c6eab6d9732f6fe0` 为 2,464/2,491、最佳框平均 IoU 0.8332。原 ONNX 为 2,447/2,491、0.891，新增命中伴随框贴合度下降。
+
+### Handoff
+
+下一阶段复查实际 C++ RKNN 接口与异步统计口径并继续训练。若人工复核未完成，禁止用代理标签替代冻结集。保持控制、公共契约与生产模型不变。
+
 ## 2026-12-18T14:07:32+08:00 · 拆分候选和初始化门槛的压力测试与十车浮点参考
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
