@@ -321,6 +321,7 @@ def load_and_verify_manifest(
             values = thresholds.get(stage)
             if (not isinstance(values, list) or len(values) != 3 or
                     any(type(v) not in (float, int) or not math.isfinite(v) or not floor <= v < 1
+                        or (stage == "candidate" and v > .50)
                         for v in values)):
                 raise ManifestError(f"invalid Road3 thresholds for {stage}")
         if (actual_target != "rk3588" or input_size not in (512, 640) or dfl_bins != 16

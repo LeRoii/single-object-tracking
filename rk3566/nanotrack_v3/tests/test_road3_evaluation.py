@@ -14,6 +14,8 @@ from road3.inference import decode, expected_outputs, postprocess, preprocess
 from road3.metrics import ap_summary, click_outcome, compare, evaluate, tune
 from road3.predict import legacy
 from road3.ptq import stratify
+from road3.metrics import tune_confirmation
+from road3.evaluate import verify_pair
 
 
 def test_dfl_rgb_grid_and_nms():
@@ -91,6 +93,35 @@ def test_ptq_never_uses_review_records():
         stratify([dict(split="calibration")]*1500)
 
 
+def test_ignore_region_and_confirmation_cannot_hide_click_competitor():
+    row = dict(boxes=[[0, 70, 70, 170, 170]], ignore=[[119, 119, 250, 250]],
+               raw=[[0, .94, 70, 70, 170, 170], [1, .60, 119, 119, 250, 250]])
+    stats = evaluate([row], False, [.25]*3, [.50, .70, .50])
+    assert stats["fp"] == [0, 0, 0] and stats["tp"] == [1, 0, 0]
+    assert stats["detected_clicks"] == {"instances_ambiguous": 1}
+    with pytest.raises(ValueError, match="confirmation point"):
+        tune_confirmation([row], [.25]*3, stats)
+
+
+def test_confirmation_grid_maximizes_correct_subject_to_error_cap():
+    good = dict(boxes=[[0, 60, 60, 160, 160]], raw=[[0, .81, 60, 60, 160, 160]], ignore=[])
+    wrong = dict(boxes=good["boxes"], raw=[[1, .63, 60, 60, 160, 160]], ignore=[])
+    baseline = evaluate([good], False, [.25]*3)
+    assert tune_confirmation([good, wrong], [.25]*3, baseline) == [.50, .65, .50]
+    with pytest.raises(ValueError, match="hide"):
+        tune_confirmation([good, wrong], [.51]*3, baseline)
+
+
+def test_same_size_does_not_establish_quantized_pair():
+    bundle = dict(input=640, outputs=6, training={"checkpoint": "pt"}, labels=["person"],
+                  thresholds={}, provenance={"source_sha256": "one", "toolkit_version": "2.3.2"})
+    verify_pair(bundle, bundle)
+    with pytest.raises(ValueError, match="training"):
+        verify_pair(bundle, dict(bundle, training={"checkpoint": "other"}))
+    with pytest.raises(ValueError, match="source_sha256"):
+        verify_pair(bundle, dict(bundle, provenance={"source_sha256": "two"}))
+
+
 def test_quantized_explicit_profile_and_provenance(tmp_path):
     for filename in ("input.onnx", "model.rknn", "best.pt", "data.yaml", "report.json"):
         (tmp_path/filename).write_bytes(b"fixture")
@@ -111,6 +142,10 @@ def test_quantized_explicit_profile_and_provenance(tmp_path):
         return load_and_verify_manifest(path, expected_target="rk3588")
 
     assert verify()["profile"] == "road3_v1"
+    data["thresholds"]["candidate"][1] = .51
+    with pytest.raises(ManifestError, match="candidate"):
+        verify()
+    data["thresholds"]["candidate"][1] = .20
     data["thresholds"]["recovery"][1] = .1
     with pytest.raises(ManifestError, match="recovery"):
         verify()

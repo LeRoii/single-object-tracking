@@ -30,9 +30,9 @@ struct DetectorProfile {
 
   void validate() const {
     for (std::size_t i = 0; i < 3; ++i) {
-      // Only raw candidates can go below legacy operating points. Higher
-      // candidate floors also bound every downstream stage.
-      if (!std::isfinite(candidate[i]) || candidate[i] < .001F || candidate[i] >= 1 ||
+      // Keep all >0.5 contenders in the batch for click ambiguity checks,
+      // even if their class has a stricter initialization threshold.
+      if (!std::isfinite(candidate[i]) || candidate[i] < .001F || candidate[i] > .50F ||
           !std::isfinite(initialization[i]) || initialization[i] < .50F ||
           initialization[i] >= 1 || !std::isfinite(recovery[i]) ||
           recovery[i] < .25F || recovery[i] >= 1) {

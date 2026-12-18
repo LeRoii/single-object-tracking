@@ -1,5 +1,40 @@
 # Detector 训练任务进度
 
+## 2026-12-18T12:49:35+08:00 · 训练集内挖掘、确认阈值和固定 ROI 计时工具
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `e9c131ce67f1201db7019448c4a1b2812f3b4046`。本条提交用 `git log -1 --format=%H -S '训练集内挖掘、确认阈值和固定 ROI 计时工具' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.mine` 用上条同一份 YOLOv8n ONNX 预测 5,940 个新训练窗口，其中 1,500 个疑似无人两轮车。
+  `$A/mining-v1/mining.json` SHA-256 `d4b1eff8d6a2840f07b4bd3a4d018fa8a7f5974047493e68aaa05c8fffefb69e`，
+  `scores.jsonl` 为 `f7f993d19473d26e5c458e03ca123e1439dc27119770432a35f4954d302f9abf`。
+- `road3.refine --batch 2`，使用已列明的 YOLO11m 检测和姿态权重，复查 5,121 个
+  候选（达到采样上限后跳过该类），实际新增 1,276 个，按中心分别为人 832、骑行者 125、车 170、
+  空置两轮车 49、背景 100。`$A/data-v2/teacher.jsonl` 为
+  `3d29f958864f083725b6ac2755ca0697a62bffc92b1e0cb3a27a030b4af50137`，
+  `report.json` 为 `ca2b2a78322dae0eb43f626381490c663b478388bf1de63b58b6b319c6859ddd`，
+  `train.jsonl` 6,476 条 `2211c0fddffc5f36b6d9f7f3a835a51be0ee97b8f394456a8e59abf4d03a86e5`，
+  `proxy.jsonl` 480 条与 v1 一致。`road3.ptq` 1,000 张，`$A/ptq-v2/calibration.json`
+  为 `f99b2fbbbdbcce8ab98e9d4cad58b69a25be908ea82c4fdcf5e5b4939bafdafd`。不能将教师支持视为人工真值。
+- `road3.evaluate` 升至 `road3_v2`，点选保留忽略区候选及全部 >0.50 的竞争实例。点选统计以本版为准，
+  保留旧证据。`$A/predictions/yolov8n_screen-640-official-plain-v2.json`
+  `ab5c8f40379aaef0c2616100542506bdb96792fa5232831b17f871b69ae1c344`。
+  旧/新未遮罩模拟正确 496/828，错误 67/84，新模型 49 次对应另一标注对象，24 次类别不符，
+  11 次 IoU 不足。另有 819 次检出但初框 IoU 不满足。未调整控制逻辑。人工确认前不改上线阈值。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 为 123 passed / 1 skipped。
+  主机 CMake Debug 及 CTest 34/34，`$A/host-debug/test_detector_profile`
+  `927880e7731528bf3bac146d4a969ddddbada4648424c52c6a27b9a66af4ff7f`。
+  上条 g++ 语法检查命令追加 `rk3566/nanotrack_v3/tools/road3_roi_benchmark.cpp` 通过，
+  实包核验及合成日志解析通过。未在板上链接执行。
+
+### Handoff
+
+当前只供主机研发。板端恢复后请开发板任务使用文档中的原生 Debug 定序工具及独立完整链路对照，
+优先记录旧九类结果。暂不采纳公共契约变更。下一步完成 11n/s 与二次微调、量化差异检查，
+人工标定和冻结评测待审核。协调消息工具首次返回传输错误，保留 Git 记录供协调方核对。
+
 ## 2026-12-18T12:27:45+08:00 · YOLOv8n 首轮对照和原图裁剪诊断
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

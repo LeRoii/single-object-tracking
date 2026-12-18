@@ -95,7 +95,7 @@ def ap_summary(samples, is_old):
                 AP50=aps[:, 0].tolist(), AP50_95=aps.mean(axis=1).tolist())
 
 
-def click_outcome(target, candidates, confirm):
+def click_outcome(target, candidates, confirm, detail=None):
     """Counterfactual 128px centered seed, never actual board recovery evidence."""
     cx, cy = center(target[1:])
     roi = (cx-64, cy-64, cx+64, cy+64)
@@ -103,16 +103,17 @@ def click_outcome(target, candidates, confirm):
     instances = 0
     for p in candidates:
         c, conf = p[:2]
-        if conf <= confirm[c]:
-            continue
         b = p[2:]
         inside = b[0] <= cx < b[2] and b[1] <= cy < b[3]
         if inside and conf > .5:
             instances += 1
+        if conf <= confirm[c]:
+            continue
         x, y = center(b)
         ratio = hypot(cx-x, cy-y)/hypot(b[2]-b[0], b[3]-b[1])
         coverage = fraction(roi, b)
-        if not (inside and ratio <= .60 or coverage >= .50):
+        qualifies = b[0]-1e-6 <= cx <= b[2]+1e-6 and b[1]-1e-6 <= cy <= b[3]+1e-6
+        if not (qualifies and ratio <= .60+1e-6 or coverage+1e-6 >= .50):
             continue
         score = .55*coverage + .20*max(0., 1.-ratio/.60) + .10*iou(roi, b) + .15*conf
         key = score, conf, area(b)
@@ -124,6 +125,9 @@ def click_outcome(target, candidates, confirm):
     if len(ordered) > 1 and ordered[0][0][0] - ordered[1][0][0] + 1.e-6 < .1:
         return "class_ambiguous"
     _, best, inside = ordered[0]
+    if detail is not None:
+        detail.update(best=best, seed_iou=iou(roi, best[2:]), target_iou=iou(target[1:], best[2:]),
+                      competitors=instances)
     if not inside or best[1] <= .5:
         return "off_click_or_weak"
     if iou(roi, best[2:]) < .2:
@@ -142,9 +146,14 @@ def evaluate(samples, is_old, floors, confirm=(.5, .5, .5), full=True):
     hits = np.zeros_like(counts)
     fps = np.zeros(3, dtype=int)
     coverage, clicks = Counter(), Counter()
+    reasons, wrong = Counter(), Counter()
+    class_clicks = [Counter() for _ in CLASSES]
     for row in samples:
         truth = row["boxes"]
-        predictions = eligible(proposals(row["raw"], is_old, floors), truth, row["ignore"])
+        # Ignore regions filter FP accounting only. They cannot remove an
+        # interfering detection from the batch seen by click initialization.
+        candidates = proposals(row["raw"], is_old, floors)
+        predictions = eligible(candidates, truth, row["ignore"])
         matched = set()
         for t in truth:
             counts[bucket(t[1:]), t[0]] += 1
@@ -161,10 +170,21 @@ def evaluate(samples, is_old, floors, confirm=(.5, .5, .5), full=True):
             continue
         for j, t in enumerate(truth):
             if 1 <= bucket(t[1:]) <= 3:
-                outcome = click_outcome(t, predictions, confirm)
+                detail = {}
+                outcome = click_outcome(t, candidates, confirm, detail)
                 clicks[outcome] += 1
+                class_clicks[t[0]][outcome] += 1
                 if j not in matched:
                     clicks["detector_miss"] += 1
+                else:
+                    reasons[outcome] += 1
+                if outcome == "seed_wrong":
+                    best = detail["best"]
+                    other = any(k != j and q[0] == best[0] and iou(q[1:], best[2:]) >= .5
+                                for k, q in enumerate(truth))
+                    reason = ("other_labeled_object" if other else
+                              "wrong_class" if best[0] != t[0] else "insufficient_iou")
+                    wrong[reason] += 1
         assigned = set()
         for p, j in greedy(truth, predictions, False):
             if j == -1:
@@ -186,7 +206,9 @@ def evaluate(samples, is_old, floors, confirm=(.5, .5, .5), full=True):
                  fp_per100=float(fps.sum()*100/len(samples)),
                  coverage90=[float(coverage[c]/max(total[c], 1)) for c in range(3)])
     if full:
-        stats.update(clicks128=dict(clicks), scales={s: dict(gt=counts[i].tolist(),
+        stats.update(clicks128=dict(clicks), clicks_by_target=[dict(v) for v in class_clicks],
+                     detected_clicks=dict(reasons), wrong_click_details=dict(wrong),
+                     scales={s: dict(gt=counts[i].tolist(),
                      tp=hits[i].tolist(), confusion=confusion[i].tolist()) for i, s in enumerate(SCALES)})
     return stats
 
@@ -214,8 +236,7 @@ def tune(samples, baseline):
     model. Maximize macro recall under a *global* integer FP budget.
     """
     from itertools import product
-    grid = [.08, .10, .12, .15, .18, .20, .22, .25, .28, .30, .35, .40, .45,
-            .50, .55, .60, .65, .70, .75, .80, .85, .90, .95, .99]
+    grid = [.08, .10, .12, .15, .18, .20, .22, .25, .28, .30, .35, .40, .45, .50]
     scores = [evaluate(samples, False, [q]*3, full=False) for q in grid]
     if not all(scores[0]["gt"]):
         raise ValueError("calibration requires all classes")
@@ -229,7 +250,60 @@ def tune(samples, baseline):
         priority = [scores[i]["priority_recall"][c] for c, i in enumerate(indices)]
         if recall[2]+1.e-8 < baseline["recall"][2]:
             continue
-        options.append(((sum(recall), sum(priority), -fps), [grid[i] for i in indices]))
+        # Prefer the existing threshold if multiple settings have identical results.
+        selected = [grid[i] for i in indices]
+        options.append(((sum(recall), sum(priority), -fps,
+                         -sum(abs(q-.25) for q in selected)), selected))
     if not options:
         raise ValueError("no operating point respects vehicle recall and the false-positive budget")
     return max(options)[1]
+
+
+def tune_confirmation(samples, floors, baseline):
+    """Maximize correct centered seeds, bounded by baseline errors and success.
+
+    Strong contenders count even if they do not qualify to win. The candidate
+    floors must therefore be <=0.5. We cannot tune recovery from static crops.
+    """
+    from itertools import product
+    if any(q > .50 for q in floors):
+        raise ValueError("candidate floor would hide competing instances")
+    grid = (.50, .55, .60, .65, .70, .75, .80, .85, .90)
+    candidates = []
+    for row in samples:
+        strong = [p for p in row["raw"] if p[1] > .50]
+        for t in row["boxes"]:
+            if not 1 <= bucket(t[1:]) <= 3:
+                continue
+            cx, cy = center(t[1:])
+            # Necessary conditions for a seed or an eligible competing class.
+            roi = (cx-64, cy-64, cx+64, cy+64)
+            relevant = [p for p in strong if
+                        (p[2]-1e-6 <= cx <= p[4]+1e-6 and p[3]-1e-6 <= cy <= p[5]+1e-6)
+                        or fraction(roi, p[2:]) >= .50-1e-6]
+            if relevant:
+                candidates.append((t, relevant))
+    if not candidates:
+        raise ValueError("no priority click candidates")
+    correct = np.zeros((len(grid),)*3, dtype=int)
+    wrong = np.zeros_like(correct)
+    # Usually only one class occurs at a given click. Broadcast over absent
+    # classes instead of recomputing 9^3 identical decisions for each object.
+    for target, relevant in candidates:
+        active = {p[0] for p in relevant}
+        for indices in product(*(range(len(grid)) if c in active else [None] for c in range(3))):
+            conf = [grid[i] if i is not None else .50 for i in indices]
+            key = tuple(i if i is not None else slice(None) for i in indices)
+            outcome = click_outcome(target, relevant, conf)
+            if outcome == "seed_wrong":
+                wrong[key] += 1
+            elif outcome == "seed_correct":
+                correct[key] += 1
+    old = baseline["clicks128"]
+    options = [(int(correct[k]), -int(wrong[k]), -sum(k), k)
+               for k in np.ndindex(correct.shape)
+               if wrong[k] <= old.get("seed_wrong", 0)
+               and correct[k] >= max(1, old.get("seed_correct", 0))]
+    if not options:
+        raise ValueError("no confirmation point preserves baseline centered selections")
+    return [grid[i] for i in max(options)[-1]]

@@ -195,13 +195,13 @@ int main() {
   using namespace nanotrack;
   {
     auto maps = make_scales(2, 3);
-    activate(maps[0], 0, .6F);
+    activate(maps[0], 0, .4F);
     activate(maps[1], 1, .2F);
     auto opts = default_options();
     opts.max_candidates = 1;
     DetectorProfile profile;
     profile.vocabulary = DetectorVocabulary::kRoad3;
-    profile.candidate = {{.7F, .15F, .25F}};
+    profile.candidate = {{.5F, .15F, .25F}};
     profile.validate();
     opts.class_thresholds = profile.detection_floors(false);
     auto hits = decode_yolov8(views(maps, false), opts, identity_transform());
@@ -213,6 +213,9 @@ int main() {
     opts.class_thresholds.pop_back();
     expect_throws([&] { decode_yolov8(views(maps, false), opts, identity_transform()); },
                   "per-class", "threshold count matches output class count");
+    profile.candidate[0] = .51F;
+    expect_throws([&] { profile.validate(); }, "confidence", "keep all strong click contenders");
+    profile.candidate[0] = .25F;
     profile.initialization[1] = .1F;
     expect_throws([&] { profile.validate(); }, "confidence", "reject unsafe profile");
     expect_true(!road3_labels({"person", "bicycle", "vehicle"}) &&

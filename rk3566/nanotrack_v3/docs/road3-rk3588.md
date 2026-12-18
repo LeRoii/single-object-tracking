@@ -29,28 +29,6 @@ export MPLCONFIGDIR="$A/mpl" PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=2 OPENBLA
 cd "$A/weights"
 ```
 
-## 第一次筛选的配对检查
-
-`A`、`W`、`R`、`P`、`RK`、`OLD` 使用上文定义。`data-v1` 自动验证中的 323 张图片遮过部分像素。以下步骤从原图重取同样的窗口，保留有效目标和忽略区，只改变输入像素。未遮罩样本必须与原编码一致。重新编码、漏标及忽略区仍可能影响误报。此处的 proxy 只用于研发。
-
-```bash
-"$P" -m road3.unmasked --dataset "$A/data-v1" --out "$A/unmasked"
-"$P" -m road3.predict --root "$A/unmasked" --split proxy --legacy --model "$OLD" --out "$A/predictions/legacy-unmasked"
-"$P" -m road3.occ --root "$R/data/occ_video_1" --model "$OLD" --legacy --out "$A/occ/legacy"
-TAG=yolov8n_screen-640
-"$P" -m road3.export --weights "$A/runs/yolov8n_screen/weights/best.pt" --dataset "$A/data-v1" --side 640 --count 64 --out "$A/onnx/$TAG"
-"$P" -m road3.predict --root "$A/data-v1" --split proxy --model "$A/onnx/$TAG/detector.onnx" --out "$A/predictions/$TAG"
-"$P" -m road3.predict --root "$A/unmasked" --split proxy --model "$A/onnx/$TAG/detector.onnx" --out "$A/predictions/$TAG-unmasked"
-"$P" -m road3.occ --root "$R/data/occ_video_1" --model "$A/onnx/$TAG/detector.onnx" --out "$A/occ/$TAG"
-PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.convert --source "$A/onnx/$TAG" --dataset "$A/data-v1" --out "$A/rknn/$TAG-fp16" --simulate 480 --source-commit 862e410b3a9a0aa05755eb9362bfcbe33d5caaa8 --training-commit c98397a6a7df523158ca5f639dd20e736aa74343
-"$A/host-debug/test_detector_profile" "$A/rknn/$TAG-fp16/detector-manifest.json"
-"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/predictions/legacy-proxy" --candidate "$A/predictions/$TAG" --out "$A/predictions/$TAG-metrics.json"
-"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/predictions/legacy-proxy" --candidate "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-fp16-metrics.json"
-"$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/predictions/legacy-unmasked" --candidate "$A/predictions/$TAG-unmasked" --out "$A/predictions/$TAG-unmasked-metrics.json"
-```
-
-在统一的 `occ_video_1`，仅考察给定裁剪的 car_001 车辆检测上限。首帧以该帧中心初始化，其后裁剪使用上一可见标注中心。在 169–181 帧保持最后可见中心并排除估计框。文件帧号从 0 开始。每帧命中条件为至少一个车辆候选与目标 IoU≥0.5。保留所有候选及坐标，不根据它们跟随。其他车辆无完整真值，不统计这里的误报、跟踪、重捕或控制。`rois.txt` 独立于推理结果，可用于板端定序检测耗时对照。
-
 权重来自 [Ultralytics v8.3.0 发布页](https://github.com/ultralytics/assets/releases/tag/v8.3.0)，按文件名从该版本下载并核验。旧 YOLOv8n 采用已归档的公开初始权重。环境使用 torch 2.4.0+cu121、torchvision 0.19.0、numpy 1.26.4 和 Python 3.10。目录优先级隔离原 Rockchip Ultralytics 分支。
 
 | 文件 | SHA-256 |
@@ -137,3 +115,58 @@ ctest --test-dir /home/u20/single-object-tracking/artifacts/detector-road3-rk358
 g++ -std=c++17 -Wall -Wextra -Wpedantic -fsyntax-only -Irk3566/nanotrack_v3/include -I/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122 -I/usr/include/opencv4 rk3566/nanotrack_v3/src/yolo_rknn_engine.cpp rk3566/nanotrack_v3/src/main.cpp
 "$A/host-debug/test_detector_profile" "/home/u20/single-object-tracking/artifacts/pod-main-5e24d55-20261215/payload/models/detector/detector-manifest.json"
 ```
+
+## 第一次筛选的配对检查
+
+`A`、`W`、`R`、`P`、`RK`、`OLD` 使用上文定义。`data-v1` 自动验证中的 323 张图片遮过部分像素。以下步骤从原图重取同样的窗口，保留有效目标和忽略区，只改变输入像素。未遮罩样本必须与原编码一致。重新编码、漏标及忽略区仍可能影响误报。此处的 proxy 只用于研发。
+
+```bash
+"$P" -m road3.unmasked --dataset "$A/data-v1" --out "$A/unmasked"
+"$P" -m road3.predict --root "$A/unmasked" --split proxy --legacy --model "$OLD" --out "$A/predictions/legacy-unmasked"
+"$P" -m road3.occ --root "$R/data/occ_video_1" --model "$OLD" --legacy --out "$A/occ/legacy"
+TAG=yolov8n_screen-640
+"$P" -m road3.export --weights "$A/runs/yolov8n_screen/weights/best.pt" --dataset "$A/data-v1" --side 640 --count 64 --out "$A/onnx/$TAG"
+"$P" -m road3.predict --root "$A/data-v1" --split proxy --model "$A/onnx/$TAG/detector.onnx" --out "$A/predictions/$TAG"
+"$P" -m road3.predict --root "$A/unmasked" --split proxy --model "$A/onnx/$TAG/detector.onnx" --out "$A/predictions/$TAG-unmasked"
+"$P" -m road3.occ --root "$R/data/occ_video_1" --model "$A/onnx/$TAG/detector.onnx" --out "$A/occ/$TAG"
+PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.convert --source "$A/onnx/$TAG" --dataset "$A/data-v1" --out "$A/rknn/$TAG-fp16" --simulate 480 --source-commit 862e410b3a9a0aa05755eb9362bfcbe33d5caaa8 --training-commit c98397a6a7df523158ca5f639dd20e736aa74343
+"$A/host-debug/test_detector_profile" "$A/rknn/$TAG-fp16/detector-manifest.json"
+"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/predictions/legacy-proxy" --candidate "$A/predictions/$TAG" --out "$A/predictions/$TAG-metrics.json"
+"$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/predictions/legacy-proxy" --candidate "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-fp16-metrics.json"
+"$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/predictions/legacy-unmasked" --candidate "$A/predictions/$TAG-unmasked" --out "$A/predictions/$TAG-unmasked-metrics.json"
+```
+
+在统一的 `occ_video_1`，仅考察给定裁剪的 car_001 车辆检测上限。首帧以该帧中心初始化，其后裁剪使用上一可见标注中心。在 169–181 帧保持最后可见中心并排除估计框。文件帧号从 0 开始。每帧命中条件为至少一个车辆候选与目标 IoU≥0.5。保留所有候选及坐标，不根据它们跟随。其他车辆无完整真值，不统计这里的误报、跟踪、重捕或控制。`rois.txt` 独立于推理结果，可用于板端定序检测耗时对照。
+
+### 评测协议 road3_v2
+
+`protocol=road3_v2` 统一了点选模拟器对未标注区域的处理。忽略区只影响检测计分。点选时保留所有候选，计入点选处置信度大于 0.50 的每个实例，即使该类别确认阈值更高。Python 与 C++ 拒绝候选阈值大于 0.50 的配置。冻结集不能混用不同版本的标定结果。`--floating` 需对应同一 ONNX、训练来源、标签、阈值、输入、输出和 Toolkit 版本的 FP16 模拟结果。
+
+- 只在锁定的 `calibration` 上搜索。候选阈值在 0.08–0.50 之间搜索。初始化确认阈值分别以 0.05 为步长在 0.50–0.90 之间扫描，要求正确采用数至少为 1 且不低于基线，误选总数不能增加，满足条件后优先正确采用数、较少误选、较低门槛。无可行点报错。静态数据不给出重捕阈值。
+- `detected_clicks` 是目标已正确检出时的初始化结果。`wrong_click_details` 按顺序区分另一已标目标、类别错误、IoU 不足。忽略区缺少目标真值，最后两项可能包含其他未标对象。候选 ROI 固定，未模拟点击移动引发的重新裁图、时序和跟踪结果。
+- 首批 v2 输出使用上节同样的 `road3.evaluate` 参数，分别替换输出路径为 `$A/predictions/yolov8n_screen-640-official-{new,fp16,plain}-v2.json`。new 对应自动验证 ONNX，fp16 对应内存模拟，plain 对应未遮罩 ONNX，三个都是研发对照。
+
+## 仅用训练分区二次挖掘
+
+```bash
+"$P" -u -m road3.mine --out "$A/mining-v1" --data /home/u20/dataset --dataset "$A/data-v1" --model "$A/onnx/yolov8n_screen-640/detector.onnx"
+"$P" -u -m road3.refine --det "$A/weights/yolo11m.pt" --pose "$A/weights/yolo11m-pose.pt" --data /home/u20/dataset --dataset "$A/data-v1" --mining "$A/mining-v1" --out "$A/data-v2" --batch 2
+```
+
+挖掘器先复核训练父视频分区、存量 ROI 和 MOT 轨迹次数。在本轮候选内，每个源图每类至多一个中心。使用原图像素和首轮检测输出按置信度及框质量排序。目标漏检或偏框优先，背景按最高误检分数排序。补充数据包含困难样本与独立检测支持的普通样本，记录各自难度。空车区域需有对应的两轮车检测，人体检测、姿态、原标签均无重叠乘员才纳入，画面中允许有其他已标目标。未标次要目标遮罩，不遮住有效框。检测和姿态共享训练来源，相符仍可能出错。微调数据复制原训练和自动验证图片与标签，新增 `hard_*`，沿用原 proxy 索引并重新检查全部文件。旧工件保留。
+
+对第二轮样本运行 `"$P" -m road3.ptq --dataset "$A/data-v2" --out "$A/ptq-v2"`。只对相应训练源使用它。模型切换不复用错误数据版本的校准清单。
+
+## 开发板原生 Debug 的固定 ROI 耗时对照
+
+以下是离线期间准备的板端命令，尚未在板上执行。由开发板验证任务在获准的源提交和开发板环境执行。只跑开发板，无控制、串口或吊舱调用。需提前记录板卡身份、系统、NPU 时钟、温度、并行负载、动态库哈希、编译器和构建命令，两个模型保持条件一致。核对源码无本地修改。`RUNTIME_INCLUDE` 和 `RUNTIME_LIBRARY` 为已有板端头文件目录及 librknnrt.so，`BUILD` 是新的本机 Debug 目录。`VIDEO` 指向统一 `1.mp4`，`TRACE` 对应上文 `rois.txt`。`OLD_DIR` 指向原 VisDrone9 三件套，`NEW_DIR` 指向待测候选目录。`OUT` 必须为新路径。
+
+```bash
+cmake -S rk3566/nanotrack_v3 -B "$BUILD" -DCMAKE_BUILD_TYPE=Debug -DENABLE_RKNN_RUNTIME=ON -DRKNN_INCLUDE_DIR="$RUNTIME_INCLUDE" -DRKNN_LIBRARY="$RUNTIME_LIBRARY"
+cmake --build "$BUILD" --target road3_roi_benchmark -j2
+PYTHONPATH="$PWD/rk3566/nanotrack_v3/tools" python3 -B -m road3.benchmark --binary "$BUILD/road3_roi_benchmark" --commit "$(git rev-parse HEAD)" --video "$VIDEO" --trace "$TRACE" --legacy "$OLD_DIR" --candidate "$NEW_DIR" --out "$OUT"
+```
+
+- 工具校验输入 SHA-256，限定 RK3588。对相同 271 个 416×416 ROI 反复解码，跳过第一遍预热，后四遍异步工作线程和初始化各 1,084 次。每帧交替先后顺序，单次只发一个请求，用源程序默认阈值 0.25 和 NMS 0.45。CPU 4–7。无命中也保留。每个模型独立进程，峰值 RSS 含解码器。仅统计第一轮顺序仍可能有温度偏差，临界结果需重复核对。
+- 日志 `AI_DET_INFER.wall_ms` 统计工作线程推理调用全过程，不计解码、排队或回调，和历史指标同界。另列预处理、推理取数、后处理、提交、线程 CPU 时间和请求至取得答复的时间。异步平均和 P95、初始化平均分别计算新旧比，目标 ≤1.10。55.73 / 58.76 / 50.97 ms 仅为历史参考。
+- 归档 `comparison.json`、标准输出/错误、两份输入清单及板端上下文。`--commit` 来自编译时的干净源码，脚本记录该值，无法独立认证源与二进制关联。板端还要在相同 NanoTrack 模型、配置和输入下运行完整异步链路，检查回调 P95、帧率、过期率、恢复及误重捕。单模块结果不推断上述指标或授权控制。

@@ -361,6 +361,10 @@ if(ENABLE_RKNN_RUNTIME)
   )
   target_compile_options(yolo_roi_replay PRIVATE -Wall -Wextra -Wpedantic)
 
+  add_executable(road3_roi_benchmark EXCLUDE_FROM_ALL tools/road3_roi_benchmark.cpp)
+  target_link_libraries(road3_roi_benchmark PRIVATE nanotrack_yolo_detector ${OpenCV_LIBS})
+  target_compile_options(road3_roi_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+
   # Offline diagnostic only: this does not participate in recovery decisions.
   add_executable(nanotrack_reverse_probe tools/nanotrack_reverse_probe.cpp)
   target_link_libraries(nanotrack_reverse_probe PRIVATE nanotrack_runtime ${OpenCV_LIBS})
