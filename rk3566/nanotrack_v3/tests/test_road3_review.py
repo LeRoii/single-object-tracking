@@ -1,0 +1,131 @@
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import json
+import cv2
+
+from road3.io_utils import digest, dump, write_rows
+from road3.review import COUNTS, freeze, latest, locked, record_review, validate_review
+
+
+def example(root, split="calibration"):
+    image = np.zeros((416, 416, 3), np.uint8)
+    image[140:216, 128:178] = 128
+    (root/"images").mkdir(exist_ok=True)
+    sample = dict(id=f"{split}_00000", image=f"images/{split}_00000.jpg", split=split,
+                  boxes=[[0, 128, 140, 178, 216]], masks=[])
+    path = root/sample["image"]
+    assert cv2.imwrite(str(path), image)
+    sample["image_sha256"] = digest(path)
+    return sample
+
+
+def confirmation(item):
+    return dict(reviewer="unit-test", status="reviewed", revision=0, flags=[],
+                all_checked=True, boxes=item["boxes"], ignore=[], image_sha256=item["image_sha256"])
+
+
+def test_revisions(tmp_path):
+    item = example(tmp_path)
+    good = confirmation(item)
+    record_review(tmp_path, item, good)
+    assert latest(tmp_path, item)["revision"] == 1
+    with pytest.raises(ValueError, match="stale"):
+        record_review(tmp_path, item, good)
+    record_review(tmp_path, item, dict(good, revision=1, boxes=[]))
+    assert latest(tmp_path, item)["revision"] == 2
+    assert len(list((tmp_path/"revisions"/item["id"]).glob("*.json"))) == 2
+
+
+@pytest.mark.parametrize("change", [
+    dict(all_checked=False), dict(status="proposal"), dict(reviewer=" "),
+    dict(boxes=[[3, 0, 0, 10, 10]]), dict(ignore=[[1, 2, 6, 999]]), dict(flags=["?"]),
+    dict(boxes=[[1, 0, 0, 20, 20], [1, 0, 0, 20, 20]]),
+])
+def test_no_silent_confirmation(tmp_path, change):
+    with pytest.raises(ValueError):
+        validate_review(dict(confirmation(example(tmp_path)), **change))
+
+
+def test_lock_and_detect_tampering(tmp_path, monkeypatch):
+    monkeypatch.setitem(COUNTS, "calibration", 1)
+    item = example(tmp_path)
+    path = tmp_path/"calibration.jsonl"
+    write_rows(path, [item])
+    dump(tmp_path/"selection.json", dict(splits={"calibration": {"sha256": digest(path)}}))
+    with pytest.raises(ValueError, match="not confirmed"):
+        freeze(tmp_path, "calibration")
+    good = confirmation(item)
+    record_review(tmp_path, item, good)
+    with pytest.raises(ValueError, match="insufficient"):
+        freeze(tmp_path, "calibration")
+    boxes = item["boxes"] + [[1, 10, 22, 57, 73], [2, 100, 100, 178, 190]]
+    record_review(tmp_path, item, dict(good, revision=1, boxes=boxes))
+    freeze(tmp_path, "calibration")
+    assert locked(tmp_path, "calibration")[0][0]["boxes"] == boxes
+    with pytest.raises(ValueError, match="locked"):
+        record_review(tmp_path, item, good)
+    (tmp_path/"locked-calibration/truth.jsonl").write_text("[]")
+    with pytest.raises(ValueError, match="mismatch"):
+        locked(tmp_path, "calibration")
+
+
+def test_review_browser(tmp_path, monkeypatch):
+    """Opt in via ROAD3_BROWSER_TEST, exercising a completely synthetic snapshot."""
+    import os
+    import threading
+    if not os.getenv("ROAD3_BROWSER_TEST"):
+        pytest.skip("needs local loopback and Playwright")
+    from playwright.sync_api import sync_playwright
+    from road3.review import review_server
+    monkeypatch.setitem(COUNTS, "calibration", 1)
+    monkeypatch.setitem(COUNTS, "frozen", 1)
+    splits = {}
+    for split in COUNTS:
+        item = example(tmp_path, split)
+        path = tmp_path/(split+".jsonl")
+        write_rows(path, [item])
+        splits[split] = dict(sha256=digest(path))
+    dump(tmp_path/"selection.json", dict(splits=splits))
+    with review_server(tmp_path, 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch()
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.set_default_timeout(5000)
+                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                page.wait_for_selector("#list button")
+                page.fill("#identity", "ui-test")
+                page.click("#accept")
+                assert "勾选" in page.inner_text("#message")
+                page.click("#tools button:nth-child(2)")
+                box = page.locator("#cv").bounding_box()
+                page.mouse.move(box["x"]+30, box["y"]+40)
+                page.mouse.down()
+                page.mouse.move(box["x"]+100, box["y"]+90)
+                page.mouse.up()
+                assert page.locator("#list button").count() == 2
+                page.click("#del")
+                assert page.locator("#list button").count() == 1
+                page.click("#undo")
+                page.check("#checked")
+                page.click("#accept")
+                page.wait_for_function("document.querySelector('#split').value==='frozen'")
+                page.click("#unsure")
+                page.wait_for_function("document.querySelector('#state').textContent.includes('存疑')")
+                page.reload()
+                page.wait_for_selector("#list button")
+                assert "存疑" in page.inner_text("#state")
+                browser.close()
+            revision = json.loads((tmp_path/"revisions/calibration_00000/000001.json").read_text())
+            assert revision["boxes"][1][0] == 1
+        finally:
+            server.shutdown()
+            thread.join()

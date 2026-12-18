@@ -1,5 +1,26 @@
 # Detector 训练任务进度
 
+## 2026-12-18T12:08:33+08:00 · 三类评测与人工复核入口
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`。
+基线及上一数据提交 `c98397a6a7df523158ca5f639dd20e736aa74343`，本条提交由 `git log -1 --format=%H -- rk3566/nanotrack_v3/tools/road3/review.html` 查询。
+目录 A 与下文相同。执行 [复核及旧模型命令](../../rk3566/nanotrack_v3/docs/road3-rk3588.md) 中
+`road3.predict --legacy` 和 `road3.evaluate --split proxy`，输入 `$A/data-v1/proxy.jsonl`。
+旧 `/home/u20/single-object-tracking/artifacts/yolov8-visdrone9/export/yolov8n-visdrone9-rkopt.onnx` 已复核 SHA-256 `b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8`。
+输出 `$A/predictions/legacy-proxy/raw.jsonl` SHA-256 `0c4b9a89309aeaa55319d392cb706acd86dd396b1c3f4896042c1e98ac004a67`，
+同目录 `metrics.json` SHA-256 `183a16a69fe35b095ff267f63ed077d8dad058826c14feb2ca984fb771828d2a`。
+在 480 张自动标签遮罩 ROI，固定阈值 0.25、按预测几何合框，三类召回 54.19% / 29.05% / 74.19%，
+32–160 像素 58.59% / 16.16% / 76.22%，每百张 336.04 个未匹配候选。mAP50 0.42863，mAP50–95 0.22626。
+只作训练参考，旧模型可能见过 proxy 来源。无人工真值，不是正式基线或真实点选错误率。
+
+`env ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests/test_road3_review.py` 通过 10/10，含一次临时环回端口的 Chromium 合成数据测试。
+`env PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 115 passed、1 skipped（浏览器已分开跑）。正式复核 0/900。
+下一步完成 YOLO11 主机转换、分支内模型适配和同样本对照。
+
+### Handoff
+
+不请求变更公共契约。人审未完成前禁止把预标、自动代理指标和模拟点选用于验收。
+
 ## RK3588 Road3 主机端研发 · 数据基线
 
 时间 `2026-12-18T11:51:01+08:00`。状态 `training_in_progress / promotion_held`。
