@@ -633,3 +633,19 @@ TAG=yolo11s_screen_r1-640-int8
 ```
 
 检查源和目标文件的 SHA-256、五个文件的准确清单、配置及校验列表内容。只读模式还对照本机 Toolkit2 2.3.2 导出的未加密 RKNN v6 文件尾部元数据，检查长度、来源、目标平台、输入及输出端口顺序、形状和量化标记。仅本批次三类模型核对输出名，旧九类图使用数字名。文件内输入形状为 NCHW，调用接口仍提交 NHWC UINT8。相同接口的不同模型会有相同的尾部元数据，必须同时核对完整模型 SHA-256。该诊断限于已观察的本地导出格式，其他版本需重新核对。浮点模型端口的空量化标记无法证明每层的内部精度。实际加载、SDK 返回的布局、比例因子、零点和运行延迟须在开发板检查。
+
+## 重算主机结果与模型身份
+
+```bash
+TAG=yolo11s_refine-640
+for PREC in onnx fp16 int8
+do
+  "$P" -m road3.report --root "$A" --tag "$TAG" --precision "$PREC" \
+     --out "$A/verified/$TAG-$PREC.json"
+done
+# 原地只读重算
+"$P" -m road3.report --root "$A" --tag "$TAG" --precision int8 \
+  --out "$A/verified/$TAG-int8.json" --check-only
+```
+
+仅处理上述目录布局和固定样本数。重新核对两阶段训练、选择记录和标签、64 张 PyTorch/ONNX 及 C++ 结果的数值误差和哈希、模拟输出的 C++ 框计数、PTQ 文件、RKNN 与独立目录。由原始预测重新计算两版 480 张对照、敏感性、C++ 选框、2,710 车辆帧和 1,482 个重新裁剪的点选结果。重算使用归档的预测和一致性记录，模型前向、源图隔离和闭环时序另按相应章节复验。固定 `host-debug` 和 `host-recrop` 探针路径，勿将重新编译的二进制写入这些归档路径。若使用第一轮指定权重的 `yolo11s_screen_r1-640` 或 `yolo11s_screen_r1-512`，追加 `--dataset data-v1`，仅支持其 ONNX 证据。`promotion=false`，不会生成已验收模型。

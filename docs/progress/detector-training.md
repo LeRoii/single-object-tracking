@@ -1,5 +1,19 @@
 # Detector 训练任务进度
 
+## 2026-12-18T16:35:50+08:00 · 跨训练、选权重、导出和主机预测的证据复算
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `9ed01a8b6d7183a618a894612b2ea129addf5cd2`。本条提交用 `git log -1 --format=%H -S '跨训练、选权重、导出和主机预测的证据复算' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.report --root "$A" --tag "$TAG" --precision onnx --dataset data-v1 --out "$A/verified/$TAG-onnx.json"`，TAG=`yolo11s_screen_r1-640` / `yolo11s_screen_r1-512` 均通过，结果文件分别 `7bbf2687522c5589b01f6ed550c4b34ebe15ec4f6df39514157a6462386a8a73` / `bc2257646caa4ebb6495ca4ac663b7904458fa071eac38547cfdde0c30195952`，640 再加 `--check-only` 一致。权重与二进制同前，复验选中 `epoch25.pt`、64 张框数分别 579 / 564，复算两版 proxy、C++ 点击、车辆和重裁报告。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests`，203 passed / 1 skipped。当前实际验证到首轮选中权重 ONNX，第二轮与完整配对量化仍待实测。
+
+### Handoff
+
+640 和 512 版本在未遮罩的自动 proxy 上误选次数均多于按语义合并的旧九类。后续额外核对保留九类原始输出的点选基准，避免混淆真实调用与三类归并评分。继续主机任务，暂不变更契约。
+
 ## 2026-12-18T16:29:55+08:00 · 复查独立 Debug 目录与 RKNN 内的模型接口
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

@@ -54,7 +54,7 @@ def compact(stats):
                                     "clicks128", "clicks_by_target", "wrong_click_details")}
 
 
-def run(a):
+def run(a, check_only=False):
     if json.loads((a.root/"report.json").read_text()).get("scope") != "automatic unmasked diagnostic":
         raise ValueError("only unmasked proxy inputs are permitted")
     records, index, checksum = truth(a.root, "proxy")
@@ -75,9 +75,14 @@ def run(a):
                report_sha256=digest(a.report), role=a.role, truth_sha256=checksum,
                legacy=old, candidate=candidate, at_default=group_effect(base, new),
                reference=ref, scenarios=scenarios)
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    dump(a.out, out)
-    print(a.out.name, digest(a.out))
+    if check_only:
+        if json.loads(a.out.read_text()) != out:
+            raise ValueError("changed sensitivity report")
+    else:
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        dump(a.out, out)
+        print(a.out.name, digest(a.out))
+    return out
 
 
 if __name__ == "__main__":

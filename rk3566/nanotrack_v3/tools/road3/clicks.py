@@ -53,7 +53,7 @@ def replay(samples, legacy, floors, confirmation, binary, recrop=False):
                 python=dict(outcomes), mismatches=mismatches, binary_sha256=ref)
 
 
-def run(a):
+def run(a, check_only=False):
     records, index, checksum = truth(a.root, "proxy")
     samples, meta = aligned(records, index, a.predictions, "proxy")
     report = json.loads(a.report.read_text())
@@ -67,11 +67,16 @@ def run(a):
         raise ValueError("changed click decisions since evaluation")
     results.update(identity=meta, report_sha256=digest(a.report), role=a.role,
                    scope="128px centered counterfactual, fixed mapped detections, no actual tracking")
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    dump(a.out, results)
-    print(results["clicks"], results["cpp"], digest(a.out))
+    if check_only:
+        if json.loads(a.out.read_text()) != results:
+            raise ValueError("changed click report")
+    else:
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        dump(a.out, results)
+        print(results["clicks"], results["cpp"], digest(a.out))
     if results["mismatches"]:
         raise ValueError(f"{len(results['mismatches'])} mismatches, inspect {a.out}")
+    return results
 
 
 if __name__ == "__main__":
