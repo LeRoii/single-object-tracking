@@ -1,0 +1,127 @@
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import json
+
+from convert_yolov8_rk3566 import build_detector_manifest
+from verify_detector_manifest import ManifestError, load_and_verify_manifest
+from road3.inference import decode, expected_outputs, postprocess, preprocess
+from road3.metrics import ap_summary, click_outcome, compare, evaluate, tune
+from road3.predict import legacy
+from road3.ptq import stratify
+
+
+def test_dfl_rgb_grid_and_nms():
+    image = np.empty((416, 416, 3), dtype=np.uint8)
+    image[:] = (5, 10, 200)
+    rgb, tr = preprocess(image, 640)
+    assert rgb[0, 0].tolist() == [200, 10, 5]
+    heads = [np.zeros(shape, np.float32) for shape in expected_outputs(640, 3).values()]
+    heads[1][0, 0, 10, 10] = .25
+    heads[1][0, 0, 10, 11] = .87
+    heads[1][0, 1, 11, 10] = .6
+    heads[1][0, 1, 70, 70] = .25
+    b, c = decode(heads, 640, 3)
+    assert b.shape == (8400, 4) and b[810].tolist() == [84, 84, 120, 120]
+    detections = postprocess(b, c, tr, .25)
+    assert [d[0] for d in detections] == [0, 1, 1]
+    assert detections[0][2] == pytest.approx(32*416/640)
+    with pytest.raises(ValueError):
+        decode(heads, 512, 3)
+    heads[3][0, 2, 0, 0] = -1.
+    with pytest.raises(ValueError):
+        decode(heads, 640, 3)
+
+
+def test_legacy_uses_only_predictions():
+    raw = [[0, .8, 20, 0, 45, 50], [8, .7, 10, 20, 60, 65],
+           [1, .9, 100, 100, 130, 130], [4, .8, 140, 0, 210, 120]]
+    assert legacy(raw) == [[2, .8, 140, 0, 210, 120], [1, .7, 10, 0, 60, 65]]
+    assert sorted(legacy(raw, [.75]*3)) == [raw[0], [2, .8, 140, 0, 210, 120]]
+
+
+def example():
+    targets = [[0, 30, 30, 62, 94], [1, 140, 100, 206, 220], [2, 300, 0, 410, 160]]
+    pred = [[c, .9, *b] for c, *b in targets]
+    return dict(boxes=targets, raw=pred, ignore=[])
+
+
+def test_low_seed_iou_does_not_imply_missed_detection():
+    s = example()
+    assert click_outcome(s["boxes"][0], s["raw"], [.5]*3) == "seed_iou_rejected"
+    summary = evaluate([s], False, [.25]*3)
+    assert summary["recall"] == [1, 1, 1]
+    assert summary["clicks128"] == {"seed_iou_rejected": 1, "seed_correct": 2}
+    assert ap_summary([s], False)["mAP50_95"] == pytest.approx(1)
+
+
+def test_match_is_one_to_one_and_checks_class_and_ignore():
+    s = example()
+    s["raw"][0][0] = 1
+    s["raw"].extend([s["raw"][1], [2, .95, 3, 280, 105, 390]])
+    s["ignore"] = [[0, 270, 110, 400]]
+    m = evaluate([s], False, [.25]*3)
+    assert m["tp"] == [0, 1, 1] and m["fp"] == [0, 2, 0]
+    assert m["scales"]["32_63"]["confusion"][0][1] == 1
+    # Wrong-class first, then the correct rider, so AP is 0, 0.5, 1.
+    assert ap_summary([s], False)["mAP50_95"] == pytest.approx(.5)
+
+
+def test_operating_point_and_failure():
+    s = example()
+    s["raw"][1][1] = .17
+    s["raw"].append([0, .21, 200, 240, 270, 350])
+    old = evaluate([s], False, [.25]*3)
+    best = tune([s], old)
+    result = evaluate([s], False, best)
+    assert result["tp"] == [1, 1, 1] and result["fp"] == [0, 0, 0]
+    assert compare(old, result)["checks"]["rider"]
+    s["raw"][2][1] = .03
+    with pytest.raises(ValueError, match="operating point"):
+        tune([s], old)
+
+
+def test_ptq_never_uses_review_records():
+    with pytest.raises(ValueError, match="not enough"):
+        stratify([dict(split="calibration")]*1500)
+
+
+def test_quantized_explicit_profile_and_provenance(tmp_path):
+    for filename in ("input.onnx", "model.rknn", "best.pt", "data.yaml", "report.json"):
+        (tmp_path/filename).write_bytes(b"fixture")
+    labels = tmp_path/"labels.txt"
+    labels.write_text("person\nrider\nvehicle\n")
+    path = tmp_path/"manifest.json"
+    data = build_detector_manifest(onnx_path=tmp_path/"input.onnx", rknn_path=tmp_path/"model.rknn",
+        labels_path=labels, source_url="file:///fixture", source_repository="fixture", source_commit="4"*40,
+        toolkit_version="2.3.2", python_executable="/python", host_os="Linux", output_count=6,
+        target_platform="rk3588", training_checkpoint=tmp_path/"best.pt", training_repository="local",
+        training_commit="a"*40, training_config=tmp_path/"data.yaml", dataset_audit=tmp_path/"report.json")
+    data["profile"] = "road3_v1"
+    data["thresholds"] = dict(candidate=[.1, .2, .25], initialization=[.5]*3, recovery=[.25]*3)
+    data["conversion"].update(quantized=True, ptq=dict(count=1000, source="train", train_sha256="b"*64,
+                                                     samples_sha256="c"*64, list_sha256="d"*64))
+    def verify():
+        path.write_text(json.dumps(data))
+        return load_and_verify_manifest(path, expected_target="rk3588")
+
+    assert verify()["profile"] == "road3_v1"
+    data["thresholds"]["recovery"][1] = .1
+    with pytest.raises(ManifestError, match="recovery"):
+        verify()
+    data["thresholds"]["recovery"][1] = .35
+    data["conversion"]["ptq"]["source"] = "proxy"
+    with pytest.raises(ManifestError, match="training"):
+        verify()
+    data["conversion"]["ptq"]["source"] = "train"
+    data["profile"] = "legacy"
+    with pytest.raises(ManifestError, match="profile"):
+        verify()
+    data.pop("profile")
+    with pytest.raises(ManifestError, match="quantized"):
+        verify()

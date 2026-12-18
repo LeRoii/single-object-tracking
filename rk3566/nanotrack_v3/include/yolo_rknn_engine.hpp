@@ -36,6 +36,7 @@ class YoloRknnEngine final : public RoiDetectorEngine {
   const std::string& input_tensor_description() const;
   const std::vector<std::string>& output_tensor_descriptions() const;
   const std::vector<std::string>& labels() const;
+  const DetectorProfile& detector_profile() const;
 
  private:
   class Impl;

@@ -86,8 +86,8 @@ TargetClassState establish_target_class(
       match.rejection = TargetClassCandidateRejection::kInvalidClass;
     } else if (!std::isfinite(c.confidence)) {
       match.rejection = TargetClassCandidateRejection::kInvalidConfidence;
-    } else if (config.min_confidence > 0 &&
-               c.confidence <= config.min_confidence) {
+    } else if (config.confidence_for(c.class_id) > 0 &&
+               c.confidence <= config.confidence_for(c.class_id)) {
       // Reject before ROI coverage and center-distance comparison. A nearby
       // false detection must not establish a class or enlarge the display box.
       match.rejection = TargetClassCandidateRejection::kLowConfidence;

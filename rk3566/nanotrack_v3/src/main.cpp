@@ -543,9 +543,13 @@ int main(int argc, char** argv) {
     const std::vector<std::string> no_detector_labels;
     const auto& detector_labels =
         yolo_engine ? yolo_engine->labels() : no_detector_labels;
-    const nanotrack::TargetClassRuntimeConfig target_class_config =
+    nanotrack::TargetClassRuntimeConfig target_class_config =
         nanotrack::make_target_class_runtime_config(
             options, yolo_engine ? &detector_labels : nullptr);
+    if (yolo_engine) {
+      controller_config.detector_vocabulary = yolo_engine->detector_profile().vocabulary;
+      target_class_config.match_config.detector_profile = yolo_engine->detector_profile();
+    }
     nanotrack::LongTermRuntime runtime(controller_config, tracker, *detector,
                                      target_class_config);
     nanotrack::TrackingSessionMetadata session_metadata;

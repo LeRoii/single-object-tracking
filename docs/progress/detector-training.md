@@ -1,5 +1,35 @@
 # Detector 训练任务进度
 
+## 2026-12-18T12:14:44+08:00 · 主机 RK3588 转换与类别适配
+
+同一分支 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+基线及上一复核工具提交 `537fee8ea79313849ea2bb059a0eb44255b36a6f`。本条结果查
+`git log -1 --format=%H -- rk3566/nanotrack_v3/include/detector_profile.hpp`。
+实际命令、权重路径和哈希见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+
+- 执行 `road3.ptq` 生成训练来源 1,000 张，人/骑/车/背景 290/270/290/150，190 张平均亮度 <70。
+  `$A/ptq-v1/calibration.json` SHA-256 `7ec37126fcf92e523ca069c147de0c5bc295cc9233b3bb39debf7099071a3e7d`，
+  `samples.jsonl` 为 `288f777083e132d8dcef5eb6052b0dce03a08021a513a70235beba6e76705ff6`。
+- `road3.export --smoke` 公开 YOLO11s，`$A/onnx/smoke11s/detector.onnx` SHA-256
+  `a1f397200424a6b49851d18811243178f96375c10726262653345efa5c21e645`，8 张图上 PT 与 ONNX 匹配 79/79。
+  `road3.convert` 输出 `$A/rknn/smoke11s/detector-rk3588-int8.rknn`
+  `a23ab0cf34946f8f564b22064193f8150ca8606c4fa0e58b895aa66e0bfdf39b`。
+  Toolkit2 2.3.2 报告输入和六输出变为 int8。4 张图的内存模拟器执行成功。此为 COCO 转换探针。
+- 桌面 CMake Debug、RKNN 引擎与 main 的 g++ 语法检查通过，CTest 34/34。头文件
+  `rknn_api.h` SHA-256 `c48e11a6f41b451a5fd1e4ad774ea60252d3d94f78bee9b21ea3d21b21deba9a`，
+  `native-lib.h` 为 `32be8b05a8bf008701679de793135f2adbb5452841441bde34d2cedf49dca38f`。
+  `$A/host-debug/test_detector_profile` SHA-256 `7d7dcfb0fa74e789b323fa1d442d84504fc6a4f6a8be0805c8057b5a4d98b258`，
+  `test_a8_adapter` 为 `e38dd72ee1313dbad3ce22d43264850af4ae56e2baf2b57fcbc6292b97890153`。
+  旧 `/home/u20/single-object-tracking/artifacts/pod-main-5e24d55-20261215/payload/models/detector/detector-manifest.json` 对应旧 RK3588 FP16 模型
+  `8d35dc59ef004bb97c0d24982e0d54c6196a18cb301856506f923ebf6b59c85c`，主机 C++ 读取九输出成功。
+  Python 115 passed、1 skipped，浏览器另测。下一步转换实际完成的三类模型并逐包核验。
+
+### Handoff
+
+候选分支以 manifest `road3_v1` 和顺序一致的标签显式启用。车辆专用规则保持 ID 2。
+新增类不授权控制。请勿修改公共契约或进入生产交付，主机模拟没有开发板时延和实际 Runtime 兼容性证据。
+
 ## 2026-12-18T12:08:33+08:00 · 三类评测与人工复核入口
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`。

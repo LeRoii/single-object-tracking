@@ -41,6 +41,8 @@ struct TensorContract {
 };
 
 struct DetectorManifest {
+  DetectorProfile profile{};
+  bool quantized = false;
   int input_size = 0;
   std::string target_platform;
   std::string model_file;
@@ -182,6 +184,25 @@ void require_float_triplet(const cv::FileNode& conversion,
   }
 }
 
+void require_hash(const cv::FileNode& parent, const std::string& key) {
+  const auto value = read_string(parent, key, "identity");
+  if (value.size() != 64 ||
+      value.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+    throw std::runtime_error("invalid detector identity " + key);
+}
+
+void read_floors(const cv::FileNode& parent, const std::string& key,
+                 std::array<float, 3>& values) {
+  const auto seq = require_node(parent, key, "thresholds");
+  if (!seq.isSeq() || seq.size() != values.size())
+    throw std::runtime_error("Road3 thresholds must have three entries");
+  for (int i = 0; i < 3; ++i) {
+    if (!seq[i].isReal() && !seq[i].isInt())
+      throw std::runtime_error("invalid Road3 confidence");
+    seq[i] >> values[i];
+  }
+}
+
 DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
   cv::FileStorage storage(config.manifest_path,
                           cv::FileStorage::READ | cv::FileStorage::FORMAT_JSON);
@@ -228,8 +249,34 @@ DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
     throw std::runtime_error("detector manifest target_platform is unsupported: " +
                              manifest.target_platform);
   }
-  if (read_bool(conversion, "quantized", "conversion")) {
-    throw std::runtime_error("detector manifest quantized must be false");
+  manifest.quantized = read_bool(conversion, "quantized", "conversion");
+  if (!root["profile"].empty()) {
+    if (read_string(root, "profile", "manifest") != "road3_v1" ||
+        manifest.target_platform != "rk3588" || manifest.class_count != 3 ||
+        manifest.dfl_bins != 16)
+      throw std::runtime_error("invalid Road3 detector profile");
+    auto& profile = manifest.profile;
+    profile.vocabulary = DetectorVocabulary::kRoad3;
+    const auto thresholds = require_node(root, "thresholds", "manifest");
+    read_floors(thresholds, "candidate", profile.candidate);
+    read_floors(thresholds, "initialization", profile.initialization);
+    read_floors(thresholds, "recovery", profile.recovery);
+    profile.validate();
+    const auto training = require_node(root, "training", "manifest");
+    for (const auto key : {"checkpoint", "config", "dataset_audit"})
+      require_hash(require_node(training, key, "training"), "sha256");
+    if (manifest.quantized) {
+      const auto ptq = require_node(conversion, "ptq", "conversion");
+      if (read_string(ptq, "source", "ptq") != "train" || read_int(ptq, "count", "ptq") != 1000)
+        throw std::runtime_error("expected 1000 training crops for Road3 PTQ");
+      for (const auto key : {"train_sha256", "samples_sha256", "list_sha256"})
+        require_hash(ptq, key);
+    }
+  } else if (manifest.quantized || !root["thresholds"].empty()) {
+    throw std::runtime_error("quantization and class thresholds require Road3");
+  }
+  if (!manifest.quantized && !conversion["ptq"].empty()) {
+    throw std::runtime_error("FP model declares PTQ data");
   }
   require_float_triplet(conversion, "mean_values", 0.0F);
   require_float_triplet(conversion, "std_values", 255.0F);
@@ -252,6 +299,9 @@ DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
     throw std::runtime_error("detector manifest must declare six or nine outputs");
   }
   const bool score_sum = outputs.size() == 9;
+  if (manifest.profile.vocabulary == DetectorVocabulary::kRoad3 &&
+      (score_sum || (manifest.input_size != 512 && manifest.input_size != 640)))
+    throw std::runtime_error("expected six Road3 maps at side 512 or 640");
   std::size_t output_index = 0;
   for (const int stride : {8, 16, 32}) {
     const int grid = manifest.input_size / stride;
@@ -272,6 +322,7 @@ DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
       tensor.dtype = read_string(node, "dtype", "outputs");
       tensor.layout = read_string(node, "layout", "outputs");
       if (tensor.role != role.first ||
+          (manifest.profile.vocabulary == DetectorVocabulary::kRoad3 && tensor.name != tensor.role) ||
           tensor.shape !=
               std::vector<std::int64_t>({1, role.second, grid, grid}) ||
           tensor.dtype != "float32" || tensor.layout != "NCHW") {
@@ -322,6 +373,22 @@ void validate_actual_shape(const rknn_tensor_attr& attr,
   }
 }
 
+void validate_model_tensor(const rknn_tensor_attr& attr, bool quantized,
+                           const std::string& role) {
+  if (!quantized) {
+    if ((attr.type != RKNN_TENSOR_FLOAT32 && attr.type != RKNN_TENSOR_FLOAT16) ||
+        attr.qnt_type != RKNN_TENSOR_QNT_NONE)
+      throw std::runtime_error("expected FP tensor for " + role);
+    return;
+  }
+  const bool signed_type = attr.type == RKNN_TENSOR_INT8;
+  if ((!signed_type && attr.type != RKNN_TENSOR_UINT8) ||
+      attr.qnt_type != RKNN_TENSOR_QNT_AFFINE_ASYMMETRIC ||
+      !std::isfinite(attr.scale) || attr.scale <= 0 ||
+      attr.zp < (signed_type ? -128 : 0) || attr.zp > (signed_type ? 127 : 255))
+    throw std::runtime_error("invalid 8-bit affine tensor for " + role);
+}
+
 float milliseconds(std::chrono::steady_clock::duration duration) {
   return std::chrono::duration<float, std::milli>(duration).count();
 }
@@ -361,6 +428,8 @@ class YoloRknnEngine::Impl {
       throw std::runtime_error("detector labels SHA-256 does not match manifest");
     }
     labels_ = read_labels(config_.labels_path);
+    if (road3_labels(labels_) != (manifest_.profile.vocabulary == DetectorVocabulary::kRoad3))
+      throw std::runtime_error("Road3 detector labels do not match profile");
     if (labels_.size() != static_cast<std::size_t>(manifest_.class_count)) {
       throw std::runtime_error("detector labels count does not match manifest");
     }
@@ -441,6 +510,8 @@ class YoloRknnEngine::Impl {
     for (std::size_t index = 0; index < native_outputs.size(); ++index) {
       native_outputs[index] = {};
       native_outputs[index].index = static_cast<std::uint32_t>(index);
+      // The SDK dequantizes exactly once. Both manifest variants describe
+      // the logical float NCHW view consumed by the DFL decoder.
       native_outputs[index].want_float = 1;
       native_outputs[index].is_prealloc = 0;
     }
@@ -485,6 +556,8 @@ class YoloRknnEngine::Impl {
       options.nms_threshold = config_.nms_threshold;
       options.class_id = config_.class_id;
       options.max_candidates = request.max_candidates;
+      options.class_thresholds = manifest_.profile.detection_floors(
+          request.purpose == DetectorRequestPurpose::kSearchRecovery);
       LetterboxTransform transform;
       transform.roi = BBox{static_cast<float>(input_crop.left),
                            static_cast<float>(input_crop.top),
@@ -533,6 +606,7 @@ class YoloRknnEngine::Impl {
     return output_tensor_descriptions_;
   }
   const std::vector<std::string>& labels() const { return labels_; }
+  const DetectorProfile& detector_profile() const { return manifest_.profile; }
 
  private:
   void query_and_validate_tensors() {
@@ -574,10 +648,7 @@ class YoloRknnEngine::Impl {
     const rknn_tensor_attr& input = input_attrs_.front();
     validate_actual_shape(input, {1, manifest_.input_size, manifest_.input_size, 3},
                           RKNN_TENSOR_NHWC, "input");
-    if ((input.type != RKNN_TENSOR_FLOAT32 &&
-         input.type != RKNN_TENSOR_FLOAT16)) {
-      throw std::runtime_error("RKNN input type is not the expected FP model input");
-    }
+    validate_model_tensor(input, manifest_.quantized, "input");
     input_tensor_description_ = tensor_description(input);
 
     for (std::size_t index = 0; index < output_attrs_.size(); ++index) {
@@ -585,10 +656,7 @@ class YoloRknnEngine::Impl {
       validate_actual_shape(output, manifest_.outputs[index].shape,
                             RKNN_TENSOR_NCHW,
                             manifest_.outputs[index].role);
-      if ((output.type != RKNN_TENSOR_FLOAT32 &&
-           output.type != RKNN_TENSOR_FLOAT16)) {
-        throw std::runtime_error("RKNN output type does not match FP manifest");
-      }
+      validate_model_tensor(output, manifest_.quantized, manifest_.outputs[index].role);
       output_tensor_descriptions_.push_back(tensor_description(output));
     }
     std::cout << "YOLO_RKNN_MODEL path=" << config_.model_path
@@ -596,6 +664,7 @@ class YoloRknnEngine::Impl {
               << " labels=" << config_.labels_path
               << " api=" << api_version_ << " driver=" << driver_version_
               << " target=" << manifest_.target_platform
+              << " quantized=" << manifest_.quantized
               << " outputs=" << output_attrs_.size() << '\n';
   }
 
@@ -669,6 +738,10 @@ YoloRknnEngine::output_tensor_descriptions() const {
 }
 const std::vector<std::string>& YoloRknnEngine::labels() const {
   return impl_->labels();
+}
+
+const DetectorProfile& YoloRknnEngine::detector_profile() const {
+  return impl_->detector_profile();
 }
 
 }  // namespace nanotrack

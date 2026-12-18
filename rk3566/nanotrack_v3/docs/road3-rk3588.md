@@ -85,3 +85,33 @@ OLD="$R/artifacts/yolov8-visdrone9/export/yolov8n-visdrone9-rkopt.onnx"
 
 - 所有向量按人、骑行者、车排序。混淆矩阵行是真值，列是预测，第四行/列表示无匹配。另计源 ROI 内短边小于 32、32–63、64–95、96–160、大于 160。coverage90 是正确匹配且覆盖至少 90% 标注面积的目标占全部真值的比例。
 - clicks128 是以各优先尺寸真值中心假设 128×128 初框的诊断，复刻确认、几何、歧义与 IoU 门槛。detector_miss 可与其他类别重合。没有现场点击、真实时序、重捕和控制结论。召回目标按人 +10、骑行者 +15、车 ≥0、宏平均 +8 个百分点，量化每类相对同源 FP16 下降不超 2 个百分点。
+
+## 导出、量化与主机验证
+
+先运行公开权重的转换检查。它不产生可装机三类包。使用单独 Toolkit2 2.3.2 的 Python，勿继承训练用的 Ultralytics 路径。模型量化采用 RK3588 W8A8 通道级 PTQ，默认 FP16 作为同源参考。
+
+```bash
+RK="$R/.venvs/rknn-convert/bin/python"
+"$P" -m road3.ptq --dataset "$A/data-v1" --out "$A/ptq-v1"
+"$P" -m road3.export --weights "$A/weights/yolo11s.pt" --side 640 --count 8 --smoke --dataset "$A/data-v1" --out "$A/onnx/smoke11s"
+PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.convert --source "$A/onnx/smoke11s" --ptq "$A/ptq-v1" --dataset "$A/data-v1" --out "$A/rknn/smoke11s" --simulate 4
+```
+
+正式候选用训练目录 `weights/best.pt`，去掉 `--smoke`，每个输入尺寸独立导出，默认验证 64 张图。转换需要 `--source-commit` 和 `--training-commit`，以导出代码和训练代码的完整 Git 哈希为准。去掉 `--ptq` 得到 FP16。模拟器在 build 后使用内存里的模型，不加载生产二进制。保留原始 416 图像、两种无损缩放及训练清单的身份，不把 PTQ 与业务阈值标定混淆。
+
+Road3 用 6 个 NCHW 张量，步长 8/16/32，每个步长 64 通道 DFL 原始值及 3 通道 sigmoid 概率。转换前比对原始 PT 的所有锚点坐标、分类概率和阈值后匹配。C++ SDK 传入 RGB UINT8 NHWC，不绕过预处理。INT8 要求实际张量为八位仿射量化，scale 正且有限，零点与有符号/无符号范围一致。SDK 用 `want_float=1` 一次反量化，manifest 的 `float32` 描述解码接口。保留按文件哈希、类别顺序、尺寸和角色校验。旧 FP 包仍走原全局门槛。
+
+- Road3 三类阈值在模型清单的 `thresholds` 中按人、骑行者、车排列。candidate 初始 0.25，initialization 初始 0.50，recovery 初始 0.25。候选门槛在按类选最大值后、候选数量截断前应用。搜索使用候选与重捕门槛较高者，初始化确认严格大于门槛。实例歧义仍检查原始强候选。不得从低分候选直接授予控制。
+- 人、骑行者、车共用通用尺寸、疑似复核和显示规则。身份和视频失效门槛继续独立生效，车辆的边缘、运动和亮度专属规则只适用于 ID 2。旧标签集 ID 1 不参与新增骑行者逻辑。
+- 旧模型回退时要同时切回对应 RKNN、清单、标签及配置。默认部署文件保持不变。
+
+主机 C++ 检查使用开发板任务已归档的头文件，未链接实际板端推理库。
+
+```bash
+cd "$W"
+cmake -S rk3566/nanotrack_v3 -B /home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/host-debug -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DENABLE_RKNN_RUNTIME=OFF -DBUILD_A8_ADAPTER_TESTS=ON -DA8_SDK_INCLUDE_DIR=/home/u20/.codex/worktrees/rk3588-a8-cross-compile/single-object-tracking/artifacts/direction-debug-20261119 -DRKNN_INCLUDE_DIR=/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122
+cmake --build /home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/host-debug -j3
+ctest --test-dir /home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/host-debug --output-on-failure
+g++ -std=c++17 -Wall -Wextra -Wpedantic -fsyntax-only -Irk3566/nanotrack_v3/include -I/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122 -I/usr/include/opencv4 rk3566/nanotrack_v3/src/yolo_rknn_engine.cpp rk3566/nanotrack_v3/src/main.cpp
+"$A/host-debug/test_detector_profile" "/home/u20/single-object-tracking/artifacts/pod-main-5e24d55-20261215/payload/models/detector/detector-manifest.json"
+```

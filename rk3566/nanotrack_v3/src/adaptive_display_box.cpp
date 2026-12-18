@@ -270,7 +270,7 @@ bool AdaptiveDisplayBox::should_request(TrackingPhase phase,
   if (!initialized_ || !config_.adaptive_display_enabled ||
       !config_.display_detector_refresh_enabled || !detector_ready ||
       refresh_paused_ || phase != TrackingPhase::kTracking) return false;
-  if (!class_id_ || (*class_id_ != 0 && *class_id_ != 2)) return false;
+  if (!class_id_ || !supports_detector_refresh(config_.detector_vocabulary, *class_id_)) return false;
   if (!last_request_ms_) return true;
   return timestamp_ms - *last_request_ms_ >= refresh_interval_ms_;
 }
@@ -350,7 +350,8 @@ std::optional<AdaptiveDisplayBox::DetectorEnvelopeCandidate>
 AdaptiveDisplayBox::select_candidate(
     const DetectorBatch& batch, const BBox& tracking_bbox,
     std::optional<int> class_id) const {
-  if (!class_id || (*class_id != 0 && *class_id != 2)) return std::nullopt;
+  if (!class_id || !supports_detector_refresh(config_.detector_vocabulary, *class_id))
+    return std::nullopt;
   const float tx = center_x(tracking_bbox);
   const float ty = center_y(tracking_bbox);
   const BBox expected = projected(tracking_bbox);

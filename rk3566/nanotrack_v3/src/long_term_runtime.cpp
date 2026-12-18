@@ -40,7 +40,8 @@ void select_initial_tracker_seed(TargetClassInitializationResult& result,
     return cx >= candidate.x && cy >= candidate.y &&
         cx < candidate.x + candidate.width && cy < candidate.y + candidate.height;
   };
-  const float confidence_floor = std::max(0.5F, class_config.match_config.min_confidence);
+  const float confidence_floor = std::max(
+      0.5F, class_config.match_config.confidence_for(match.candidate.class_id));
   result.tracker_seed_reason = "WEAK_OR_OFF_CLICK_MATCH";
   if (!match.eligible || match.candidate.confidence <= confidence_floor ||
       match.iou < 0.20F || !contains_click(box)) return;
@@ -53,7 +54,8 @@ void select_initial_tracker_seed(TargetClassInitializationResult& result,
     const auto& b = candidate.bbox;
     if (candidate.class_id < 0 ||
         static_cast<std::size_t>(candidate.class_id) >= class_config.class_count ||
-        !std::isfinite(candidate.confidence) || candidate.confidence <= confidence_floor ||
+        !std::isfinite(candidate.confidence) ||
+        candidate.confidence <= std::max(0.5F, class_config.match_config.min_confidence) ||
         !std::isfinite(b.x) || !std::isfinite(b.y) ||
         !std::isfinite(b.width) || !std::isfinite(b.height) ||
         b.width <= 0.F || b.height <= 0.F) continue;
@@ -99,7 +101,7 @@ std::optional<BBox> select_tracking_size_candidate(
     const DetectorBatch& batch, const BBox& tracker_bbox,
     std::optional<int> target_class_id, const ControllerConfig& config) {
   if (config.detector_target_mode != DetectorTargetMode::kFullObject ||
-      !target_class_id || (*target_class_id != 0 && *target_class_id != 2)) {
+      !target_class_id || !supports_detector_refresh(config.detector_vocabulary, *target_class_id)) {
     return std::nullopt;
   }
   const float cx = tracker_bbox.x + 0.5F * tracker_bbox.width;
@@ -524,8 +526,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   const auto& guard_config = controller_.config();
   const bool guard_class = result.target_class.target_class_id &&
-      (*result.target_class.target_class_id == 0 ||
-       *result.target_class.target_class_id == 2);
+      supports_detector_refresh(guard_config.detector_vocabulary,
+                                *result.target_class.target_class_id);
   const bool guard_stream = guard_config.suspected_detector_guard_enabled &&
       guard_class && (result.plan.tracking_phase == TrackingPhase::kSuspected ||
                       guard_stream_active_);

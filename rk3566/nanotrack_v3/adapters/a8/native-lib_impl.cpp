@@ -307,7 +307,7 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
                  "AI_TRACK_INIT platform=%d width=%d height=%d stride=%zu\n",
                  static_cast<int>(info->platform_type), context->frame_width,
                  context->frame_height, context->frame_stride);
-    const nanotrack::ControllerConfig controller_config =
+    nanotrack::ControllerConfig controller_config =
         nanotrack::load_controller_config(deployment_config.controller_config_path);
     context->detector_target_mode = controller_config.detector_target_mode;
     if (const char* setting = std::getenv("AI_CONTROL_LIMIT")) {
@@ -373,6 +373,8 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
     auto engine =
         std::make_unique<nanotrack::YoloRknnEngine>(detector_config);
     const std::size_t detector_class_count = engine->labels().size();
+    const auto detector_profile = engine->detector_profile();
+    controller_config.detector_vocabulary = detector_profile.vocabulary;
     nanotrack::DetectorWorkerOptions worker;
     const auto flag = [](const char* name, bool fallback) {
       const char* value = std::getenv(name);
@@ -392,6 +394,7 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
     nanotrack::TargetClassRuntimeConfig target_class_config;
     target_class_config.requested_class_id = -1;
     target_class_config.class_count = detector_class_count;
+    target_class_config.match_config.detector_profile = detector_profile;
     context->runtime = std::make_unique<nanotrack::LongTermRuntime>(
         controller_config, *context->tracker, *context->detector,
         target_class_config);

@@ -1,0 +1,158 @@
+"""Build RK3588-only candidate bundles and evaluate the host RKNN simulator."""
+import argparse
+from importlib.metadata import version
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import sys
+
+import cv2
+import numpy as np
+
+from convert_yolov8_rk3566 import PINNED_TOOLKIT_VERSION, build_detector_manifest
+from verify_detector_manifest import load_and_verify_manifest
+
+from . import CLASSES
+from .inference import decode, postprocess, preprocess
+from .io_utils import digest, dump, read_image, rows
+from .predict import save
+from .ptq import validate
+
+
+def check(code, stage):
+    if code != 0:
+        raise RuntimeError(f"RKNN {stage} returned {code}")
+
+
+def simulate(rknn, dataset, out, side, count, model, classes):
+    idx = dataset/"proxy.jsonl"
+    if digest(idx) != json.loads((dataset/"report.json").read_text())["proxy"]["sha256"]:
+        raise ValueError("modified proxy set")
+    # init_runtime with no hardware target runs the in-memory Toolkit simulator.
+    check(rknn.init_runtime(), "init simulator")
+    outputs = []
+    records = list(rows(idx))
+    for i, item in enumerate(records[:count]):
+        path = dataset/item["image"]
+        if digest(path) != item["image_sha256"]:
+            raise ValueError("proxy image mismatch")
+        rgb, tr = preprocess(read_image(path), side)
+        raw = rknn.inference(inputs=[rgb[None]], data_format=["nhwc"])
+        if not raw or len(raw) != 6:
+            raise ValueError("RKNN simulator did not return the expected maps")
+        if i == 0:
+            print("simulator", [(v.shape, str(v.dtype), float(v.min()), float(v.max())) for v in raw])
+        # Tiny arithmetic drift around sigmoid bounds is allowed, not bad scores.
+        for scores in raw[1::2]:
+            if scores.min() < -1e-5 or scores.max() > 1.00001:
+                raise ValueError("invalid simulated probabilities")
+            np.clip(scores, 0., 1., out=scores)
+        predictions = postprocess(*decode(raw, side, classes), tr)
+        outputs.append(dict(id=item["id"], image_sha256=item["image_sha256"], raw=predictions))
+        if (i+1) % 50 == 0:
+            print("simulator samples", i+1, flush=True)
+    pred_dir = out/"simulator"
+    pred_dir.mkdir()
+    save(pred_dir, outputs, "proxy" if len(outputs) == len(records) else "smoke",
+         model, digest(idx), False, side, "toolkit_in_memory")
+
+
+def convert(args):
+    from rknn.api import RKNN
+    import onnx
+    if version("rknn-toolkit2") != PINNED_TOOLKIT_VERSION:
+        raise ValueError("wrong Toolkit2 version")
+    out, src = args.out.resolve(), args.source.resolve()
+    meta = json.loads((src/"export.json").read_text())
+    side, quant = meta["input_side"], args.ptq is not None
+    labels, onnx_path = src/"labels.txt", src/"detector.onnx"
+    smoke = meta["smoke_only"]
+    checkpoint = Path(meta["checkpoint"])
+    if (digest(onnx_path) != meta["onnx_sha256"] or digest(labels) != meta["labels_sha256"]
+            or digest(checkpoint) != meta["checkpoint_sha256"]):
+        raise ValueError("export identity changed")
+    names = labels.read_text().splitlines()
+    if (not smoke and tuple(names) != CLASSES) or (smoke and len(names) != 80):
+        raise ValueError("class identity mismatch")
+    graph = onnx.load(str(onnx_path))
+    from .inference import expected_outputs
+    if [v.name for v in graph.graph.output] != list(expected_outputs(side, len(names))):
+        raise ValueError("unsupported ONNX output order")
+    if not smoke and not re.fullmatch(r"[a-f0-9]{40}", args.source_commit or ""):
+        raise ValueError("source commit required")
+    audit = args.dataset/"report.json"
+    data = json.loads(audit.read_text())
+    if data["proxy"]["sha256"] != meta["proxy_sha256"]:
+        raise ValueError("wrong data for model")
+    if not smoke:
+        run = checkpoint.parents[1]
+        if (json.loads((run/"inputs.json").read_text())["data_sha256"] != digest(audit)
+                or json.loads((run/"completed.json").read_text())["sha256"]["weights/best.pt"]
+                != digest(checkpoint)):
+            raise ValueError("not the completed training run's best checkpoint")
+    out.mkdir(parents=True, exist_ok=False)
+    list_path, calibration = None, None
+    if quant:
+        list_path, calibration = validate(args.ptq, side, data["train"]["sha256"])
+    model = out/("detector-rk3588-" + ("int8" if quant else "fp16") + ".rknn")
+    cv2.setNumThreads(1)
+    # Toolkit temporary files must stay outside the checkout.
+    os.chdir(out)
+    rknn = RKNN(verbose=False)
+    try:
+        check(rknn.config(mean_values=[[0., 0., 0.]], std_values=[[255., 255., 255.]],
+                          quantized_dtype="w8a8", quantized_method="channel",
+                          quant_img_RGB2BGR=False, target_platform="rk3588"), "config")
+        check(rknn.load_onnx(model=str(onnx_path)), "load")
+        check(rknn.build(do_quantization=quant, dataset=str(list_path) if quant else None), "build")
+        check(rknn.export_rknn(str(model)), "export")
+        print("exported", model, digest(model), flush=True)
+        if smoke:
+            dump(out/"smoke.json", dict(sha256=digest(model), ptq=calibration, smoke_only=True,
+                                       source=meta, toolkit=PINNED_TOOLKIT_VERSION))
+        else:
+            bundle(args, model, onnx_path, labels, side, checkpoint, audit, calibration)
+        if args.simulate:
+            simulate(rknn, args.dataset, out, side, args.simulate, model, len(names))
+    finally:
+        rknn.release()
+
+
+def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq):
+    root = model.parent
+    repo = "https://github.com/LeRoii/single-object-tracking"
+    local_labels = root/"road3.txt"
+    shutil.copyfile(labels, local_labels)
+    manifest = build_detector_manifest(
+        onnx_path=onnx, rknn_path=model, labels_path=local_labels, source_url=onnx.as_uri(),
+        source_repository=repo, source_commit=args.source_commit,
+        toolkit_version=PINNED_TOOLKIT_VERSION, python_executable=sys.executable,
+        host_os=platform.platform(), output_count=6, target_platform="rk3588", input_size=side,
+        training_checkpoint=checkpoint, training_repository=repo,
+        training_commit=args.training_commit, training_config=checkpoint.parents[1]/"args.yaml",
+        dataset_audit=audit)
+    manifest["profile"] = "road3_v1"
+    manifest["thresholds"] = dict(candidate=[.25]*3, initialization=[.50]*3, recovery=[.25]*3)
+    manifest["conversion"]["quantized"] = ptq is not None
+    if ptq:
+        manifest["conversion"]["ptq"] = ptq
+    path = root/"detector-manifest.json"
+    dump(path, manifest)
+    load_and_verify_manifest(path, expected_target="rk3588")
+    print("verified", digest(path))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("dataset", "source", "out"):
+        p.add_argument("--"+key, required=True, type=Path)
+    p.add_argument("--ptq", type=Path, help="1000 training crops for W8A8")
+    p.add_argument("--source-commit")
+    p.add_argument("--training-commit")
+    p.add_argument("--simulate", type=int, default=0, help="host-only Toolkit inference sample count")
+    a = p.parse_args()
+    a.dataset = a.dataset.resolve()
+    convert(a)

@@ -193,6 +193,32 @@ void quantize(std::vector<ScaleStorage>& storage, float scale) {
 
 int main() {
   using namespace nanotrack;
+  {
+    auto maps = make_scales(2, 3);
+    activate(maps[0], 0, .6F);
+    activate(maps[1], 1, .2F);
+    auto opts = default_options();
+    opts.max_candidates = 1;
+    DetectorProfile profile;
+    profile.vocabulary = DetectorVocabulary::kRoad3;
+    profile.candidate = {{.7F, .15F, .25F}};
+    profile.validate();
+    opts.class_thresholds = profile.detection_floors(false);
+    auto hits = decode_yolov8(views(maps, false), opts, identity_transform());
+    expect_true(hits.size() == 1 && hits.front().class_id == 1,
+                "class thresholds apply before candidate limit");
+    opts.class_thresholds = profile.detection_floors(true);
+    expect_true(decode_yolov8(views(maps, false), opts, identity_transform()).empty(),
+                "low rider proposal does not pass the separate recovery floor");
+    opts.class_thresholds.pop_back();
+    expect_throws([&] { decode_yolov8(views(maps, false), opts, identity_transform()); },
+                  "per-class", "threshold count matches output class count");
+    profile.initialization[1] = .1F;
+    expect_throws([&] { profile.validate(); }, "confidence", "reject unsafe profile");
+    expect_true(!road3_labels({"person", "bicycle", "vehicle"}) &&
+                    road3_labels({"person", "rider", "vehicle"}),
+                "Road3 identity requires exact label order");
+  }
 
   std::vector<ScaleStorage> literal = make_scales();
   activate(literal[0], 0, 0.90F);

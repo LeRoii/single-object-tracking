@@ -35,6 +35,8 @@ struct YoloV8DecodeOptions {
   float nms_threshold = 0.45F;
   int class_id = -1;
   std::size_t max_candidates = 3;
+  // Apply after class argmax, before top-K. Empty keeps the legacy global gate.
+  std::vector<float> class_thresholds{};
 };
 
 struct LetterboxTransform {

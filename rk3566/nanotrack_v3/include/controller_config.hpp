@@ -1,6 +1,7 @@
 #pragma once
 
 #include "long_term_types.hpp"
+#include "detector_profile.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -210,6 +211,8 @@ struct ControllerConfig {
   float motion_max_acceleration_diagonals_per_s2 = 1000.0F;
   float motion_scale_rate_limit_per_s = 100.0F;
   std::int64_t search_probe_interval_ms = 100;
+  // Populated only by the verified engine, never by a generic tracking config.
+  DetectorVocabulary detector_vocabulary = DetectorVocabulary::kLegacy;
 };
 
 ControllerConfig default_controller_config(const std::string& sensor);

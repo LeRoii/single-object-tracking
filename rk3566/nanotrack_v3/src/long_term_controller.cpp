@@ -3105,7 +3105,7 @@ void LongTermController::defer_recovery_acceptance(
   BBox bbox = selected.observation.bbox;
   if (config_.recovery_restore_initial_aspect &&
       target_class_.target_class_id &&
-      (*target_class_.target_class_id == 0 || *target_class_.target_class_id == 2)) {
+      supports_detector_refresh(config_.detector_vocabulary, *target_class_.target_class_id)) {
     const float initial_aspect = initial_bbox_.width / initial_bbox_.height;
     if (bbox.width / bbox.height > 1.15F * initial_aspect) {
       const float restored_height = std::min(

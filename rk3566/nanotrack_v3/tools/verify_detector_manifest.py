@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
@@ -270,8 +271,21 @@ def load_and_verify_manifest(
         raise ManifestError(
             f"conversion target mismatch: expected {expected_target}, got {actual_target}"
         )
-    if conversion["quantized"] is not False:
-        raise ManifestError("conversion.quantized must be false")
+    road3 = manifest.get("profile") == "road3_v1"
+    if "profile" in manifest and not road3:
+        raise ManifestError("unknown detector profile")
+    if not isinstance(conversion["quantized"], bool) or (conversion["quantized"] and not road3):
+        raise ManifestError("conversion.quantized requires the Road3 profile")
+    if conversion["quantized"]:
+        ptq = _require_mapping(conversion.get("ptq"), "conversion.ptq")
+        _require_keys(ptq, ("count", "source", "train_sha256", "samples_sha256", "list_sha256"),
+                      "conversion.ptq")
+        if type(ptq["count"]) is not int or ptq["count"] != 1000 or ptq["source"] != "train":
+            raise ManifestError("conversion.ptq requires 1000 training samples")
+        for key in ("train_sha256", "samples_sha256", "list_sha256"):
+            _require_sha256(ptq[key], "conversion.ptq."+key)
+    elif "ptq" in conversion:
+        raise ManifestError("PTQ metadata requires a quantized model")
     if conversion["mean_values"] != [[0.0, 0.0, 0.0]]:
         raise ManifestError("conversion.mean_values must be [[0, 0, 0]]")
     if conversion["std_values"] != [[255.0, 255.0, 255.0]]:
@@ -293,15 +307,30 @@ def load_and_verify_manifest(
     _verify_file(resolved_model, artifact["sha256"], "model", artifact["size_bytes"])
     _verify_file(resolved_labels, labels["sha256"], "labels")
     try:
-        label_count = len(
-            [line for line in resolved_labels.read_text(encoding="utf-8").splitlines() if line]
-        )
+        names = resolved_labels.read_text(encoding="utf-8").splitlines()
+        label_count = sum(bool(s) for s in names)
     except (OSError, UnicodeError) as error:
         raise ManifestError(f"cannot read labels file {resolved_labels}: {error}") from error
     if label_count != class_count:
         raise ManifestError(
             f"labels file contains {label_count} non-empty lines, expected {class_count}"
         )
+    if road3:
+        thresholds = _require_mapping(manifest.get("thresholds"), "thresholds")
+        for stage, floor in (("candidate", .001), ("initialization", .50), ("recovery", .25)):
+            values = thresholds.get(stage)
+            if (not isinstance(values, list) or len(values) != 3 or
+                    any(type(v) not in (float, int) or not math.isfinite(v) or not floor <= v < 1
+                        for v in values)):
+                raise ManifestError(f"invalid Road3 thresholds for {stage}")
+        if (actual_target != "rk3588" or input_size not in (512, 640) or dfl_bins != 16
+                or names != ["person", "rider", "vehicle"] or "training" not in manifest
+                or len(manifest["outputs"]) != 6
+                or any(t["dtype"] != "float32" or t["name"] != t["role"]
+                       for t in manifest["outputs"])):
+            raise ManifestError("Road3 requires RK3588, exact labels, training and six float views")
+    elif names == ["person", "rider", "vehicle"] or "thresholds" in manifest:
+        raise ManifestError("Road3 labels require the road3_v1 profile")
     return manifest
 
 
