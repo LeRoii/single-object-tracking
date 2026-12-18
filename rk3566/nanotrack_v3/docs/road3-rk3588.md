@@ -340,3 +340,29 @@ PYTHONPATH="$W/rk3566/nanotrack_v3/tools" MKL_NUM_THREADS=2 "$RK" -u -m road3.ba
 
 后续 11s 的同条件 ONNX 运行复用前面的 `road3.predict`、`road3.evaluate`、`road3.occ`。
 8n 与 11n 的 `road3.vehicle` 用各自首次筛选的 640 输入模型。
+
+## C++ 初始化采用核对
+
+实验仅模拟短边 32–160 像素目标的中心点。对每张图复用已有预测批次，不随初框重新裁剪。将 416 图像坐标整体平移到大图内，保留每个目标完整的 128×128 虚拟初框。旧模型先做固定三类映射。C++ 在 `LongTermRuntime::initialize` 中执行类别匹配、同帧检查、IoU、候选消歧和传入跟踪器的初框选择。检测数据源返回已保存的批次，跟踪器只记录收到的框。逐例比较所选候选序号和是否采用检测框。推理、控制和身份恢复都不在本实验内。实际点选在图像边界或偏心时的效果需另测。
+
+```bash
+cmake --build "$A/host-debug" --target road3_click_probe -j2
+compare_clicks() {
+  "$P" -u -m road3.clicks --root "$A/unmasked" --binary "$A/host-debug/road3_click_probe" \
+    --role "$1" --report "$A/predictions/$2.json" --predictions "$A/$3" --out "$A/clicks/$4.json"
+}
+compare_clicks baseline yolo11s_screen_r1-640-plain-v2 predictions/legacy-unmasked legacy
+compare_clicks baseline yolo11n_screen-640-int8-plain-sim-v2 rknn/legacy-rebuilt/unmasked legacy-sim
+compare_clicks candidate yolov8n_screen-640-official-plain-v2 predictions/yolov8n_screen-640-unmasked yolov8n_screen-640
+for TAG in yolo11n_screen-640 yolo11s_screen_r1-640 yolo11s_screen_r1-512
+do
+  compare_clicks candidate "$TAG-plain-v2" "predictions/$TAG-unmasked" "$TAG"
+done
+for TAG in yolov8n_screen-640 yolo11n_screen-640
+do
+  compare_clicks candidate "$TAG-int8-plain-sim-v2" "rknn/$TAG-int8/unmasked" "$TAG-int8"
+  compare_clicks floating "$TAG-int8-plain-sim-v2" "rknn/$TAG-fp16-check/unmasked" "$TAG-fp16"
+done
+```
+
+`cpp.UNIQUE_SAME_FRAME_CLICK` 同时包含正确与错误采用，需配合 `python.seed_correct` 和 `python.seed_wrong`。`NO_ESTABLISHED_MATCH` 表示未确认类别或类别歧义，`WEAK_OR_OFF_CLICK_MATCH` 还涵盖 IoU 不足，不能笼统归为漏检。

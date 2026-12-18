@@ -1,5 +1,19 @@
 # Detector 训练任务进度
 
+## 2026-12-18T14:03:19+08:00 · 实际初始化选择核对及 YOLO11s 512 输入对照
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `048634df4744f84f859d297c13fd839e77f1d5d4`。本条提交用 `git log -1 --format=%H -S '实际初始化选择核对及 YOLO11s 512 输入对照' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `A/host-debug/road3_click_probe` 为主机 Debug 可执行文件，SHA-256 `b53850c4ee3820bf863b31ecb7743bfc93f176dc6a548a240dca3e933c505858`。执行文档的 `road3.clicks`，`cd "$A" && sha256sum clicks/*.json > click-screen.sha256`，清单 SHA-256 `b90fa8678f558b43e8baca25c08bedb012e71d3f502e7859f6408567e9f93ec0`。10 组原图预测各 2,305 次虚拟点选，实际 C++ 初始化与 Python 采用判断、选中下标共 23,050 次一致。使用 128×128 居中种子、固定检测结果、空跟踪桩，排除跟踪器和控制执行。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 得到 149 passed，1 个受限回环测试跳过。
+- `T=yolo11s_screen_r1-512`，沿用 640 同一 `A/runs/yolo11s_screen_r1/weights/epoch25.pt`（`274f8c69e3d0450e52bd9ed7cb19641e45311b281ca9a75006885da1d2c92977`），`road3.export --side 512` 输出 `A/onnx/$T/detector.onnx`（`8146ae6cb7a735b2deec0ee34b7c244f56d180dbea5313741913122da2d66e4a`），64 张 564 个框的 PyTorch、ONNX 及 C++ 解码对齐。`A/predictions/$T-plain-v2.json`（`5b50e5b92112bc00396a917828079f69bb682190275db06672237bb04ca7b8e9`）未遮挡输入自动标签召回按人、骑行者、车辆为 60.81/63.08/76.60%，重点尺度 86.06/81.66/80.58%，FP/100 为 222.08，居中正确/错误采用 810/95。`road3.occ` 的 `A/occ/$T/report.json`（`6514e2a1de00647d2b03282f9746abc20fbeab8745580867224521da4a152f1e`）car_001 充分可见帧 255/258 命中，遮挡后第 183 帧首次命中。
+
+### Handoff
+
+512 待实板衡量速度收益。先保留 640，继续困难样本训练、量化及敏感性分析。待人工复核，居中点选模拟不能推断真实错误重捕。用户确认开发板暂时离线，本轮只完成主机范围，保持公共契约及部署配置不变。
+
 ## 2026-12-18T13:50:39+08:00 · YOLO11s 首轮筛选、追加微调及两个轻量基线
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
