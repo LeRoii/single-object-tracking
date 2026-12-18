@@ -154,9 +154,49 @@ def test_review_browser(tmp_path, monkeypatch):
                 page.click("#del")
                 assert page.locator("#list button").count() == 1
                 page.click("#undo")
+                page.click("#list button:first-child")
+                assert page.inner_text("#zoom") == "2×"
+                page.click("#larger")
+                assert page.inner_text("#zoom") == "4×"
+                # Source view is now [101,205) x [126,230). Move the
+                # viewport 26 source pixels right and 13 pixels down.
+                page.check("#checked")
+                def mouse(u, v):
+                    bounds = page.locator("#cv").bounding_box()
+                    page.mouse.move(bounds["x"] + bounds["width"]*u,
+                                    bounds["y"] + bounds["height"]*v)
+                mouse(.5, .5)
+                page.mouse.down(button="right")
+                mouse(.25, .375)
+                page.mouse.up(button="right")
+                assert page.is_checked("#checked")
+                page.click("#tools button:nth-child(1)")
+                page.keyboard.press("Escape")
+                mouse(.75, .25)
+                page.mouse.down()
+                mouse(.875, .5)
+                page.mouse.up()
+                assert not page.is_checked("#checked")
+                assert page.locator("#list button").count() == 3
+                page.click("#fit")
+                mouse(.5, .5)
+                page.mouse.wheel(0, -60)
+                page.wait_for_function("document.querySelector('#zoom').textContent==='2×'")
+                page.click("#pan")
+                mouse(.125, .25)
+                page.mouse.down()
+                mouse(.75, .75)
+                page.mouse.up()
+                assert page.locator("#list button").count() == 3
+                # Cancelling dirty navigation must also reset visible split and number.
+                page.once("dialog", lambda dialog: dialog.dismiss())
+                page.select_option("#split", "frozen")
+                assert page.input_value("#split") == "calibration"
+                assert page.input_value("#number") == "1"
                 page.check("#checked")
                 page.click("#accept")
                 page.wait_for_function("document.querySelector('#split').value==='frozen'")
+                assert page.input_value("#number") == "1" and page.inner_text("#zoom") == "1×"
                 page.click("#unsure")
                 page.wait_for_function("document.querySelector('#state').textContent.includes('存疑')")
                 page.reload()
@@ -165,6 +205,8 @@ def test_review_browser(tmp_path, monkeypatch):
                 browser.close()
             revision = json.loads((tmp_path/"revisions/calibration_00000/000001.json").read_text())
             assert revision["boxes"][1][0] == 1
+            assert revision["boxes"][0] == [0, 128, 140, 178, 216]
+            assert revision["boxes"][2] == [0, 205, 165, 218, 191]
         finally:
             server.shutdown()
             thread.join()

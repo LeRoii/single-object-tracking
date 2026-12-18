@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T23:30:32+08:00 · 改善小目标复核并核对四组 ONNX 的初始框影响
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `a2d331c7c3a40413c367ac0a8739e3e14a05c476`。本条提交用 `git log -1 --format=%H -S '改善小目标复核并核对四组 ONNX 的初始框影响' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 用 `read_index(A/'review-v1', split, images=True)` 核验 300 + 600 图及索引。`A/review-v1/{selection.json,calibration.jsonl,frozen.jsonl}` SHA-256 依次为 `547a5e420237a0cb16940fdaaa499cc28400aa3bccf5ddcd40ec0d0eaea75389`、`4b72f54728bdd1a82d65592a884cae7158b93eaaebbc69e94c8cfbb7f95ac122`、`5f678bfe459d24c4fde9059ee97c5cc1671c63d25556f4b1d0296890d1e8f0b7`。自动建议中 1,922/4,767 个人框短边小于 16px，最密一张 130 框。只统计预标分布，没有对未锁的真值计分。人审 0/300、0/600。
+- `ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests/test_road3_review.py` 合成样本 11 passed。验证按框定位、放大 4 倍、平移后新增框坐标及已有框不变、全图、滚轮、取消切图后保持分集和 1 起始序号、保存和重载。未写入真实复核记录。运行入口见[主机结果](../../rk3566/nanotrack_v3/docs/road3-host-results.md)。
+- `road3.replay` 及 `--check-only`、`road3.comparison` 及 `--check-only` 完成 11n ONNX 组，模型哈希 `b4d166fb48cd933f597843cc82c58c61b8f306752c9f4145d46b00edb9bc7b17`，`A/comparison/yolo11n_refine-640-onnx.json` 为 `6e118fc39fe63a6a8824ed82ab4da84569bf43101f5663e114ad1d81f34c22c7`。按手册 `road3.disjoint` 复查 8 种回放。`auto-seed` 相机运动关、固定 1 帧返回，11n 非初始化检测 504/2700，旧 350/2700；双方固定类别 2 且保留实测初框时 506 对 508。四组新 ONNX 使用居中 128 初框时 10 辆车均未采用检测框，均有 355 个完全可见却接受零重叠框的观测。实测初框时四组均为 0。其余模拟器后续结果待复核。
+
+### Handoff
+
+预标统计不替代人工确认。现阶段仅训练研发与主机诊断，未改公共契约、默认算法或板端结论。
+
 ## 2026-12-18T23:20:20+08:00 · 复算 YOLO11m 通用预训练权重的离线参考
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
