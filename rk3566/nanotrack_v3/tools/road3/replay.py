@@ -1,0 +1,210 @@
+"""Ten closed-loop host diagnostics on occ_video_1. No device or timing claims."""
+import argparse
+from collections import Counter
+import csv
+import json
+import math
+import os
+from pathlib import Path
+from statistics import mean
+import subprocess
+import sys
+
+from . import LEGACY_ONNX
+from .benchmark import VIDEO, fields, single, verify_bundle
+from .geometry import center, iou
+from .io_utils import digest, dump
+from .vehicle import EVALUATOR, OVERLAY, TARGETS, VERSION, corners, evaluator, trajectory
+
+
+TRACKER = {"head.onnx": "72ac584b821b2dc96c75a2691190df4052e08d8c54084bb4026fad1534ea0ee1",
+           "search_backbone.onnx": "2a14ee5a35a45b4014be530a2a8b331349cfd28c190b716a75a2dcfdf21d996f",
+           "template_backbone.onnx": "3865fdbd43b8df5fd1eee13d884777dd12f2e61e2e00ddab4ad3d1bc388308b0"}
+CONTROLLER = "838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38"
+BRIDGE = "12180fa3940e1de6efbb4f5d697754f9f446e31d3130327584055c6d73fe7f13"
+SCOPE = "occ_video_1 host ONNX Runtime closed loop with fixed return delay, host only"
+
+
+def inputs(a):
+    import onnxruntime as ort
+    tracker = {k: digest(a.tracker/k) for k in TRACKER}
+    video = digest(a.root/"1.mp4")
+    cfg = digest(a.controller)
+    bridge = digest(a.binary.with_name("onnx_rknn_bridge.py"))
+    if tracker != TRACKER or cfg != CONTROLLER or video != VIDEO or bridge != BRIDGE:
+        raise ValueError("wrong tracker, controller, video or host bridge")
+    return dict(tracker=tracker, controller=cfg, video=video, bridge=bridge, truth=VERSION,
+                evaluator=digest(EVALUATOR), overlay=OVERLAY, binary=digest(a.binary),
+                backend="onnxruntime_cpu", version=ort.__version__, delay=a.delay,
+                camera="phase", initialization="frame zero measured box, automatic class")
+
+
+def host_manifest(bundle, onnx, legacy):
+    files, identity = verify_bundle(bundle, legacy)
+    model, manifest, labels = files
+    data = json.loads(manifest.read_text())
+    sha = digest(onnx)
+    if (data["conversion"]["quantized"] or data["provenance"]["source_sha256"] != sha
+            or legacy != (sha == LEGACY_ONNX) or onnx.suffix != ".onnx"):
+        raise ValueError("require source graph of a verified floating-point bundle")
+    data["artifact"] = dict(file=onnx.name, sha256=sha, size_bytes=onnx.stat().st_size)
+    data["host_execution_backend"] = "ONNX Runtime CPU"
+    data["reference_rknn_sha256"] = digest(model)
+    return data, identity, labels
+
+
+def score(rows, trace):
+    """Use the actual tracking box. Retain every event and visibility stratum."""
+    if len(rows) != 271 or len(trace) != 271:
+        raise ValueError("incomplete trace")
+    visible, accepted, events, hidden = [], [], [], []
+    partial_center, estimate_center = [], []
+    for i, (row, ref) in enumerate(zip(rows, trace)):
+        if row["frame_id"] != i or ref["frame"] != i:
+            raise ValueError("wrong frame order")
+        b = corners(row["tracking_bbox"])
+        observed = row["accepted"] and row["observation_valid"]
+        overlap = None
+        if ref["truth"] is not None:
+            if ref["state"] != "visible":
+                raise ValueError("cannot use IoU for occluded objects")
+            overlap = iou(b, ref["truth"])
+            visible.append((i, overlap))
+            if observed:
+                accepted.append((i, overlap))
+        elif observed and ref["state"] in ("full_occlusion", "out_of_view"):
+            hidden.append(i)
+        if ref["partial_center"] is not None:
+            partial_center.append(math.dist(center(b), ref["partial_center"]))
+        if ref["estimate_center"] is not None:
+            estimate_center.append(math.dist(center(b), ref["estimate_center"]))
+        if row["reacquired"]:
+            events.append(dict(frame=i, state=ref["state"], iou=overlap,
+                               observed=observed, source=row["candidate_source"]))
+    def distances(v):
+        return dict(count=len(v), mean_px=mean(v) if v else None)
+    return dict(measured=len(visible), iou_sum=sum(z for _, z in visible),
+                visible_iou=mean(z for _, z in visible), visible_observations=len(accepted),
+                below_045=[i for i, z in accepted if z < .45],
+                hidden_observations=hidden, reacquired=events,
+                partial_to_visible_center=distances(partial_center),
+                auxiliary_to_estimate_center=distances(estimate_center))
+
+
+def overview(items):
+    all_events = [r for v in items.values() for r in v["reacquired"]]
+    n = sum(v["measured"] for v in items.values())
+    return dict(targets=len(items), measured=n, visible_iou=sum(v["iou_sum"] for v in items.values())/n,
+                visible_observations=sum(v["visible_observations"] for v in items.values()),
+                below_045=sum(len(v["below_045"]) for v in items.values()),
+                hidden_observations=sum(len(v["hidden_observations"]) for v in items.values()),
+                reacquired=len(all_events),
+                reacquired_below_045=sum(r["iou"] is not None and r["iou"] < .45 for r in all_events),
+                reacquired_no_iou=sum(r["iou"] is None for r in all_events),
+                evaluator_pass=sum(v["verdict"] == "PASS" for v in items.values()),
+                failures=dict(Counter(k for v in items.values() for k in v["failed_checks"])))
+
+def run_one(a, ev, name, labels, manifest, env):
+    contract = ev.load_contract(a.root, name, VERSION)
+    trace = list(trajectory(name, ev.load_truth(contract)))
+    x, y, r, b = trace[0]["truth"]
+    seed = [x, y, r-x, b-y]
+    out = a.out/name
+    out.mkdir()
+    log = out/"frames.csv"
+    cmd = [str(q) for q in (a.binary, a.tracker, a.controller, a.onnx, manifest,
+                            labels, a.root/"1.mp4", *seed, a.delay, log)]
+    with (out/"stdout.log").open("x") as stdout, (out/"stderr.log").open("x") as stderr:
+        subprocess.run(cmd, stdout=stdout, stderr=stderr, timeout=900, check=True, env=env)
+    lines = (out/"stdout.log").read_text().splitlines()
+    init = fields("INIT "+single(lines, "HOST_INIT"))
+    end = {k: int(v) for k, v in fields("END "+single(lines, "HOST_END")).items()}
+    if (end["frames"] != 271 or end["delay"] != a.delay or not 1 <= end["delivered"] <= end["submitted"]
+            or end["submitted"]-end["delivered"] > 1):
+        raise ValueError("wrong replay summary")
+    rows = ev.load_tracking_csv(log)
+    result = score(rows, trace)
+    with log.open() as stream:
+        frame_rows = list(csv.DictReader(stream))
+    for frame in frame_rows:
+        src = frame["detector_batch_frame_id"]
+        if src and int(frame["frame_id"])-int(src) != a.delay:
+            raise ValueError("wrong returned frame")
+    checks = ev.evaluate(contract, rows, "full")
+    dump(out/"evaluator.json", checks)
+    result.update(init=init, seed=seed, initial_class=frame_rows[0]["target_class_id"],
+                  truth=contract["identity"]["hashes"], end=end, command=cmd,
+                  verdict=checks["verdict"], evaluator_reacquisition=checks["reacquisition"],
+                  failed_checks=[k for k, v in checks["gates"].items() if not v["passed"]],
+                  files={p.name: digest(p) for p in sorted(out.iterdir())})
+    dump(out/"result.json", result)
+    print(name, result["verdict"], round(result["visible_iou"], 4), len(result["below_045"]),
+          len(result["hidden_observations"]), [event["frame"] for event in result["reacquired"]],
+          flush=True)
+    return result
+
+
+def compare(before, new):
+    if (before["identity"] != new["identity"] or before["scope"] != SCOPE
+            or new["scope"] != SCOPE or before["onnx_sha256"] != LEGACY_ONNX
+            or new["onnx_sha256"] == LEGACY_ONNX or set(before["targets"]) != set(TARGETS)
+            or set(new["targets"]) != set(TARGETS)):
+        raise ValueError("expected a matched baseline and candidate")
+    differences = {}
+    for key in TARGETS:
+        old, cur = before["targets"][key], new["targets"][key]
+        if any(old[k] != cur[k] for k in ("truth", "seed", "measured")):
+            raise ValueError("different target or initialization")
+        differences[key] = dict(visible_iou=cur["visible_iou"]-old["visible_iou"],
+                                new_failed_checks=sorted(set(cur["failed_checks"])-set(old["failed_checks"])),
+                                resolved_checks=sorted(set(old["failed_checks"])-set(cur["failed_checks"])),
+                                reacquired=[old["reacquired"], cur["reacquired"]])
+    return differences
+
+
+def main(a):
+    ev = evaluator()
+    if digest(ev.FULL_OBJECT_OVERLAY_PATH) != OVERLAY:
+        raise ValueError("wrong full object revision")
+    data, bundle, labels = host_manifest(a.bundle, a.onnx, not a.baseline)
+    identity = inputs(a)
+    legacy = None
+    if a.baseline:
+        legacy = json.loads(a.baseline.read_text())
+        if identity != legacy["identity"] or legacy["onnx_sha256"] != LEGACY_ONNX:
+            raise ValueError("different baseline, rebuild with the same inputs")
+        for target in TARGETS:
+            base = a.baseline.parent/target
+            result = legacy["targets"][target]
+            if (json.loads((base/"result.json").read_text()) != result or
+                    any(digest(base/k) != v for k, v in result["files"].items())):
+                raise ValueError("changed baseline outputs")
+    a.out.mkdir(parents=True, exist_ok=False)
+    manifest = a.out/"host-manifest.json"
+    dump(manifest, data)
+    if sys.version_info[:2] != (3, 10):
+        raise ValueError("use the Python 3.10 bridge environment")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+               PYTHONPATH=str(Path(sys.prefix)/"lib/python3.10/site-packages"),
+               OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
+               OPENBLAS_NUM_THREADS="1")
+    results = {key: run_one(a, ev, key, labels, manifest, env) for key in TARGETS}
+    if (inputs(a) != identity or digest(a.onnx) != data["artifact"]["sha256"]
+            or host_manifest(a.bundle, a.onnx, not a.baseline)[1] != bundle):
+        raise ValueError("input identity changed during replay")
+    report = dict(scope=SCOPE, promotion=False, identity=identity, targets=results,
+                  manifest_sha256=digest(manifest), onnx_sha256=digest(a.onnx),
+                  reference=bundle, summary=overview(results))
+    if legacy:
+        report.update(baseline_sha256=digest(a.baseline), differences=compare(legacy, report))
+    dump(a.out/"report.json", report)
+    print(report["summary"], digest(a.out/"report.json"))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    for key in ("root", "binary", "tracker", "controller", "bundle", "onnx", "out"):
+        p.add_argument("--"+key, type=lambda v: Path(v).resolve(), required=True)
+    p.add_argument("--baseline", type=Path, help="required for every three-class run")
+    p.add_argument("--delay", type=int, choices=(1, 2), required=True)
+    main(p.parse_args())

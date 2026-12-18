@@ -436,3 +436,36 @@ done
 ```
 
 输出 `host-mock-only passed=8` 为接口单测。桩根据清单建立预期的 FP16 或 INT8 张量，人工合成含 1 个高分格点的输出。它不能读取模型内部的物理张量，也无法验证 Runtime 1.6.0、驱动 0.7.2 的真实返回方式。开发板需加载真实文件，记录实际张量、量化参数、SDK 与驱动版本，核对旧九类与三类模型并执行实际推理。
+
+## 十条真实轨迹的主机闭环回放
+
+这一步在当前源码上执行 NanoTrack、检测器、候选筛选、模板和控制器逻辑。权重执行使用 ONNX Runtime CPU。只从本地 Git 提交 `98ea1a54a38c73eb936cfae49d38268f4daf9395` 取 x86 适配的三个文件，CMake 在独立构建目录补齐枚举并将跟踪器文件后缀切到 `.onnx`，不改变跟踪器实现或 RKNN 生产构建。对照 `integration-contract.yaml` 的 RK3588 研发模型，三个跟踪器 RKNN 和 manifest 哈希与 `rk3588-debug-deploy/nanotrack` 一致。同目录的主机 ONNX 以及当前吊舱归档 controller.conf 均按 SHA-256 锁定。该配置与较早公共契约中的 controller 不同。采用可见光 BGR，开启相机运动估计，自动判定类别。用所给视频各目标第 0 帧实测框初始化，后续位置完全由程序产生。
+
+- 初始化在同帧等待。后续由 `YoloDetectorAdapter` 执行真实 ROI 请求，主机先等计算结束，模拟 1 或 2 个视频帧后才能返回结果，期间禁止再次提交。检测模型和跟踪器根据轨迹可能请求不同的区域、次数或帧号。此处的延迟是预设条件，不能当作真实并发或 NPU 速度。
+- 用现有 `scripts/evaluate_occ_video_1.py` 的 `full_object_estimates_v1`、`scope=full` 评估 `tracking_bbox`。原始 `evaluator.json` 逐目标保留全部失败项。附加统计仅在实测完全可见时用 IoU。部分遮挡用可见部分中心，估计中心误差单列。`below_045` 限已采纳且观测有效的帧，`hidden_observations` 统计完全遮挡或出画仍采纳观测的帧，`reacquired` 记录原始事件、来源与当帧测量。缺少 IoU 的事件不能视为正确重捕。可见框平均 IoU 包括可见时的预测框。全量诊断不回流训练或阈值选择。
+- `report.json` 绑定输入、可执行文件、每车的起框与输出。实际跟踪器输出和固定真值裁剪的 `road3.vehicle` 检测结果分开解释。`host-manifest.json` 使用 ONNX 工件，只留在主机，禁止交付。
+
+```bash
+cd "$W"
+cmake -S rk3566/nanotrack_v3/tools/road3_host -B "$A/host-onnx" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$A/host-onnx" --target road3_host_replay -j2
+road3_replay() {
+  "$P" -u -m road3.replay --root "$R/data/occ_video_1" \
+    --binary "$A/host-onnx/road3_host_replay" \
+    --tracker "$R/artifacts/rk3588-debug-deploy/nanotrack" \
+    --controller "$OLD_DIR/../../config/controller.conf" "$@"
+}
+for DELAY in 2 1
+do
+  road3_replay --bundle "$A/staged/legacy" --onnx "$OLD" --delay "$DELAY" \
+    --out "$A/closed-loop/legacy-d$DELAY"
+  for TAG in yolo11s_screen_r1-640 yolov8n_screen-640 yolo11n_screen-640
+  do
+    road3_replay --bundle "$A/staged/$TAG-fp16" --onnx "$A/onnx/$TAG/detector.onnx" \
+      --delay "$DELAY" --baseline "$A/closed-loop/legacy-d$DELAY/report.json" \
+      --out "$A/closed-loop/$TAG-d$DELAY"
+  done
+done
+```
+
+主机回放不打开串口、不发送控制。上述命令在本地 Python 3.10 环境下执行，ONNX Runtime 1.19.2 使用 CPU provider。可见框与状态机差异须待 RK3588 原生执行复查。

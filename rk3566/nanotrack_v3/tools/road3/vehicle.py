@@ -55,10 +55,15 @@ def trajectory(target, records):
             last = center(box)
 
 
-def prepare(root, out):
+def evaluator():
     spec = spec_from_file_location("vehicle_truth", EVALUATOR)
     ev = module_from_spec(spec)
     spec.loader.exec_module(ev)
+    return ev
+
+
+def prepare(root, out):
+    ev = evaluator()
     if digest(root/"1.mp4") != VIDEO or digest(ev.FULL_OBJECT_OVERLAY_PATH) != OVERLAY:
         raise ValueError("wrong occ_video_1 video or truth version")
     traces, identities = {}, {}

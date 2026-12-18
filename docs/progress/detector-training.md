@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T14:40:07+08:00 · 主机十车闭环及固定两帧延迟首轮对照
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `6f66327e5b4a42f81208a0bab4f1df387ba965a5`。本条提交用 `git log -1 --format=%H -S '主机十车闭环及固定两帧延迟首轮对照' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 复用 Git `x86-debug@98ea1a54a38c73eb936cfae49d38268f4daf9395` 的三个 ONNX 接口文件。其余 C++ 逻辑取本任务。核验 `main@8e327c6589aa7b7423c34e70d2097539ff36f814` 的 `docs/progress/core-algorithm-integration.md`、协调契约 RK3588 三个 RKNN 和清单。`R=/home/u20/single-object-tracking`，`R/artifacts/rk3588-debug-deploy/nanotrack/{head,search_backbone,template_backbone}.onnx` 依次为 `72ac584b821b2dc96c75a2691190df4052e08d8c54084bb4026fad1534ea0ee1`、`2a14ee5a35a45b4014be530a2a8b331349cfd28c190b716a75a2dcfdf21d996f`、`3865fdbd43b8df5fd1eee13d884777dd12f2e61e2e00ddab4ad3d1bc388308b0`。`R/artifacts/pod-main-5e24d55-20261215/payload/config/controller.conf` 为 `838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38`。开启相机估计，与 12 月 16–17 日历史关闭配置有区别。
+- 执行 `tools/road3_host` 的 CMake Release 主机独立构建，`A/host-onnx/road3_host_replay` SHA-256 `36e217160a12fee08f9e8ed861204ad55b625227886c0e0daac5fdbb84101417`。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 156 passed / 1 skipped。`road3.replay --delay 2` 仅在 `R/data/occ_video_1/1.mp4`（`eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`）用对应各车首帧起框，真值 `full_object_estimates_v1`。以主机 ONNX 运行，固定返回延迟，无法衡量真实并发。
+- `A/closed-loop/legacy-d2/report.json` `976af9640ff63516ad83f81f6d2218ab594c45ed7987d202888d4a54b33c98ef` 对比 `A/closed-loop/yolo11s_screen_r1-640-d2/report.json` `a26da917969449bf9f610c0301fe73e213433b86a38cbb438451c2a9ad27da94`。各 10×271 帧，2,491 个实测可见帧的跟踪框平均 IoU 0.8602→0.8374，有效采纳 2,383→2,419，采纳框 IoU<0.45 均为 2，完全遮挡或出画仍有有效采纳 20→21。各有 7 次重捕声明且当帧可见 IoU≥0.45，不能代替后续身份核验。全项通过均 0/10，闭环有失败。512 独立固定 ROI 的 `A/vehicles/yolo11s_screen_r1-512/report.json` `e8c3dfc29a6de89d95927842afc2b9ad72bc93eba3c4baebf7c0ae5258a23309` 为 2,463/2,491，最佳 IoU 0.8387。
+
+### Handoff
+
+闭环只用于诊断，不依据统一视频选训练权重或标阈值。继续量化、训练及不同延迟的回放。请协调对话保留原模型及控制规则，关注定位贴合度和遮挡误采纳，暂不作生产锁定。
+
 ## 2026-12-18T14:18:39+08:00 · 覆盖原生检测引擎接口和异常清理
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
