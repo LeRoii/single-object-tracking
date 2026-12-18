@@ -122,26 +122,32 @@ def summary(samples, meta, thresholds, confirmation):
     return stats
 
 
-def fixed_point(root, path, legacy, candidate, floating):
-    """Only consume the result of replaying the same locked calibration."""
+def replay_calibration(root, op):
+    """Re-derive all scores and thresholds from locked calibration only."""
     from .dataset import verify_groups
     from .review import read_index
-    verify_groups({k: read_index(root, k)[0] for k in ("calibration", "frozen")})
-    op = json.loads(path.read_text())
     if (op.get("protocol") != "road3_v2" or op.get("human_truth") is not True
-            or op.get("split") != "calibration" or "calibration_inputs" not in op
-            or ("floating" in op) != (floating is not None)):
+            or op.get("split") != "calibration" or "calibration_inputs" not in op):
         raise ValueError("expected a replayable calibration report")
+    verify_groups({k: read_index(root, k)[0] for k in ("calibration", "frozen")})
+    dirs = op["calibration_inputs"]
+    replay = measure(argparse.Namespace(root=root, split="calibration", operating_point=None,
+                      legacy=Path(dirs["legacy"]), candidate=Path(dirs["candidate"]),
+                      floating=Path(dirs["floating"]) if "floating" in dirs else None))
+    if json.dumps(replay, sort_keys=True, allow_nan=False) != json.dumps(op, sort_keys=True):
+        raise ValueError("changed calibration report or inputs")
+    return replay
+
+
+def fixed_point(root, path, legacy, candidate, floating):
+    """Only consume the result of replaying the same locked calibration."""
+    op = replay_calibration(root, json.loads(path.read_text()))
+    if ("floating" in op) != (floating is not None):
+        raise ValueError("different calibration reference")
     for key, meta in (("baseline", legacy), ("candidate", candidate), ("floating", floating)):
         if meta and any(op[key]["identity"][k] != meta[k] for k in
                         ("model_sha256", "backend", "side", "legacy")):
             raise ValueError("different calibration model")
-    dirs = op["calibration_inputs"]
-    replay = measure(argparse.Namespace(root=root, split="calibration", operating_point=None,
-                      legacy=Path(dirs["legacy"]), candidate=Path(dirs["candidate"]),
-                      floating=Path(dirs["floating"]) if floating else None))
-    if replay != op:
-        raise ValueError("changed calibration report or inputs")
     return op["candidate"]["floors"], op["candidate"]["confirm"]
 
 

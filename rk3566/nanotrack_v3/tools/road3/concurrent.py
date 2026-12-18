@@ -185,7 +185,10 @@ def run(a):
         if sha256_file(a.binary) != binary:
             raise ValueError("binary changed")
     check_inputs()
-    bundles = [verify_bundle(root, i == 0) for i, root in enumerate((a.legacy, a.candidate))]
+    def checked_bundle(i, root):
+        return verify_bundle(root, i == 0,
+                             reviewed_manifest_sha256=a.reviewed_manifest_sha256 if i else None)
+    bundles = [checked_bundle(i, root) for i, root in enumerate((a.legacy, a.candidate))]
     compatible = Path("/proc/device-tree/compatible").read_bytes()
     if b"rockchip,rk3588" not in compatible.split(b"\0"):
         raise RuntimeError("requires native RK3588")
@@ -204,7 +207,7 @@ def run(a):
         with stdout.open("x") as output, stderr.open("x") as errors:
             subprocess.run(cmd, stdout=output, stderr=errors, timeout=7200, check=True)
         check_inputs()
-        if verify_bundle(root, i == 0) != bundles[i]:
+        if checked_bundle(i, root) != bundles[i]:
             raise ValueError("detector changed")
         result = parse(stdout.read_text(), stderr.read_text(), dict(meta, binary=binary), a.rounds)
         runs.append(dict(result=result, cmd=cmd, start=start, end=datetime.now(timezone.utc).isoformat(),
@@ -225,6 +228,8 @@ if __name__ == "__main__":
     for name in ("video", "seeds", "tracker", "controller", "binary", "legacy", "candidate", "out"):
         board.add_argument("--"+name, type=Path, required=True)
     board.add_argument("--commit", required=True)
+    board.add_argument("--reviewed-manifest-sha256",
+                       help="pin the candidate manifest from a reviewed stage --check-only run")
     board.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
     if args.action == "seeds":

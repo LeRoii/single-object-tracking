@@ -893,3 +893,21 @@ done
 ```
 
 复用既有输出时在函数中追加 `--check-only`。用 `frames.csv` 的 `detector_requested`、来源帧和用途重算异步请求，与 `HOST_END` 的提交和已交付数核对。计入最后一帧已发出而尚未返回的请求，扣掉同步初始化，每组分母均为 10×270。若板上新旧请求频率分别为 r1、r0，且 r1>0，要同时满足每次和每帧检测开销均值增幅不超过 10%，运行中单次耗时比值最多为 `min(1.10, 1.10 × r0 / r1)`。主机请求频率仅供估算。真实请求与延迟、线程忙闲、过期均有关，需用 `road3.concurrent` 在同一开发板测量。
+
+## 人审标定后打包独立 Debug 候选
+
+保留默认包，先完成 300 张人工标定集锁定。使用与 RKNN 同次生成的 Toolkit2 预测，按上文生成 `sim-calibration.json`。INT8 必须带同权重、同尺寸、同输入的 FP16 对照。FP16 单独标定时以 `BF` 为 candidate，不传 `--floating`。只用 calibration 计算候选和初始化阈值，frozen 仍用同一份 `--operating-point`，不得根据其结果回调阈值。
+
+```bash
+REVIEWED="$D/verified-int8-debug"
+R_ARGS=(--source "$B8" --out "$REVIEWED" --review-root "$A/review-v1"
+        --calibration "$D/sim-calibration.json"
+        --click-probe "$A/host-class-clicks/road3_click_probe")
+"$P" -m road3.stage "${R_ARGS[@]}"
+"$P" -m road3.stage "${R_ARGS[@]}" --check-only
+"$A/host-profile2/road3_engine_probe" "$REVIEWED/detector-manifest.json"
+```
+
+两次打包命令均复算人审记录、模型与评估报告，核对 C++ 128 像素居中点选的采用结果与候选索引，不读取冻结真值。输出的 `manifest` 哈希连同人审记录、报告和探针身份一起保存，模型与标签不变。用途仍为 `function_only_board_unverified`。`detector.conf` 留有全局默认值，Road3 的每类门槛来自清单。重捕额外门槛保持 0.25，实际搜索取候选和重捕门槛的较大值。须用连续序列检查恢复，禁止用静态点选结果授权控制。
+
+默认 `road3.benchmark` 固定 ROI 仍只比较 0.25 的原始包。开发板验证对话可在 `road3.concurrent board` 使用单独目录及 `--candidate "$REVIEWED" --reviewed-manifest-sha256 "$REVIEWED_SHA"`，其中 `REVIEWED_SHA` 必须来自主机已复核的 `--check-only` 输出。分别记录默认与标定结果。未验证的标定包不能替换默认包。

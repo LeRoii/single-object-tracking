@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T19:18:50+08:00 · 人审标定到独立调试包的身份校验
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `ed542d5528eee3db8f8289bcb19e22f024ecb77d`。本条提交用 `git log -1 --format=%H -S '人审标定到独立调试包的身份校验' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.stage --review-root … --calibration … --click-probe …` 和 `--check-only` 都会重放人审标定并比对 C++ 选择。INT8 需要成对 FP16。候选和初始化阈值进入新清单，重捕额外门槛不变。`road3.concurrent board` 另需传主机已核对的清单 SHA-256。固定 ROI 和所有默认包保持原身份。
+- `.venvs/yolov8-visdrone/bin/python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests`（解释器在主仓库）229 passed / 1 skipped。另设 `ROAD3_BROWSER_TEST=1` 的人审套件 11 passed。`git diff --check` 通过。
+- 反例用 `A/predictions/yolo11s_refine-640-plain-v2.json`（SHA-256 `ed9a1c53c76d9ba17e679d2d68f6fc7d77ff7616e97ad62941590e7ed405103c`）给 `A/rknn/yolo11s_refine-640-fp16` 打包，被 `expected a replayable calibration report` 拒绝，未建输出目录。
+- 独立临时合成夹具执行 `review.freeze → evaluate.measure → stage.stage → stage.stage(check_only=True)`，使用首轮 `A/rknn/yolo11s_screen_r1-640-{int8,fp16}` 与 `A/rknn/legacy-cache` 绑定合成预测。900 个合成点选无分歧，候选 0.28/0.25/0.25 可加载，模拟接口 8 项通过。探针 `A/host-class-clicks/road3_click_probe` SHA-256 `a3ee0febc296d6fd7a886b0d493eaae94e3a802417510fbdd4210633f9120062`、`A/host-profile2/road3_engine_probe` `1f3d4ac584167ab42991915f5a43d7ea7eb5449612d7fc846a942427c7472d47`。夹具未进入正式目录，数字不作阈值推荐或识别性能证据。
+
+### Handoff
+
+真实审核 `A/review-v1` 仍为 0/300、0/600。当前没有经人审标定的候选，没有在板测试。继续 120 轮对照和主机工具链，不请求修改契约。
+
 ## 2026-12-18T19:02:25+08:00 · 三类骑行者的真实运行时逻辑和旧类兼容回归
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

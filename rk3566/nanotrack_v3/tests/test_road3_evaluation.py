@@ -248,10 +248,9 @@ def test_staging_checks_exact_bundle_and_omits_training_files(tmp_path):
         stage(tmp_path, tmp_path/"altered")
 
 
-def test_staged_static_metadata_and_unexpected_files(tmp_path):
+def staged_fixture(tmp_path):
     import struct
     from road3.io_utils import digest
-    from road3.stage import stage, embedded
 
     info = quantized_fixture(tmp_path)
     info["thresholds"]["candidate"] = [.25]*3
@@ -268,6 +267,14 @@ def test_staged_static_metadata_and_unexpected_files(tmp_path):
     model.write_bytes(struct.pack("<8sQQ40x", b"RKNN", 6, 1) + b"x" + struct.pack("<Q", len(tail)) + tail)
     info["artifact"].update(sha256=digest(model), size_bytes=model.stat().st_size)
     (tmp_path/"detector-manifest.json").write_text(json.dumps(info))
+    return info
+
+
+def test_staged_static_metadata_and_unexpected_files(tmp_path):
+    from road3.io_utils import digest
+    from road3.stage import stage, embedded
+    info = staged_fixture(tmp_path)
+    model = tmp_path/"model.rknn"
     out = tmp_path/"debug"
     identity = stage(tmp_path, out)
     verified = stage(tmp_path, out, check_only=True)
@@ -322,3 +329,70 @@ def test_quantized_explicit_profile_and_provenance(tmp_path):
     data.pop("profile")
     with pytest.raises(ManifestError, match="quantized"):
         verify()
+
+
+def test_reviewed_stage_requires_replay_and_explicit_pin(tmp_path, monkeypatch):
+    from road3 import clicks, evaluate
+    from road3.benchmark import verify_bundle
+    from road3.io_utils import digest
+    from road3.stage import stage
+
+    staged_fixture(tmp_path)
+    target, cal = tmp_path/"debug", tmp_path/"op.json"
+    manifest = tmp_path/"detector-manifest.json"
+    source_sha = digest(manifest)
+    opts = dict(review_root=tmp_path, calibration=cal, click_probe=tmp_path/"probe")
+    with pytest.raises(ValueError, match="click probe"):
+        stage(tmp_path, target, calibration=cal)
+    cal.write_text(json.dumps(dict(split="proxy", human_truth=False)))
+    with pytest.raises(ValueError, match="replayable calibration"):
+        stage(tmp_path, target, **opts)
+    meta = dict(backend="toolkit_in_memory", legacy=False, model=str(tmp_path/"model.rknn"),
+                model_sha256=digest(tmp_path/"model.rknn"))
+    outcomes = dict(seed_correct=57, seed_wrong=1)
+    row = dict(identity=meta, floors=[.10, .18, .35], confirm=[.55, .65, .50],
+               clicks128=dict(outcomes, detector_miss=1))
+    op = dict(candidate=row, truth_sha256="b"*64, calibration_inputs=dict(candidate="cache"))
+    probe = dict(python=outcomes, clicks=58, mismatches=[], binary_sha256="c"*64)
+    monkeypatch.setattr(evaluate, "replay_calibration", lambda root, report: report)
+    monkeypatch.setattr(evaluate, "truth", lambda *a: ([], "a"*64, "b"*64))
+    monkeypatch.setattr(evaluate, "aligned", lambda *a: ([{}]*300, meta))
+    monkeypatch.setattr(clicks, "replay", lambda *a: probe)
+    cal.write_text(json.dumps(op))
+    with pytest.raises(ValueError, match="paired FP16"):
+        stage(tmp_path, target, **opts)
+    op["floating"] = {}
+    for field, value in (("backend", "onnx"), ("legacy", True), ("model_sha256", "2"*64)):
+        old = meta[field]
+        meta[field] = value
+        cal.write_text(json.dumps(op))
+        with pytest.raises(ValueError, match="match this RKNN"):
+            stage(tmp_path, target, **opts)
+        meta[field] = old
+    cal.write_text(json.dumps(op))
+    for field, value in (("mismatches", ["bad"]), ("python", {}), ("clicks", 1)):
+        old = probe[field]
+        probe[field] = value
+        with pytest.raises(ValueError, match="click decisions"):
+            stage(tmp_path, target, **opts)
+        probe[field] = old
+    assert not target.exists()
+    result = stage(tmp_path, target, **opts)
+    checked = stage(tmp_path, target, check_only=True, **opts)
+    assert checked.pop("embedded") and checked == result
+    assert digest(manifest) == source_sha != result["manifest"]
+    staged = target/manifest.name
+    doc = json.loads(staged.read_text())
+    assert doc["thresholds"] == dict(candidate=row["floors"], initialization=row["confirm"],
+                                     recovery=[.25]*3)
+    assert doc["calibrated"] is False
+    assert doc["reviewed_operating_point"]["report_sha256"] == digest(cal)
+    assert doc["reviewed_operating_point"]["source_manifest_sha256"] == source_sha
+    with pytest.raises(ValueError, match="default floors"):
+        verify_bundle(target, False)
+    with pytest.raises(ValueError, match="reviewed"):
+        verify_bundle(target, False, reviewed_manifest_sha256=source_sha)
+    doc["thresholds"]["recovery"][0] = .30
+    staged.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="reviewed"):
+        verify_bundle(target, False, reviewed_manifest_sha256=digest(staged))

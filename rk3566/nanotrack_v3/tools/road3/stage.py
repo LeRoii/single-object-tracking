@@ -52,13 +52,56 @@ def embedded(model, manifest):
     return hashlib.sha256(metadata).hexdigest()
 
 
-def stage(source, destination, baseline=False, check_only=False):
+def reviewed_manifest(files, identity, root, calibration, click_probe):
+    """Bind a new Debug manifest to the exact calibration run and C++ click replay."""
+    from . import clicks, evaluate
+    model, manifest, _ = files
+    info = json.loads(manifest.read_bytes())
+    report = calibration.read_bytes()
+    op = evaluate.replay_calibration(root, json.loads(report))
+    row = op["candidate"]
+    meta = row["identity"]
+    if (meta["backend"] != "toolkit_in_memory" or meta["legacy"]
+            or Path(meta["model"]).resolve() != model.resolve()
+            or meta["model_sha256"] != identity["model"]
+            or info["conversion"]["quantized"] != ("floating" in op)):
+        raise ValueError("calibration must match this RKNN and include paired FP16 for INT8")
+    records, index, truth_sha = evaluate.truth(root, "calibration")
+    samples, checked = evaluate.aligned(records, index, Path(op["calibration_inputs"]["candidate"]),
+                                       "calibration")
+    if checked != meta or truth_sha != op["truth_sha256"] or len(samples) != 300:
+        raise ValueError("changed or incomplete calibration inputs")
+    result = clicks.replay(samples, False, row["floors"], row["confirm"], click_probe)
+    expected = {k: n for k, n in row["clicks128"].items() if k != "detector_miss"}
+    if (not result["clicks"] or result["mismatches"] or result["python"] != expected
+            or result["clicks"] != sum(expected.values())):
+        raise ValueError("reviewed C++ click decisions disagree")
+    if sha256_file(manifest) != identity["manifest"] or calibration.read_bytes() != report:
+        raise ValueError("calibration report or source manifest changed during staging")
+    info["thresholds"].update(candidate=row["floors"], initialization=row["confirm"])
+    info["reviewed_operating_point"] = dict(
+        split="calibration", samples=len(samples), clicks=result["clicks"],
+        source_manifest_sha256=identity["manifest"], truth_sha256=truth_sha,
+        report_sha256=hashlib.sha256(report).hexdigest(), click_probe_sha256=result["binary_sha256"])
+    return (json.dumps(info, sort_keys=True, indent=2, allow_nan=False)+"\n").encode()
+
+
+def stage(source, destination, baseline=False, check_only=False, *,
+          review_root=None, calibration=None, click_probe=None):
     files, identity = verify_bundle(source, baseline)
     model, manifest, labels = files
     if (not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.rknn", model.name)
             or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.txt", labels.name)
             or any(p.parent != source or p.is_symlink() for p in files)):
         raise ValueError("require local unambiguous detector filenames")
+    inputs = (review_root, calibration, click_probe)
+    reviewed, pin = None, None
+    if any(p is not None for p in inputs):
+        if baseline or any(p is None for p in inputs):
+            raise ValueError("reviewed Road3 staging requires review root, calibration and click probe")
+        reviewed = reviewed_manifest(files, identity, *inputs)
+        pin = hashlib.sha256(reviewed).hexdigest()
+        identity = dict(identity, manifest=pin)
     conf = f"""# RK3588 detector only. Supply video, tracker models and controller separately.
 interactive=true
 sensor=visible
@@ -77,7 +120,10 @@ target_class_ambiguity_margin=0.10
     if not check_only:
         destination.mkdir(parents=True, exist_ok=False)
         for p in files:
-            shutil.copyfile(p, destination/p.name)
+            if p == manifest and reviewed is not None:
+                (destination/p.name).write_bytes(reviewed)
+            else:
+                shutil.copyfile(p, destination/p.name)
         debug.write_bytes(conf.encode())
     else:
         entries = list(destination.iterdir())
@@ -85,7 +131,7 @@ target_class_ambiguity_margin=0.10
                 or {p.name for p in entries} != {debug.name, checksums.name, *(p.name for p in files)}
                 or debug.read_bytes() != conf.encode()):
             raise ValueError("unexpected staged files or configuration")
-    output, actual = verify_bundle(destination, baseline)
+    output, actual = verify_bundle(destination, baseline, reviewed_manifest_sha256=pin)
     if actual != identity:
         raise ValueError("detector changed while staging")
     lines = "".join(f"{sha256_file(path)}  {path.name}\n" for path in [*output, debug])
@@ -105,7 +151,11 @@ if __name__ == "__main__":
     p.add_argument("--source", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--legacy", action="store_true", help="only accept the exact archived VisDrone9")
+    p.add_argument("--review-root", type=Path, help="directory with locked calibration truth")
+    p.add_argument("--calibration", type=Path, help="reviewed Toolkit calibration report")
+    p.add_argument("--click-probe", type=Path, help="host road3_click_probe for replay")
     p.add_argument("--check-only", action="store_true",
                    help="recheck the exact Debug bundle and embedded metadata without writing")
     a = p.parse_args()
-    print(stage(a.source, a.out, a.legacy, a.check_only))
+    print(stage(a.source, a.out, a.legacy, a.check_only, review_root=a.review_root,
+                calibration=a.calibration, click_probe=a.click_probe))

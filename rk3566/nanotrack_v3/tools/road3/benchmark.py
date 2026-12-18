@@ -129,15 +129,27 @@ def comparison(before, after):
                 boundary="AI_DET_INFER.wall_ms only, no concurrent tracker or pod acceptance")
 
 
-def verify_bundle(root, baseline):
+def verify_bundle(root, baseline, *, reviewed_manifest_sha256=None):
     manifest = root/"detector-manifest.json"
     info = load_and_verify_manifest(manifest, expected_target="rk3588")
     files = [root/info["artifact"]["file"], manifest, root/info["labels"]["file"]]
     hashes = dict(zip(("model", "manifest", "labels"), [sha256_file(p) for p in files]))
     if baseline:
-        if hashes != BASE:
+        if hashes != BASE or reviewed_manifest_sha256 is not None:
             raise ValueError("wrong VisDrone9 baseline")
-    elif (info.get("profile") != "road3_v1" or info["thresholds"] !=
+    elif info.get("profile") != "road3_v1":
+        raise ValueError("expected a Road3 candidate")
+    elif reviewed_manifest_sha256 is not None:
+        evidence = info.get("reviewed_operating_point")
+        if (hashes["manifest"] != reviewed_manifest_sha256 or not isinstance(evidence, dict)
+                or info["thresholds"]["recovery"] != [.25]*3
+                or evidence.get("split") != "calibration" or evidence.get("samples") != 300
+                or type(evidence.get("clicks")) is not int or evidence["clicks"] <= 0
+                or any(not re.fullmatch("[a-f0-9]{64}", str(evidence.get(key))) for key in
+                       ("source_manifest_sha256", "truth_sha256", "report_sha256",
+                        "click_probe_sha256"))):
+            raise ValueError("wrong reviewed Road3 manifest or calibration evidence")
+    elif ("reviewed_operating_point" in info or info["thresholds"] !=
           dict(candidate=[.25]*3, initialization=[.50]*3, recovery=[.25]*3)):
         raise ValueError("require a Road3 candidate with default floors")
     return files, dict(hashes, classes=str(info["class_count"]))
