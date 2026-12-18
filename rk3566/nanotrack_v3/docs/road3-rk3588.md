@@ -1057,3 +1057,12 @@ COVERAGE=(--root "$A" --data /home/u20/dataset --out "$A/ptq-attributes.json")
 
 - UAVDT 的 `M_attr/readme.txt` 定义前三列为白天、夜间、雾。以原始序列属性和文件路径计数，同时记录源数据自己的 train/test 归属。其它数据不按亮度推测昼夜。
 - VisDrone DET 用原注释的从零起始行号，MOT 用帧与轨迹 ID 查遮挡字段。只计可回溯的主目标，每张至多一个，骑行者取车体标记。含遮挡和小目标样本不能证明各类别、尺度或环境的检测性能。
+
+## 通用 YOLO11m 离线对照
+
+```bash
+"$P" -m road3.teacher --root "$A" --out "$A/teacher-unmasked.json"
+"$P" -m road3.teacher --root "$A" --out "$A/teacher-unmasked.json" --check-only
+```
+
+用 `data-v2/report.json` 中的辅助检测器和同一份 `unmasked` 训练期诊断索引。RTX 2060，PyTorch FP16，batch 4，640 输入。不运行姿态网络。在全部 80 类上取最大分数，仅保留 person、bicycle、car、motorcycle、bus、truck，再将其依次映射到 VisDrone9 通道 0、1、2、8、7、4。按旧基线相同的关联、合框及二次 NMS 计算三类指标。两轮车没有足够人体证据时无法计为骑行者。`--check-only` 需要相同 CUDA 环境重新推理。跨后端参考不进入候选排名、标定、量化对照或部署清单。

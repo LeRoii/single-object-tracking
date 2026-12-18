@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T23:20:20+08:00 · 复算 YOLO11m 通用预训练权重的离线参考
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `30608ca172dbaa6c538fed147414bc6cf397b983`。本条提交用 `git log -1 --format=%H -S '复算 YOLO11m 通用预训练权重的离线参考' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 执行 `road3.teacher --root "$A" --out "$A/teacher-unmasked.json"`，再以 `--check-only` 重新推理得到一致报告 `9b8d39391a4268b9782bb6bfe5e45ba10e9f6a1bc5f13b0a0e8d18f70db3dde6`。`A/weights/yolo11m.pt` 为 `d5ffc1a674953a08e11a8d21e022781b1b23a19b730afc309290bd9fb5305b95`，`A/unmasked/proxy.jsonl` 为 `388a003682b18a15486a02987be7ef64c449c99cc5a99abbac1b2d458962e3ab`。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 255 passed / 1 skipped。
+- RTX 2060、torch 2.4.0+cu121、FP16、640、batch 4。按得分最高的 COCO 类别保留六类并按旧基线关联。480 个裁剪上人/骑/车召回 41.37/25.68/63.25%，单独看 32–160 像素为 76.36/36.68/74.64%，误报 125/百次。骑行者假阳性 37，优先尺寸检出 84/229。11s 640 INT8 模拟同口径为 251、194/229。未用此跨后端比较做模型验收。详见[主机结果](../../rk3566/nanotrack_v3/docs/road3-host-results.md)。
+- 尚待全部模拟回放及证据复核。人工标签未锁，开发板离线。
+
+### Handoff
+
+YOLO11m 仅为离线辅助模型。无新增板端依赖，无需更新公共契约。
+
 ## 2026-12-18T23:13:56+08:00 · 核对量化实际场景及源数据分区
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
