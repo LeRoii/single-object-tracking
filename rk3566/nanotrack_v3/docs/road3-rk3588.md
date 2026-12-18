@@ -672,3 +672,19 @@ done
 ```
 
 旧模型将 `TAG` 设为 `legacy`，仅使用 `onnx` 和 `fp16`。`--cache-only` 校验图像、预测对齐、原始文件 SHA-256、模型身份及模拟器的 C++ 误差记录，结果固定 `scored=false`。缓存不替代复核、锁定、标定或冻结评测。人工锁定后可用上述配对评测命令，把新旧 ONNX 的目录换为 `$A/predictions/{模型名}-$SPLIT`、模拟器 `B0=$A/rknn/legacy-cache`、`B8=$A/rknn/$TAG-int8`、`BF=$A/rknn/$TAG-fp16`。建议在使用冻结集前记录所选模型、协议、标定报告和阈值，冻结结果只做最终评估。
+
+## 原始九类与三类各自经过初始化的点选对照
+
+```bash
+# 按 host-debug 一节的参数另配一个空目录 host-class-clicks
+cmake --build "$A/host-class-clicks" --target road3_click_probe -j2
+TAG=yolo11s_screen_r1-640
+"$P" -m road3.native_clicks --root "$A/recrop-v1" \
+  --binary "$A/host-class-clicks/road3_click_probe" \
+  --legacy "$A/recrops/legacy" --candidate "$A/recrops/$TAG" \
+  --out "$A/native-clicks/$TAG.json"
+# 模拟器使用 --legacy "$A/rknn/legacy-recrop/recrop" 与
+# --candidate "$A/rknn/$TAG-int8/recrop"，另取独立输出文件。
+```
+
+`--check-only` 逐目标重放校验。旧模型使用原九类框，不合并人体、车或骑乘工具，类别确认按九类处理。三类用自己的输出，均经 C++ `LongTermRuntime::initialize`。继续使用逐目标重裁、固定 128 初框，保留所有高于 0.50 的竞争框。旧模型维持 0.25/0.50，新模型做与重裁章节相同的预设试验。该对照只数实际采用检测框后与自动目标的 IoU≥0.5、IoU<0.5、未采用三种情况。IoU 达标可能类别错误，未采用时仍可用原框起跟。三类预测的类别错误另列，不将旧 ID 1 视作 rider。新增和消除的低 IoU 样本 ID 均保留，净减少不能证明没有新错误。旧九类归并后按类评分的表格保持单列。

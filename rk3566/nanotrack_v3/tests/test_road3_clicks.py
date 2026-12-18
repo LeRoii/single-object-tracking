@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from types import SimpleNamespace
 
-from road3 import clicks
+from road3 import clicks, native_clicks
 
 
 def test_compare_selected_instance_as_well_as_adoption(monkeypatch, tmp_path):
@@ -37,3 +37,27 @@ def test_reject_empty_or_incomplete_click_probe(monkeypatch, tmp_path):
                         SimpleNamespace(returncode=0, stdout="", stderr=""))
     with pytest.raises(ValueError, match="incomplete"):
         clicks.replay([row], False, [.25]*3, [.5]*3, binary)
+
+
+def test_native_visdrone_uses_whole_batch_and_no_id_equivalence(monkeypatch, tmp_path):
+    binary = tmp_path/"probe"
+    binary.write_text("test")
+    row = dict(id="one", boxes=[[1, 150, 150, 230, 230]], frame_size=[800, 600],
+               roi=[50, 50, 466, 466], raw=[[8, .92, 150, 150, 230, 230], [0, .28, 110, 110, 200, 300]])
+    def simulate(cmd, **kwargs):
+        assert cmd[-1] == "--recrop-legacy"
+        assert kwargs["input"].splitlines()[1].startswith("2 190.0 190.0 800 600 50 50 8 ")
+        return SimpleNamespace(returncode=0, stdout="1 1 0 UNIQUE_SAME_FRAME_CLICK\n")
+    monkeypatch.setattr(clicks.subprocess, "run", simulate)
+    trace = []
+    output = clicks.replay([row], True, [.25]*3, [.5]*3, binary, True, trace)
+    assert output["python"] == {"adopted": 1} and not output["mismatches"]
+    assert trace[0]["label"] == 8 and trace[0]["target"] == 1
+    after = [dict(trace[0], label=0, iou=.45)]
+    diff = native_clicks.compare(trace, after)
+    assert diff["candidate_wrong_class"] == ["one"] and diff["new_low_iou"] == ["one"]
+    assert diff["legacy"]["aligned"] == 1
+    with pytest.raises(ValueError, match="unpaired"):
+        native_clicks.compare(trace, [dict(after[0], id="two")])
+    with pytest.raises(ValueError, match="unchanged"):
+        clicks.replay([row], True, [.25]*3, [.6]*3, binary, True, trace)

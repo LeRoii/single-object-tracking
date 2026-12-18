@@ -60,21 +60,23 @@ class SeedOnly final : public ShortTermTracker {
   BBox seed{};
 };
 
-void replay(bool recrop) {
+void replay(bool recrop, bool legacy) {
   // Translate the 416 crop into a larger frame so a click near a crop
   // boundary still has an unclipped 128x128 initialization box.
   std::vector<std::uint8_t> pixels;
   ControllerConfig config;
   config.detector_aligned_initialization_enabled = true;
   config.detector_target_mode = DetectorTargetMode::kFullObject;
-  config.detector_vocabulary = DetectorVocabulary::kRoad3;
+  config.detector_vocabulary = legacy ? DetectorVocabulary::kLegacy : DetectorVocabulary::kRoad3;
   TargetClassRuntimeConfig target;
-  target.class_count = 3;
+  target.class_count = legacy ? 9 : 3;
   auto& profile = target.match_config.detector_profile;
   profile.vocabulary = config.detector_vocabulary;
   for (auto& v : profile.initialization)
     if (!(std::cin >> v)) throw std::runtime_error("expected three thresholds");
   profile.validate();
+  if (legacy && profile.initialization != DetectorProfile{}.initialization)
+    throw std::runtime_error("the nine-class reference uses the original thresholds");
   SeedOnly tracker;
   BatchSource detector;
   LongTermRuntime runtime(config, tracker, detector, target);
@@ -101,7 +103,8 @@ void replay(bool recrop) {
       DetectorCandidate c;
       float left, top, right, bottom;
       if (!(std::cin >> c.class_id >> c.confidence >> left >> top >> right >> bottom) ||
-          c.class_id < 0 || c.class_id >= 3 || c.confidence < 0 || c.confidence > 1 ||
+          c.class_id < 0 || static_cast<std::size_t>(c.class_id) >= target.class_count ||
+          c.confidence < 0 || c.confidence > 1 ||
           left < 0 || top < 0 || right <= left || bottom <= top || right > 416 || bottom > 416)
         throw std::runtime_error("invalid detection");
       c.bbox = {x+left, y+top, right-left, bottom-top};
@@ -126,9 +129,10 @@ void replay(bool recrop) {
 
 int main(int argc, char** argv) {
   try {
-    if (argc != 1 && (argc != 2 || std::string(argv[1]) != "--recrop"))
-      throw std::invalid_argument("usage: road3_click_probe [--recrop]");
-    replay(argc == 2);
+    const std::string mode = argc == 2 ? argv[1] : "";
+    if (argc != 1 && (argc != 2 || (mode != "--recrop" && mode != "--recrop-legacy")))
+      throw std::invalid_argument("usage: road3_click_probe [--recrop|--recrop-legacy]");
+    replay(argc == 2, mode == "--recrop-legacy");
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

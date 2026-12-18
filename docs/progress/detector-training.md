@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T16:46:49+08:00 · 保留九类原始候选的 C++ 点选对照
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `4832d8c5e254ddac6fba346ba871a2506c9b5896`。本条提交用 `git log -1 --format=%H -S '保留九类原始候选的 C++ 点选对照' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 主机新 Debug 目录 `A/host-class-clicks`，参数同 `host-integration`，`cmake --build "$A/host-class-clicks" --target road3_click_probe -j2`，探针 `a3ee0febc296d6fd7a886b0d493eaae94e3a802417510fbdd4210633f9120062`，既有 `recovery_candidates.cpp` 初始化器警告。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 205 passed / 1 skipped。
+- `road3.native_clicks` 对 `A/recrop-v1` 和 `A/recrops/legacy` 与四份同名 ONNX 原始预测，逐一通过 `--check-only`，确认 1,482 目标的原图 ROI、类别确认所选序号和初框采用。`A/native-clicks/<TAG>.json`，`yolo11s_screen_r1-640` 为 `c5dcd0186985eb1070160123f188fa96988a6f97f729b6918ece65577ce7220f`，`yolo11s_screen_r1-512` 为 `77cbba40d8383fcd906257705d72a81b967f366a99bb2f338b0722a290d41b4a`，`yolov8n_screen-640` 为 `7940591a91bb08b49d9a74ccb991a006b6677181dd736d237896c48adaa22c10`，`yolo11n_screen-640` 为 `38f4f56ecbe1bf10c15719937cb77385436374214987b14a6477cf39ac07ae45`。
+- 旧模型保留 9 类不合框，按 C++ 选中的检测框与目标几何 IoU≥0.5 / <0.5 计 315/27。其余按上述顺序为 523/38、541/41、527/40、511/38。11s-640 确认试探 0.65 为 473/25，仍新增 18、消除 20 个低 IoU，三类中采用但类别错 4。含类语义的合并评估单列，默认阈值未修改。
+
+### Handoff
+
+额外口径说明九类到三类的归并会影响初始化，绝对低重叠总数和新增失败都应观察。训练期自动标注不证明身份和现场错误率。下一步第二轮选权重与转换，公共契约不变。
+
 ## 2026-12-18T16:44:45+08:00 · 保留同一次模型转换的盲预测并隔离人工评分
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
