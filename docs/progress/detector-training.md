@@ -1,5 +1,27 @@
 # Detector 训练任务进度
 
+## 2026-12-19T00:13:02+08:00 · 八个精调 RKNN 导出及同源量化损失复核
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `7e34c7887c3c9964fa3f008d8828cf6d971ca30e`。本条提交用 `git log -1 --format=%H -S '八个精调 RKNN 导出及同源量化损失复核' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+三类调试包和同源 FP16/INT8 的完整路径、大小、哈希与诊断指标见[主机结果](../../rk3566/nanotrack_v3/docs/road3-host-results.md#rknn-转换和主机模拟结果)。按复现手册的第二阶段精调和转换重试执行 `road3.convert`，`--simulate 480 --probe "$A/host-debug/road3_decoder_probe" --unmasked "$A/unmasked"`，INT8 使用 `--ptq "$A/ptq-v2"`。用 `road3.evaluate --split proxy`、`road3.sensitivity`、`road3.clicks`、`road3.quantization`（含 `--check-only`）验算。下表路径依次为 `$A/predictions/<NAME>-plain-sim-v2.json` 和 `$A/quantization/<NAME>.json`。
+
+- `yolo11s_refine-640-int8-r1` 的未遮罩报告 / 逐目标量化报告 SHA-256 为 `96e95dbda9caff8afb8b62501d94fd15ea7805eb9173611af28ad7a345b87c4e` / `913d43bd45805436a3e1418ee8a398eb767478969a851a50fffc021732c3fbe2`。
+- `yolo11s_refine-512-int8` 的未遮罩报告 / 逐目标量化报告 SHA-256 为 `49471ba6d20eb88ff6db00f001eae974825722d640aa280a949f5fa38b59e42d` / `883a48ffc2d3a507757dc84174c3792f67194e7c9d412bdb3d7827c8655c6478`。
+- `yolo11n_refine-640-int8` 的未遮罩报告 / 逐目标量化报告 SHA-256 为 `b4dad05b35c18bb4612eba2df2ffe941be933cdd56794654cad4d2f82a25547b` / `ed8a64d761b4143320cebab16ff81cf43b39f3311461ab22d3650e8e025699cc`。
+- `yolov8n_refine_r1-640-int8` 的未遮罩报告 / 逐目标量化报告 SHA-256 为 `171fbb37f671a0d7577187c7a438e3b00e2dc496c19f2d94ebd18fbea9bfb3ca` / `b4bad0e1bd58efb6971c6417d1b4d7d41ac033b148e8fdcab015a2c419e7f2c8`。
+
+- 11s 640 INT8 用 `$A/staged/yolo11s_refine-640-int8-r1/detector-rk3588-int8.rknn`（`e2910ea33d5a7c5538a668e8abfce1104f6644d7e5163bcc61fd71a01b93f816`）。480 张自动诊断上人/骑行者/车 R 为 70.26/72.55/81.41%，宏召回提高 23.18 个百分点，误报总数减少但骑行者、车辆增加。2,305 次原图裁剪中模拟点选正确/错误 496/70→837/92。所有候选默认阈值均增加错误数。8n INT8 骑行者净损失 3.05 个百分点，优先保留 8n FP16 对照。11n INT8 人员净损失 1.29 个百分点。
+- 对 `$A/staged/*` 逐个执行 `road3.stage.stage(..., check_only=True)`，`staged-all.json` SHA-256 `6ef3a22e124807c42758b5fe518ee217927194e3ac42b314dac252cc2cfaef56`。运行 `$A/host-profile2/road3_engine_probe "$D/detector-manifest.json"`（探针 `1f3d4ac584167ab42991915f5a43d7ea7eb5449612d7fc846a942427c7472d47`）18 份均通过，`$A/profile2-18.txt` SHA-256 `c808b5426cefe053a7571f4a5e313a9c7b8aef1e77fa2cc3294ad5d743591d91`。桩不涉及真实 SDK 运行。
+- 本批含历史中断及第一阶段工件，精调只认主机结果所列八行。旧模型来自相同归档 ONNX 的 Toolkit 内存重建，未在主机上加载部署用 RKNN 进行推理。
+
+### Handoff
+
+保持现有 VisDrone9 配置、公共契约和控制条件。11s 640 INT8 和 11n 640 INT8 尚需完成其余主机诊断与预测缓存。900 张人工复核尚未完成，开发板按用户要求暂离线。暂不具备板端或交叉编译交付依据。
+
 ## 2026-12-18T23:57:06+08:00 · 修正 MOT 零号轨迹的跨帧证据并复现历史索引
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

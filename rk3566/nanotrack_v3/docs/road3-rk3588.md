@@ -441,7 +441,7 @@ do
 done
 ```
 
-输出 `host-mock-only passed=8` 为接口单测。桩根据清单建立预期的 FP16 或 INT8 张量，人工合成含 1 个高分格点的输出。它不能读取模型内部的物理张量，也无法验证 Runtime 1.6.0、驱动 0.7.2 的真实返回方式。开发板需加载真实文件，记录实际张量、量化参数、SDK 与驱动版本，核对旧九类与三类模型并执行实际推理。
+INT8 输出 `host-mock-only passed=8`，FP16 另测浮点端口的单位仿射参数，共 9 项。桩根据清单建立预期的 FP16 或 INT8 张量，人工合成含 1 个高分格点的输出。它不能读取模型内部的物理张量，也无法验证 Runtime 1.6.0、驱动 0.7.2 的真实返回方式。开发板需加载真实文件，记录实际张量、量化参数、SDK 与驱动版本，核对旧九类与三类模型并执行实际推理。
 
 ## 十条真实轨迹的主机闭环回放
 
@@ -951,9 +951,14 @@ road3_compare() {
   if [ ! -f "$result" ]; then "$P" -m road3.comparison "${args[@]}"; fi
   "$P" -m road3.comparison "${args[@]}" --check-only
 }
-road3_compare yolo11s_refine-640 onnx
-# 其余模型在各自配对结果齐全后运行，例如
-road3_compare yolo11s_refine-640 int8 1
+for TAG in yolo11s_refine-640 yolo11s_refine-512 yolo11n_refine-640 yolov8n_refine_r1-640
+do
+  RETRY=0
+  if [ "$TAG" = yolo11s_refine-640 ]; then RETRY=1; fi
+  road3_compare "$TAG" onnx || exit 1
+  road3_compare "$TAG" fp16 "$RETRY" || exit 1
+  road3_compare "$TAG" int8 "$RETRY" || exit 1
+done
 ```
 
 `unmasked` 是原像素、自动标注的同一批 480 个 ROI。`clicks.scenarios[0]` 单独看 1482 个居中重新裁剪试验。`physical` 只关心被采纳框 IoU；`semantic` 还要求类别正确；`initialization` 含退回用户框的结果。`vehicle` 采用固定轨迹可见帧，`common_hits` 只含新旧都命中的帧。`loop` 使用十车真实跟踪器动态请求，条件耗时比 `conditional_max_cost_ratio` 取决于板端新旧请求比例是否与主机一致。它不是对板端耗时的估计。
