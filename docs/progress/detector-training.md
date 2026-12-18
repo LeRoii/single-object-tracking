@@ -1,5 +1,21 @@
 # Detector 训练任务进度
 
+## 2026-12-18T21:09:58+08:00 · 逐帧排查被接受的错误观测和邻车重叠
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `0486b8713690cf34a061c0710a16ea5856e4c30d`。本条提交用 `git log -1 --format=%H -S '逐帧排查被接受的错误观测和邻车重叠' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 为 242 passed, 1 skipped。`python -m road3.disjoint` 生成后用 `--check-only` 核对 A/disjoint-v2 下 29 份十车记录（24 组原 ONNX、3 组 Toolkit2 模拟、2 组相同 ORT 复跑）。A/vehicle-v1/trace.jsonl SHA-256 `d7bd27b9757386b3e145b739aa79bb27341f766e0e0a2e4f3c3319b6154d3ece`。全可见、实测真值、接受且观测有效时，额外检查跟踪框与同帧其余车辆的 IoU。全遮挡、出视野、部分遮挡不参与上述 IoU。
+- D=A/rknn/yolo11s_refine-512-fp16。D/detector-rk3588-fp16.rknn `8f3372f91e7efa2e63113eaec23a8e72138473b44236d4b44268eeb06f1f6d99`，D/detector-manifest.json `f0025dbac617515cff3f0fc785d248647c2cd4b4d62c06cb2f70fe20683f62d1`，D/road3.txt `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。D/loop/report.json `1fc27267cf734ee5ddeac20f4a129ae7858720886a937309f3f3af0f31f460b4`，D/loop/car_004/frames.csv `1fd7332c6b7897a1704cb0b9cbf1abdc5d91122cfc6ebdce96ace776991ddca8`，A/disjoint-v2/yolo11s_refine-512-fp16.json `192a2699cb1b215d08a1a28bab9a21dd364814fe1d6dce245a39fa5c9723aa8a`。
+- 主机实测初框、自动类别、相机运动关、固定延迟 1 帧，以下为从 0 起计的内部 frame_id。该模拟中 car_004 在 133–136 全遮挡，133/134 仍接受观测。139→140 和 142→143 疑似复核命中，143 记录 SUSPICION_CLEARED。143–215 共 73 帧均接受有效观测、control_valid=1、reacquired=0、motion_control_authorized=0。跟踪框与 car_004 真值 IoU 全为 0，与 car_003 最低 0.624、均值 0.855。控制框与原目标中心相距平均 75.39 px，最大 78.97 px。216 再次疑似。复核一致性不足以证明身份，单查重捕标志会漏掉这类错误。
+- 复现文档 `road3.replay` + `--check-only`，A/host-simulator/road3_host_replay `432fda0390b9098b405fe8a74d955077911510b896b2f5330902356551e805fd`，统一 ORT 1.23.2 重放旧模型与 11s 512 ONNX。A/closed-loop/ort123-yolo11s_refine-512-d1/car_004/frames.csv `fb810b3bf347625b0b522240dffce91b4c4ba56f11b32d0c33ac7d31d813562d`，A/disjoint-v2/ort123-yolo11s_refine-512-d1.json `5c0ef20b670207664c1395e3fd60b9d1f3555cb5d4fe1db2bf9dabe22f25afd2`。该车 ONNX 的 271 帧跟踪坐标和关键标志与 ORT 1.19.2 一致，144 重捕 IoU 0.721。与同一程序 ORT 1.23.2 的 512 FP16 模拟相比，第 1 帧跟踪横坐标已不同，133 开始接受标志不同。此对照没有锁定误差的唯一来源。同场景 512 ONNX、640 FP16 和旧模拟均无上述 0 交集接受帧。
+
+### Handoff
+
+暂缓 11s 512 FP16。建议跟踪任务复查疑似复核前的身份依据，协调方在后续评审中同时检查错误观测连续段和误重捕。保留原控制策略、旧模型与公共契约，未向硬件输出指令。只完成上述主机回放，训练、其余转换和对比仍在进行，人工标定、冻结测试及板端均未验收。
+
 ## 2026-12-18T19:43:55+08:00 · 固定主机模型对照与原生点选复算
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

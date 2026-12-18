@@ -951,3 +951,44 @@ road3_compare yolo11s_refine-640 int8 1
 ```
 
 `unmasked` 是原像素、自动标注的同一批 480 个 ROI。`clicks.scenarios[0]` 单独看 1482 个居中重新裁剪试验。`physical` 只关心被采纳框 IoU；`semantic` 还要求类别正确；`initialization` 含退回用户框的结果。`vehicle` 采用固定轨迹可见帧，`common_hits` 只含新旧都命中的帧。`loop` 使用十车真实跟踪器动态请求，条件耗时比 `conditional_max_cost_ratio` 取决于板端新旧请求比例是否与主机一致。它不是对板端耗时的估计。
+
+## 接受错误观测与重捕事件分开核对
+
+`road3.disjoint` 仅对 `occ_video_1` 已保存的十车主机结果复算。使用 `v17 frames.csv` 中从零起算的 `frame_id`，校验跟踪日志、报告、视频和真值身份。完全可见且有实测真值时，用 `tracking_bbox` 判断 IoU。记录 `accepted && observation_valid` 中低于 0.45 的帧，另列 IoU 恰好为零的连续段。对这些连续段，逐帧比较同画面其他可见实测框，并仅对 `control_valid` 的控制框计算中心误差。`other_visible_iou_ge_half` 只列同帧 IoU≥0.5 的其他车辆，可能不唯一。只有现有十辆车的真值可用于交叉核对。局部遮挡不打 IoU 分，完全遮挡和出视野中被接受的观测分开计数。`disjoint_reacquired` 只计该段标为重捕的帧，不能用它替代全段检查。
+
+```bash
+road3_observations() {
+  local name="$1" path="$2"
+  local dst="$A/disjoint-v2/$name.json"
+  local args=(--root "$A/vehicle-v1" --replay "$path" --out "$dst")
+  if [ ! -f "$dst" ]; then "$P" -m road3.disjoint "${args[@]}"; fi
+  "$P" -m road3.disjoint "${args[@]}" --check-only
+}
+road3_observations yolo11s_refine-512-fp16 "$A/rknn/yolo11s_refine-512-fp16/loop"
+road3_observations auto-seed-yolo11s_refine-512-d1 "$A/closed-loop/auto-seed-yolo11s_refine-512-d1"
+```
+
+### 同一可执行文件和跟踪器运行库对照
+
+训练环境的 ONNX Runtime 为 1.19.2，Toolkit 环境为 1.23.2。为区分这种差异与检测后端差异，在 Toolkit 环境以 `host-simulator` 同一程序执行 ONNX 检测和跟踪。沿用上文固定 1 帧返回、关闭相机运动、实测初框和基准模型。运行结束后在命令尾部加 `--check-only` 复算。
+
+```bash
+for TAG in legacy yolo11s_refine-512
+do
+  BUNDLE="$A/staged/legacy"
+  GRAPH="$OLD"
+  OPT=()
+  if [ "$TAG" != legacy ]; then
+    BUNDLE="$A/staged/$TAG-fp16"
+    GRAPH="$A/onnx/$TAG/detector.onnx"
+    OPT=(--baseline "$A/closed-loop/ort123-legacy-d1/report.json")
+  fi
+  PYTHONPATH="$W/rk3566/nanotrack_v3/tools" "$RK" -u -m road3.replay \
+    --root "$R/data/occ_video_1" --binary "$A/host-simulator/road3_host_replay" \
+    --tracker "$R/artifacts/rk3588-debug-deploy/nanotrack" --controller "$OLD_DIR/../../config/controller.conf" \
+    --bundle "$BUNDLE" --onnx "$GRAPH" --delay 1 --camera-off \
+    --out "$A/closed-loop/ort123-$TAG-d1" "${OPT[@]}"
+done
+```
+
+回放程序不访问控制硬件。`SUSPECTED_GUARD` 中 `applied` 表示本帧使用了疑似复核且接受了跟踪观测。复核的候选数与对跟踪框的几何一致性都不能保证该框仍是原目标。
