@@ -23,7 +23,7 @@ def main(a):
     prov = manifest["provenance"]
     if prov["toolkit_version"] != PINNED_TOOLKIT_VERSION or prov["source_sha256"] != digest(src):
         raise ValueError("wrong archived model")
-    if not (a.simulate or a.unmasked or a.review):
+    if not (a.simulate or a.unmasked or a.review or a.vehicle):
         raise ValueError("a simulator evaluation is required")
     out.mkdir(parents=True, exist_ok=False)
     os.chdir(out)

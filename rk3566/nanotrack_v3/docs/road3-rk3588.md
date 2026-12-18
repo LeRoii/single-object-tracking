@@ -284,3 +284,20 @@ RUN=yolov8n_screen
 TAG=yolov8n_screen-640
 "$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/rknn/legacy-rebuilt/unmasked" --candidate "$A/rknn/$TAG-fp16-check/unmasked" --out "$A/predictions/$TAG-fp16-plain-sim-v2.json"
 ```
+
+## 十车固定 ROI 回归
+
+主机以仓库 `scripts/evaluate_occ_video_1.py` 的 `full_object_estimates_v1` 读取统一视频的十条真值序列。每条 271 帧，内部帧号从 0 开始。首帧用真值中心定位，之后用最近一个有实测完整框的中心裁 416×416，在遮挡或出视野时保持上次实测中心。真值仅用于准备固定测试输入和事后评分。PNG 保存解码器输出，不做有损重编码。同一个像素索引可供 ONNX 和 Toolkit 内存模拟。不得用这些样本训练、选择检测阈值或挖掘训练样本。
+
+```bash
+"$P" -u -m road3.vehicle --root "$R/data/occ_video_1" --out "$A/vehicle-v1"
+"$P" -u -m road3.vehicle --root "$A/vehicle-v1" --out "$A/vehicles/legacy" --model "$OLD" --legacy
+TAG=yolov8n_screen-640
+"$P" -u -m road3.vehicle --root "$A/vehicle-v1" --out "$A/vehicles/$TAG" --model "$A/onnx/$TAG/detector.onnx"
+```
+
+`vehicle.jsonl` 只含 ID、图像路径、哈希。`trace.jsonl` 另存 ROI、可评分框、部分可见的实测中心及独立的估计中心。输入完整性由 `identity.json` 记录。`road3.baseline` 和 `road3.convert` 增加 `--vehicle "$A/vehicle-v1"` 可直接用对应内存模型和 C++ 解码器测试。`report.json` 记录每车的漏检帧、最高分车的命中、最高 IoU 命中、再可评分后的检出延迟。使用 0.25 分数及 IoU≥0.50。最高分车可能是另一辆车。
+
+- 仅对完整可见且有实测整车框的 2,491 个目标时刻计算普通 IoU。部分遮挡、估计、可见无框、完全遮挡、出视野时不计漏检或普通 IoU。可用时，对最高分车另记与可见中心或估计中心的像素距离，仅用于检查。
+- `returns` 包含所有从无可评分框到有可评分框的过渡，含 car_004 帧 42 无测量框后的帧 43。按 gap 原因区分。`delay=null` 表示该连续可评分段没有命中。不得把统计中的过渡都叫作遮挡后重捕。
+- 输入由历史真值固定，未运行跟踪控制，也未标注所有背景目标。不能据此推断误报、误重捕、速度或设备性能。

@@ -34,6 +34,10 @@ def simulate(rknn, dataset, out, side, count, model, classes, probe=None, split=
     if split == "proxy":
         if digest(idx) != json.loads((dataset/"report.json").read_text())["proxy"]["sha256"]:
             raise ValueError("modified proxy set")
+    elif split == "vehicle":
+        from .vehicle import verify
+        if verify(dataset)["frames"] != count:
+            raise ValueError("require the complete vehicle trace")
     else:
         from .review import locked
         # Only permit post-review runs. Predictions never receive ground truth.
@@ -89,6 +93,11 @@ def run_simulator(rknn, args, out, side, model, classes):
             raise ValueError("unpaired unmasked proxy")
         simulate(rknn, args.unmasked, out/"unmasked", side, info["proxy"]["samples"], model,
                  classes, args.probe)
+    if args.vehicle:
+        from .vehicle import score, verify
+        simulate(rknn, args.vehicle, out/"vehicle", side, verify(args.vehicle)["frames"], model,
+                 classes, args.probe, "vehicle")
+        score(args.vehicle, out/"vehicle")
     if args.review:
         for split, size in (("calibration", 300), ("frozen", 600)):
             simulate(rknn, args.review, out/split, side, size, model, classes, args.probe, split)
@@ -104,7 +113,7 @@ def convert(args):
     side, quant = meta["input_side"], args.ptq is not None
     labels, onnx_path = src/"labels.txt", src/"detector.onnx"
     smoke = meta["smoke_only"]
-    if smoke and (args.probe or args.unmasked or args.review):
+    if smoke and (args.probe or args.unmasked or args.review or args.vehicle):
         raise ValueError("COCO smoke only supports --simulate")
     checkpoint = Path(meta["checkpoint"])
     if (digest(onnx_path) != meta["onnx_sha256"] or digest(labels) != meta["labels_sha256"]
@@ -155,7 +164,7 @@ def convert(args):
         else:
             bundle(args, model, onnx_path, labels, side, checkpoint, audit, calibration,
                    meta.get("selection_sha256"))
-        if args.simulate or args.unmasked or args.review:
+        if args.simulate or args.unmasked or args.review or args.vehicle:
             run_simulator(rknn, args, out, side, model, len(names))
     finally:
         rknn.release()
@@ -192,6 +201,8 @@ def simulation_args(p):
     p.add_argument("--probe", type=lambda path: Path(path).resolve(), help="compiled host C++ decoder")
     p.add_argument("--unmasked", type=lambda path: Path(path).resolve(), help="paired original pixels")
     p.add_argument("--review", type=lambda path: Path(path).resolve(), help="locked human split root")
+    p.add_argument("--vehicle", type=lambda path: Path(path).resolve(),
+                   help="fixed ten-vehicle crops from verified occ_video_1")
 
 
 if __name__ == "__main__":

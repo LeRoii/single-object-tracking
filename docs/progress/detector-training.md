@@ -1,5 +1,31 @@
 # Detector 训练任务进度
 
+## 2026-12-18T13:39:30+08:00 · 十车固定输入和旧模型候选基线
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `39c21297d3143877f7178547231537c0c930b99f`。本条提交用 `git log -1 --format=%H -S '十车固定输入和旧模型候选基线' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.vehicle --root /home/u20/single-object-tracking/data/occ_video_1 --out "$A/vehicle-v1"`。
+  校验 `1.mp4` SHA-256 `eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d`，
+  复用 `scripts/evaluate_occ_video_1.py` 与 `full_object_estimates_v1` 核对十个目标包。`identity.json`
+  `03dfd2fa385e1b7dc88736aa43c5e2f8d08300b05227abeaf0ebf30683f0dcd4`，
+  `vehicle.jsonl` `e50d9fc0b2ce356fbad24750ccb3f5c9a36ccc406d7b129f27e5ed8e17deae2a`，
+  `trace.jsonl` `d7bd27b9757386b3e145b739aa79bb27341f766e0e0a2e4f3c3319b6154d3ece`。
+- `road3.vehicle --model "$OLD" --legacy` 使用
+  `/home/u20/single-object-tracking/artifacts/yolov8-visdrone9/export/yolov8n-visdrone9-rkopt.onnx`
+  `b2948072f01da7fe3b686392a47fe742380c98775c4149111527b7ddf26a5cc8`。
+  `$A/vehicles/legacy/report.json` 为 `5d5f488ef6996c1c41080413a47b09251ba7e1b9bb1b446d70a1604bb79d325d`，
+  2,710 个局部输入，2,491 个允许 IoU，目标候选命中 2,447，按置信度最高的车取框仅 136 次命中。
+  从无可评分框到有可评分框的 11 次过渡中 6 次首帧命中，包含一次无实测框引起的间断。
+  pytest 147 passed、1 skipped。单测覆盖 ROI 保持、遮挡期间无 IoU、出视野及无再命中的段落。
+
+### Handoff
+
+固定裁剪诊断测量的是候选是否存在，不是身份恢复、控制或板端速度。后续比较三类候选和同后端内存模拟。
+旧九类契约不变，人审及板端原生验证待完成。
+
 ## 2026-12-18T13:27:42+08:00 · 训练权重筛选、导出追溯及三类 YOLOv8n 未遮罩基线
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
