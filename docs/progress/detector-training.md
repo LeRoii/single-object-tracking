@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T17:22:56+08:00 · 区分已确认类别、实际换框和保留人工框的风险
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `4ee55246dea8a4839f07e46a3ee901119a7afa24`。本条提交用 `git log -1 --format=%H -S '区分已确认类别、实际换框和保留人工框的风险' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- 用 `A/host-class-clicks/road3_click_probe`（`a3ee0febc296d6fd7a886b0d493eaae94e3a802417510fbdd4210633f9120062`）原生九类与三类输入重跑 `road3.native_clicks --check-only`，与 `4cf8999` 的首轮 11s 640 ONNX 报告一致。新加 `--initialization` 后另存并复验 `A/initialization/yolo11s_screen_r1-640.json`，SHA-256 `518bad4e47fb9c41eb545c527e694d027746e0e2ee80ba28e30cc3f25375c4d0`。复现见上文链接末节，日志 `A/verify-initialization-r1.log`。
+- 1,482 个自动目标中始终使用原 128 框可达 IoU≥0.5 共 117。按探针实际决策重建，原九类 365，首轮 11s 默认 548，其中对比原 128 框新增 437、损失 6。首轮 11s 有 708 次确认类别却保留原框，14 次类别与代理不符。另有 6 次换框时类别不符。骑行者 145 个中 122 确认正确、7 选人、2 选车、14 未知。确认门槛试探 0.65 时 101 正确、40 未知。未按此调整默认阈值。
+- `python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 208 passed / 1 skipped。11s 第二阶段 ONNX 未遮罩静态对照初步见 `A/predictions/yolo11s_refine-640-plain-v2.json`（`ed9a1c53c76d9ba17e679d2d68f6fc7d77ff7616e97ad62941590e7ed405103c`），旧/新点选错误 67/100，新模型另一个已标目标 55、框重叠不足 25、类别错 20。此项没有重新裁剪，分母与上面独立目标不同。
+
+### Handoff
+
+首轮静态代理用于检查度量本身。点选诊断需同时给出实际选框与保留手动框时的类别。第二阶段训练、转换和十车回放继续，暂不更新契约。
+
 ## 2026-12-18T17:11:27+08:00 · YOLO11s 完成第二阶段并选定同源 640 与 512 的对照权重
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

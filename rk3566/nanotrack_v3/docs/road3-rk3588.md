@@ -751,3 +751,22 @@ done
 ```
 
 模型转换与模拟共用一次内存会话，模拟的每个分组独立写入。两版代理标签在 data-v1 和 data-v2 的索引与图像完全相同。重建旧模型的各次输出哈希不同，只在各自对应的输入上比较。保存结果后按本文各节复算，`road3.report` 验证默认工作点，`road3.native_clicks`、`road3.replay`、`road3.live`、`road3.report --cache-only` 分开复验。
+
+## 同一点击的类别确认和实际起框
+
+`LongTermRuntime::initialize` 会先确认类别，再决定是否替换原框。类别已确认但未换框时，类别仍可能参与后续复核。以下命令重复运行同一 C++ 探针，分别统计选中的类别和送入短时跟踪器的初框。保留旧九类原生 ID 的列，禁止将其与三类 ID 直接对比。输入复用从原图重新裁剪的 1,482 个独立目标，均有完整 128×128 点击框。这组针对自动代理目标的静态诊断没有模拟人的点击偏差、首帧之后的漂移或身份重捕。
+
+```bash
+TAG=yolo11s_screen_r1-640
+NAME=$TAG
+NATIVE_OLD=$A/recrops/legacy
+NATIVE_NEW=$A/recrops/$TAG
+# 对 Toolkit 模拟改用下面三行，PREC 为 fp16 或 int8
+# NAME=$TAG-$PREC
+# NATIVE_OLD=$A/rknn/legacy-recrop/recrop
+# NATIVE_NEW=$A/rknn/$NAME/recrop
+"$P" -m road3.native_clicks --root "$A/recrop-v1" --binary "$A/host-class-clicks/road3_click_probe" \
+  --legacy "$NATIVE_OLD" --candidate "$NATIVE_NEW" --initialization --out "$A/initialization/$NAME.json"
+```
+
+追加 `--check-only` 重跑并核对。每组的 `selected_labels_with_unknown` 行按人、骑行者、车排序，列按相应模型原生 ID 排序，最后一列为未确认。`class_only` 表示有类别、未换框。只有三类候选记录已换框和未换框的类别错误。采用与索引使用 C++ 的决策，几何由原始候选坐标或居中起框重算。`final_aligned` 统计最终输入框和目标 IoU≥0.5 的个数，`gained/lost` 记录与始终用原 128 框相比跨越该门槛的目标。未采用的框不会计入 `adopted_low`。两种口径不能互相抵消。
