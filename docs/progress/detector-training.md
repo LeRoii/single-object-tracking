@@ -1,5 +1,34 @@
 # Detector 训练任务进度
 
+## 2026-12-18T13:20:39+08:00 · 中断续训实测和未遮罩 YOLO11n 量化复核
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `726f104ca251249ef10441ebbd7e336921d07832`。本条提交用 `git log -1 --format=%H -S '中断续训实测和未遮罩 YOLO11n 量化复核' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- GPU 首轮 YOLO11s 进程在第 15 轮中途退出 143，未确定终止原因。`$A/runs/yolo11s_screen/weights/last.pt`
+  SHA-256 `005750619f4fa5b724a19de4eb6f1eaa502779dfc1a4895cda064eae972fe8e6` 包含已完成的 14 轮、
+  EMA 和 255 项优化器状态。原目录保留。`road3.train --resume` 继承到独立 `$A/runs/yolo11s_screen_r1`，
+  `inputs.json` 为 `43d5bd3b45bd36ba76ac5d135a50740e0c0d46effe7d3e66db5289dd6369a503`，
+  `args.yaml` 为 `779dc63c206f96ab20e7fd248005859d3a352bb56f5b5adf43af7a7292636123`。
+  已观测从 15/30 恢复，首个恢复轮结束后下轮关闭 Mosaic。`pytest -q .../test_road3_train.py` 8 通过。
+- 同源 `$A/rknn/yolo11n_screen-640-fp16-check/detector-rk3588-fp16.rknn`
+  `01fa1a911960d4569e906d791459719caebcf70f722c32dd1c05138da497e515`，清单
+  `6398c39e8190c53980f0c9e29828adbc63840bbf474963b589d0be0bcc488e76`，标签同上次提交。
+  `road3.convert` 重新 build 后产物哈希变化，遮罩 `simulator/raw.jsonl` 和原 FP16 完全一致。
+  未遮罩 480 图 5,560 框 C++ 核对成功，`unmasked/cpp.json` 为
+  `8ce89b2ff644dd1a314254cdb5c73d1153b5cb159bb628c8f835493f325f10f5`。
+  `road3.evaluate --floating` 输出 `$A/predictions/yolo11n_screen-640-int8-plain-sim-v2.json` 为
+  `d733a74503d2c4bb96574f8ed374e58b52ae096ba9c10ed2ac716923a125764c`。
+  三类 INT8 召回为 59.57/60.03/75.32%，FP16 为 59.57/62.12/75.67%。
+  人员增幅不足，骑行者量化损失 2.09 个百分点，模拟误选 111 对基线 70。
+
+### Handoff
+
+以同源未遮罩对照为训练筛选依据。遮罩结果低估了这次量化损失。保持旧契约，继续完成 11s 筛选和二次训练。
+开发板、真实误重捕、人审及吊舱均未验证，协调消息工具仍返回本机传输错误。
+
 ## 2026-12-18T13:14:50+08:00 · YOLO11n 首轮量化与可回退的交互式配置
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

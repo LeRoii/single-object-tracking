@@ -249,3 +249,15 @@ done
 "$P" -m road3.evaluate --root "$A/data-v1" --split proxy --legacy "$A/rknn/legacy-rebuilt/simulator" --candidate "$A/rknn/$TAG-int8/simulator" --floating "$A/rknn/$TAG-fp16/simulator" --out "$A/predictions/$TAG-int8-sim-v2.json"
 "$P" -m road3.evaluate --root "$A/unmasked" --split proxy --legacy "$A/rknn/legacy-rebuilt/unmasked" --candidate "$A/rknn/$TAG-int8/unmasked" --floating "$A/rknn/$TAG-fp16-check/unmasked" --out "$A/predictions/$TAG-int8-plain-sim-v2.json"
 ```
+
+### 中断后的恢复
+
+独立保存原始目录。`--resume` 仅接受有优化器和 EMA、尚未完成的 `weights/last.pt`。在新目录继承原 CSV 和历史检查点，按相同数据、参数、总轮数恢复优化器及调度进度。程序会核对源权重、已完成的连续轮次、保存参数、原始数据审核报告和当前数据。新训练和恢复的 `completed.json` 会记录周期检查点的 SHA-256。CSV 的 time 字段由每个进程从零开始计时，不能直接当作跨进程总耗时。中途恢复会重新初始化取样器，和无中断训练不保证逐比特相同。
+
+```bash
+cd "$A/weights"
+"$P" -u -m road3.train --data "$A/data-v1" --out "$A/runs/yolo11s_screen_r1" \
+  --model "$A/runs/yolo11s_screen/weights/last.pt" --resume --batch 8
+```
+
+本次 `yolo11s_screen` 停在完成第 14 轮后，`yolo11s_screen_r1` 以同一参数从第 15 轮恢复。复现时正常完成的 30 轮不需要主动中断。
