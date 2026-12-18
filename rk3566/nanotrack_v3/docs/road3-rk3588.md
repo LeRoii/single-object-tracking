@@ -931,3 +931,23 @@ Toolkit 的内存模拟不能接续中断的转换。使用原 ONNX 重新转换
 "$P" -m road3.report --root "$A" --tag "$TAG" --precision "$PREC" --retry 1 \
   --cache-only --out "$A/verified/$NAME-cache.json"
 ```
+
+## 汇总同一候选的主机比较
+
+各组先按上文章节保留原始预测、`verified` 主报告和未评分缓存、原生初始化、分类统计、车辆几何和一帧延迟相机关闭的十车回放。`road3.comparison` 单次按一个候选及一种精度重新计算主报告、原生点选、初始化、父组分类和共命中车辆统计。重读十车 `frames.csv` 哈希并逐行统计请求，核对基准、相机、延迟、提交和交付数。闭环逐像素与真值回放仍分别使用 `road3.replay --check-only` 及 `road3.live`。工具不执行设备推理，不读取人工标签，不回写训练配置。
+
+```bash
+road3_compare() {
+  local tag="$1" precision="$2" retry="${3:-0}" suffix=""
+  if [ "$retry" != 0 ]; then suffix="-r$retry"; fi
+  local result="$A/comparison/$tag-$precision$suffix.json"
+  local args=(--root "$A" --tag "$tag" --precision "$precision" --retry "$retry" --out "$result")
+  if [ ! -f "$result" ]; then "$P" -m road3.comparison "${args[@]}"; fi
+  "$P" -m road3.comparison "${args[@]}" --check-only
+}
+road3_compare yolo11s_refine-640 onnx
+# 其余模型在各自配对结果齐全后运行，例如
+road3_compare yolo11s_refine-640 int8 1
+```
+
+`unmasked` 是原像素、自动标注的同一批 480 个 ROI。`clicks.scenarios[0]` 单独看 1482 个居中重新裁剪试验。`physical` 只关心被采纳框 IoU；`semantic` 还要求类别正确；`initialization` 含退回用户框的结果。`vehicle` 采用固定轨迹可见帧，`common_hits` 只含新旧都命中的帧。`loop` 使用十车真实跟踪器动态请求，条件耗时比 `conditional_max_cost_ratio` 取决于板端新旧请求比例是否与主机一致。它不是对板端耗时的估计。

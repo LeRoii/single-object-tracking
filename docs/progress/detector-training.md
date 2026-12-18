@@ -1,5 +1,20 @@
 # Detector 训练任务进度
 
+## 2026-12-18T19:43:55+08:00 · 固定主机模型对照与原生点选复算
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+上一步 `6a6bc752dc78af818d322af64676d1142a027ad3`。本条提交用 `git log -1 --format=%H -S '固定主机模型对照与原生点选复算' -- docs/progress/detector-training.md` 定位。
+A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。
+命令与证据口径见[复现文档](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+- `road3.comparison --root "$A" --tag yolo11s_refine-640 --precision onnx --out "$A/comparison/yolo11s_refine-640-onnx.json"` 及追加 `--check-only` 均完成，SHA-256 `44349e2c568fbe53dc5f9f3cd75f709df28d7687798b66387eff88530f13bc13`。包括训练和转换证据指纹、原像素自动标签、C++ 原生点选、车辆几何、MOT 及十车相同实测初框的异步检测频率。主机非初始化请求旧 350、新 510，若同比例延续，单次均值最多为旧版的 75.49% 才能满足每帧预算。`python -m pytest -q -p no:cacheprovider rk3566/nanotrack_v3/tests` 233 passed / 1 skipped。
+- `A/rknn/yolo11s_refine-640-fp16-r1/{simulator,unmasked}/raw.jsonl` 对照重建前两份完整的 480 张自动样本，逐文件 SHA-256 相同，主机 C++ 命中对齐 5227、6409，最大坐标差均 <0.0001 像素。重试的十车、MOT 等仍需独立验证。
+- 8n `A/onnx/yolov8n_refine_r1-640/detector.onnx` 为 `62fd35d9ad278ac8cc389b1c7ebb09627e5bc81891f2692c79faa9b4ad1a57ac`。固定 64 张 PT/ONNX/C++ 均 560 框，PT/ONNX 最大 XYWH 差 0.00675 像素以内。`A/native-clicks/yolov8n_refine_r1-640.json` SHA-256 `b53a0626f8f85f263a559b17b57af522d08dc5313b4b0cc30b3c49b0a6966846`，1482 次原生点选，默认 530/45，预设 0.70 压测 468/25（采用框 IoU≥0.5 / <0.5）。旧模型为 315/27。`train_refine yolo11n yolo11n_screen last.pt 90` 训练已启动，首轮权重 `46bf7072846df0357cfb0ca7feee8ae2695030d55aeab61156537ff9eb9fb258`。
+
+### Handoff
+
+自动点选提示应优先复核确认阈值与实际请求比例，不能据此改默认阈值。下一步完成精调、两精度转换与 `comparison` 复核矩阵。保持现有模型和公共契约。
+
 ## 2026-12-18T19:29:36+08:00 · 隔离重复转换与 8n 中断续训复核
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
