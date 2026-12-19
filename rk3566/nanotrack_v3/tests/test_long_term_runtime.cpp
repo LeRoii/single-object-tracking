@@ -1262,6 +1262,7 @@ void test_detector_aligned_initialization(const nanotrack::ImageView& image) {
     if (variant == 4) batch.candidates.clear();
     // Class match is eligible via ROI overlap, but click center is outside.
     if (variant == 5) batch.candidates[0].bbox = BBox{40, 30, 7, 20};
+    // A small click inside a much larger detection still selects that instance.
     if (variant == 6) batch.candidates[0].bbox = BBox{0, 0, 200, 120};
     detector.blocking_batch = batch;
     LongTermRuntime runtime(config, tracker, detector, classes);
@@ -1273,15 +1274,16 @@ void test_detector_aligned_initialization(const nanotrack::ImageView& image) {
       selection.detection = DetectorBlockingResult{9000, batch};
     }
     const auto initialized = runtime.initialize(image, roi, 7, 280, selection);
-    const bool aligned = variant == 0;
+    const bool aligned = variant == 0 || variant == 6;
+    const BBox expected = aligned ? batch.candidates.front().bbox : roi;
     expect_true(initialized.detector_aligned_seed == aligned &&
                     same_bbox(initialized.original_roi, roi) &&
-                    same_bbox(initialized.tracker_seed_bbox, aligned ? seed : roi) &&
-                    same_bbox(tracker.committed_bbox, aligned ? seed : roi) &&
-                    same_bbox(runtime.controller().current_bbox(), aligned ? seed : roi),
+                    same_bbox(initialized.tracker_seed_bbox, expected) &&
+                    same_bbox(tracker.committed_bbox, expected) &&
+                    same_bbox(runtime.controller().current_bbox(), expected),
                 "unique same-frame seed or explicit fallback variant " + std::to_string(variant));
     if (aligned) {
-      expect_true(same_bbox(initialized.display_bbox, seed),
+      expect_true(same_bbox(initialized.display_bbox, expected),
                   "aligned display must not retain old click-to-detector center offset");
       tracker.emit_reliable = false;
       const auto no_observation = runtime.process_frame(image, 8, 320);
@@ -1330,10 +1332,16 @@ void test_detector_aligned_initialization(const nanotrack::ImageView& image) {
   batch.source_frame_id = 7; batch.source_timestamp_ms = 280;
   batch.candidates = {{seed, .9F, 2}, {BBox{42, 32, 20, 20}, .8F, 2}};
   clicked.detection = DetectorBlockingResult{9000, batch};
-  const auto ambiguous = runtime.initialize(image, roi, 7, 280, clicked);
+  const BBox large_click{8, 3, 80, 70};
+  const auto ambiguous = runtime.initialize(image, large_click, 7, 280, clicked);
   expect_true(!ambiguous.detector_aligned_seed &&
-                  ambiguous.tracker_seed_reason == "AMBIGUOUS_CLICK_INSTANCES",
+                  ambiguous.tracker_seed_reason == "AMBIGUOUS_CLICK_INSTANCES" &&
+                  same_bbox(tracker.committed_bbox, large_click),
               "clicked detector selection cannot hide same-class ambiguity");
+  clicked.detection->batch.candidates.resize(1);
+  const auto unique = runtime.initialize(image, large_click, 7, 280, clicked);
+  expect_true(unique.detector_aligned_seed && same_bbox(tracker.committed_bbox, seed),
+              "a single small detection under the same click seeds the tracker");
 }
 
 void test_continuous_instance_guide(const nanotrack::ImageView& image) {

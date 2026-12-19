@@ -38,6 +38,7 @@ class FixtureTracker final : public nanotrack::ShortTermTracker {
 class FixtureDetector final : public nanotrack::DetectorAdapter {
  public:
   bool recognized = true;
+  nanotrack::BBox box{40,30,20,20};
   bool available() const override { return true; }
   bool can_submit() const override { return !pending; }
   std::optional<nanotrack::DetectorBatch> pending;
@@ -50,7 +51,7 @@ class FixtureDetector final : public nanotrack::DetectorAdapter {
     nanotrack::DetectorBatch b;
     b.source_frame_id = request.frame_id; b.source_timestamp_ms = request.timestamp_ms;
     b.request_id = 1; b.generation = request.generation; b.purpose = request.purpose;
-    if (recognized) b.candidates = {{{40,30,20,20}, .95F, 2}};
+    if (recognized) b.candidates = {{box, .95F, 2}};
     pending = b;
   }
   std::optional<nanotrack::DetectorBatch> poll() override {
@@ -182,7 +183,15 @@ void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
   check(!do_tracker_detector(rgb.data,&info,&display) && tracker_ptr->calls==calls,
         "DO_TRACK cannot revive cancelled task");
   info.cmd=STATE_INIT_TRACK;
+  // A centered 32x64 target has only 0.125 IoU with the usual 128x128 click.
+  info.init_track_box={16,16,128,128};
+  detector_ptr->box={64,48,32,64};
   check(do_tracker_detector(rgb.data,&info,&display), "new click after cancel initializes normally");
+  check(g_context->runtime->last_initialization().detector_aligned_seed &&
+        tracker_ptr->box.x==64 && tracker_ptr->box.y==48 &&
+        tracker_ptr->box.width==32 && tracker_ptr->box.height==64 &&
+        info.init_track_box.width==128 && info.init_track_box.height==128,
+        "A8 seeds the tracker with the small detection and preserves the original click");
   info.is_ir_change_mode=true;
   check(!do_tracker_detector(nullptr,&info,&display) && !g_context->task_active,
         "sensor switch clears session without needing image");

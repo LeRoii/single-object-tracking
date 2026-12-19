@@ -42,8 +42,9 @@ void select_initial_tracker_seed(TargetClassInitializationResult& result,
   };
   const float confidence_floor = std::max(0.5F, class_config.match_config.min_confidence);
   result.tracker_seed_reason = "WEAK_OR_OFF_CLICK_MATCH";
+  // A click specifies a point. Its ROI size need not match the object's extent.
   if (!match.eligible || match.candidate.confidence <= confidence_floor ||
-      match.iou < 0.20F || !contains_click(box)) return;
+      !contains_click(box)) return;
 
   // Class establishment chooses among classes, not instances. Two overlapping
   // cars can establish class CAR while leaving the clicked identity ambiguous.
