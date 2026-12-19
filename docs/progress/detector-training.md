@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-19T16:26:00+08:00 · RK3588 吊舱十车端到端离线视频对照
+
+`codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线与实测程序源码 `2f4ea7b843784f4aee3763da3c2c51852dc6b2c7`。本次提交 ID 可用 `git log -1 --format=%H -S 'RK3588 吊舱十车端到端离线视频对照' -- docs/progress/detector-training.md` 获取。验证与下方 16:15 的实现记录配套。
+
+[指标和失败分析](../../rk3566/nanotrack_v3/docs/road3-rk3588-tracking-v5.md) · [路径、逐项 SHA-256、命令、运行环境和复现说明](../../rk3566/nanotrack_v3/docs/road3-rk3588-tracking-v5-evidence.md)。`F=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v5`。原始程序 `$F/payload/track` SHA-256 `8884c97e9618e16ca15dddcf7f7493c8069d71515dee00ca66affddd88c532c6`。原版 8n INT8 `$F/payload/v8/detector-rk3588-int8.rknn` 为 `37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0`，同目录五字段清单 SHA-256 `82bd69ae3bc0fce63252fe75af608af074abca6b0fe05579879fc631f3814254`。日志 `$F/logs`，配对统计 `$F/pairs.json` 为 `b063f20e699182ca489871307bf6be0e2eabe7fd479001e9a0bfa9ac28afaabe`，对比视频 `$F/tracking-comparison.mp4` 为 `17374ea41da0552cc9383215ef95754602de3b71949c6390a3cfd851a8866878`。
+
+- 用户明确授权在 RK3588 吊舱做离线实验并允许暂停 viewlink。程序只使用视频输入，无实体控制。三组各 2710 帧，已校验分核、运行时、日志、帧与检测请求关联，`road3.tracking_eval` 三组和 `road3.tracking_pairs` 均通过 `--check-only`，视频解码复核 2710 帧。主机 Python 314 passed，C++ Debug 34/34，另构建 x86 CLI、回放和并发入口。保留原看门狗、恢复了原进程，26 个临时文件核对后移除，专用连接已关闭。
+- 旧 VisDrone9 / 原版 8n 原阈值 / 同权重分阶段，30 帧内正确观测 6/9、8/9、8/9，可见正确 2248、2349、2355（2481 帧），全遮仍接受 19、24、22（109 帧）。异步检测均值 46.54、19.91、19.91 ms。分阶段强弱核验分别有 44、18 帧，弱框核验同帧未接受。配对可见帧中 INT8 框偏大。无行人或骑行者闭环、无并行业务测量、无人工验收。
+
+### Handoff
+
+请协调者保留实验记录，当前不建议替换默认 VisDrone9 或更新公共契约。需要先查全遮接受、疑似状态下的观测控制来源及跟踪框偏大，补分因素重复回放与行人和骑行者验证。本结果不替代原生开发板 Debug、正式并发门禁或真实吊舱人工验收，未移交生产交叉编译。
+
 ## 2026-12-19T16:15:00+08:00 · 原版 8n INT8 分阶段跟踪接入与离线程序
 
 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `d9b392099c9a4d2cd5dc8ab90882bdea0139a8ba`，结果见 `git log -1 --format=%H -S '原版 8n INT8 分阶段跟踪接入与离线程序' -- docs/progress/detector-training.md`。沿用下节 A、V、P，`F=$A/road3-v5`，`R=/home/u20/single-object-tracking`。按用户授权准备隔离离线视频诊断。未改公共契约、历史工件、生产配置或吊舱业务。
