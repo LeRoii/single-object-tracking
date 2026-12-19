@@ -1,5 +1,26 @@
 # Detector 训练任务进度
 
+## 2026-12-19T15:36:55+08:00 · 初始化留组复核、量化换样与独立诊断探针
+
+`codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `e094c34678b72f959d6fc34b2d39bc2c3d01b05a`。提交见 `git log -1 --format=%H -S '初始化留组复核、量化换样与独立诊断探针' -- docs/progress/detector-training.md`。以下 `A=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，`V=$A/road3-v4`，`P=/home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python`，工作目录 `rk3566/nanotrack_v3/tools`。
+
+[初始化报告](../../rk3566/nanotrack_v3/docs/road3-initialization-calibration.md)与[11n 量化报告](../../rk3566/nanotrack_v3/docs/road3-quant-watch.md)列出命令和输入输出哈希。8n 分组留一后误选少 2，正确少 16，留用原有 >0.50 判定。11n 新量化在 300 张上多检出 31 人，误报/百图增加 29.33。运行 `"$P" -m pytest -q -p no:cacheprovider ../tests/test_road3_{pod_probe,initialization_calibration,quant_watch,static_fp}.py` 得 12 passed。静态工具按下节命令在 8n 原模型复核 `$V/static-v8.json` SHA-256 `ef389254c1e0cf6a373e6407d4b27fede85f7c731f85ef834928d782ce7be717`。
+
+```sh
+"$P" -B -m road3.static_fp --review "$A/review-metrics-v3/labels-v3" --proxy "$A/unmasked" --legacy-calibration "$A/rknn/legacy-cache/calibration" --legacy-proxy "$A/rknn/legacy-rebuilt/unmasked" --int8 "$A/rknn/yolov8n_refine_r1-640-int8" --fp16 "$A/rknn/yolov8n_refine_r1-640-fp16" --out "$V/static-v8.json" --check-only
+"$P" -m road3.pod_probe --out "$V/pod" --prepare "$A/vehicle-v1"
+# 在中转机 /home/wjm/road3-exp.RbWhjSgl 编译独立探针
+SDK=/home/wjm/pod-main-5e24d55-20261215/sdk; CXX=/home/wjm/rk_cross_build_tools/aarch64-buildroot-linux-gnu_sdk-buildroot/bin/aarch64-buildroot-linux-gnu-g++; "$CXX" -std=c++17 -O2 -g -Iinclude -I"$SDK/ai_alg/include" -I"$("$CXX" -print-sysroot)/usr/include/opencv4" -Wl,--gc-sections -Wl,--wrap=rknn_init -ffunction-sections -fdata-sections src/yolo_rknn_engine.cpp src/yolo_detector_adapter.cpp src/yolov8_postprocess.cpp src/sha256.cpp src/tracker_math.cpp tools/road3_pod_probe.cpp -lopencv_imgproc -lopencv_core -lrknnrt -pthread -ldl -o probe && sha256sum probe && "$CXX" -dumpfullversion
+# 在用户指定 RK3588 吊舱的 /tmp/road3.EZ042UmJ 内运行，m 依次 old v8 n11 q11，n=2
+timeout 80 nice -n 10 taskset -c 4,5 ./probe input.bgr aaf721fe2f25b700eb183a736e30586386b7a2da6646eb4a219a1cfbe0f26f6e "$m"/*.rknn "$m"/detector-manifest.json "$m"/*.txt "$n"
+```
+
+设备无原生编译环境，单独用 A8 SDK 编译离线诊断程序，未构建生产包。输入 `$V/pod/payload/input.bgr` 的 SHA-256 见命令，`$V/pod/payload/probe` 为 `aba304e24c9d28247687ecbc2fc52810637e5588782632ccef22fb6cdef8423a`，源文件 `tools/road3_pod_probe.cpp` 为 `14a3b28ab6009ab28cce685ed8f0cc8f2624cae820d34157d3e7a1945a7eddce`，其余代码同基线。模型、清单、标签均由 `$V/pod/payload/SHA256SUMS`（`af91c593975d47a4fef8d44b0c58b49011aad5f293bd267ca86c281dfc63c4bf`）绑定并上机核对。用户授权隔离实验，NPU core 0、RKNN 1.6.0、驱动 0.7.2。四个模型各两张均有框，见 `$V/pod/smoke.log`（`ec43ba3a8a89689d85ae56c6865bfcaf19d97d19ad19cf5ce1f2c43ee382e209`）。无计时结论。
+
+### Handoff
+
+继续原业务和看门狗并发下的隔离重复计时、微调结果评估。未改业务、未测试控制，非原生 Debug 验收。保持默认包和公共契约。
+
 ## 2026-12-19T15:33:10+08:00 · 困难样本微调输入和分阶段时序标定
 
 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `e77e06c018114f5d0e3ef1d0ad1edb962015cf22`。提交见 `git log -1 --format=%H -S '困难样本微调输入和分阶段时序标定' -- docs/progress/detector-training.md`。以下 `A=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，`V=$A/road3-v4`，`P=/home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python`，工作目录 `rk3566/nanotrack_v3/tools`。
