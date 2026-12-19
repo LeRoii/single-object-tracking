@@ -114,13 +114,12 @@ def test_cache_review_uses_only_image_identity_and_cannot_score(tmp_path, monkey
     assert samples[0]["boxes"] == good["boxes"] and not samples[0]["raw"]
 
 
-def test_review_browser(tmp_path, monkeypatch):
-    """Opt in via ROAD3_BROWSER_TEST, exercising a completely synthetic snapshot."""
+@pytest.fixture
+def synthetic_server(tmp_path, monkeypatch):
     import os
     import threading
     if not os.getenv("ROAD3_BROWSER_TEST"):
-        pytest.skip("needs local loopback and Playwright")
-    from playwright.sync_api import sync_playwright
+        pytest.skip("needs local loopback")
     from road3.review import review_server
     monkeypatch.setitem(COUNTS, "calibration", 1)
     monkeypatch.setitem(COUNTS, "frozen", 1)
@@ -135,9 +134,52 @@ def test_review_browser(tmp_path, monkeypatch):
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            with sync_playwright() as pw:
-                browser = pw.chromium.launch()
-                page = browser.new_page(viewport={"width": 1280, "height": 900})
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_forwarded_review(synthetic_server, tmp_path):
+    from http.client import HTTPConnection
+
+    def request(host, path, origin=None):
+        conn = HTTPConnection(*synthetic_server.server_address, timeout=3)
+        headers = {"Host": host}
+        body = None
+        if origin:
+            headers.update({"Origin": origin, "Content-Type": "application/json"})
+            body = json.dumps(confirmation(item))
+        try:
+            conn.request("POST" if origin else "GET", path, body, headers)
+            result = conn.getresponse()
+            return result.status, result.read()
+        finally:
+            conn.close()
+
+    host = "localhost:61161" if synthetic_server.server_port != 61161 else "localhost:61162"
+    path = "/item/calibration_00000"
+    for local in (host, "127.0.0.1:34567", "[::1]:34567"):
+        assert request(local, "/")[0] == 200
+    for invalid in ("localhost.example:61161", "localhost:0", "localhost:65536", "localhost:abc"):
+        assert request(invalid, "/index")[0] == 403
+    item = json.loads(request(host, path)[1])
+    assert request(host, "/image/"+item["id"])[0] == 200
+    for wrong in ("http://localhost:8768", "http://127.0.0.1:61161", "http://example.org"):
+        assert request(host, path, wrong)[0] == 403
+    assert not (tmp_path/"revisions").exists()
+    assert request(host, path, "http://"+host)[0] == 200
+    assert json.loads(request(host, path)[1])["review"]["revision"] == 1
+
+
+def test_review_browser(tmp_path, synthetic_server):
+    """Opt in via ROAD3_BROWSER_TEST, exercising a completely synthetic snapshot."""
+    from playwright.sync_api import sync_playwright
+    server = synthetic_server
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            with browser.new_page(viewport={"width": 1280, "height": 900}) as page:
                 page.set_default_timeout(5000)
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
                 page.wait_for_selector("#list button")
@@ -202,11 +244,9 @@ def test_review_browser(tmp_path, monkeypatch):
                 page.reload()
                 page.wait_for_selector("#list button")
                 assert "存疑" in page.inner_text("#state")
-                browser.close()
             revision = json.loads((tmp_path/"revisions/calibration_00000/000001.json").read_text())
             assert revision["boxes"][1][0] == 1
             assert revision["boxes"][0] == [0, 128, 140, 178, 216]
             assert revision["boxes"][2] == [0, 205, 165, 218, 191]
         finally:
-            server.shutdown()
-            thread.join()
+            browser.close()

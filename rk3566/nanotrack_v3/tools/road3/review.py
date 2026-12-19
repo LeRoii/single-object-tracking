@@ -165,8 +165,12 @@ def review_server(root, port):
             self.wfile.write(body)
 
         def local(self):
-            return self.headers.get("Host") in (f"localhost:{self.server.server_port}",
-                                                f"127.0.0.1:{self.server.server_port}")
+            # An SSH or IDE tunnel preserves the browser's loopback Host and port.
+            hosts = self.headers.get_all("Host", [])
+            if len(hosts) != 1:
+                return False
+            match = re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})", hosts[0])
+            return match is not None and int(match[1]) <= 65535
 
         def do_GET(self):
             if not self.local():
@@ -192,7 +196,7 @@ def review_server(root, port):
                                      locked=(root/f"locked-{item['split']}").exists()))
 
         def do_POST(self):
-            if (not self.local() or self.headers.get("Origin") != "http://"+self.headers["Host"]
+            if (not self.local() or self.headers.get_all("Origin") != ["http://"+self.headers["Host"]]
                     or self.headers.get("Content-Type") != "application/json"):
                 return self.send_error(403)
             key = self.path.removeprefix("/item/")

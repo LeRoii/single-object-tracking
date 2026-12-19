@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-19T11:05:36+08:00 · 修复复核页面端口转发返回 403
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+基线 `e2d1ce254b3dc24c4d6dbac3454fd5656339cf64`，本次提交用 `git log -1 --format=%H -S '修复复核页面端口转发返回 403' -- docs/progress/detector-training.md` 定位。
+
+- 开发主机直接访问 8768 返回 200。执行 `curl --noproxy '*' --max-time 4 -sS -o /dev/null -w 'forwarded HTTP %{http_code}\n' -H 'Host: localhost:61161' http://127.0.0.1:8768/` 在修复前返回 403，修复后返回 200。服务仍只监听 127.0.0.1，允许浏览器使用不同的本机转发端口，保存要求同源。
+- 执行 `env ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -rs -p no:cacheprovider rk3566/nanotrack_v3/tests/test_road3_review.py` 得 12 passed，含临时合成数据的转发读写、跨源拒绝和浏览器保存重载。真实集只读检查使用 Playwright 将 localhost:61161 的 GET 转至 127.0.0.1:8768，首图和 6 个预标框正常显示，两个分集首图内容与索引 SHA-256 一致。远端用户浏览器实际显示仍需用户确认。
+- 服务按[复核说明](../../rk3566/nanotrack_v3/docs/road3-rk3588.md#人工复核和评测)启动，执行 `systemctl --user is-active road3-review.service` 得 active，为当前用户临时服务。输入目录 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/review-v1`，`calibration.jsonl` SHA-256 `4b72f54728bdd1a82d65592a884cae7158b93eaaebbc69e94c8cfbb7f95ac122`，`frozen.jsonl` SHA-256 `5f678bfe459d24c4fde9059ee97c5cc1671c63d25556f4b1d0296890d1e8f0b7`。未生成真实审核记录或改动模型和二进制。
+
+### Handoff
+
+人工复核仍待完成，检查时标定 0/300、冻结 0/600。下一步先复核标定集，评分前需核对与 main 的初始化规则差异。此次页面修复不涉及板端、吊舱和公共契约变更。
+
 ## 2026-12-19T01:02:51+08:00 · 完成三类检测器主机训练、八组模拟和十车回放核对
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
