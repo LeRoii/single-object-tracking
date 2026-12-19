@@ -29,14 +29,16 @@ class FakeTracker final : public nanotrack::ShortTermTracker {
  public:
   bool reuse_safe = false;
   bool guarded_visual = false;
+  std::optional<nanotrack::BBox> measured_shape;
   int visual_completions = 0;
   void configure_visual_tracking(const nanotrack::ControllerConfig& config) override {
     guarded_visual = config.guarded_visual_tracking_enabled;
     visual_completions = 0;
   }
   void finish_visual_tracking(const nanotrack::ImageView&,
-                              nanotrack::RuntimeFrameResult&) override {
+                              nanotrack::RuntimeFrameResult& result) override {
     ++visual_completions;
+    if (measured_shape) result.output.tracking_bbox = *measured_shape;
   }
   void initialize(const nanotrack::ImageView&,
                   const nanotrack::BBox& bbox) override {
@@ -1238,6 +1240,63 @@ void test_frame_lifetime(const nanotrack::ImageView& image) {
     expect_true(action_reinitialized && same_bbox(action_runtime.controller().current_bbox(), roi),
                 "tracker action exception releases runtime guard for manual reinitialization");
   }
+}
+
+void test_vehicle_seed_calibration(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  const BBox detection{40, 30, 20, 20};
+  const BBox center{45, 35, 10, 10};
+  auto check = [&](BBox box, BBox click, BBox expected, int id, bool staged, float scale) {
+    ControllerConfig cfg;
+    cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary;
+    cfg.detector_profile.staged = staged;
+    cfg.detector_aligned_initialization_enabled = true;
+    cfg.road3_vehicle_size_scale = scale;
+    TargetClassRuntimeConfig classes;
+    classes.class_count = 3;
+    classes.match_config.detector_profile = cfg.detector_profile;
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = true;
+    DetectorBatch batch;
+    batch.candidates = {{box, .9F, id}};
+    detector.blocking_batch = batch;
+    LongTermRuntime runtime(cfg, tracker, detector, classes);
+    const auto init = runtime.initialize(image, click, 0, 0);
+    expect_true(init.detector_aligned_seed && same_bbox(init.tracker_seed_bbox, expected) &&
+                    same_bbox(tracker.committed_bbox, expected) &&
+                    same_bbox(runtime.controller().current_bbox(), expected) &&
+                    same_bbox(init.display_bbox, box) &&
+                    same_bbox(init.batch->candidates.front().bbox, box),
+                "calibrate only eligible tracker geometry and preserve detector/display envelopes");
+  };
+  check(detection, center, {40.5F, 30.5F, 19, 19}, 2, true, .95F);
+  check(detection, center, detection, 2, true, 1.F);
+  check(detection, center, detection, 2, false, .95F);
+  check(detection, center, detection, 0, true, .95F);
+  check(detection, center, detection, 1, true, .95F);
+  check(detection, {35.25F, 35, 10, 10}, detection, 2, true, .95F);
+  check({0, 30, 20, 20}, {5, 35, 10, 10}, {0, 30, 20, 20}, 2, true, .95F);
+  check(center, center, center, 2, true, .95F);
+  ControllerConfig cfg;
+  cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+  cfg.detector_profile.staged = true;
+  cfg.guarded_visual_tracking_enabled = true;
+  cfg.road3_vehicle_output_scale = .95F;
+  FakeTracker tracker;
+  tracker.emit_recent_safe_roles = true;
+  tracker.reliable_bbox = detection;
+  tracker.measured_shape = BBox{38, 31, 24, 18};
+  FakeDetector detector;
+  LongTermRuntime runtime(cfg, tracker, detector, {2, 3, {}});
+  runtime.initialize(image, detection, 0, 0);
+  const auto result = runtime.process_frame(image, 1, 40);
+  expect_true(tracker.visual_completions == 1 && result.output.accepted &&
+                  result.output.selected_template == TemplateKind::kRecent &&
+                  same_bbox(result.output.tracking_bbox, {38.6F, 31.45F, 22.8F, 17.1F}) &&
+                  same_bbox(tracker.committed_bbox, detection),
+              "calibrate after measured shape restoration, never before it");
 }
 
 void test_detector_aligned_initialization(const nanotrack::ImageView& image) {
@@ -4023,8 +4082,17 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
   const auto run = [&](std::vector<DetectorCandidate> candidates,
                        std::int64_t source_age_ms = 0,
                        bool detector_dropout = false,
-                       bool degrade_third = false) {
+                       bool degrade_third = false,
+                       bool symmetric = false,
+                       float output_scale = 1.F) {
     ControllerConfig config;
+    config.road3_vehicle_output_scale = output_scale;
+    if (symmetric) {
+      config.detector_vocabulary = DetectorVocabulary::kRoad3;
+      config.detector_profile.vocabulary = config.detector_vocabulary;
+      config.detector_profile.staged = true;
+      config.road3_vehicle_symmetric_size = true;
+    }
     if (degrade_third) config.recognized_suspect_min_failed_metrics = 1;
     config.adaptive_display_enabled = true;
     config.display_detector_refresh_enabled = true;
@@ -4069,7 +4137,7 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
     for (int frame = 5; frame <= 12; ++frame) {
       last = runtime.process_frame(image, frame, frame * 40);
     }
-    return std::array<float, 16>{first.output.tracking_bbox.width,
+    return std::array<float, 18>{first.output.tracking_bbox.width,
         second.output.tracking_bbox.width,
         runtime.controller().current_bbox().width,
         tracker.committed_bbox.width,
@@ -4084,7 +4152,8 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
         static_cast<float>(static_cast<int>(fourth.output.tracking_phase)),
         fourth.output.control_bbox.x + 0.5F * fourth.output.control_bbox.width,
         fourth.output.tracking_bbox.width,
-        fourth.detector_size_output_retained ? 1.0F : 0.0F};
+        fourth.detector_size_output_retained ? 1.0F : 0.0F,
+        second.output.control_bbox.width, second.output.display_bbox.width};
   };
   const auto corroborated = run({DetectorCandidate{BBox{38, 28, 24, 24}, 0.8F, 2}});
   const auto undersized_tracker = run({
@@ -4100,6 +4169,23 @@ void test_tracking_size_detector_evidence(const nanotrack::ImageView& image) {
       0, true);
   const auto modestly_smaller = run({
       DetectorCandidate{BBox{42, 32, 16, 16}, 0.8F, 2}});
+  const auto symmetric = run({DetectorCandidate{BBox{41, 31, 18, 18}, .8F, 2}},
+                             0, false, false, true);
+  expect_true(symmetric[0] == 20.F && symmetric[1] == 19.F &&
+                  symmetric[2] == 20.F && symmetric[3] == 20.F && symmetric[7] == 50.F,
+              "require two fresh measurements and retain tracker crop and center");
+  const auto calibrated = run({DetectorCandidate{BBox{41, 31, 18, 18}, .8F, 2}},
+                              0, false, false, true, .95F);
+  expect_true(calibrated[0] == 19.F && std::fabs(calibrated[1] - 18.05F) < 1e-4F &&
+                  std::fabs(calibrated[5] - symmetric[5] * .95F) < 1e-4F &&
+                  calibrated[2] == 20.F && calibrated[3] == 20.F &&
+                  calibrated[7] == 50.F && calibrated[16] == symmetric[16] &&
+                  calibrated[17] == symmetric[17],
+              "output scaling cannot accumulate or feed back to crop, display or control");
+  const auto legacy = run({DetectorCandidate{BBox{41, 31, 18, 18}, .8F, 2}},
+                          0, false, false, false, .95F);
+  expect_true(legacy[0] == 20.F && legacy[1] == 20.F,
+              "legacy vehicles ignore output calibration");
   const auto shrinking_then_suspected = run({
       DetectorCandidate{BBox{44, 34, 12, 12}, 0.8F, 2}}, 0, true, true);
   expect_true(std::fabs(corroborated[0] - 20.0F) < 0.01F &&
@@ -4967,6 +5053,7 @@ int main() {
   test_tracking_size_detector_evidence(image);
   test_position_verified_detector_scale(image);
   test_detector_aligned_initialization(image);
+  test_vehicle_seed_calibration(image);
   test_road3_rider_initialization(image);
   test_continuous_instance_guide(image);
   test_detector_full_object_crop(image);

@@ -6492,6 +6492,136 @@ void test_4768_response_events_search_location() {
   expect_true(c.current_bbox().x>3400,"4768 search seed does not rewrite trusted state");
 }
 
+void test_road3_vehicle_occlusion_guard() {
+  using namespace nanotrack;
+  ControllerConfig cfg;
+  expect_true(!cfg.road3_vehicle_occlusion_guard &&
+                  !default_controller_config("visible").road3_vehicle_occlusion_guard,
+              "vehicle occlusion protection requires explicit opt-in");
+  cfg.motion_search_enabled = true;
+  cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+  cfg.detector_profile.staged = true;
+  cfg.road3_vehicle_occlusion_guard = true;
+  const BBox box{100, 90, 60, 50};
+  const ResponseMetrics clean{.999F, .94F, 10.F, 18.F, .50F};
+  const ResponseMetrics degraded{.98F, .94F, 10.F, 18.F, .20F};
+  const auto initialize = [&](ResolvedControllerFixture& c, int class_id, int history) {
+    c.initialize(box, 0, 0, {640, 480}, make_fixed_target_class(class_id, true));
+    for (int id = 1; id <= history; ++id) {
+      const auto plan = c.begin_frame(id, id * 40, false);
+      auto obs = reliable_observation(plan, TemplateKind::kRecent, box, id);
+      obs.metrics = clean;
+      expect_true(c.finish_frame(plan, {obs}, std::nullopt).accepted,
+                  "vehicle guard fixture establishes a clean trusted baseline");
+    }
+  };
+  const auto run = [&](ControllerConfig config, int class_id, ResponseMetrics metrics,
+                       std::optional<float> height, bool warm = true, bool edge = false) {
+    ResolvedControllerFixture c(config);
+    const int history = warm ? config.occlusion_reference_window : 0;
+    initialize(c, class_id, history);
+    const int id = history + 1;
+    const auto plan = c.begin_frame(id, id * 40, false);
+    // The bounded observation retains its height. Only the raw decoder sees the collapse.
+    auto obs = reliable_observation(plan, TemplateKind::kRecent, {102, 90, 60, 50}, id);
+    obs.metrics = metrics;
+    if (height) obs.decoded_bbox = BBox{102, 115 - *height / 2, 60, *height};
+    if (edge) obs.edge_clip = TrackerObservation::EdgeClip{box, box, true};
+    const auto out = c.finish_frame(plan, {obs}, std::nullopt);
+    if (std::string(out.motion_gate_reason) == "VEHICLE_EXTENT_RESPONSE_DROP") {
+      const auto ref = c.response_baseline_.evaluate(metrics).reference;
+      expect_true(!out.accepted && out.observation_present && !out.observation_valid &&
+                      out.tracking_phase == TrackingPhase::kSuspected && !out.reacquired &&
+                      !out.control_valid && out.control_source == ControlSource::kNone,
+                  "a suspected vehicle crop cannot authorize control or reacquisition");
+      expect_true(!out.trusted_for_state_update && !out.motion_update_valid &&
+                      !out.motion_correction_applied && !out.template_transition &&
+                      out.template_action == TemplateAction::kNone &&
+                      c.last_trusted_timestamp_ms_ == history * 40 &&
+                      c.current_bbox().x == box.x && c.current_bbox().height == box.height &&
+                      ref && ref->peak_margin == clean.peak_margin,
+                  "a suspected vehicle crop preserves trusted motion, size, response and template");
+    }
+    return out;
+  };
+
+  // All three thresholds are strict. Exercise every subset with the other
+  // signals exactly on the boundary, including score .99 and height 45/50.
+  for (int mask = 0; mask < 8; ++mask) {
+    auto metrics = degraded;
+    if (!(mask & 1)) metrics.raw_score = .99F;
+    if (!(mask & 2)) metrics.peak_margin = .40F;
+    const auto out = run(cfg, 2, metrics, mask & 4 ? 44.F : 45.F);
+    expect_true(mask == 7 ? std::string(out.motion_gate_reason) == "VEHICLE_EXTENT_RESPONSE_DROP"
+                          : out.accepted && out.tracking_phase == TrackingPhase::kTracking,
+                "vehicle guard requires score, peak and height jointly, mask=" + std::to_string(mask));
+  }
+  auto disabled = cfg;
+  disabled.road3_vehicle_occlusion_guard = false;
+  auto unstaged = cfg;
+  unstaged.detector_profile.staged = false;
+  auto subtarget = cfg;
+  subtarget.detector_target_mode = DetectorTargetMode::kSubtarget;
+  expect_true(run(disabled, 2, degraded, 42.F).accepted &&
+                  run(unstaged, 2, degraded, 42.F).accepted &&
+                  run(subtarget, 2, degraded, 42.F).accepted &&
+                  run(cfg, 1, degraded, 42.F).accepted &&
+                  run(cfg, 0, degraded, 42.F).accepted,
+              "guard only changes staged Road3 full-vehicle tracking");
+  expect_true(run(cfg, 2, degraded, std::nullopt).accepted &&
+                  run(cfg, 2, degraded, 42.F, false).accepted &&
+                  run(cfg, 2, degraded, 42.F, true, true).accepted,
+              "guard needs a trusted baseline and an unclipped decoder observation");
+
+  const ResponseMetrics weak{.95F, .90F, 6.2F, 6.5F, .05F};
+  const auto guarded = run(cfg, 2, weak, 50.F);
+  const auto legacy = run(disabled, 2, weak, 50.F);
+  expect_true(guarded.tracking_phase == TrackingPhase::kSuspected &&
+                  !guarded.control_valid && guarded.control_source == ControlSource::kNone &&
+                  legacy.tracking_phase == TrackingPhase::kSuspected &&
+                  legacy.control_valid && legacy.control_source == ControlSource::kObservation,
+              "opt-in guard also blocks ordinary tentative vehicle observations from control");
+
+  // A shrinking vehicle may keep two strong, spatially consistent responses.
+  // The same degradation must neither reanchor the pair nor restart the timer.
+  cfg.suspected_tracklet_hold_enabled = true;
+  cfg.suspected_detector_guard_enabled = true;
+  cfg.uncertain_ms = 200;
+  enum class Hold { kSingle, kPaired, kGuardAtTimeout, kAppearance };
+  for (auto test : {Hold::kSingle, Hold::kPaired, Hold::kGuardAtTimeout, Hold::kAppearance}) {
+    ResolvedControllerFixture c(cfg);
+    const int history = cfg.occlusion_reference_window;
+    initialize(c, 2, history);
+    for (int elapsed = 0; elapsed <= cfg.uncertain_ms; elapsed += 40) {
+      const int id = history + 1 + elapsed / 40;
+      auto plan = c.begin_frame(id, id * 40, false);
+      if (test == Hold::kGuardAtTimeout && elapsed == cfg.uncertain_ms)
+        plan.suspected_detector_guard = true;
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, box, id);
+      recent.metrics = degraded;
+      recent.appearance_unconfirmed = test == Hold::kAppearance;
+      recent.decoded_bbox = BBox{100, 94, 60, 42};
+      std::vector<TrackerObservation> heads{recent};
+      if (test != Hold::kSingle) {
+        auto safe = recent;
+        safe.appearance_unconfirmed = false;
+        safe.template_kind = TemplateKind::kSafe;
+        heads.push_back(safe);
+      }
+      const auto out = c.finish_frame(plan, heads, std::nullopt);
+      const bool expired = elapsed == cfg.uncertain_ms;
+      expect_true(!out.accepted && !out.trusted_for_state_update &&
+                      !out.template_transition && out.control_source != ControlSource::kObservation &&
+                      c.last_trusted_timestamp_ms_ == history * 40 &&
+                      (expired ? out.tracking_phase == TrackingPhase::kSearching
+                               : out.tracking_phase == TrackingPhase::kSuspected && !out.control_valid),
+                  "case " + std::to_string(static_cast<int>(test)) +
+                      " vehicle extent loss must enter search at timeout, elapsed=" +
+                      std::to_string(elapsed));
+    }
+  }
+}
+
 void test_recognized_response_entry_threshold() {
   using namespace nanotrack;
   expect_true(default_controller_config("visible").recognized_suspect_min_failed_metrics == 3,
@@ -7465,6 +7595,7 @@ int main() {
   test_detector_focus_preserves_verified_pair();
   test_search_wait_includes_continuous_unaccepted_frames();
   test_camera_search_hint_is_provisional_and_consistent();
+  test_road3_vehicle_occlusion_guard();
   test_recognized_response_entry_threshold();
   test_recognized_apce_only_acute_dip_and_9323_metrics();
   test_unknown_three_metric_entry_and_recovery();

@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace nanotrack {
@@ -134,6 +135,13 @@ struct ControllerConfig {
   // Experimental identity evidence uses a bounded independent refresh cadence.
   bool detector_identity_enabled = false;
   bool detector_aligned_initialization_enabled = false;
+  // Optional Road3 vehicle calibration. Keep other vocabularies and the
+  // detector envelope used for display and click arbitration unchanged.
+  float road3_vehicle_size_scale = 1.0F;
+  // Mutually exclusive alternative applied only at the output boundary.
+  float road3_vehicle_output_scale = 1.0F;
+  bool road3_vehicle_symmetric_size = false;
+  bool road3_vehicle_occlusion_guard = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
   std::int64_t tracking_instance_guide_max_age_ms = 300;
@@ -214,6 +222,11 @@ struct ControllerConfig {
   // Populated only by the verified engine, never by a generic tracking config.
   DetectorVocabulary detector_vocabulary = DetectorVocabulary::kLegacy;
   DetectorProfile detector_profile{};
+
+  bool staged_vehicle(std::optional<int> id) const {
+    return id == 2 && detector_target_mode == DetectorTargetMode::kFullObject &&
+           detector_profile.tiered_recovery();
+  }
 };
 
 ControllerConfig default_controller_config(const std::string& sensor);

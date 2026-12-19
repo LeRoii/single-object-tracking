@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-19T20:32:35+08:00 · Road3 车辆尺寸和全遮误接受的主机对照
+
+`codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `5729d50f9f2ae0898831d33db494df3a6e5ce3b8`。同提交记录实现、测试、[分析与复现命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v6.md)和[绝对路径、SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v6.sha256)。结果提交可用 `git log -1 --format=%H -S 'Road3 车辆尺寸和全遮误接受的主机对照' -- docs/progress/detector-training.md` 取得。
+
+- `G=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v6`。`$G/publish/road3_host_replay` 为 `8bf500e3251d811d39d3ca31abc09739662d5c6983a6c6cdeb3ff1f66ce91c07`。`$G/output.conf` 为 `2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399`。V5 原版三类阈值清单保持，实验配置取自 5e24d55 的控制器，区别于公共契约的历史版本。不开新项时两种延迟共 5420 帧的非耗时字段与参照一致。
+- CMake 主机 Debug 和 `ctest --test-dir "$G/debug" --output-on-failure` 最后两次均 34/34，之前并行负载下出现 A8 回调时间间隔失败，未改适配器。含浏览器 Python 320/320。`road3.vehicle_size_calibration` 复核 300/600 图，`vehicle_replay`、`vehicle_comparison` 对照原版、保护、缩放位置与时序。开关只针对分阶段整车。保留原始初始化框，阻止疑似观测授权控制，联合高度与响应变化拒绝可疑更新。ONNX 1/2 帧检测延迟全遮误收 14 → 3、15 → 4，可见正确 2425 → 2419、2444 → 2442。仅末端校正时正确帧数不变，面积比中位数降至 1.055 / 1.046，另见 `$G/extent-d{1,2}.json`。`$G/cases.html` 可离线逐帧对照。
+- `road3.tracking_int8_host` 用 Toolkit2 2.3.2 同次重建对照，`$G/int8-output-r1/detector-rk3588-int8.rknn` 为 `1c4af4467914c3d2426875dcd89966cb4834307d55ba0d4d200b9b2a991b44b6`，不同于 V5 的 `37b48e58…`。复核 525 和 523 次请求与输入。`$G/sim-output.json` 为 `e163f4d11628fc1721ee788eb0542a17a160d392052b6c248efdee6376fabe5a`。2436 个共同接受帧面积比中位数 1.141 → 1.023，IoU 均值 0.828 → 0.866。全遮误收 15 → 3，观测控制 35 → 3，出画误收均 0，30 帧内均找回 9/9。可见正确净少 4，部分遮挡有效控制 49 → 40，全遮无有效控制 12 → 39，严格通过均 0/10。无新设备运行，无人工验收。
+
+### Handoff
+
+请协调者只登记主机证据。默认行为未切换，不建议更新公共契约、并入生产或移交交叉编译。下一步检查 `car_002` 高分全遮、`car_001` 重捕延迟和疑似期控制连续性，核对 A8 对疑似状态与 `rect[0]` 的实际使用。另需独立视频和行人、骑行者回归。设备恢复后再按流程原生 Debug 复测真实时序和负载，真实吊舱验收待人工反馈。
+
 ## 2026-12-19T16:26:00+08:00 · RK3588 吊舱十车端到端离线视频对照
 
 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线与实测程序源码 `2f4ea7b843784f4aee3763da3c2c51852dc6b2c7`。本次提交 ID 可用 `git log -1 --format=%H -S 'RK3588 吊舱十车端到端离线视频对照' -- docs/progress/detector-training.md` 获取。验证与下方 16:15 的实现记录配套。

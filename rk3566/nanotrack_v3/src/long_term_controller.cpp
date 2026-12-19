@@ -2303,7 +2303,9 @@ void LongTermController::publish_tentative(
   output.observation_present = true;
   output.control_valid = config_.motion_search_enabled ||
                          trusted_control_live(plan.timestamp_ms);
-  if (response_continuity_crop || recent.observation.appearance_unconfirmed ||
+  if ((config_.road3_vehicle_occlusion_guard &&
+       config_.staged_vehicle(target_class_.target_class_id)) ||
+      response_continuity_crop || recent.observation.appearance_unconfirmed ||
       std::string(output.motion_gate_reason) == "ADJACENT_SHAPE_HOLD")
     output.control_valid = false;
   mode_ = mode_for_timestamp(plan.timestamp_ms);
@@ -4466,6 +4468,32 @@ ControllerOutput LongTermController::finish_frame(
       disposition = RecentDisposition::kDirect;
       detector_paired_safe_reanchor = true;
     }
+    // Occlusion can leave a high score on the visible fragment. Once both
+    // extent and peak separation collapse, a second template viewing the
+    // same fragment must not reanchor the track. Never downgrade a search.
+    if (config_.road3_vehicle_occlusion_guard &&
+        config_.staged_vehicle(target_class_.target_class_id) &&
+        disposition != RecentDisposition::kSearch && recent && response.reference &&
+        !recent_probation_ && !recovery_probation_ && !plan.visual_occlusion_search &&
+        !recent->observation.edge_clip && recent->observation.decoded_bbox &&
+        recent->observation.metrics.raw_score < .99F &&
+        recent->observation.metrics.peak_margin + .10F < response.reference->peak_margin &&
+        recent->observation.decoded_bbox->height < .90F * plan.motion_predicted_bbox.height) {
+      output.motion_gate_reason = "VEHICLE_EXTENT_RESPONSE_DROP";
+      // The joint failure also counts when appearance alone would not start
+      // the timer. A detector guard clearing suspicion cannot restart it.
+      if (!unaccepted_since_ms_) unaccepted_since_ms_ = plan.timestamp_ms;
+      if (plan.timestamp_ms - *unaccepted_since_ms_ >= config_.uncertain_ms) {
+        disposition = RecentDisposition::kSearch;
+      } else {
+        if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
+        if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
+        response_clean_since_ms_.reset();
+        publish_tentative(plan, *recent, output, false, false, false, false, std::nullopt);
+        complete_frame(plan, output);
+        return output;
+      }
+    }
     if (disposition == RecentDisposition::kTentative) {
       const bool paired_extent_verified =
           config_.suspected_tracklet_hold_enabled && recent && safe &&
@@ -4513,10 +4541,9 @@ ControllerOutput LongTermController::finish_frame(
       // recovered the weak response floors and the requested template outputs
       // agree. Safe may reuse Recent, so the temporal sequence is the binding
       // evidence here. Available only after the control-invalid episode.
-      const auto& recent_metrics = recent->observation.metrics;
-      const auto& safe_metrics = safe->observation.metrics;
       response_continuity_reanchor =
           config_.recognized_response_continuity_grace_enabled &&
+          tentative_control_ && recent && safe &&
           tentative_control_->response_continuity_crop &&
           tentative_control_->response_continuity_recovery_streak >= 4 &&
           selected && selected->observation.template_kind == TemplateKind::kRecent &&
@@ -4526,14 +4553,14 @@ ControllerOutput LongTermController::finish_frame(
                    recent->observation.bbox) >= 0.60F &&
           bbox_iou(recent->observation.bbox, safe->observation.bbox) >= 0.75F &&
           recent->center_gate && recent->area_gate && recent->aspect_gate &&
-          recent_metrics.raw_score >= config_.weak_score &&
-          recent_metrics.psr >= config_.weak_psr &&
-          recent_metrics.apce >= config_.reliable_apce &&
-          recent_metrics.peak_margin >= config_.weak_peak_margin &&
-          safe_metrics.raw_score >= config_.weak_score &&
-          safe_metrics.psr >= config_.weak_psr &&
-          safe_metrics.apce >= config_.reliable_apce &&
-          safe_metrics.peak_margin >= config_.weak_peak_margin;
+          recent->observation.metrics.raw_score >= config_.weak_score &&
+          recent->observation.metrics.psr >= config_.weak_psr &&
+          recent->observation.metrics.apce >= config_.reliable_apce &&
+          recent->observation.metrics.peak_margin >= config_.weak_peak_margin &&
+          safe->observation.metrics.raw_score >= config_.weak_score &&
+          safe->observation.metrics.psr >= config_.weak_psr &&
+          safe->observation.metrics.apce >= config_.reliable_apce &&
+          safe->observation.metrics.peak_margin >= config_.weak_peak_margin;
       paired_tracklet_reanchor = paired_tracklet_reanchor ||
           response_continuity_reanchor;
       if (!paired_tracklet_reanchor) {
@@ -4580,6 +4607,11 @@ ControllerOutput LongTermController::finish_frame(
     }
     if (disposition == RecentDisposition::kSearch && selected) {
       selected->quality = QualityLevel::kRejected;
+      // A prior direct decision may have allowed acceptance without learning.
+      // It cannot override a subsequent vehicle search decision.
+      if (config_.road3_vehicle_occlusion_guard &&
+          config_.staged_vehicle(target_class_.target_class_id))
+        recognized_learning_paused = false;
     }
     const auto& search_trace = output.unknown_response_vote_enabled
         ? unknown_search_trace_ : unknown_grace_trace_;

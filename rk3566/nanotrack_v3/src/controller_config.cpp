@@ -172,6 +172,10 @@ void set_value(ControllerConfig& config,
   else if (key == "recovery_motion_audit_enabled") config.recovery_motion_audit_enabled = parse_bool(key, value);
   else if (key == "detector_identity_enabled") config.detector_identity_enabled = parse_bool(key, value);
   else if (key == "detector_aligned_initialization_enabled") config.detector_aligned_initialization_enabled = parse_bool(key, value);
+  else if (key == "road3_vehicle_size_scale") config.road3_vehicle_size_scale = parse_float(key, value);
+  else if (key == "road3_vehicle_output_scale") config.road3_vehicle_output_scale = parse_float(key, value);
+  else if (key == "road3_vehicle_symmetric_size") config.road3_vehicle_symmetric_size = parse_bool(key, value);
+  else if (key == "road3_vehicle_occlusion_guard") config.road3_vehicle_occlusion_guard = parse_bool(key, value);
   else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
   else if (key == "tracking_instance_guide_prefetch_enabled") config.tracking_instance_guide_prefetch_enabled = parse_bool(key, value);
   else if (key == "detector_full_object_crop_enabled") config.detector_full_object_crop_enabled = parse_bool(key, value);
@@ -284,6 +288,14 @@ ControllerConfig default_controller_config(const std::string& sensor) {
 }
 
 void validate_controller_config(const ControllerConfig& config) {
+  if (!std::isfinite(config.road3_vehicle_size_scale) ||
+      config.road3_vehicle_size_scale < 0.9F || config.road3_vehicle_size_scale > 1.0F)
+    throw std::invalid_argument("road3_vehicle_size_scale must be in [0.9, 1]");
+  if (!std::isfinite(config.road3_vehicle_output_scale) ||
+      config.road3_vehicle_output_scale < 0.9F || config.road3_vehicle_output_scale > 1.0F)
+    throw std::invalid_argument("road3_vehicle_output_scale must be in [0.9, 1]");
+  if (config.road3_vehicle_output_scale != 1.F && config.road3_vehicle_size_scale != 1.F)
+    throw std::invalid_argument("road3_vehicle_output_scale cannot be combined with road3_vehicle_size_scale");
   if (config.tracking_instance_guide_max_age_ms < 1 || config.tracking_instance_guide_max_age_ms > 300)
     throw std::invalid_argument("tracking_instance_guide_max_age_ms must be in [1,300]");
   if (config.sensor != "visible" && config.sensor != "infrared") {
@@ -788,6 +800,12 @@ std::string controller_config_identity(const ControllerConfig& config) {
   if (config.display_expire_shrink_enabled) stream << "|display_expire_shrink_enabled=1";
   if (config.published_axis_recovery_enabled) stream << "|published_axis_recovery_enabled=1";
   if (config.early_detector_validation_enabled) stream << "|early_detector_validation_enabled=1";
+  if (config.road3_vehicle_size_scale != 1.0F)
+    stream << "|road3_vehicle_size_scale=" << config.road3_vehicle_size_scale;
+  if (config.road3_vehicle_output_scale != 1.0F)
+    stream << "|road3_vehicle_output_scale=" << config.road3_vehicle_output_scale;
+  if (config.road3_vehicle_symmetric_size) stream << "|road3_vehicle_symmetric_size=1";
+  if (config.road3_vehicle_occlusion_guard) stream << "|road3_vehicle_occlusion_guard=1";
   return stream.str();
 }
 

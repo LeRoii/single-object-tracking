@@ -338,6 +338,28 @@ int main() {
   const ControllerConfig legacy_texture_config = load_controller_config(config_path);
   write_file(config_path, "");
   const ControllerConfig current_texture_config = load_controller_config(config_path);
+  for (const auto* entry : {"road3_vehicle_size_scale=0.95",
+                            "road3_vehicle_output_scale=0.95",
+                            "road3_vehicle_symmetric_size=true",
+                            "road3_vehicle_occlusion_guard=true"}) {
+    write_file(config_path, std::string(entry) + "\n");
+    const auto enabled = load_controller_config(config_path);
+    expect_true(controller_config_identity(enabled) != controller_config_identity(current_texture_config),
+                "Road3 opt-in must change controller identity");
+  }
+  for (const auto* invalid : {"0.89", "1.01", "nan", "inf"}) {
+    write_file(config_path, std::string("road3_vehicle_size_scale=") + invalid + "\n");
+    expect_config_error(config_path, "road3_vehicle_size_scale");
+    write_file(config_path, std::string("road3_vehicle_output_scale=") + invalid + "\n");
+    expect_config_error(config_path, "road3_vehicle_output_scale");
+  }
+  write_file(config_path, "road3_vehicle_output_scale=0.95\nroad3_vehicle_size_scale=0.95\n");
+  expect_config_error(config_path, "road3_vehicle_output_scale");
+  expect_true(current_texture_config.road3_vehicle_size_scale == 1.F &&
+                  current_texture_config.road3_vehicle_output_scale == 1.F &&
+                  !current_texture_config.road3_vehicle_occlusion_guard &&
+                  !current_texture_config.road3_vehicle_symmetric_size,
+              "old profiles preserve original vehicle behavior");
   write_file(config_path,"detector_aligned_initialization_enabled=true\n");
   const auto parsed_detector_aligned_initialization_enabled=load_controller_config(config_path);
   expect_true(parsed_detector_aligned_initialization_enabled.detector_aligned_initialization_enabled && !ControllerConfig{}.detector_aligned_initialization_enabled &&

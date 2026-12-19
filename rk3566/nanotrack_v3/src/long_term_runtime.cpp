@@ -18,6 +18,16 @@ namespace nanotrack {
 
 namespace {
 
+// Calibrate either the detector geometry or the final tracking extent.
+// Exclude detections on the full-frame boundary and very small detections.
+BBox calibrated_vehicle_box(const BBox& box, FrameSize size, float scale) {
+  if (scale == 1.F || box.x <= 0 || box.y <= 0 ||
+      box.x + box.width >= size.width || box.y + box.height >= size.height ||
+      std::min(box.width, box.height) * scale < 10.F) return box;
+  const float w = box.width * scale, h = box.height * scale;
+  return {box.x + .5F * (box.width - w), box.y + .5F * (box.height - h), w, h};
+}
+
 void select_initial_tracker_seed(TargetClassInitializationResult& result,
                                  FrameSize size,
                                  const TargetClassRuntimeConfig& class_config,
@@ -65,6 +75,10 @@ void select_initial_tracker_seed(TargetClassInitializationResult& result,
   result.tracker_seed_reason = "AMBIGUOUS_CLICK_INSTANCES";
   if (instances_at_click != 1) return;
   result.tracker_seed_bbox = box;
+  if (config.staged_vehicle(match.candidate.class_id)) {
+    const auto calibrated = calibrated_vehicle_box(box, size, config.road3_vehicle_size_scale);
+    if (contains_click(calibrated)) result.tracker_seed_bbox = calibrated;
+  }
   result.detector_aligned_seed = true;
   result.tracker_seed_reason = "UNIQUE_SAME_FRAME_CLICK";
 }
@@ -2434,6 +2448,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       // Two sensors agree on identity, but their size estimates can still
       // differ. Give the detector half of the size correction and retain the
       // NanoTrack center and the existing per-frame scale limit.
+      if (size_config.staged_vehicle(result.target_class.target_class_id))
+        target = calibrated_vehicle_box(target, FrameSize{image.width, image.height},
+                                        size_config.road3_vehicle_size_scale);
       target.width = 0.5F * (tracker_box.width + target.width);
       target.height = 0.5F * (tracker_box.height + target.height);
     }
@@ -2445,16 +2462,23 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       return std::clamp(desired, current * (1.0F - limit),
                         current * (1.0F + limit));
     };
-    const bool smaller_width_supported =
-        !guard_size_supported &&
+    // Modest, corroborated differences can be applied in either direction.
+    // A sudden collapse of one dimension may be an occlusion.
+    const bool moderate_size = size_config.road3_vehicle_symmetric_size &&
+        size_config.staged_vehicle(result.target_class.target_class_id) &&
+        tracking_size_supported && !guard_size_supported &&
+        target.width >= .90F * tracker_box.width && target.height >= .90F * tracker_box.height &&
+        target.width <= 1.10F * tracker_box.width && target.height <= 1.10F * tracker_box.height;
+    const bool smaller_width_supported = moderate_size ||
+        (!guard_size_supported &&
         ((strong_shrink_evidence &&
           confirmed_tracking_size_candidate_->width < tracker_box.width) ||
-         retained_smaller_width);
-    const bool smaller_height_supported =
-        !guard_size_supported &&
+         retained_smaller_width));
+    const bool smaller_height_supported = moderate_size ||
+        (!guard_size_supported &&
         ((strong_shrink_evidence &&
           confirmed_tracking_size_candidate_->height < tracker_box.height) ||
-         retained_smaller_height);
+         retained_smaller_height));
     const float width = next_dimension(previous.width, tracker_box.width,
         target.width, smaller_width_supported);
     const float height = next_dimension(previous.height, tracker_box.height,
@@ -2821,8 +2845,21 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
   }
   completed = true;
+  // The visual tracker may still restore a measured aspect ratio and
+  // remember it for the next frame. Cache eligibility before that callback.
+  const bool calibrate_output = size_config.road3_vehicle_output_scale != 1.F &&
+      size_config.staged_vehicle(result.target_class.target_class_id) &&
+      result.output.accepted && !result.output.reacquired &&
+      result.output.accepted_observation_path == AcceptedObservationPath::kDirect &&
+      result.output.selected_template == TemplateKind::kRecent &&
+      recent != result.observations.end() && !recent->edge_clip;
   if (controller_.config().guarded_visual_tracking_enabled)
     tracker_.finish_visual_tracking(image, result);
+  if (calibrate_output) {
+    result.output.tracking_bbox = calibrated_vehicle_box(
+        result.output.tracking_bbox, FrameSize{image.width, image.height},
+        size_config.road3_vehicle_output_scale);
+  }
   return result;
 }
 
