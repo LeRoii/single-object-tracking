@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-19T15:13:43+08:00 · 人审冻结评测完成与模型选型裁决
+
+`codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，评分前登记 `20782f98a2afe70d492480ed17832a27f82a1fa1` 为本次基线，结果用 `git log -1 --format=%H -S '人审冻结评测完成与模型选型裁决' -- docs/progress/detector-training.md` 定位。实际路径、命令、真值、模型、标定报告、预测关联、主机探针及评测输出哈希见[登记](../../rk3566/nanotrack_v3/docs/road3-frozen-v3.md)和[结果](../../rk3566/nanotrack_v3/docs/road3-frozen-results-v3.md)。
+
+- A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。在 `$A/review-metrics-v3` 对全部 17 组调用 `road3.evaluate --split frozen --operating-point`，逐次重放只基于标定集的工作点。600 张 7147 框，以冻结真值 `ef63d5d35e0bbd56740bb49952fd0a12afe61ea0b4b4440f447b5f69079dd5ce` 评分。未调参、未修改审核记录。8 组 `road3.size_effect` 对照。独立检查 17 个 `frozen.json` 均绑定先前提交的标定报告，原图与在线版本仍一致。
+- 旧九类模拟、主选 8n 640 INT8、精度备选 11s 640 FP16 的宏召回依次为 52.30%、77.99%、80.91%。误报每百图 300.67 / 468.17 / 475.17，2939 个模拟点选误选 96 / 111 / 132。17 组均未通过误报上限。主选净增 1005 个误报，其中人 386、骑行者 462、车辆 157。主选单类最大量化损失 1.51 个百分点。11s INT8 同阈值下从 640 到 416 宏召回降 9.13 个百分点，512 降 1.20 个百分点。
+- 新增 `road3.frozen_errors`，按原始同类匹配复核误报统计及点选决定。修正 ONNX 诊断缓存后缀后，17 份诊断均完成，每组 2939 次候选点选与对应基线均无 C++ / Python 分歧。仓库根 `env ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -rs -p no:cacheprovider rk3566/nanotrack_v3/tests` 268 passed。
+- 两个 `$A/review-metrics-v3/<标签>/debug` 暂存包 `road3.stage --check-only`、模拟引擎和 `sha256sum -c SHA256SUMS` 均通过，仍为未上板研究包。8n 与旧九类的 640 ONNX 在主机 CPU 单次总均值 101.80 / 102.65 ms，不能推断 RK3588 NPU 或真实链路。当前标定包未做十车闭环，既有默认阈值实验不替代新工作点。
+
+### Handoff
+
+冻结静态筛选 0/17 通过，保持 VisDrone9 默认。无需协调者变更公共契约或交叉编译输入。后续优先研究 8n 640 INT8 误报、夜间小人框、空置两轮车及点击错选，保留 11s 640 FP16 作精度对照。仅在训练和独立标定数据优化，另留新数据确认改版效果。推车、车辆交会各仅 1 张。RK3588 未实测，误重捕、身份及实时性仍待验证，未进行吊舱部署或验收。
+
 ## 2026-12-19T15:04:46+08:00 · 专项复核完成后的冻结评分前登记
 
 `codex/detector-road3-rk3588`，`/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `3d6de3d85c95b041e25df0ca4507be6927e8d190`。用 `git log -1 --format=%H -S '专项复核完成后的冻结评分前登记' -- docs/progress/detector-training.md` 定位本提交。重查 main@4f4e8a2、Debug@260781b 及当前工作线，无跨任务工件消费。

@@ -1,5 +1,7 @@
 # Road3 第三版人工数据与冻结评测登记
 
+正式评分与选型见[冻结评测结果](road3-frozen-results-v3.md)。以下保留评分前登记内容。
+
 ## 评分前登记
 
 2026-12-19，评测源码 `3d6de3d85c95b041e25df0ca4507be6927e8d190`。本节在读取冻结评分前登记。R、W、A、P 见[环境说明](road3-rk3588.md)。`D=$A/review-metrics-v3`，`Q=$D/labels-v3`，`B=$A/host-reviewed-no-iou`。本轮结果限于主机。
