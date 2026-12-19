@@ -158,7 +158,8 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
         std::cout << "HOST_ISOLATION seed=measured class=" << (fixed_car ? "fixed-car" : "automatic")
                   << " requests=" << detector.submitted() << std::endl;
       }
-      file << tracking_csv_row(make_initial_log_row(i, ts, seed, true, detector.can_submit(),
+      // The initial click remains in the command. Score the box actually sent to NanoTrack.
+      file << tracking_csv_row(make_initial_log_row(i, ts, init.tracker_seed_bbox, true, detector.can_submit(),
           controller.detector_target_mode, init.target_class, init.display_bbox)) << '\n';
       std::cout << "HOST_INIT seed=" << init.tracker_seed_reason
                 << " adopted=" << init.detector_aligned_seed << std::endl;

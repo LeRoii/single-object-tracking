@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-19T14:09:59+08:00 · 原始 416 输入配对分析与专项复查前的标定快照
+
+`codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `9e8a84393ad0b9af5ebe18df3935151e57bdb9aa`，本次由 `git log -1 --format=%H -S '原始 416 输入配对分析与专项复查前的标定快照' -- docs/progress/detector-training.md` 定位。A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。实际命令、输入、模型、二进制、标定结果与调试包 SHA-256 见同提交的[主机对照记录](../../rk3566/nanotrack_v3/docs/road3-reviewed-416.md)。
+
+- 只锁定 `$A/review-metrics-v2/labels-v2` 的标定副本，真值 `locked-calibration/truth.jsonl` 为 `cd40deb2b2fe5f100961d2445fe73e7565fb6950d9758d38c9fa4b0ce1dd122a`。v1 标定及其调试包已过期，独立计时和十车实验继续有效。核验两组复查清单与全部含忽略框的图片 ID 完全一致。标定 28 唯一忽略框在 17 份候选的 0.25 和已选阈值下均未过滤预测。线上 900 张仍可修订，600 张冻结图仅缓存预测，未锁定或评分。
+- 17 组标定、8 组同权重同精度配对。11s INT8 模拟固定阈值 0.25 的 640 / 512 / 416 宏召回为 77.02% / 76.52% / 71.30%。416 净少 216 个命中，其中短边 < 32 占 204 个。416 在量化候选阈值下骑行者和车辆比 FP16 低 3.09、2.30 个百分点。11s 640 FP16 与重训 v8n 640 INT8 通过本次静态标定检查，保留 512 作速度折中对照。
+- 7 个 `$A/review-metrics-v2/<标签>/debug` 暂存包逐一核对清单、模型、标定重放与模拟引擎。均保持 `calibrated=false` 和 `function_only_board_unverified`。主机 ORT CPU 11s 416 总耗时均值 113.12 ms，旧九类 640 为 111.59 ms。不能代替板端测量。
+- 主机回放修正首行使用实际跟踪初框。十车旧九类 / 11s 640 / 11s 416 三组 `road3.replay --check-only` 与 `road3.disjoint --check-only` 成功。全部检查通过目标数 0 / 0 / 1。416 在 car_004 出视野仍接收 3 帧。仓库根运行 `env ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -rs -p no:cacheprovider rk3566/nanotrack_v3/tests`，265 passed。
+
+### Handoff
+
+等待用户完成 72 张专项复查。在新快照复核场景覆盖、修订和分组，重新锁定标定、重验候选和阈值，再按固定工作点做独立评测。暂不申请更改公共契约、默认模型或交叉编译输入。RK3588 离线，未进行原生 Debug、设备延时对照或吊舱测试。
+
 ## 2026-12-19T14:04:11+08:00 · 忽略区域逐图复查队列
 
 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `f8bc2f7b038d902c22f4406d3cd0de6deac1c083`。用 `git log -1 --format=%H -S '忽略区域逐图复查队列' -- docs/progress/detector-training.md` 定位本次提交。A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，P 和 W 见[运行环境](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
