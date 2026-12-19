@@ -323,7 +323,7 @@ def load_and_verify_manifest(
                         or (stage == "candidate" and v > .50)
                         for v in values)):
                 raise ManifestError(f"invalid Road3 thresholds for {stage}")
-        if (actual_target != "rk3588" or input_size not in (512, 640) or dfl_bins != 16
+        if (actual_target != "rk3588" or input_size not in (416, 512, 640) or dfl_bins != 16
                 or names != ["person", "rider", "vehicle"] or "training" not in manifest
                 or len(manifest["outputs"]) != 6
                 or any(t["dtype"] != "float32" or t["name"] != t["role"]

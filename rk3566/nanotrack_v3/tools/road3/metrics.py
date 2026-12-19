@@ -130,8 +130,8 @@ def click_outcome(target, candidates, confirm, detail=None):
                       competitors=instances)
     if not inside or best[1] <= .5:
         return "off_click_or_weak"
-    if iou(roi, best[2:]) < .2:
-        return "seed_iou_rejected"
+    # IoU with the click ROI contributes to class ranking only. Grade the adopted
+    # detection against the labeled object, independent of the ROI size.
     if instances != 1:
         return "instances_ambiguous"
     return ("seed_correct" if best[0] == target[0] and iou(target[1:], best[2:]) >= .5

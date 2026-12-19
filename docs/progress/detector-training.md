@@ -1,5 +1,24 @@
 # Detector 训练任务进度
 
+## 2026-12-19T13:48:34+08:00 · 416 等权重导出和点选规则同步
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `ade6821df7d03ea56ce8458dd43ca09cd2aaeb4c`，本次用 `git log -1 --format=%H -S '416 等权重导出和点选规则同步' -- docs/progress/detector-training.md` 定位。A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，B 为 `$A/host-reviewed-no-iou`。同步本机 main@4f4e8a2ad0117f76af3754337c8dd0f3ad51a8d4 取消点选框 IoU 否决的语义，保留分支的独立类别阈值。
+
+在 [复现环境](../../rk3566/nanotrack_v3/docs/road3-rk3588.md) 的 tools 下运行 `$P -m road3.export --weights "$A/runs/$t/weights/$w" --side 416 --selection "$A/selection/$t.json" --dataset "$A/data-v2" --out "$A/onnx/$t-416"`，每组 64 张检查。各行列出 t、w、权重及输出 detector.onnx 的 SHA-256、PT/ONNX 匹配数。
+
+- yolo11s_refine epoch85.pt `e2a81e4d7b6376539773bf11e9bd68ac91cbb3f0abc71f4d190580c845e9a311` → `22c58aff2c8928cf33596f81f2a02fa830ce0abf98d2ec632daee5d90be8ae93`，589/589。
+- yolo11n_refine epoch65.pt `a99354b9546cdbce6d0b8f00877a0934670a500e39045394abfb1c1bb4345693` → `45889518ad9aa976ac92be121b263d728f72ef785ecac193ed77493f9391148c`，536/536。
+- yolov8n_refine_r1 epoch70.pt `9ff6984eceef8f402d3858eabeff9c5ece92713a76f841d76f121953fa3ad3df` → `b2543309c2ee967e31f6a5457d2e642921208548ce8139641501a9d3d19d845f`，556/556。
+
+`$P -m road3.ptq --dataset "$A/data-v2" --out "$A/ptq-v2-416" --side 416` 生成 1000 张训练图，与 ptq-v2 顺序、ID、组、分层一致。416.txt 为 `318a567ed9ac39827e68cb73d83256cdeb3ed641ff33c02720cf10a7b61dd23f`。用手册主机 CMake 配置改目录 B，`cmake --build "$B" --target road3_decoder_probe road3_engine_probe road3_click_probe -j2`，依次为 `6087803d4a67b3b1164d8e5002e1d194a923ec2eebaae4179196ea254bb2a763`、`968c7fc14694b2f20a9fa70f522dd2d641609ddf768d2fd14d6367e864b09ef8`、`cad4048f49eb715fbd372b00ef2f6a59171dfb076bfb9f3a96dae5299aa4fec4`。
+`$P -m road3.decoder --model $A/onnx/yolo11s_refine-416/detector.onnx --dataset $A/data-v2 --binary "$B"/road3_decoder_probe --out $A/review-metrics-v1/416-decoder.json` 最大差 0.000062 px 以内。项目目录下 `$P -m pytest -q -p no:cacheprovider tests/test_road3_{evaluation,clicks,decoder,live,recrop}.py` 56 passed，`cmake --build "$B" -j2 && ctest --test-dir "$B" --output-on-failure -j1` 34/34。
+
+`$P -B -m road3.native_clicks --root "$A/recrop-v1" --binary "$B/road3_click_probe" --legacy "$A/rknn/legacy-recrop/recrop" --candidate "$A/rknn/yolo11s_refine-640-int8-r1/recrop" --initialization --out "$A/initialization-no-iou/yolo11s_refine-640-int8-r1.json"` 及追加 --check-only 通过，输出 `55235e72984ab212255f97b0e366e076d59df31f49182e47cf0ea2c167fe93c7`。1482 个自动重裁样本中，旧九类与 11s INT8 640 采用后几何对齐 799→1079，低 IoU 88→77。不代表类别正确或人工复核结果。
+
+### Handoff
+
+两组人工记录均全量 reviewed，初查冻结缺空车、推车、交会。待复核标注疑点及标定。仅主机候选，保持公共契约和默认九类模型。
+
 ## 2026-12-19T12:08:09+08:00 · 整图核对快捷键 C
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `4f5200144fe15aba7177b79291adad29862197fd`。提交见 `git log -1 --format=%H -S '整图核对快捷键 C' -- docs/progress/detector-training.md`。

@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
     if (argc != 3) throw std::invalid_argument("expect input side and class count");
     const int side = std::stoi(argv[1]);
     const int classes = std::stoi(argv[2]);
-    if ((side != 512 && side != 640) || (classes != 3 && classes != 9))
+    if ((side != 416 && side != 512 && side != 640) || (classes != 3 && classes != 9))
       throw std::invalid_argument("wrong detector profile");
     YoloV8DecodeOptions opts;
     opts.input_width = opts.input_height = side;

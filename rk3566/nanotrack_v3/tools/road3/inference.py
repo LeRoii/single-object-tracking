@@ -7,6 +7,8 @@ STRIDES = (8, 16, 32)
 
 def preprocess(image, side):
     h, w = image.shape[:2]
+    if h == w == side:
+        return cv2.cvtColor(image, cv2.COLOR_BGR2RGB), (1., 0, 0, w, h)
     scale = min(side/w, side/h)
     nw, nh = max(1, int(w*scale+.5)), max(1, int(h*scale+.5))
     x, y = (side-nw)//2, (side-nh)//2
@@ -20,8 +22,8 @@ def tensor(rgb):
 
 
 def expected_outputs(side, classes, count=6):
-    if side not in (512, 640) or count not in (6, 9):
-        raise ValueError("expected 512/640 and 6/9 outputs")
+    if side not in (416, 512, 640) or count not in (6, 9):
+        raise ValueError("expected 416/512/640 and 6/9 outputs")
     result = {}
     for stride in STRIDES:
         grid = side//stride

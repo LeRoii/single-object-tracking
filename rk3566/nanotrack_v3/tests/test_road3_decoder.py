@@ -11,8 +11,18 @@ from types import SimpleNamespace
 
 from road3.convert import forward, simulate
 from road3.decoder import Decoder
-from road3.inference import expected_outputs
+from road3.inference import expected_outputs, preprocess
 from road3.io_utils import digest, dump, save_image, write_rows
+
+
+def test_native_crop_does_not_resize(monkeypatch):
+    import cv2
+    monkeypatch.setattr(cv2, "resize", lambda *args: pytest.fail("unexpected resize"))
+    source = np.arange(416*416*3, dtype=np.uint8).reshape(416, 416, 3)
+    rgb, transform = preprocess(source, 416)
+    np.testing.assert_array_equal(rgb, source[:, :, ::-1])
+    assert transform == (1., 0, 0, 416, 416)
+    assert [m[2] for m in expected_outputs(416, 3).values()] == [52, 52, 26, 26, 13, 13]
 
 
 def fixtures(tmp_path):

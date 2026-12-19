@@ -53,13 +53,23 @@ def example():
     return dict(boxes=targets, raw=pred, ignore=[])
 
 
-def test_low_seed_iou_does_not_imply_missed_detection():
+def test_unique_click_accepts_low_roi_iou_but_grades_against_truth():
     s = example()
-    assert click_outcome(s["boxes"][0], s["raw"], [.5]*3) == "seed_iou_rejected"
+    target = s["boxes"][0]
+    detail = {}
+    assert click_outcome(target, s["raw"], [.5]*3, detail) == "seed_correct"
+    assert detail["seed_iou"] == pytest.approx(.125)
+    assert detail["target_iou"] == 1
     summary = evaluate([s], False, [.25]*3)
     assert summary["recall"] == [1, 1, 1]
-    assert summary["clicks128"] == {"seed_iou_rejected": 1, "seed_correct": 2}
+    assert summary["clicks128"] == {"seed_correct": 3}
     assert ap_summary([s], False)["mAP50_95"] == pytest.approx(1)
+
+    tiny = [0, .8, 42, 58, 50, 66]
+    assert click_outcome(target, [tiny], [.5]*3) == "seed_wrong"
+    assert click_outcome(target, [tiny], [.8]*3) == "class_unconfirmed"
+    assert click_outcome(target, [tiny, *s["raw"]], [.5]*3) == "instances_ambiguous"
+    assert click_outcome(target, [[0, .9, 30, 30, 46, 94]], [.5]*3) == "off_click_or_weak"
 
 
 def test_match_is_one_to_one_and_checks_class_and_ignore():

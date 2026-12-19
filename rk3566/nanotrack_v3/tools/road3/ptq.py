@@ -39,14 +39,14 @@ def stratify(records):
     return chosen
 
 
-def prepare(dataset, out):
+def prepare(dataset, out, sides=(512, 640)):
     idx = dataset/"train.jsonl"
     if digest(idx) != json.loads((dataset/"report.json").read_text())["train"]["sha256"]:
         raise ValueError("training index changed")
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     selected = stratify(rows(idx))
-    paths = {side: [] for side in (512, 640)}
+    paths = {side: [] for side in sides}
     identities = []
     for side in paths:
         (out/str(side)).mkdir()
@@ -103,6 +103,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--side", type=int, choices=(416, 512, 640),
+                   help="prepare only this side, preserving the same 1000 training samples")
     args = p.parse_args()
     cv2.setNumThreads(1)
-    prepare(args.dataset, args.out)
+    prepare(args.dataset, args.out, (args.side,) if args.side else (512, 640))

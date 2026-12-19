@@ -52,7 +52,7 @@ def verify_backend(entry):
     from verify_detector_manifest import load_and_verify_manifest
     model = Path(entry["model"])
     side = entry["side"]
-    if side not in (512, 640) or (entry["legacy"] and side != 640):
+    if side not in (416, 512, 640) or (entry["legacy"] and side != 640):
         raise ValueError("unexpected network input")
     if entry["backend"] == "onnx":
         if entry["legacy"]:
@@ -127,6 +127,7 @@ def replay_calibration(root, op):
     from .dataset import verify_groups
     from .review import read_index
     if (op.get("protocol") != "road3_v2" or op.get("human_truth") is not True
+            or op.get("initialization") != "unique_click_no_seed_iou_floor"
             or op.get("split") != "calibration" or "calibration_inputs" not in op):
         raise ValueError("expected a replayable calibration report")
     verify_groups({k: read_index(root, k)[0] for k in ("calibration", "frozen")})
@@ -165,7 +166,8 @@ def measure(args):
     baseline = summary(base, meta, [.25]*3, [.5]*3)
     report = dict(split=args.split, truth_sha256=checksum, baseline=baseline,
                   human_truth=args.split != "proxy", scope="training_only",
-                  protocol="road3_v2", recovery="requires_sequence_evidence")
+                  protocol="road3_v2", initialization="unique_click_no_seed_iou_floor",
+                  recovery="requires_sequence_evidence")
     if args.candidate:
         new, new_meta = aligned(records, index, args.candidate, args.split)
         check_pair(meta, new_meta)

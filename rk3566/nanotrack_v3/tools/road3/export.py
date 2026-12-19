@@ -100,7 +100,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("weights", "out", "dataset"):
         p.add_argument("--"+name, type=Path, required=True)
-    p.add_argument("--side", type=int, choices=(512, 640), default=640)
+    p.add_argument("--side", type=int, choices=(416, 512, 640), default=640)
     p.add_argument("--count", type=int, default=64)
     p.add_argument("--selection", type=Path, help="checkpoint report produced by road3.select")
     p.add_argument("--smoke", action="store_true", help="public COCO checkpoint for host conversion only")

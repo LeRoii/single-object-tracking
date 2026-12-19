@@ -268,8 +268,9 @@ inline DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
   }
   const bool score_sum = outputs.size() == 9;
   if (manifest.profile.vocabulary == DetectorVocabulary::kRoad3 &&
-      (score_sum || (manifest.input_size != 512 && manifest.input_size != 640)))
-    throw std::runtime_error("expected six Road3 maps at side 512 or 640");
+      (score_sum || (manifest.input_size != 416 && manifest.input_size != 512 &&
+                     manifest.input_size != 640)))
+    throw std::runtime_error("expected six Road3 maps at side 416, 512 or 640");
   std::size_t output_index = 0;
   for (const int stride : {8, 16, 32}) {
     const int grid = manifest.input_size / stride;

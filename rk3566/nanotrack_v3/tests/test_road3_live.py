@@ -32,7 +32,7 @@ def test_frame_order_and_purpose():
             live.parse_request(header, 50)
 
 
-@pytest.mark.parametrize("side,classes,count", [(512, 3, 6), (640, 3, 6), (640, 9, 9)])
+@pytest.mark.parametrize("side,classes,count", [(416, 3, 6), (512, 3, 6), (640, 3, 6), (640, 9, 9)])
 def test_fixed_logical_float_maps(side, classes, count):
     dims = live.expected_outputs(side, classes, count)
     raw = [np.zeros(shape, np.float32) for shape in dims.values()]
