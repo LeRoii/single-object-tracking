@@ -1,5 +1,16 @@
 # Detector 训练任务进度
 
+## 2026-12-19T12:08:09+08:00 · 整图核对快捷键 C
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `4f5200144fe15aba7177b79291adad29862197fd`。提交见 `git log -1 --format=%H -S '整图核对快捷键 C' -- docs/progress/detector-training.md`。
+
+- `env ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -rs -p no:cacheprovider rk3566/nanotrack_v3/tests/test_road3_review.py` 得 14 passed。合成图验证 C 切换核对框，长按不重复切换，姓名输入与 Ctrl+C 不触发，快捷键不提交记录。
+- `systemctl --user restart road3-review.service` 后通过 `curl --noproxy '*' -fsS --max-time 4 http://127.0.0.1:8768/ | grep 'aria-keyshortcuts'` 确认已加载。无模型或二进制变更。
+
+### Handoff
+
+保存当前图片后刷新页面生效，继续人工复核。无需更新公共契约。
+
 ## 2026-12-19T11:09:34+08:00 · 修复复核服务被空闲预连接阻塞
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

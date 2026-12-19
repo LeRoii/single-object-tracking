@@ -44,7 +44,7 @@ footer{margin-top:10px}#identity{min-width:140px;flex:1}details{color:#c3d2d9}su
 <h3 id="count"></h3><div id="list"></div>
 <section><h3>图中场景（可多选）</h3><div class="row" id="flags"></div></section>
 <details open><summary>标注口径</summary><small>站、走、跑、坐和推车的人只框人体。骑行者与自行车、电瓶车、摩托或敞开骑乘三轮车合成一框，同车乘员一起框。空两轮车不框。各种机动车和封闭三轮车框整车，车内人员不再单框。框住可见范围并裁到图像边缘，确实无法判别的区域才画忽略框。对整张图仍有疑问时选“存疑”。</small></details>
-<section><label><input id="checked" type="checkbox">我已核对所有类别、位置和遗漏，包括背景</label></section>
+<section><label><input id="checked" type="checkbox" aria-keyshortcuts="C">我已核对所有类别、位置和遗漏，包括背景（C）</label></section>
 <div class="row"><button id="unsure">存疑</button><button id="accept">确认并继续</button></div>
 <div id="message" role="alert"></div>
 <small>1–4 选类别　Delete 删除　Esc 取消选择　Ctrl+Z 撤销。选中框时切换类别会修改该框。每次保存保留独立版本。</small>
@@ -244,6 +244,10 @@ $('number').onchange=()=>load(Math.max(1,Math.min(+$('number').max,Math.round(+$
 $('split').onchange=()=>load(splitStart($('split').value));
 $('unsure').onclick=()=>save(false);$('accept').onclick=()=>save(true);
 document.addEventListener('keydown',e=>{
+ if(e.key.toLowerCase()==='c'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing){
+  if(!drag&&!busy&&!e.repeat&&!e.target.matches('input:not([type=checkbox]),select,textarea'))$('checked').click();
+  return
+ }
  if(e.target.matches('input,select')||drag||busy)return;
  if(e.key===' '){e.preventDefault();hide=true;draw()}
  if(e.key==='Escape'){selected=-1;refresh()}
