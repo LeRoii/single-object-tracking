@@ -2,10 +2,11 @@
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+from threading import Lock
 from urllib.parse import urlsplit
 
 from .io_utils import digest, dump, rows, write_rows
@@ -151,8 +152,12 @@ def locked(root, split):
 def review_server(root, port):
     proposals = {item["id"]: item for split in COUNTS for item in read_index(root, split)[0]}
     html = Path(__file__).with_name("review.html").read_bytes()
+    # Keep revision checks and writes atomic with respect to other requests.
+    revisions = Lock()
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 15
+
         def respond(self, obj, mime="application/json", status=200):
             body = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode()
             self.send_response(status)
@@ -180,9 +185,10 @@ def review_server(root, port):
                 return self.respond(html, "text/html; charset=utf-8")
             if path == "/index":
                 result = []
-                for item in proposals.values():
-                    r = latest(root, item)
-                    result.append([item["id"], r["status"] if r else "pending"])
+                with revisions:
+                    for item in proposals.values():
+                        r = latest(root, item)
+                        result.append([item["id"], r["status"] if r else "pending"])
                 return self.respond(result)
             route = re.fullmatch(r"/(image|item)/([a-z]+_\d{5})", path)
             if not route or route[2] not in proposals:
@@ -190,9 +196,11 @@ def review_server(root, port):
             item = proposals[route[2]]
             if route[1] == "image":
                 return self.respond((root/item["image"]).read_bytes(), "image/jpeg")
+            with revisions:
+                review = latest(root, item)
             return self.respond(dict(id=item["id"], split=item["split"], boxes=item["boxes"],
                                      hints=item["masks"], image_sha256=item["image_sha256"],
-                                     review=latest(root, item),
+                                     review=review,
                                      locked=(root/f"locked-{item['split']}").exists()))
 
         def do_POST(self):
@@ -207,11 +215,13 @@ def review_server(root, port):
                 if not 1 <= size <= 120000:
                     raise ValueError("bad size")
                 obj = json.loads(self.rfile.read(size))
-                return self.respond(record_review(root, proposals[key], obj))
+                with revisions:
+                    saved = record_review(root, proposals[key], obj)
+                return self.respond(saved)
             except (ValueError, KeyError, TypeError, OSError) as exc:
                 return self.respond(dict(error=str(exc)), status=409)
 
-    return HTTPServer(("127.0.0.1", port), Handler)
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
 if __name__ == "__main__":

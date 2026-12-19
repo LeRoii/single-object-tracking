@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-19T11:09:34+08:00 · 修复复核服务被空闲预连接阻塞
+
+`codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，
+基线 `37008844cbaadd43f2fe31b064c06604a712cba9`，提交可用 `git log -1 --format=%H -S '修复复核服务被空闲预连接阻塞' -- docs/progress/detector-training.md` 定位。
+
+- 用户截图为临时端口 61461 连接重置。开发主机 `ss -atnp '( sport = :8768 or dport = :8768 )'` 观察到空闲连接和两个排队请求，直连首页和索引均在 4 秒超时。修复前 `test_idle_preconnect_does_not_block_review` 复现 TimeoutError。改为并发处理连接，空闲超时 15 秒，读写复核版本时串行校验，禁止覆盖过期版本。重新打开请使用固定入口 [复核页](http://127.0.0.1:8768/)。
+- `env ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -rs -p no:cacheprovider rk3566/nanotrack_v3/tests/test_road3_review.py` 得 14 passed。临时数据并发提交同一版本，验证一次保存、一次 409。执行 `systemctl --user restart road3-review.service` 后 active，首页 HTTP 200。用 `socat TCP4-LISTEN:47973,bind=127.0.0.1,reuseaddr,fork TCP4:127.0.0.1:8768` 临时转发，保留一条空闲连接，Playwright Chromium 685×685 读取首页、900 张索引及前两张标定图和框均为 200，两图分别显示 6 和 10 个预标框。临时转发已关闭。
+- 真实输入为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/review-v1`，两份索引 SHA-256 已复核与上一条一致。测试未向真实集写入记录，未改模型或二进制。
+
+### Handoff
+
+主机环回转发已验证，无法由此确认用户侧转发链路。待用户从固定入口复核标定集。无需变更公共契约。
+
 ## 2026-12-19T11:05:36+08:00 · 修复复核页面端口转发返回 403
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，

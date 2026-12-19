@@ -140,6 +140,52 @@ def synthetic_server(tmp_path, monkeypatch):
             thread.join()
 
 
+def test_idle_preconnect_does_not_block_review(synthetic_server):
+    import socket
+    from http.client import HTTPConnection
+
+    address = synthetic_server.server_address
+    # Browsers and forwarding tools may open a socket before sending an HTTP request.
+    with socket.create_connection(address, timeout=2):
+        conn = HTTPConnection(*address, timeout=2)
+        try:
+            conn.request("GET", "/index", headers={"Host": "localhost:61461"})
+            response = conn.getresponse()
+            assert response.status == 200
+            assert len(json.loads(response.read())) == 2
+        finally:
+            conn.close()
+
+
+def test_concurrent_review_saves(synthetic_server, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from http.client import HTTPConnection
+    from threading import Barrier
+
+    item = json.loads((tmp_path/"calibration.jsonl").read_text())
+    data = json.dumps(confirmation(item))
+    ready = Barrier(2, timeout=3)
+
+    def save():
+        conn = HTTPConnection(*synthetic_server.server_address, timeout=3)
+        try:
+            headers = {"Host": "localhost:61461", "Origin": "http://localhost:61461",
+                       "Content-Type": "application/json"}
+            ready.wait()
+            conn.request("POST", "/item/"+item["id"], data, headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        futures = [workers.submit(save) for _ in range(2)]
+        success, conflict = sorted((f.result() for f in futures), key=lambda r: r[0])
+    assert success == (200, latest(tmp_path, item))
+    assert success[1]["revision"] == 1
+    assert conflict[0] == 409 and "stale" in conflict[1]["error"]
+
+
 def test_forwarded_review(synthetic_server, tmp_path):
     from http.client import HTTPConnection
 
