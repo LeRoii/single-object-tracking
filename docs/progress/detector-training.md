@@ -1,5 +1,24 @@
 # Detector 训练任务进度
 
+## 2026-12-19T14:04:11+08:00 · 忽略区域逐图复查队列
+
+`codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `f8bc2f7b038d902c22f4406d3cd0de6deac1c083`。用 `git log -1 --format=%H -S '忽略区域逐图复查队列' -- docs/progress/detector-training.md` 定位本次提交。A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，P 和 W 见[运行环境](../../rk3566/nanotrack_v3/docs/road3-rk3588.md)。
+
+在 tools 下用 `road3.review.read_index(root, split, True)`、`verify_groups`、`latest` 和 `coverage` 检查两组。逐项比对 `$A/review-metrics-v1/labels-v1` 的原记录，按用户明确授权用 `validate_review`、`record_review` 在 `$A/review-v1/revisions/<id>/000002.json` 追加以下四版，保留原版。序号从 1 起算，列出修订 SHA-256。
+
+- 标定 232，calibration_00231，删公交重复框 [2,139,158,173,197]，保留 [2,139,159,175,199]。`6d0a2fc126961907010fb15864d602789084349705d64213de481e1f6853973a`
+- 冻结 144，frozen_00143，补空车。`db88da47a8ba101314dd98cf148419b2d41366a43ed2edb5089da2ecc5944534`
+- 冻结 343，frozen_00342，补推车。`48f9743f17c97443a8f9bc297f86cc6dcedcc0512a031f8e8a2ba94ec992cf5e`
+- 冻结 295，frozen_00294，补交会。`59e4b0336da455b6fb67f2623be8ff32977212b1580bdbc57d3efb44bd4b23a7`
+
+四处修订后标定 300 张 4119 框，冻结 600 张 7147 框，全部 reviewed。冻结的困难背景 132、同乘 26、遮挡 65，新增三类场景各仅 1 张，无法据此评估各场景表现。逐图检查原图及 168 个忽略区域，未自动修改。标定 28 有 1 个，冻结 71 张有 167 个。按整张图优先级分为疑似空车 34、留意乘员 3、局部存疑 21、截断或遮挡 14，仅供人工判断，未用候选模型预测筛选。清单 `$A/review-metrics-v2/ignore-check.json` SHA-256 `6a4c9e4463c9f97fc34b96d15a689a7b461f18075118c4989e4cd00235f325cd`，绑定原图哈希和起始版本。
+
+`$P -B -m road3.review --root "$A/review-v1" --recheck "$A/review-metrics-v2/ignore-check.json"` 仅监听本机 8768。默认打开复查队列，`/?all` 回到完整索引。定位忽略逐框查看。清楚无人骑乘的两轮和敞开骑乘三轮当背景，删除对应忽略框并勾空车。无法判断时保留。确实有乘员时框人车整体。轿车等封闭车仍标车辆。逐张按 C 后确认并继续，保留原判断也要保存新版本。进度取当前版本与清单基线比较，跳过不算完成。仓库根运行 `env ROAD3_BROWSER_TEST=1 PYTHONPATH=/home/u20/.local/lib/python3.10/site-packages PYTHONDONTWRITEBYTECODE=1 /home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python -m pytest -q -rs -p no:cacheprovider rk3566/nanotrack_v3/tests/test_road3_review.py` 15 passed。实页检查冻结 305 首张、提示及放大，未代为提交。
+
+### Handoff
+
+等待用户专项复核。结束后检查新增版本、覆盖及分组，另建独立快照重验标定，再锁定冻结集并评分。旧版本保留。公共契约不变。
+
 ## 2026-12-19T13:48:34+08:00 · 416 等权重导出和点选规则同步
 
 `codex/detector-road3-rk3588` / `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `ade6821df7d03ea56ce8458dd43ca09cd2aaeb4c`，本次用 `git log -1 --format=%H -S '416 等权重导出和点选规则同步' -- docs/progress/detector-training.md` 定位。A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，B 为 `$A/host-reviewed-no-iou`。同步本机 main@4f4e8a2ad0117f76af3754337c8dd0f3ad51a8d4 取消点选框 IoU 否决的语义，保留分支的独立类别阈值。

@@ -149,8 +149,19 @@ def locked(root, split):
     return values, sha, info["truth_sha256"]
 
 
-def review_server(root, port):
+def review_server(root, port, recheck=None):
     proposals = {item["id"]: item for split in COUNTS for item in read_index(root, split)[0]}
+    queue = {}
+    if recheck:
+        for entry in json.loads(recheck.read_text()):
+            key = entry["id"]
+            item = proposals[key]
+            previous = latest(root, item)
+            if (key in queue or entry["image_sha256"] != item["image_sha256"]
+                    or not previous or not 1 <= entry["revision"] <= previous["revision"]
+                    or not all(isinstance(entry[k], str) and entry[k] for k in ("category", "hint"))):
+                raise ValueError("invalid recheck entry")
+            queue[key] = entry
     html = Path(__file__).with_name("review.html").read_bytes()
     # Keep revision checks and writes atomic with respect to other requests.
     revisions = Lock()
@@ -183,6 +194,14 @@ def review_server(root, port):
             path = urlsplit(self.path).path
             if path == "/":
                 return self.respond(html, "text/html; charset=utf-8")
+            if path == "/recheck":
+                result = []
+                with revisions:
+                    for key, entry in queue.items():
+                        r = latest(root, proposals[key])
+                        status = r["status"] if r["revision"] > entry["revision"] else "pending"
+                        result.append([key, status, entry["category"], entry["hint"]])
+                return self.respond(result)
             if path == "/index":
                 result = []
                 with revisions:
@@ -228,11 +247,12 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", required=True, type=Path)
     p.add_argument("--port", default=8768, type=int)
+    p.add_argument("--recheck", type=Path, help="optional list of review IDs, base revisions and notes")
     p.add_argument("--lock", choices=COUNTS)
     args = p.parse_args()
     if args.lock:
         freeze(args.root, args.lock)
     else:
-        with review_server(args.root, args.port) as server:
+        with review_server(args.root, args.port, args.recheck) as server:
             print(f"http://127.0.0.1:{server.server_port}", flush=True)
             server.serve_forever()

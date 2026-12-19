@@ -27,6 +27,12 @@ footer{margin-top:10px}#identity{min-width:140px;flex:1}details{color:#c3d2d9}su
 <body>
 <header><b>ROAD3　局部图像复核</b><small>训练期评测 · 416 × 416</small><span id="progress"></span><progress id="bar" max="900"></progress></header>
 <main><div>
+<section id="queue" hidden>
+<div class="row"><strong>忽略框复查</strong><select id="jump" aria-label="复查清单"></select></div>
+<p id="advice" style="color:#f3c978"></p>
+<small>建议仅供核对。确认无人骑乘时删除相应忽略框，勾选「空车」。难以辨认时可保留。每图检查后按 C，再点「确认并继续」。</small>
+<div id="ignores" class="row"></div>
+</section>
 <div class="row" id="nav"><select id="split"><option value="calibration">标定集</option><option value="frozen">冻结评测集</option></select>
 <div class="row"><button id="prev">上一张</button><input aria-label="帧号" id="number" type="number" min="1"><span id="size"></span><button id="next">下一张</button></div>
 <button id="pending">下一张待审</button></div>
@@ -54,6 +60,7 @@ const $=id=>document.getElementById(id), cv=$('cv'), ctx=cv.getContext('2d');
 const names=['人','骑行者','车辆','忽略'], colors=['#59f6cc','#ffcf54','#79bfff','#ff8a8b'];
 const flags={parked:'空车',pushing:'推车',passenger:'同车多人',crossing:'车辆交会',occlusion:'遮挡',background:'困难背景'};
 let index=[],pos=0,item=null,image=null,boxes=[],selected=-1,cls=0,drag=null,undo=[],dirty=false,hide=false,busy=false;
+let recheck=false;
 let zoom=1,left=0,topY=0,panning=false;
 function relative(e){
  const r=cv.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]
@@ -130,6 +137,14 @@ function draw(){
 }
 function refresh(){
  const locked=!item||item.locked||busy;
+ $('ignores').replaceChildren();
+ if(recheck){
+  let n=0;
+  boxes.forEach((b,i)=>{
+   if(b[0]===3)$('ignores').append(button('定位忽略 '+(++n),()=>locate(i),colors[3]))
+  });
+  $('jump').disabled=busy;
+ }
  $('list').replaceChildren();$('count').textContent='当前标注 · '+boxes.length+' 个';
  boxes.forEach((b,i)=>{const [,x,y,r,k]=b;const el=button((i+1)+' '+names[b[0]]+' '+(r-x)+'×'+(k-y),()=>locate(i),colors[b[0]]);
  el.classList.toggle('active',i===selected);$('list').append(el)});
@@ -138,12 +153,25 @@ function refresh(){
  for(const id of ['reset','accept','unsure','checked'])$(id).disabled=locked;
  for(const box of $('flags').querySelectorAll('input'))box.disabled=locked;
  const done=index.filter(v=>v[1]==='reviewed').length;$('bar').max=index.length;$('bar').value=done;
- $('progress').textContent='已确认 '+done+' / '+index.length+'　存疑 '+index.filter(v=>v[1]==='uncertain').length;
+ $('progress').textContent=(recheck?'复查已确认 ':'已确认 ')+done+' / '+index.length+'　存疑 '+index.filter(v=>v[1]==='uncertain').length;
  draw()
 }
 function splitStart(split){return index.findIndex(row=>row[0].startsWith(split+'_'))}
 function syncNav(){
  if(!item)return;
+ if(recheck){
+  $('jump').selectedIndex=pos;
+  $('advice').textContent=index[pos][3];
+  $('prev').disabled=pos===0;
+  $('next').disabled=pos===index.length-1;
+  for(const [i,option] of Array.from($('jump').options).entries()){
+   const [id,status,category]=index[i];
+   const [split,num]=id.split('_');
+   const mark=status==='reviewed'?'✓ ':status==='uncertain'?'? ':'';
+   option.textContent=mark+(i+1)+' · '+(split==='frozen'?'冻结':'标定')+' '+(Number(num)+1)+' · '+category;
+  }
+  return
+ }
  const split=item.split,start=splitStart(split);
  $('split').value=split;$('number').value=pos+1-start;
  $('number').max=index.filter(row=>row[0].startsWith(split+'_')).length;$('size').textContent='/ '+$('number').max
@@ -155,7 +183,7 @@ async function load(next){
   const id=index[next][0], v=await request('/item/'+id), im=new Image();im.src='/image/'+id;await im.decode();
   pos=next;item=v;image=im;const r=v.review;
   boxes=(r?r.boxes:v.boxes).map(b=>b.slice()).concat((r?.ignore||[]).map(b=>[3,...b]));
-  $('state').textContent=v.locked?'已锁定':!r?'自动预标 · 未复核':(r.status==='reviewed'?'已确认':'存疑')+' · 第 '+r.revision+' 版';
+  $('state').textContent=v.locked?'已锁定':!r?'自动预标 · 未复核':(recheck&&index[pos][1]==='pending'?'待复查':r.status==='reviewed'?'已确认':'存疑')+' · 第 '+r.revision+' 版';
   for(const name of Object.keys(flags))$(name).checked=r?.flags.includes(name)||false;
   $('checked').checked=false;dirty=false;undo=[];selected=-1;drag=null;
   viewport(1,0,0);$('list').scrollTop=0;
@@ -179,7 +207,7 @@ async function save(accepted){
  try{
   item.review=await request('/item/'+item.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   index[pos][1]=item.review.status;dirty=false;busy=false;const i=unreviewed();await load(i<0?pos:i);
-  if(i<0)setMsg('待审图已处理完，请检查存疑项。')
+  if(i<0)setMsg(index.every(v=>v[1]==='reviewed')?'全部确认完成。':'请用「下一张待审」检查存疑项。')
  }catch(e){setMsg(e.message)}finally{busy=false;refresh()}
 }
 cv.onpointerdown=e=>{
@@ -239,6 +267,7 @@ $('undo').onclick=()=>{if(undo.length){boxes=undo.pop();selected=-1;changed();re
 $('reset').onclick=()=>{if(confirm('还原为自动建议框？')){snapshot();selected=-1;boxes=item.boxes.map(b=>b.slice());refresh()}};
 $('del').onclick=()=>{if(selected>=0){snapshot();boxes.splice(selected,1);selected=-1;refresh()}};
 $('prev').onclick=()=>load(pos-1);$('next').onclick=()=>load(pos+1);
+$('jump').onchange=()=>load($('jump').selectedIndex);
 $('pending').onclick=()=>{const next=unreviewed();if(next>=0)load(next);else{const i=index.findIndex(v=>v[1]==='uncertain');if(i>=0)load(i);else setMsg('暂无其他待审图。')}};
 $('number').onchange=()=>load(Math.max(1,Math.min(+$('number').max,Math.round(+$('number').value)))-1+splitStart($('split').value));
 $('split').onchange=()=>load(splitStart($('split').value));
@@ -257,7 +286,19 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('keyup',e=>{if(e.key===' '){hide=false;draw()}});
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
-request('/index').then(v=>{index=v;const next=v.findIndex(i=>i[1]!=='reviewed');load(Math.max(0,next))}).catch(e=>setMsg(e.message));
+async function start(){
+ const queue=await request('/recheck');
+ recheck=queue.length>0&&!new URLSearchParams(location.search).has('all');
+ if(recheck){
+  $('queue').hidden=false;
+  for(const id of ['split','number','size','reset'])$(id).hidden=true;
+  for(const row of queue)$('jump').append(new Option('',row[0]));
+ }
+ index=recheck?queue:await request('/index');
+ const pending=index.findIndex(v=>v[1]==='pending');
+ await load(pending>=0?pending:Math.max(0,index.findIndex(v=>v[1]==='uncertain')))
+}
+start().catch(e=>setMsg(e.message));
 </script>
 </body>
 </html>

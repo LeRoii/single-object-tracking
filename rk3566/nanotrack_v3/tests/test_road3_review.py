@@ -115,7 +115,7 @@ def test_cache_review_uses_only_image_identity_and_cannot_score(tmp_path, monkey
 
 
 @pytest.fixture
-def synthetic_server(tmp_path, monkeypatch):
+def synthetic_server(tmp_path, monkeypatch, request):
     import os
     import threading
     if not os.getenv("ROAD3_BROWSER_TEST"):
@@ -124,13 +124,22 @@ def synthetic_server(tmp_path, monkeypatch):
     monkeypatch.setitem(COUNTS, "calibration", 1)
     monkeypatch.setitem(COUNTS, "frozen", 1)
     splits = {}
+    recheck = None
+    notes = []
     for split in COUNTS:
         item = example(tmp_path, split)
         path = tmp_path/(split+".jsonl")
         write_rows(path, [item])
         splits[split] = dict(sha256=digest(path))
+        if getattr(request, "param", False):
+            record_review(tmp_path, item, dict(confirmation(item), ignore=[[10, 10, 41, 42]]))
+            notes.append(dict(id=item["id"], revision=1, image_sha256=item["image_sha256"],
+                              category="疑似空车", hint="查看左上角"))
     dump(tmp_path/"selection.json", dict(splits=splits))
-    with review_server(tmp_path, 0) as server:
+    if notes:
+        recheck = tmp_path/"recheck.json"
+        dump(recheck, notes[::-1])
+    with review_server(tmp_path, 0, recheck) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -216,6 +225,39 @@ def test_forwarded_review(synthetic_server, tmp_path):
     assert not (tmp_path/"revisions").exists()
     assert request(host, path, "http://"+host)[0] == 200
     assert json.loads(request(host, path)[1])["review"]["revision"] == 1
+
+
+@pytest.mark.parametrize("synthetic_server", [True], indirect=True)
+def test_recheck_queue(tmp_path, synthetic_server):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page()
+        page.set_default_timeout(5000)
+        page.goto(f"http://127.0.0.1:{synthetic_server.server_port}/")
+        page.wait_for_selector("#ignores button")
+        assert "冻结 1" in page.inner_text("#jump option:checked")
+        assert "0 / 2" in page.inner_text("#progress")
+        assert page.inner_text("#advice") == "查看左上角"
+        assert not page.is_checked("#parked")
+        page.fill("#identity", "review-test")
+        page.click("#ignores button")
+        page.keyboard.press("Delete")
+        page.check("#parked")
+        page.keyboard.press("c")
+        page.click("#accept")
+        page.wait_for_function("document.querySelector('#jump').selectedIndex === 1")
+        page.reload()
+        page.wait_for_selector("#ignores button")
+        assert "标定 1" in page.inner_text("#jump option:checked")
+        assert "1 / 2" in page.inner_text("#progress")
+        page.goto(page.url+"?all")
+        page.wait_for_selector("#list button")
+        assert not page.is_visible("#queue")
+        assert "2 / 2" in page.inner_text("#progress")
+    folder = tmp_path/"revisions/frozen_00000"
+    previous, current = [json.loads(f.read_text()) for f in sorted(folder.glob("*.json"))]
+    assert previous["ignore"] and not current["ignore"]
+    assert current["boxes"] == previous["boxes"] and current["flags"] == ["parked"]
 
 
 def test_review_browser(tmp_path, synthetic_server):
