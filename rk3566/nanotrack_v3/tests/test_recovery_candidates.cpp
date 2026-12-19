@@ -27,6 +27,70 @@ int main() {
 
   {
     auto cfg = config;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    RecoveryCandidateTable capacity(cfg);
+    capacity.expire(1, 0, 1);
+    expect(!capacity.observe(Source::kDetector, first, .249F, 0, 2) &&
+               !capacity.observe(Source::kDetector, first, .99F, 0, 3),
+           "out-of-band detections cannot occupy the recovery table");
+    const auto weak = capacity.observe(Source::kDetector, first, .25F, 0, 2, false, .01F);
+    const auto strong = capacity.observe(Source::kDetector, other, .60F, 0, 2, false, .15F);
+    expect(weak && strong && !capacity.find(*weak) && capacity.select_probe() &&
+               capacity.select_probe()->key == strong && capacity.conflicted() &&
+               !capacity.confirmed(*strong),
+           "at capacity the stronger tier wins while the weak rival still blocks confirmation");
+
+    cfg.detector_max_candidates = 3;
+    RecoveryCandidateTable probes(cfg);
+    probes.expire(1, 0, 1);
+    const auto near = probes.observe(Source::kDetector, first, .25F, 0, 2, false, .01F);
+    const auto far = probes.observe(Source::kDetector, other, .60F, 0, 2, false, .15F);
+    const auto farther = probes.observe(Source::kDetector, third, .95F, 0, 2, false, .25F);
+    expect(near && far && farther && probes.select_probe() && probes.select_probe()->key == far,
+           "within the strong tier motion distance still outranks detector score");
+    probes.expire(2, 30, 1);
+    if (far) probes.defer_unverified_detector(*far);
+    expect(probes.select_probe() && probes.select_probe()->key == farther &&
+               probes.conflicted() && probes.detector_count() == 3,
+           "try remaining strong proposals before weak without dropping the failed rival");
+    probes.expire(3, 60, 1);
+    if (farther) probes.defer_unverified_detector(*farther);
+    expect(probes.select_probe() && probes.select_probe()->key == near &&
+               probes.select_probe()->hits() == 0 && probes.conflicted(),
+           "the weak floor is inclusive and failure of strong probes does not add hits");
+    probes.expire(4, 90, 1);
+    expect(!probes.select_probe(), "a fallback cannot extend the detector freshness window");
+
+    const auto preferred = probes.observe(Source::kDetector, first, .75F, 90, 2);
+    const auto fallback = probes.observe(Source::kDetector, other, .30F, 90, 2);
+    expect(preferred && fallback && probes.focus_detector(*preferred),
+           "a motion-dominant strong candidate can start focused");
+    probes.expire(5, 120, 1);
+    probes.observe(Source::kDetector, moved, .71F, 120, 2);
+    if (preferred) probes.defer_unverified_detector(*preferred);
+    expect(probes.select_probe() && probes.select_probe()->key == preferred &&
+               !probes.conflicted(),
+           "failed verification of an old crop cannot demote a newly refreshed detector");
+    probes.expire(6, 150, 1);
+    if (preferred) probes.defer_unverified_detector(*preferred);
+    expect(probes.select_probe() && probes.select_probe()->key == fallback &&
+               probes.conflicted(),
+           "an actual failed probe releases detector-only focus and restores ambiguity");
+
+    cfg.detector_profile.staged = false;
+    RecoveryCandidateTable original(cfg);
+    original.expire(1, 0, 1);
+    const auto closest = original.observe(Source::kDetector, first, .25F, 0, 2, false, .01F);
+    original.observe(Source::kDetector, other, .99F, 0, 2, false, .15F);
+    original.expire(2, 30, 1);
+    if (closest) original.defer_unverified_detector(*closest);
+    expect(original.select_probe() && original.select_probe()->key == closest,
+           "unstaged Road3 keeps its original motion-first selection");
+  }
+
+  {
+    auto cfg = config;
     cfg.detector_confirmation_iou = 0.5F;
     cfg.detector_confirmation_center_distance = 0.20F;
     cfg.detector_confirmation_max_area_log_change = 0.50F;

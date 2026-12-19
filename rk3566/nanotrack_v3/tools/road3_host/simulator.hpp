@@ -62,8 +62,7 @@ class Simulator final : public nanotrack::RoiDetectorEngine {
     YoloV8DecodeOptions opts;
     opts.input_width = opts.input_height = size;
     opts.max_candidates = request.max_candidates;
-    opts.class_thresholds = manifest_.profile.detection_floors(
-        request.purpose == DetectorRequestPurpose::kSearchRecovery);
+    opts.class_thresholds = manifest_.profile.detection_floors(request.purpose);
     LetterboxTransform tr{{static_cast<float>(crop.left), static_cast<float>(crop.top), 416.F, 416.F},
                           crop.frame.width, crop.frame.height, size / 416.F, 0.F, 0.F};
     auto d = decode_yolov8_with_stats(scales, opts, tr);

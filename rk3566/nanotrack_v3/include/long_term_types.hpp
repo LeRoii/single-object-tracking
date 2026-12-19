@@ -61,8 +61,6 @@ struct RecoveryCandidateKey {
 };
 
 enum class DetectorTargetMode { kFullObject, kSubtarget };
-enum class DetectorRequestPurpose { kNone, kSearchRecovery, kInitialization, kDisplayRefresh,
-                                    kVisualOcclusion, kSuspectedValidation };
 enum class DisplayBoxSource {
   kControllerFallback,
   kTrackerPropagated,
@@ -200,7 +198,7 @@ enum class DetectorClassDisposition {
 enum class DetectorCandidateRejection {
   kNone, kInvalid, kGenerationInvalidated, kFrameMismatch, kStale,
   kHoldInvalidated, kTargetClassUnknown, kClassMismatch,
-  kPositionRejected, kCapacityRejected
+  kPositionRejected, kCapacityRejected, kLowConfidence
 };
 
 enum class SearchHintRejection { kNone, kExpired, kConflict, kAborted };

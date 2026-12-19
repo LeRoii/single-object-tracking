@@ -213,6 +213,7 @@ struct ControllerConfig {
   std::int64_t search_probe_interval_ms = 100;
   // Populated only by the verified engine, never by a generic tracking config.
   DetectorVocabulary detector_vocabulary = DetectorVocabulary::kLegacy;
+  DetectorProfile detector_profile{};
 };
 
 ControllerConfig default_controller_config(const std::string& sensor);

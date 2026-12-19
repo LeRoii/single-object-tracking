@@ -316,13 +316,21 @@ def load_and_verify_manifest(
         )
     if road3:
         thresholds = _require_mapping(manifest.get("thresholds"), "thresholds")
-        for stage, floor in (("candidate", .001), ("initialization", .50), ("recovery", .25)):
+        stages = {"candidate": .001, "initialization": .50, "recovery": .25}
+        if "assistance" in thresholds or "recovery_strong" in thresholds:
+            stages.update(assistance=.001, recovery_strong=.25)
+        if set(thresholds) != set(stages):
+            raise ManifestError("unexpected or incomplete Road3 thresholds")
+        for stage, floor in stages.items():
             values = thresholds.get(stage)
             if (not isinstance(values, list) or len(values) != 3 or
                     any(type(v) not in (float, int) or not math.isfinite(v) or not floor <= v < 1
                         or (stage == "candidate" and v > .50)
                         for v in values)):
                 raise ManifestError(f"invalid Road3 thresholds for {stage}")
+        if "recovery_strong" in stages and any(
+                high <= low for low, high in zip(thresholds["recovery"], thresholds["recovery_strong"])):
+            raise ManifestError("strong recovery threshold must exceed weak threshold")
         if (actual_target != "rk3588" or input_size not in (416, 512, 640) or dfl_bins != 16
                 or names != ["person", "rider", "vehicle"] or "training" not in manifest
                 or len(manifest["outputs"]) != 6

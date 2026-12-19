@@ -244,8 +244,7 @@ class YoloRknnEngine::Impl {
       options.nms_threshold = config_.nms_threshold;
       options.class_id = config_.class_id;
       options.max_candidates = request.max_candidates;
-      options.class_thresholds = manifest_.profile.detection_floors(
-          request.purpose == DetectorRequestPurpose::kSearchRecovery);
+      options.class_thresholds = manifest_.profile.detection_floors(request.purpose);
       LetterboxTransform transform;
       transform.roi = BBox{static_cast<float>(input_crop.left),
                            static_cast<float>(input_crop.top),

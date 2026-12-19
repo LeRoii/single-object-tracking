@@ -312,6 +312,29 @@ def test_staged_static_metadata_and_unexpected_files(tmp_path):
         embedded(model, info)
 
 
+def test_staged_tracking_thresholds(tmp_path):
+    path = tmp_path/"detector-manifest.json"
+    info = staged_fixture(tmp_path)
+    t = info["thresholds"]
+
+    def verify():
+        path.write_text(json.dumps(info))
+        return load_and_verify_manifest(path, expected_target="rk3588")
+
+    t["assistance"] = [.25, .25, .30]
+    with pytest.raises(ManifestError, match="incomplete"):
+        verify()
+    t["recovery_strong"] = [.40, .50, .60]
+    assert verify()["thresholds"] == t
+    t["recovery_strong"][1] = t["recovery"][1]
+    with pytest.raises(ManifestError, match="strong"):
+        verify()
+    t["recovery_strong"][1] = .50
+    t["assistance"] = [.25, .25]
+    with pytest.raises(ManifestError, match="assistance"):
+        verify()
+
+
 def test_quantized_explicit_profile_and_provenance(tmp_path):
     path = tmp_path/"manifest.json"
     data = quantized_fixture(tmp_path)

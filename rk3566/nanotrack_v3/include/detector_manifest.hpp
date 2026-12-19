@@ -227,6 +227,13 @@ inline DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
     read_floors(thresholds, "candidate", profile.candidate);
     read_floors(thresholds, "initialization", profile.initialization);
     read_floors(thresholds, "recovery", profile.recovery);
+    if (!thresholds["assistance"].empty() || !thresholds["recovery_strong"].empty()) {
+      read_floors(thresholds, "assistance", profile.assistance);
+      read_floors(thresholds, "recovery_strong", profile.recovery_strong);
+      profile.staged = true;
+    }
+    if (thresholds.size() != (profile.staged ? 5U : 3U))
+      throw std::runtime_error("unexpected Road3 thresholds");
     profile.validate();
     const auto training = require_node(root, "training", "manifest");
     if (!training["selection_sha256"].empty())

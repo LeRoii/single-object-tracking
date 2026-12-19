@@ -377,6 +377,7 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
     const std::size_t detector_class_count = engine->labels().size();
     const auto detector_profile = engine->detector_profile();
     controller_config.detector_vocabulary = detector_profile.vocabulary;
+    controller_config.detector_profile = detector_profile;
     nanotrack::DetectorWorkerOptions worker;
     const auto flag = [](const char* name, bool fallback) {
       const char* value = std::getenv(name);

@@ -1955,6 +1955,66 @@ void test_unified_recovery_candidate_cleanup() {
               "a stale completion cannot carry either candidate or detector history through the frame");
 }
 
+void test_road3_recovery_verifies_weak_fallback() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.detector_target_mode = DetectorTargetMode::kFullObject;
+  config.detector_interval_ms = 20;
+  config.detector_candidate_max_center_ratio = .05F;
+  config.detector_max_candidates = 2;
+  config.recovery_requires_detector_support = true;
+  config.detector_profile.vocabulary = config.detector_vocabulary = DetectorVocabulary::kRoad3;
+  config.detector_profile.staged = true;
+  ResolvedControllerFixture controller(config);
+  const BBox target{100, 100, 40, 40};
+  const BBox rival{145, 100, 40, 40};
+  controller.initialize(target, 0, 0, {400, 300}, make_fixed_target_class(2, true));
+  reject_frame(controller, 1, 40);
+  auto plan = controller.begin_frame(2, 80, true);
+  DetectorBatch batch{2, 80, {{target, .25F, 2}, {target, .249F, 2},
+                             {rival, .60F, 2}, {target, .99F, 1}}};
+  if (plan.detector_request) batch.generation = plan.detector_request->generation;
+  const auto seed = controller.finish_frame(plan, {}, batch);
+  const auto& diagnostics = seed.detector_candidate_diagnostics;
+  expect_true(diagnostics.size() == 4 && diagnostics[0].queued &&
+                  diagnostics[1].rejection == DetectorCandidateRejection::kLowConfidence &&
+                  diagnostics[2].queued &&
+                  diagnostics[3].rejection == DetectorCandidateRejection::kClassMismatch &&
+                  !seed.accepted && seed.control_source != ControlSource::kObservation,
+              "both Road3 tiers enter search but below-floor and wrong-class proposals cannot");
+  plan = controller.begin_frame(3, 120, false);
+  expect_true(plan.recovery_probe && plan.detector_candidate_confidence == .60F &&
+                  plan.predicted_bbox.x == rival.x && plan.detector_same_class_ambiguous,
+              "a distant strong proposal receives the first probe without motion priority");
+  const auto failed = controller.finish_frame(
+      plan, {rejected_observation(plan, TemplateKind::kRecent, rival, 3),
+             rejected_observation(plan, TemplateKind::kSafe, rival, 3)}, std::nullopt);
+  expect_true(!failed.accepted && failed.recovery_confirmation_hits == 0 &&
+                  failed.control_source != ControlSource::kObservation,
+              "a high detector score cannot substitute for NanoTrack verification");
+  plan = controller.begin_frame(4, 160, false);
+  expect_true(plan.recovery_probe && plan.detector_candidate_confidence == .25F &&
+                  plan.predicted_bbox.x == target.x && plan.detector_same_class_ambiguous,
+              "failure of the strong proposal lets the weak alternative use the next crop");
+  const auto weak_key = plan.recovery_probe;
+  const auto first = controller.finish_frame(
+      plan, {reliable_observation(plan, TemplateKind::kRecent, target, 4),
+             reliable_observation(plan, TemplateKind::kSafe, target, 4)}, std::nullopt);
+  expect_true(!first.accepted && first.recovery_candidate_key == weak_key &&
+                  first.recovery_confirmation_hits == 1 &&
+                  first.control_source != ControlSource::kObservation,
+              "the first weak-proposal visual hit cannot complete recovery");
+  plan = controller.begin_frame(5, 200, false);
+  const auto verified = controller.finish_frame(
+      plan, {reliable_observation(plan, TemplateKind::kRecent, target, 5),
+             reliable_observation(plan, TemplateKind::kSafe, target, 5)}, std::nullopt);
+  expect_true(verified.accepted && verified.recovery_candidate_key == weak_key &&
+                  verified.recovery_confirmation_hits == 2 &&
+                  verified.control_source == ControlSource::kObservation,
+              "two consistent tracker frames can confirm the original weak proposal");
+}
+
 void test_fresh_detector_anchor_survives_unconfirmed_tracker_offset() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -7466,6 +7526,7 @@ int main() {
   test_target_class_gate();
   test_time_based_motion_search_control();
   test_unified_recovery_candidate_cleanup();
+  test_road3_recovery_verifies_weak_fallback();
   test_fresh_detector_anchor_survives_unconfirmed_tracker_offset();
   test_early_detector_validation_is_independent();
   test_frozen_motion_single_near_detector_probe();

@@ -107,10 +107,17 @@ struct Sample {
   const char* phase;
   BBox box;
   bool accepted, observed, reacquired;
+  bool control = false;
+  const char* source = "NONE";
+  const char* hypothesis = "NONE";
+  const char* tier = "none";
+  int class_id = -1;
+  bool adopted = false;
 };
 
 void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& tracker,
-             Concurrent& detector, const ControllerConfig& cfg, const TargetClassRuntimeConfig& classes) {
+             Concurrent& detector, const ControllerConfig& cfg, const TargetClassRuntimeConfig& classes,
+             bool paced = false) {
   LongTermRuntime runtime(cfg, tracker, detector, classes);
   cv::VideoCapture cap(path);
   cv::Mat image;
@@ -121,6 +128,11 @@ void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& 
       throw std::runtime_error("unexpected video frame");
     const ImageView view{image.data, image.cols, image.rows, image.step[0], 3};
     const auto id = static_cast<std::uint64_t>(index*frames+i+1);
+    // Pace by acquisition, never deliver an artificial burst after a slow frame.
+    if (paced && !samples.empty()) {
+      const auto delay = samples.back().begin + 33333 - micros();
+      if (delay > 0) std::this_thread::sleep_for(std::chrono::microseconds(delay));
+    }
     const auto begin = micros();
     const auto ts = begin/1000;
     if (!samples.empty() && ts <= samples.back().begin/1000)
@@ -131,6 +143,8 @@ void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& 
       if (!init.batch || !init.detector_error.empty())
         throw std::runtime_error("initialization failed: " + init.detector_error);
       samples.push_back({begin, micros(), "INIT", init.tracker_seed_bbox, false, false, false});
+      samples.back().class_id = init.target_class.target_class_id.value_or(-1);
+      samples.back().adopted = init.detector_aligned_seed;
     } else {
       const auto result = runtime.process_frame(view, id, ts, false);
       if (!result.detector.error.empty()) throw std::runtime_error(result.detector.error);
@@ -141,6 +155,18 @@ void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& 
       if (o.frame_id != id || o.timestamp_ms != ts) throw std::runtime_error("wrong frame identity");
       samples.push_back({begin, micros(), to_string(o.tracking_phase), o.tracking_bbox,
                          o.accepted, o.observation_valid, o.reacquired});
+      auto& s = samples.back();
+      s.control = o.control_valid;
+      s.source = to_string(o.control_source);
+      s.hypothesis = to_string(o.hypothesis_source);
+      s.class_id = result.target_class.target_class_id.value_or(-1);
+      const auto& plan = result.plan;
+      if (plan.run_tracker && plan.hypothesis_source == HypothesisSource::kDetector &&
+          plan.detector_candidate_class_id && plan.detector_candidate_confidence) {
+        const int tier = cfg.detector_profile.recovery_tier(
+            *plan.detector_candidate_class_id, *plan.detector_candidate_confidence);
+        s.tier = tier == 2 ? "strong" : tier == 1 ? "weak" : "none";
+      }
     }
   }
   if (cap.read(image)) throw std::runtime_error("extra frame");
@@ -151,7 +177,13 @@ void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& 
               << " end_us=" << s.end << " phase=" << s.phase << " accepted=" << s.accepted
               << " observed=" << s.observed << " reacquired=" << s.reacquired
               << " x=" << s.box.x << " y=" << s.box.y << " w=" << s.box.width
-              << " h=" << s.box.height << '\n';
+              << " h=" << s.box.height;
+    if (paced)
+      std::cout << " control=" << s.control << " source=" << s.source
+                << " hypothesis=" << s.hypothesis << " tier=" << s.tier
+                << " target=car_" << std::setfill('0') << std::setw(3) << index+1
+                << std::setfill(' ') << " adopted=" << s.adopted << " class=" << s.class_id;
+    std::cout << '\n';
   }
   std::cout.flush();
 }
@@ -159,8 +191,9 @@ void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& 
 
 int main(int argc, char** argv) {
   try {
-    if (argc != 9)
-      throw std::invalid_argument("expected video seeds tracker-dir controller model manifest labels rounds");
+    const bool paced = argc == 10 && std::string(argv[9]) == "--offline-30hz";
+    if (argc != 9 && !paced)
+      throw std::invalid_argument("expected video seeds tracker-dir controller model manifest labels rounds [--offline-30hz]");
     if (sha256_file(argv[1]) != video_sha || sha256_file(argv[2]) != seeds_sha ||
         sha256_file(argv[4]) != controller_sha)
       throw std::invalid_argument("wrong video, seeds or controller");
@@ -181,12 +214,13 @@ int main(int argc, char** argv) {
     if (tracker.api_version() != engine->api_version() || tracker.driver_version() != engine->driver_version())
       throw std::runtime_error("tracker and detector runtime versions disagree");
     const int rounds = std::stoi(argv[8]);
-    if (rounds < (host ? 0 : 3) || rounds > 12)
+    if (paced ? (rounds != 1 || host) : (rounds < (host ? 0 : 3) || rounds > 12))
       throw std::invalid_argument("use 3-12 rounds on the development board");
     TargetClassRuntimeConfig classes;
     classes.class_count = engine->labels().size();
     classes.match_config.detector_profile = engine->detector_profile();
     controller.detector_vocabulary = engine->detector_profile().vocabulary;
+    controller.detector_profile = engine->detector_profile();
     if (classes.class_count != (controller.detector_vocabulary == DetectorVocabulary::kRoad3 ? 3U : 9U)
         || controller.detector_stale_ms != 150)
       throw std::invalid_argument("unexpected vocabulary or stale timeout");
@@ -196,17 +230,18 @@ int main(int argc, char** argv) {
               << " manifest=" << engine->manifest_sha256() << " classes=" << classes.class_count
               << " video=" << video_sha << " controller=" << controller_sha << " seeds=" << seeds_sha
               << " opencv=" << CV_VERSION << " rounds=" << rounds << " host=" << host
-              << " stale_ms=" << controller.detector_stale_ms << " camera=off\n"
-              << "ASYNC_RUNTIME " << engine->api_version() << '\n'
+              << " stale_ms=" << controller.detector_stale_ms << " camera=off";
+    if (paced) std::cout << " pod=1 tracker=" << sha256_file(std::string(argv[3])+"/manifest.json");
+    std::cout << "\nASYNC_RUNTIME " << engine->api_version() << '\n'
               << "ASYNC_DRIVER " << engine->driver_version() << '\n';
     Concurrent detector(std::move(engine), host);
     // Warm up one complete trajectory before the ten-car rounds.
-    episode(0, argv[1], seeds.front(), tracker, detector, controller, classes);
+    if (!paced) episode(0, argv[1], seeds.front(), tracker, detector, controller, classes);
     for (int i = 0; i < rounds*10; ++i)
-      episode(i+1, argv[1], seeds[i%10], tracker, detector, controller, classes);
+      episode(i+!paced, argv[1], seeds[i%10], tracker, detector, controller, classes, paced);
     rusage usage{};
     if (getrusage(RUSAGE_SELF, &usage) != 0) throw std::runtime_error("resource read failed");
-    std::cout << "ASYNC_END frames=" << frames*(rounds*10+1)
+    std::cout << "ASYNC_END frames=" << frames*(rounds*10+!paced)
               << " maxrss_kib=" << usage.ru_maxrss << std::endl;
     return std::cout ? 0 : 1;
   } catch (const std::exception& e) {

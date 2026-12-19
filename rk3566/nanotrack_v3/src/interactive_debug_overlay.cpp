@@ -84,6 +84,7 @@ const char* rejection_label(DetectorCandidateRejection rejection) {
       return "CLASS_MISMATCH";
     case DetectorCandidateRejection::kPositionRejected: return "REJECT_POS";
     case DetectorCandidateRejection::kCapacityRejected: return "CAPACITY";
+    case DetectorCandidateRejection::kLowConfidence: return "SCORE";
   }
   return "UNKNOWN";
 }

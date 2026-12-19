@@ -128,6 +128,7 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
     if (fixed_car) classes.requested_class_id = 2;
   }
   controller.detector_vocabulary = manifest.profile.vocabulary;
+  controller.detector_profile = manifest.profile;
   FixedDelay detector(std::move(engine), delay);
   LongTermRuntime runtime(controller, tracker, detector, classes);
   PhaseCameraMotion motion;

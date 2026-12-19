@@ -26,6 +26,9 @@ bool valid_box(const BBox& bbox) {
 
 bool preferred_detector(const RecoveryCandidateEvidence& first,
                         const RecoveryCandidateEvidence& second) {
+  if (first.detector_tier != second.detector_tier) {
+    return first.detector_tier > second.detector_tier;
+  }
   if (first.motion_residual != second.motion_residual) {
     return first.motion_residual < second.motion_residual;
   }
@@ -80,7 +83,8 @@ bool RecoveryCandidate::has_detector_supported_hit() const {
 }
 
 RecoveryCandidateTable::RecoveryCandidateTable(const ControllerConfig& config)
-    : detector_capacity_(config.detector_max_candidates),
+    : detector_profile_(config.detector_profile),
+      detector_capacity_(config.detector_max_candidates),
       required_hits_(static_cast<std::size_t>(config.recovery_confirmation_required)),
       gap_ms_(config.motion_max_dt_ms),
       detector_stale_ms_(config.detector_stale_ms),
@@ -284,6 +288,11 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
   RecoveryCandidateEvidence evidence{
       bbox, frame_->frame_id, source_timestamp_ms.value_or(frame_->timestamp_ms),
       confidence, motion_residual, detector_class_id, !detector && tracker_verified};
+  if (detector && detector_profile_.tiered_recovery()) {
+    evidence.detector_tier = detector_profile_.recovery_tier(
+        detector_class_id.value_or(-1), confidence);
+    if (evidence.detector_tier == 0) return std::nullopt;
+  }
   if (evidence.timestamp_ms > frame_->timestamp_ms ||
       (detector && expired({evidence.frame_id, evidence.timestamp_ms}, detector_stale_ms_))) {
     return std::nullopt;
@@ -445,21 +454,47 @@ const RecoveryCandidate* RecoveryCandidateTable::find(
   return entry == entries_.end() ? nullptr : &*entry;
 }
 
+void RecoveryCandidateTable::defer_unverified_detector(RecoveryCandidateKey key) noexcept {
+  if (!frame_ || !detector_profile_.tiered_recovery() || detector_count() < 2) return;
+  for (auto& candidate : entries_) {
+    if (candidate.key != key) continue;
+    auto& detector = candidate.evidence[source_index(RecoveryCandidateSource::kDetector)];
+    // A refreshed detection was not the one used to plan this crop. Never
+    // interrupt a visual tracklet or alternate between candidates mid-hit.
+    if (!detector || detector->frame_id >= frame_->frame_id ||
+        candidate.hits() || candidate.subtarget_carrier ||
+        candidate.from(RecoveryCandidateSource::kRecent) ||
+        candidate.from(RecoveryCandidateSource::kSafe) ||
+        triad_candidate_ == key) return;
+    detector->detector_probe_failed = true;
+    if (focused_detector_ == key) focused_detector_.reset();
+    return;
+  }
+}
+
 const RecoveryCandidate* RecoveryCandidateTable::select_probe() const noexcept {
   if (focused_detector_) {
     const auto* focused = find(*focused_detector_);
     if (focused && !focused->subtarget_probes_exhausted) return focused;
   }
   const RecoveryCandidate* best = nullptr;
+  const RecoveryCandidate* retry = nullptr;
   for (const auto& candidate : entries_) {
     if (candidate.subtarget_probes_exhausted &&
         !candidate.from(RecoveryCandidateSource::kRecent) &&
         !candidate.from(RecoveryCandidateSource::kSafe)) {
       continue;
     }
-    if (!best || preferred(candidate, *best)) best = &candidate;
+    const auto& detector = candidate.from(RecoveryCandidateSource::kDetector);
+    if (detector && detector->detector_probe_failed &&
+        !candidate.from(RecoveryCandidateSource::kRecent) &&
+        !candidate.from(RecoveryCandidateSource::kSafe)) {
+      if (!retry || preferred(candidate, *retry)) retry = &candidate;
+    } else if (!best || preferred(candidate, *best)) {
+      best = &candidate;
+    }
   }
-  return best;
+  return best ? best : retry;
 }
 
 std::optional<RecoveryCandidateKey> RecoveryCandidateTable::tracker_agreement(

@@ -2669,6 +2669,13 @@ LongTermController::verify_recovery_candidate(
   };
   const auto recent_key = observe(RecoveryCandidateSource::kRecent, recovery_recent);
   const auto safe_key = observe(RecoveryCandidateSource::kSafe, recovery_safe);
+  if (config_.detector_profile.tiered_recovery() && plan.run_tracker &&
+      config_.detector_target_mode == DetectorTargetMode::kFullObject &&
+      plan.hypothesis_source == HypothesisSource::kDetector &&
+      plan.recovery_probe && !plan.recovery_motion_audit &&
+      recent && safe && !recent_key && !safe_key) {
+    candidates.defer_unverified_detector(*plan.recovery_probe);
+  }
   if (probe_conflict) candidates.mark_identity_conflict("PROBE_DISAGREEMENT");
   if (triad_key && recent_key == triad_key && safe_key == triad_key) {
     candidates.observe_triad(*triad_key);
@@ -3688,6 +3695,7 @@ LongTermController::ingest_detector_batch(
   struct PositionedCandidate {
     std::size_t diagnostic_index = 0;
     float center_ratio = 0.0F;
+    int tier = 0;
   };
   std::vector<PositionedCandidate> positioned;
   std::size_t geometry_valid_count = 0;
@@ -3705,6 +3713,13 @@ LongTermController::ingest_detector_batch(
     }
     if (diagnostic.class_disposition == DetectorClassDisposition::kMismatch) {
       diagnostic.rejection = DetectorCandidateRejection::kClassMismatch;
+      continue;
+    }
+    const int tier = config_.detector_profile.tiered_recovery()
+        ? config_.detector_profile.recovery_tier(candidate.class_id, candidate.confidence)
+        : 1;
+    if (tier == 0) {
+      diagnostic.rejection = DetectorCandidateRejection::kLowConfidence;
       continue;
     }
     ++class_valid_count;
@@ -3760,7 +3775,7 @@ LongTermController::ingest_detector_batch(
     if (position_allowed || tracker_supported) {
       if (tracker_supported) ++result.tracker_supported_admissions;
       diagnostic.position_gate_pass = true;
-      positioned.push_back(PositionedCandidate{index, center_ratio});
+      positioned.push_back(PositionedCandidate{index, center_ratio, tier});
     } else {
       diagnostic.rejection = DetectorCandidateRejection::kPositionRejected;
       ++result.position_rejected_count;
@@ -3788,26 +3803,31 @@ LongTermController::ingest_detector_batch(
     return result.diagnostics[first.diagnostic_index].candidate.confidence >
            result.diagnostics[second.diagnostic_index].candidate.confidence;
   });
+  // Check spatial dominance against the actual nearest two detections. A
+  // stronger but distant box gets a probe, never the nearest-box privilege.
+  const auto nearest = positioned.front();
+  const auto second_distance = positioned.size() > 1 ? positioned[1].center_ratio : 0.0F;
+  if (config_.detector_profile.tiered_recovery()) {
+    std::stable_partition(positioned.begin(), positioned.end(),
+                          [](const PositionedCandidate& item) { return item.tier == 2; });
+  }
+  const bool nearest_first = positioned.front().diagnostic_index == nearest.diagnostic_index;
   if (unified) {
     // A near detection with a clear spatial lead gets a short NanoTrack
-    // verification window. The closest other detections remain alternatives;
+    // verification window. Other priority detections remain alternatives;
     // distant overflow cannot veto that verification without tracker evidence.
     const bool separated_by_motion_gate =
         positioned.size() > 1 &&
-        positioned.front().center_ratio <=
-            0.6F * config_.detector_candidate_max_center_ratio &&
-        positioned[1].center_ratio >
-            1.25F * config_.detector_candidate_max_center_ratio;
+        nearest.center_ratio <= 0.6F * config_.detector_candidate_max_center_ratio &&
+        second_distance > 1.25F * config_.detector_candidate_max_center_ratio;
     const bool very_near_with_separated_rival =
         positioned.size() > 1 &&
-        positioned.front().center_ratio <=
-            0.35F * config_.detector_candidate_max_center_ratio &&
-        positioned[1].center_ratio >
-            config_.detector_candidate_max_center_ratio;
-    const bool dominant_near_detector = plan.motion_prediction_confident &&
+        nearest.center_ratio <= 0.35F * config_.detector_candidate_max_center_ratio &&
+        second_distance > config_.detector_candidate_max_center_ratio;
+    const bool dominant_near_detector = nearest_first && plan.motion_prediction_confident &&
         positioned.size() > 1 &&
-        positioned.front().center_ratio <= config_.detector_candidate_max_center_ratio &&
-        (positioned[1].center_ratio - positioned[0].center_ratio >
+        nearest.center_ratio <= config_.detector_candidate_max_center_ratio &&
+        (second_distance - nearest.center_ratio >
              config_.detector_candidate_max_center_ratio ||
          separated_by_motion_gate || very_near_with_separated_rival);
     const std::size_t considered = dominant_near_detector
@@ -3862,10 +3882,8 @@ LongTermController::ingest_detector_batch(
     }
     positioned.resize(config_.detector_max_candidates);
   }
-  const bool dominant_nearest_candidate =
-      positioned.size() >= 2 &&
-      positioned[0].center_ratio <=
-          kDominantNearestCandidateRatio * positioned[1].center_ratio;
+  const bool dominant_nearest_candidate = nearest_first && positioned.size() >= 2 &&
+      nearest.center_ratio <= kDominantNearestCandidateRatio * second_distance;
   detector_candidates_.clear();
   for (std::size_t positioned_index = 0;
        positioned_index < positioned.size(); ++positioned_index) {

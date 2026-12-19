@@ -548,6 +548,7 @@ int main(int argc, char** argv) {
             options, yolo_engine ? &detector_labels : nullptr);
     if (yolo_engine) {
       controller_config.detector_vocabulary = yolo_engine->detector_profile().vocabulary;
+      controller_config.detector_profile = yolo_engine->detector_profile();
       target_class_config.match_config.detector_profile = yolo_engine->detector_profile();
     }
     nanotrack::LongTermRuntime runtime(controller_config, tracker, *detector,

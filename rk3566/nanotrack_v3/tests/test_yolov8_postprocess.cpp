@@ -194,6 +194,31 @@ void quantize(std::vector<ScaleStorage>& storage, float scale) {
 int main() {
   using namespace nanotrack;
   {
+    DetectorProfile p;
+    p.vocabulary = DetectorVocabulary::kRoad3;
+    p.candidate = {.12F, .12F, .25F};
+    p.staged = true;
+    p.validate();
+    using Purpose = DetectorRequestPurpose;
+    expect_true(p.detection_floors(Purpose::kNone)[1] == .12F, "ordinary floors");
+    p.initialization[0] = .70F;
+    expect_true(p.detection_floors(Purpose::kInitialization)[0] == .50F,
+                "keep secondary click contenders for uniqueness");
+    for (const auto role : {Purpose::kDisplayRefresh, Purpose::kVisualOcclusion,
+                            Purpose::kSuspectedValidation})
+      expect_true(p.detection_floors(role) == std::vector<float>({.25F,.25F,.30F}),
+                  "all assistance paths use dedicated floors");
+    p.candidate[2] = .50F;
+    expect_true(p.detection_floors(Purpose::kSearchRecovery)[2] == .25F,
+                "a stricter normal floor must not discard weak search support");
+    expect_true(p.recovery_tier(2, .249F) == 0 && p.recovery_tier(2, .25F) == 1 &&
+                p.recovery_tier(2, .599F) == 1 && p.recovery_tier(2, .60F) == 2 &&
+                p.recovery_tier(-1, .9F) == 0 && p.recovery_tier(3, .9F) == 0,
+                "recovery tier boundaries");
+    p.recovery_strong[1] = p.recovery[1];
+    expect_throws([&] { p.validate(); }, "confidence", "require distinct tiers");
+  }
+  {
     auto maps = make_scales(2, 3);
     activate(maps[0], 0, .4F);
     activate(maps[1], 1, .2F);
@@ -203,11 +228,11 @@ int main() {
     profile.vocabulary = DetectorVocabulary::kRoad3;
     profile.candidate = {{.5F, .15F, .25F}};
     profile.validate();
-    opts.class_thresholds = profile.detection_floors(false);
+    opts.class_thresholds = profile.detection_floors(DetectorRequestPurpose::kNone);
     auto hits = decode_yolov8(views(maps, false), opts, identity_transform());
     expect_true(hits.size() == 1 && hits.front().class_id == 1,
                 "class thresholds apply before candidate limit");
-    opts.class_thresholds = profile.detection_floors(true);
+    opts.class_thresholds = profile.detection_floors(DetectorRequestPurpose::kSearchRecovery);
     expect_true(decode_yolov8(views(maps, false), opts, identity_transform()).empty(),
                 "low rider proposal does not pass the separate recovery floor");
     opts.class_thresholds.pop_back();
