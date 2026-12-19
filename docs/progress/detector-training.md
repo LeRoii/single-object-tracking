@@ -1,5 +1,19 @@
 # Detector 训练任务进度
 
+## 2026-12-19T15:58:00+08:00 · RK3588 吊舱离线检测对照、微调裁决和分阶段阈值
+
+`codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `4713dc2fc7012d22e5ccca632d702bcf61c4bcb6`。提交见 `git log -1 --format=%H -S 'RK3588 吊舱离线检测对照、微调裁决和分阶段阈值' -- docs/progress/detector-training.md`。以下 `A=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，`V=$A/road3-v4`，`P=/home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python`，工作目录 `rk3566/nanotrack_v3/tools`。
+
+[第 4 轮报告](../../rk3566/nanotrack_v3/docs/road3-rk3588-offline-v4.md)和[工件身份、命令、环境](../../rk3566/nanotrack_v3/docs/road3-rk3588-offline-v4-evidence.md)绑定本次结果。输入准备和转换代码 `e094c34678b72f959d6fc34b2d39bc2c3d01b05a`。设备运行的探针源为本节基线，二进制 `$V/pod/payload/probe` SHA-256 `aba304e24c9d28247687ecbc2fc52810637e5588782632ccef22fb6cdef8423a`。设备缺编译器，单独使用已有 A8 SDK 生成一次性离线诊断程序，未编生产包。用户授权这台 RK3588 的离线实验。未接管业务、相机或控制，52 个文件逐项核对后仅移除本轮设备临时副本，结束仍见原业务和看门狗。非开发板原生 Debug 或吊舱验收。
+
+- 四轮训练、64 图 PT/ONNX 一致性、FP16 / INT8 转换及两组各 780 张主机模拟完成。新 8n INT8 `$V/rknn8-int8/detector-rk3588-int8.rknn` SHA-256 `19d7d0b89a7124b314fcc97eb077af9c01b88fcc38e78a42964af1bbe386c51d`。相同 v3 阈值下实机每百图误报 407.67 → 425.67，误选 57 → 53。暂不采用新权重。
+- 8 个 RKNN 实际重载，各跑 300 张人工标定。跟进原 8n INT8 `$V/pod/payload/balanced/detector-rk3588-int8.rknn`（`37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0`）。同目录诊断清单 `detector-manifest.json` 为 `937925f75a5e7eb41802789fe12359909a2f5b8294bac0b11b5fb37179af7858`，三类标签 `road3.txt` 为 `77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2`。普通候选 .12/.12/.25 重跑全部标定窗口，与离线后筛逐框一致，FP/百图 369.33，宏召回 78.52%，模拟点选 1272 对、57 错。单核 1000 次调用均值 22.76 ms、P95 23.79 ms。主机自动代理上的骑行者量化损失仍为 2.57 个百分点。11n 换样版继续作对照。
+- 软硬件结果存在差异。设备返回窗口中，8n 车强线 .60 对照加保 .25 弱候选，三次至少两次覆盖 7/9 → 9/9。完全遮挡仍有 6/73 对间隔 100 ms 的采样各自有唯一弱框。重捕身份和误接管未测。初始、辅助和重捕拟合均有按父组留一验证，未触碰旧 600 张冻结集。主机 Python 全量 308 passed，已有主机 Debug CTest 34/34，[复核清单](../../rk3566/nanotrack_v3/docs/road3-rk3588-offline-v4-evidence.md)中 76 个文件 SHA-256 验算通过。
+
+### Handoff
+
+请协调者保留 VisDrone9 和现行公共契约，本次仅留下实验候选。下一步需新独立人审图、偏点击及带身份重现序列。建议初始化 >.50 保留唯一性，辅助另测 .25/.25/.30，搜索 .25 保留弱框并独立核验。普通候选与辅助共享下限，单一清单无法实现独立分流。完整跟踪及业务并发需后续独立验证。未改变默认值，没有控制或生产交付授权。
+
 ## 2026-12-19T15:36:55+08:00 · 初始化留组复核、量化换样与独立诊断探针
 
 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `e094c34678b72f959d6fc34b2d39bc2c3d01b05a`。提交见 `git log -1 --format=%H -S '初始化留组复核、量化换样与独立诊断探针' -- docs/progress/detector-training.md`。以下 `A=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，`V=$A/road3-v4`，`P=/home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python`，工作目录 `rk3566/nanotrack_v3/tools`。

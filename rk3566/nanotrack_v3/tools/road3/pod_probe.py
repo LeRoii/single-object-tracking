@@ -45,7 +45,8 @@ def summarize(logs, payload, name, count):
             raise ValueError("runtime missing or changed")
         runtime = current
         ident, = [s for s in lines if s.startswith("IDENTITY ")]
-        expected = dict(identities, core="0", nms="0.45", candidates="0.25000,0.25000,0.25000")
+        levels = "0.12000,0.12000,0.25000" if name == "balanced" else "0.25000,0.25000,0.25000"
+        expected = dict(identities, core="0", nms="0.45", candidates=levels)
         if dict(token.split("=") for token in ident.split()[1:]) != expected:
             raise ValueError("identity mismatch")
         data = np.array([s.split()[1:] for s in lines if s.startswith("ROW ")], dtype=float)
