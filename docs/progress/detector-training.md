@@ -1,5 +1,15 @@
 # Detector 训练任务进度
 
+## 2026-12-19T15:04:46+08:00 · 专项复核完成后的冻结评分前登记
+
+`codex/detector-road3-rk3588`，`/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `3d6de3d85c95b041e25df0ca4507be6927e8d190`。用 `git log -1 --format=%H -S '专项复核完成后的冻结评分前登记' -- docs/progress/detector-training.md` 定位本提交。重查 main@4f4e8a2、Debug@260781b 及当前工作线，无跨任务工件消费。
+
+`$A=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。72/72 全部新增确认版本，旧版本逐份比对无改写。原图哈希、审核状态、版本、类别与场景覆盖通过，四组数据按父组、源图和图像哈希互斥。独立复制 900 张与审核历史到 `$A/review-metrics-v3/labels-v3`，分别锁定 300 张 4120 框、600 张 7147 框。新标定集比 v2 多 1 个人。v2 标定和包保留作历史。复现命令、哈希、标定阈值和候选预登记见[冻结评测登记](../../rk3566/nanotrack_v3/docs/road3-frozen-v3.md)。用 `road3.evaluate --split calibration` 重新标定 17 组并核对模型 SHA-256，登记时尚无冻结报告。
+
+### Handoff
+
+主选重训 YOLOv8n 640 INT8，精度备选 11s 640 FP16，分别是同精度下唯一满足标定静态门槛的 RKNN。按登记的每组工作点一次性评测，不据冻结结果调参。此阶段不变更默认或公共契约。
+
 ## 2026-12-19T14:09:59+08:00 · 原始 416 输入配对分析与专项复查前的标定快照
 
 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `9e8a84393ad0b9af5ebe18df3935151e57bdb9aa`，本次由 `git log -1 --format=%H -S '原始 416 输入配对分析与专项复查前的标定快照' -- docs/progress/detector-training.md` 定位。A 为 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`。实际命令、输入、模型、二进制、标定结果与调试包 SHA-256 见同提交的[主机对照记录](../../rk3566/nanotrack_v3/docs/road3-reviewed-416.md)。
