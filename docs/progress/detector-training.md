@@ -1,5 +1,23 @@
 # Detector 训练任务进度
 
+## 2026-12-19T15:33:10+08:00 · 困难样本微调输入和分阶段时序标定
+
+`codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `e77e06c018114f5d0e3ef1d0ad1edb962015cf22`。提交见 `git log -1 --format=%H -S '困难样本微调输入和分阶段时序标定' -- docs/progress/detector-training.md`。以下 `A=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218`，`V=$A/road3-v4`，`P=/home/u20/single-object-tracking/.venvs/yolov8-visdrone/bin/python`，工作目录 `rk3566/nanotrack_v3/tools`。
+
+运行以下命令。原 data-v2 报告 SHA-256 `ca2b2a78322dae0eb43f626381490c663b478388bf1de63b58b6b319c6859ddd`，排除 6 个 MOT 修订窗口，保留 2082 个原始训练样本，另加 49×4 个空置两轮车外观变体及 416 个暗处人群模糊变体，框和次要目标不变。仅训练划分。新报告 `$V/trainset/report.json` 为 `02f5c844c524135ad67a467d14c97660560257ee8dbda23352f2246c7a8ecb9a`，训练索引 `93f14c5c4614367f82eeb9109fbff15e38495a9ad1c5194503f2fe5be7d6b67b`，1000 张未增强原始训练窗 PTQ 索引 `30935bf35fce28d035893da6245a131ecc9004db319b6f6c125a1e62399e4cb1`。转换增加只读标定划分选项。
+
+```sh
+"$P" -B -m road3.fp_trainset --src "$A/data-v2" --ptq "$A/ptq-v2" --corrections "$A/mot-track-zero.json" --out "$V/trainset"
+"$P" -m road3.ptq --dataset "$V/trainset" --side 640 --out "$V/ptq" --identity-only
+"$P" -m pytest -q -p no:cacheprovider ../tests/test_road3_{fp_trainset,temporal_calibration}.py
+```
+
+7 项测试通过。两模型的按来源留一拟合及固定时序独立复核见[时序报告](../../rk3566/nanotrack_v3/docs/road3-temporal-calibration.md)，含模型、结果哈希和复核命令。YOLOv8n 提高车辆重捕到 0.60 后完全遮挡附近有车候选 27/109 → 3/109，但返回首帧 5/9 → 3/9。仅为候选存在证据。
+
+### Handoff
+
+未触碰 600 张冻结集，未改变默认模型或控制。严格重捕门槛不宜直接启用，先保留低分复核机会。后续完成 INT8 微调对照、初始化、YOLO11n 换样及用户授权的孤立离线诊断。无公共契约变更。
+
 ## 2026-12-19T15:13:43+08:00 · 人审冻结评测完成与模型选型裁决
 
 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，评分前登记 `20782f98a2afe70d492480ed17832a27f82a1fa1` 为本次基线，结果用 `git log -1 --format=%H -S '人审冻结评测完成与模型选型裁决' -- docs/progress/detector-training.md` 定位。实际路径、命令、真值、模型、标定报告、预测关联、主机探针及评测输出哈希见[登记](../../rk3566/nanotrack_v3/docs/road3-frozen-v3.md)和[结果](../../rk3566/nanotrack_v3/docs/road3-frozen-results-v3.md)。

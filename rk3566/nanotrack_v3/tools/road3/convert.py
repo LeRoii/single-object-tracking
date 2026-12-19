@@ -130,6 +130,8 @@ def run_simulator(rknn, args, out, side, model, classes):
         from .review import COUNTS
         dataset = args.review or args.cache_review
         for split, size in COUNTS.items():
+            if split == "frozen" and getattr(args, "calibration_only", False):
+                continue
             simulate(rknn, dataset, out/split, side, size, model, classes, args.probe, split,
                      blind=bool(args.cache_review))
 
@@ -232,6 +234,8 @@ def bundle(args, model, onnx, labels, side, checkpoint, audit, ptq, selection_sh
 
 def simulation_args(p):
     live.flags(p)
+    p.add_argument("--calibration-only", action="store_true",
+                   help="with --review or --cache-review, exclude frozen images")
     p.add_argument("--mot", type=lambda path: Path(path).resolve(),
                    help="held-out MOT triplets for detector-only training diagnostics")
     p.add_argument("--recrop", type=lambda path: Path(path).resolve(),

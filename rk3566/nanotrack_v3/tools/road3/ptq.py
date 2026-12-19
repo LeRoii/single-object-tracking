@@ -39,13 +39,14 @@ def stratify(records):
     return chosen
 
 
-def prepare(dataset, out, sides=(512, 640)):
+def prepare(dataset, out, sides=(512, 640), identity_only=False):
     idx = dataset/"train.jsonl"
     if digest(idx) != json.loads((dataset/"report.json").read_text())["train"]["sha256"]:
         raise ValueError("training index changed")
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    selected = stratify(rows(idx))
+    selected = stratify(row for row in rows(idx)
+                        if not identity_only or row["augmentation"] == "identity")
     paths = {side: [] for side in sides}
     identities = []
     for side in paths:
@@ -105,6 +106,9 @@ if __name__ == "__main__":
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--side", type=int, choices=(416, 512, 640),
                    help="prepare only this side, preserving the same 1000 training samples")
+    p.add_argument("--identity-only", action="store_true",
+                   help="exclude appearance variants before selecting raw PTQ crops")
     args = p.parse_args()
     cv2.setNumThreads(1)
-    prepare(args.dataset, args.out, (args.side,) if args.side else (512, 640))
+    prepare(args.dataset, args.out, (args.side,) if args.side else (512, 640),
+            args.identity_only)
