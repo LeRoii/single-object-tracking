@@ -5,6 +5,7 @@
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
 #include "phase_camera_motion.hpp"
+#include "sha256.hpp"
 #include "simulator.hpp"
 #include "tracking_log.hpp"
 #include "yolo_detector_adapter.hpp"
@@ -83,7 +84,7 @@ class FixedDelay final : public DetectorAdapter {
   std::optional<DetectorBatch> pending_;
 };
 
-void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, bool fixed_car) {
+void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, bool fixed_car, bool seq1) {
   const std::string model_dir = argv[1];
   auto controller = load_controller_config(argv[2]);
   YoloRknnEngineConfig cfg;
@@ -92,6 +93,10 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   cfg.labels_path = argv[5];
   const BBox seed{std::stof(argv[7]), std::stof(argv[8]), std::stof(argv[9]), std::stof(argv[10])};
   const int delay = std::stoi(argv[11]);
+  if (seq1 && (seed.x != 590 || seed.y != 440 || seed.width != 78 || seed.height != 86 ||
+               sha256_file(argv[6]) != "1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51"))
+    throw std::invalid_argument("seq1 video or historical seed mismatch");
+  const int expected_frames = seq1 ? 2877 : 271;
   const auto manifest = detector_manifest::load_manifest(cfg);
   if ((delay != 1 && delay != 2) || fs::exists(argv[12]) ||
       fs::path(cfg.model_path).extension() != (simulate ? ".rknn" : ".onnx") ||
@@ -138,8 +143,10 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   cv::Mat frame;
   int i = 0;
   while (capture.read(frame)) {
-    if (i >= 271 || frame.type() != CV_8UC3) throw std::runtime_error("unexpected video frame");
-    const auto ts = clock.next(capture.get(cv::CAP_PROP_POS_MSEC));
+    if (i >= expected_frames || frame.type() != CV_8UC3 ||
+        (seq1 && (frame.cols != 1280 || frame.rows != 720)))
+      throw std::runtime_error("unexpected video frame");
+    const auto ts = seq1 ? i * 33333LL / 1000 : clock.next(capture.get(cv::CAP_PROP_POS_MSEC));
     const ImageView image{frame.data, frame.cols, frame.rows, frame.step[0], 3};
     detector.begin_frame(i);
     if (i == 0) {
@@ -170,6 +177,14 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       if (!motion.error.empty()) throw std::runtime_error(motion.error);
       // The current runtime computes its own lower-band evidence.
       const auto result = runtime.process_frame(image, i, ts, false, camera);
+      if (seq1 && result.plan.tracking_phase == TrackingPhase::kSuspected) {
+        std::cout << "HOST_SUSPECT frame=" << i << " guard=" << result.plan.suspected_detector_guard
+                  << " hits=" << result.suspected_detector_guard_hits
+                  << " shrink_supported=" << result.plan.vehicle_shrink_supported
+                  << " crop=" << result.plan.response_continuity_crop
+                  << " age_ms=" << result.plan.motion_velocity_age_ms
+                  << " gate=" << result.output.motion_gate_reason << '\n';
+      }
       if (!result.detector.error.empty()) throw std::runtime_error(result.detector.error);
       file << tracking_csv_row(make_tracking_log_row(result)) << '\n';
       if (result.template_slot_revocation) {
@@ -182,7 +197,7 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
     ++i;
   }
   file.close();
-  if (i != 271 || (!fixed_car && !detector.submitted())) throw std::runtime_error("incomplete replay");
+  if (i != expected_frames || (!fixed_car && !detector.submitted())) throw std::runtime_error("incomplete replay");
   std::cout << "HOST_END frames=" << i << " delay=" << delay << " camera=" << camera_enabled
             << " submitted=" << detector.submitted() << " delivered=" << detector.received() << '\n';
 }
@@ -192,13 +207,14 @@ int main(int argc, char** argv) {
   try {
     const bool toolkit = argc == 15 && std::string(argv[14]) == "--toolkit";
     const bool keep_seed = argc == 15 && std::string(argv[14]) == "--keep-seed";
-    const bool fixed_car = argc == 15 && std::string(argv[14]) == "--fixed-car";
+    const bool seq1 = argc == 15 && std::string(argv[14]) == "--seq1";
+    const bool fixed_car = seq1 || (argc == 15 && std::string(argv[14]) == "--fixed-car");
     if (argc != 13 && !((argc == 14 || toolkit || keep_seed || fixed_car) &&
                         std::string(argv[13]) == "--camera-off"))
       throw std::invalid_argument(
           "expected tracker-dir controller.conf model manifest labels video x y w h delay csv "
-          "[--camera-off [--toolkit|--keep-seed|--fixed-car]]");
-    replay(argv, argc == 13, toolkit, keep_seed, fixed_car);
+          "[--camera-off [--toolkit|--keep-seed|--fixed-car|--seq1]]");
+    replay(argv, argc == 13, toolkit, keep_seed, fixed_car, seq1);
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "host replay failed: " << e.what() << '\n';

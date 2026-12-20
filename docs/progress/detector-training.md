@@ -1,5 +1,16 @@
 # Detector 训练任务进度
 
+## 2026-12-20T14:43:53+08:00 · Road3 V8.2 车辆尺度与 seq1 对照
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `347adaa2f94d2c89d58daf504d3c06ae6f09560a`。本节与控制器、测试、[结果与复核命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v82.md)、[工件路径与 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v82.sha256) 同提交，提交号由 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v82.md` 取得。
+
+- 产物根目录 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v82g`。`payload/track` 为 `03fa6268953ccb9c57b4335fc0abe9643f84ce6d0c3be6d22716ec9e3dd9cda9`，`payload/v8/detector-rk3588-int8.rknn` 为 `37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0`。只追加默认关闭的 `road3_vehicle_shrink_continuity`。Linux Debug CTest 34/34，pytest 363/363。主机 seq1 固定延迟 1 帧搜索 1077 → 22，2 帧 0 → 27，后者仍退化。
+- RK3588 离线 12 次共 27938 帧。业务和看门狗保持运行，取回会话曾中断，设备继续执行，全部 24 份日志完成哈希校验。`paired-review.html` 对比同一程序的 seq1 和 seq7，`seq-review.html` 和 `vehicle-review.html` 对比 V8.1 存档。seq1 第 809–917 帧不再连续搜索，81 帧接受、28 帧预测接管。第 835 帧控制跳动 47.60 px。seq2、4、5、6 搜索数与存档一致，seq3 突变单列，seq7 第 2741、2936 帧误捕。无逐帧身份真值。十车同程序 V8.1 匹配 2439/2481，V8.2 两轮 2441、2444，全遮和出画均零误接受，9/9 在 30 帧内返回，新增策略未触发，不能归因为算法提升。
+
+### Handoff
+
+请协调者仅登记本轮独立实验提交。配置保持关闭，不更新公共契约，不建议合并或生产移交。下一步检查恢复时控制跳动、放大裁片突变及转弯时序敏感性，再单独处理 seq7 身份问题。先前设备 RGA 异常仍待调查，无原生开发板 Debug 或人工吊舱验收结论。
+
 ## 2026-12-20T13:19:26+08:00 · Road3 V8.1 大框保护与原车身份复核
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `7ad3dd886735693691e721096d8d082dc58cb4d2`。结果用 `git log -1 --format=%H -S 'Road3 V8.1 大框保护与原车身份复核' -- docs/progress/detector-training.md` 查询。[复现命令、分段结论和设备异常](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v81.md) · [100 项工件清单及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v81.sha256)。

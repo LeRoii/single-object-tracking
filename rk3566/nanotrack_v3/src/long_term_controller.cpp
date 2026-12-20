@@ -4680,15 +4680,36 @@ ControllerOutput LongTermController::finish_frame(
       // allow one more probe before escalating. Never grant a direct accept
       // or postpone a search already required by independent evidence.
       const bool expired = plan.timestamp_ms - *unaccepted_since_ms_ >= config_.uncertain_ms;
+      // A receding vehicle can shrink past the fixed height gate while
+      // waiting for the normal paired reanchor. Keep the local crop only while
+      // the detector corroborates a continuous, non-flattening tracker box.
+      // This does not reset the timer, validate a measurement or train.
+      const auto& raw = *recent->observation.decoded_bbox;
+      const auto& predicted = plan.motion_predicted_bbox;
+      const bool shrink_probe = config_.road3_vehicle_shrink_continuity &&
+          !high_score_fragment && !border_fragment && expired &&
+          plan.tracking_phase == TrackingPhase::kSuspected &&
+          plan.vehicle_shrink_supported && !output.tentative_motion_conflict &&
+          trusted_control_live(plan.timestamp_ms) && plan.motion_velocity_age_ms >= 0 &&
+          plan.motion_velocity_age_ms <= config_.motion_search_confidence_ms &&
+          raw.width < .95F * predicted.width &&
+          raw.width * predicted.height < 1.10F * raw.height * predicted.width &&
+          raw.height >= .65F * predicted.height && raw.width >= .50F * predicted.width &&
+          tentative_control_ && tentative_control_->frame_id + 1 == plan.frame_id &&
+          plan.timestamp_ms - tentative_control_->timestamp_ms <= config_.motion_max_dt_ms &&
+          bbox_iou(tentative_control_->observation_bbox, recent->observation.bbox) >= .60F &&
+          vehicle_extent_.count == vehicle_extent_.previous.size() &&
+          bbox_iou(vehicle_extent_.previous.front(), raw) >= .60F;
       const bool probe_once = config_.road3_vehicle_fragment_entry_guard &&
           high_score_fragment && expired && !vehicle_extent_.deferred_search &&
           disposition == RecentDisposition::kTentative &&
           plan.tracking_phase == TrackingPhase::kSuspected &&
           trusted_control_live(plan.timestamp_ms) && plan.motion_velocity_age_ms >= 0 &&
           plan.motion_velocity_age_ms <= config_.motion_search_confidence_ms;
-      if (expired && !probe_once) {
+      if (expired && !probe_once && !shrink_probe) {
         disposition = RecentDisposition::kSearch;
       } else {
+        if (shrink_probe) output.motion_gate_reason = "VEHICLE_SHRINK_PROBE";
         vehicle_extent_.deferred_search |= probe_once;
         if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
         if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;

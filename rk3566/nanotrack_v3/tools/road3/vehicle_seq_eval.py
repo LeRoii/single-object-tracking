@@ -171,15 +171,15 @@ def trajectory(frames, diagnostics, n, profile, pace):
             samples.append(Sample(begin/1000, "INIT", False, "NONE", False, center(b), None))
             continue
         d = diagnostics[j+1]
-        vd.verify_diagnostic(d, r, j)
-        if profile == "v81":
-            for event in vd.extra_events(d, r):
+        vd.verify_diagnostic(d, r, j, v82=profile == "v82")
+        if profile in ("v81", "v82"):
+            for event in vd.extra_events(d, r, v82=profile == "v82"):
                 events.setdefault(event, []).append(j)
         ctrl = box(d, "control_") if r["control"] == "1" else None
         if any(not math.isfinite(float(d["control_"+k])) for k in ("x", "y", "w", "h")):
             raise ValueError("non-finite control box")
         takeover = d["state_change_reason"] == TAKEOVER
-        if takeover and ctrl != b:
+        if takeover and d.get("shrink_blended") != "1" and ctrl != b:
             raise ValueError("control must match takeover prediction")
         for flag in ("coast_retained", "trail_trimmed"):
             if d[flag] not in ("0", "1") or (profile == "v7" and d[flag] != "0"):
@@ -205,6 +205,14 @@ def trajectory(frames, diagnostics, n, profile, pace):
     return samples, dict(events=events, callback_ms=stats(times, 1))
 
 
+def controller_hash(profile):
+    if profile == "v81":
+        return vd.V81
+    if profile == "v82":
+        return vd.V82
+    return PROFILES[profile]
+
+
 def device(run, n, profile, common):
     spec = SEQUENCES[n]
     tag = f"s{n}{profile}"
@@ -213,7 +221,7 @@ def device(run, n, profile, common):
     lines, trace = [data.decode(errors="replace").splitlines() for data in blobs]
     identity = fields("ID "+single(lines, "ASYNC_ID"))
     pace = 41509 if n == 7 else 33333
-    controller = vd.V81 if profile == "v81" else PROFILES[profile]
+    controller = controller_hash(profile)
     expected = dict(common, sequence=str(n), pace_us=str(pace), video=spec.video, controller=controller,
                     host="0", pod="1", rounds="1", camera="off", stale_ms=str(ac.STALE))
     runtime, driver = single(lines, "ASYNC_RUNTIME"), single(lines, "ASYNC_DRIVER")
@@ -258,7 +266,7 @@ def summary(samples):
                 accepted=sum(r.accepted for r in rows), control=sum(r.control is not None for r in rows),
                 searching=sum(r.searching for r in rows), takeover=sum(r.takeover for r in rows),
                 suspected=sum(r.phase == "SUSPECTED" for r in rows),
-                # Both ends of each step must be independent predictions.
+                # Control follows motion. Tracking can include a visual offset.
                 motion_tracking_step_px=displacement(
                     {i: math.dist(samples[i-1].center, samples[i].center) for i in consecutive}),
                 motion_control_step_px=displacement(
@@ -302,7 +310,10 @@ def compare(before, after):
 
 
 def run(a):
-    profiles = {"v81": vd.V81} if getattr(a, "v81", False) else PROFILES
+    selected = [key for key in ("v81", "v82") if getattr(a, key, False)]
+    if len(selected) > 1:
+        raise ValueError("--v81 and --v82 are mutually exclusive")
+    profiles = {key: controller_hash(key) for key in selected} if selected else PROFILES
     payload = a.run/"payload"
     identity, _ = ev.bundle_identity(payload/"v8")
     if identity["manifest"] != ev.STAGED:
@@ -365,18 +376,24 @@ def run(a):
             raise ValueError("changed comparison report")
     else:
         dump(a.out, report)
-    pair = "v7_to_v8" if "v8" in profiles else "history_to_v81"
+    pair = "history_to_" + selected[0] if selected else "v7_to_v8"
     for name, result in results.items():
         print(name, *(f"{key}={result[key]['accepted']}/{result[key]['searching']}/{result[key]['takeover']}"
                       for key in ("history", *profiles)),
               pair+"_center_over10="+str(result[pair]["tracking_px"]["over10"]))
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("run", "videos", "artifacts", "out"):
         parser.add_argument("--"+arg, type=Path, required=True)
     parser.add_argument("--seq", type=int, choices=SEQUENCES, nargs="+", default=list(SEQUENCES))
     parser.add_argument("--check-only", action="store_true")
-    parser.add_argument("--v81", action="store_true", help="Verify the separate V8.1 replay against history")
-    run(parser.parse_args())
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--v81", action="store_true", help="Verify the separate V8.1 replay against history")
+    variants.add_argument("--v82", action="store_true", help="Verify the separate V8.2 replay against history")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    run(parse_args())

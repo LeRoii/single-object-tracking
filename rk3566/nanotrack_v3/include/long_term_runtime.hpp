@@ -128,6 +128,7 @@ struct RuntimeFrameResult {
   bool search_output_smoothed = false;
   bool vehicle_coast_retained = false;
   bool vehicle_coast_blended = false;
+  bool vehicle_shrink_blended = false;
   bool recovery_state_restored = false;
   bool recovery_rollback_camera_applied = false;
   bool camera_history_clipped = false;
@@ -231,9 +232,9 @@ class LongTermRuntime {
     std::int64_t ms = 0;
     std::optional<BBox> candidate;
     float dx = 0, dy = 0;
-  } vehicle_coast_blend_;
-  void blend_vehicle_coast(RuntimeFrameResult& result, std::optional<BBox> candidate,
-                           FrameSize size);
+  } vehicle_coast_blend_, vehicle_shrink_blend_;
+  bool blend_vehicle_coast(RuntimeFrameResult& result, std::optional<BBox> candidate,
+                           FrameSize size, VehicleCoastBlend& state);
   bool frame_open_ = false;
   std::optional<std::uint64_t> staged_template_slot_id_;
   std::optional<TemplateSlotRevocation> pending_template_slot_revocation_;

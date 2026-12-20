@@ -40,6 +40,9 @@ def test_profile_ablation_is_explicit():
         assert profile(base, key) == profile(base, "output")+option
     assert profile(base, "v8") == profile(base, "v7")+b"".join(vehicle_replay.V8_OPTIONS.values())
     assert profile(base, "v81") == profile(base, "v8")+vehicle_replay.V81_OPTIONS
+    assert profile(base, "v82") == profile(base, "v81")+b"road3_vehicle_shrink_continuity=true\n"
+    assert all(b"road3_vehicle_shrink_continuity" not in profile(base, mode)
+               for mode in vehicle_replay.MODES if mode != "v82")
     for key, option in vehicle_replay.V8_OPTIONS.items():
         assert profile(base, key) == profile(base, "v7")+option
     with pytest.raises(ValueError):

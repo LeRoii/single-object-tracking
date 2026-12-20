@@ -6976,6 +6976,105 @@ void test_road3_vehicle_fragment_history() {
               !spread(true, true, .25F), "spread requires freeze, repetition and peak loss");
 }
 
+void test_road3_vehicle_shrink_continuity() {
+  using namespace nanotrack;
+  enum class Case { kContinuous, kOff, kPresenceOnly, kMissingExtent, kRawJump, kBoxJump,
+                    kFlattened, kTooWide, kTooShort, kTooNarrow, kNoStrongMatch,
+                    kNoVelocity, kStaleVelocity, kStaleTrust };
+  const BBox box{100, 90, 60, 50};
+  const auto run = [&](Case test) {
+    ControllerConfig cfg;
+    cfg.motion_search_enabled = true;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    cfg.suspected_detector_guard_enabled = true;
+    cfg.road3_vehicle_occlusion_guard = true;
+    cfg.road3_vehicle_high_score_guard = true;
+    cfg.road3_vehicle_shrink_continuity = test != Case::kOff;
+    cfg.stable_frames_for_update = 50;
+    cfg.uncertain_ms = 200;
+    if (test == Case::kStaleTrust) cfg.motion_search_confidence_ms = cfg.uncertain_ms + 40;
+    ResolvedControllerFixture c(cfg);
+    c.initialize(box, 0, 0, {640, 480}, make_fixed_target_class(2, true));
+    const int warm = cfg.occlusion_reference_window;
+    for (int id = 1; id <= warm; ++id) {
+      auto plan = c.begin_frame(id, id * 40, false);
+      auto obs = reliable_observation(plan, TemplateKind::kRecent, box, id);
+      obs.metrics = {.9999F, .94F, 10.F, 20.F, .50F};
+      expect_true(c.finish_frame(plan, {obs}, std::nullopt).accepted, "warm vehicle shrink reference");
+    }
+    // At 200 ms the decoded height falls below 90% of the frozen prediction.
+    // The bounded observation and raw extent are independent continuity checks.
+    const int expiry = cfg.uncertain_ms / 40;
+    const bool timeout = test == Case::kStaleVelocity || test == Case::kStaleTrust;
+    const int last = expiry + (test == Case::kContinuous ? 3 : timeout ? 1 : 0);
+    for (int i = 0; i <= last; ++i) {
+      const int id = warm + 1 + i;
+      const std::string label = " case=" + std::to_string(static_cast<int>(test)) +
+                                " frame=" + std::to_string(id);
+      auto plan = c.begin_frame(id, id * 40, false);
+      plan.suspected_detector_presence = true;
+      plan.suspected_detector_guard = test != Case::kPresenceOnly || i != last;
+      plan.vehicle_shrink_supported = plan.suspected_detector_guard &&
+          test != Case::kNoStrongMatch && !(test == Case::kContinuous && i == last);
+      plan.motion_velocity_age_ms = 40;
+      if (test == Case::kStaleVelocity && i >= expiry)
+        plan.motion_velocity_age_ms = cfg.motion_search_confidence_ms + (i - expiry);
+      auto obs = reliable_observation(plan, TemplateKind::kRecent, box, id);
+      obs.metrics = {.65F, .60F, 10.F, 20.F, .20F};
+      float w = 52.F - i, h = 49.F - i;
+      if (test == Case::kTooNarrow) w = 29;
+      if (test == Case::kTooShort) { w = 36; h = 32; }
+      if (i == expiry) {
+        if (test == Case::kFlattened) { w = 56; h = 40; }
+        if (test == Case::kTooWide) w = .95F * box.width;
+        if (test == Case::kBoxJump) obs.bbox.x += 18;
+        if (test == Case::kNoVelocity) plan.motion_velocity_age_ms = -1;
+      }
+      // After two probes the Recent score can dip below the weak floor.
+      // Allow modest aspect changes, then remove only the strong raw match.
+      if (test == Case::kContinuous && i >= expiry + 2) {
+        w = 50;
+        h = 40;
+        obs.metrics.raw_score = .30F;
+      }
+      if (test != Case::kMissingExtent || i != expiry - 1) {
+        obs.decoded_bbox = BBox{130 - w / 2, 115 - h / 2, w, h};
+        // One agreeing pair cannot compensate for a jump two frames back.
+        if (test == Case::kRawJump && i == expiry - 2) obs.decoded_bbox->x += 16;
+      }
+      const auto out = c.finish_frame(plan, {obs}, std::nullopt);
+      expect_true(!out.accepted && !out.observation_valid && !out.trusted_for_state_update &&
+                      !out.motion_update_valid && !out.motion_correction_applied &&
+                      !out.template_transition && out.template_action == TemplateAction::kNone &&
+                      c.last_trusted_timestamp_ms_ == warm * 40,
+                  "shrink evidence never trains or updates trusted state" + label);
+      if (i == last) {
+        expect_true(out.tracking_phase == TrackingPhase::kSearching &&
+                        std::string(out.motion_gate_reason) == "VEHICLE_EXTENT_RESPONSE_DROP",
+                    "search immediately when shrink evidence fails or expires" + label);
+      } else {
+        const bool probe = std::string(out.motion_gate_reason) == "VEHICLE_SHRINK_PROBE";
+        expect_true(out.tracking_phase == TrackingPhase::kSuspected && !out.control_valid &&
+                        probe == (i >= expiry) && c.unaccepted_since_ms_ == (warm + 1) * 40,
+                    "keep a provisional crop without restarting the timer" + label);
+        if (probe) {
+          const auto ref = c.response_baseline_.evaluate(obs.metrics).reference;
+          expect_true(c.tentative_control_ && c.tentative_control_->crop_eligible &&
+                          out.observation_present && !out.reacquired &&
+                          out.control_source == ControlSource::kNone &&
+                          ref && ref->peak_margin == .50F && c.current_bbox().height == box.height,
+                      "preserve the local crop only, never learn the weak response" + label);
+        }
+      }
+    }
+  };
+  for (auto test : {Case::kContinuous, Case::kOff, Case::kPresenceOnly, Case::kMissingExtent,
+                    Case::kRawJump, Case::kBoxJump, Case::kFlattened, Case::kTooWide,
+                    Case::kTooShort, Case::kTooNarrow, Case::kNoStrongMatch, Case::kNoVelocity,
+                    Case::kStaleVelocity, Case::kStaleTrust}) run(test);
+}
+
 void test_recognized_response_entry_threshold() {
   using namespace nanotrack;
   expect_true(default_controller_config("visible").recognized_suspect_min_failed_metrics == 3,
@@ -7951,6 +8050,7 @@ int main() {
   test_camera_search_hint_is_provisional_and_consistent();
   test_road3_vehicle_occlusion_guard();
   test_road3_vehicle_fragment_history();
+  test_road3_vehicle_shrink_continuity();
   test_recognized_response_entry_threshold();
   test_recognized_apce_only_acute_dip_and_9323_metrics();
   test_unknown_three_metric_entry_and_recovery();

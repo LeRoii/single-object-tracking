@@ -350,7 +350,8 @@ int main() {
                             "road3_vehicle_fragment_entry_guard=true",
                             "road3_vehicle_recovery_extent_guard=true",
                             "road3_vehicle_coast_blend=true",
-                            "road3_vehicle_border_strip_guard=true"}) {
+                            "road3_vehicle_border_strip_guard=true",
+                            "road3_vehicle_shrink_continuity=true"}) {
     write_file(config_path, std::string(entry) + "\n");
     const auto enabled = load_controller_config(config_path);
     expect_true(controller_config_identity(enabled) != controller_config_identity(current_texture_config),

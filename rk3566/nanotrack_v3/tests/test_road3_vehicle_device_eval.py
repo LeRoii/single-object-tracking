@@ -29,10 +29,10 @@ def synthetic():
     return out+"\n"+"\n".join(rows), err, identity, targets
 
 
-@pytest.mark.parametrize("controller", [vd.V6, vd.V7, vd.V8, vd.V81])
+@pytest.mark.parametrize("controller", [vd.V6, vd.V7, vd.V8, vd.V81, vd.V82])
 def test_vehicle_identity_and_no_trigger(synthetic, controller):
     out, err, identity, targets = synthetic
-    if controller == vd.V81:
+    if controller in (vd.V81, vd.V82):
         out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0 ")
     with pytest.raises(ValueError, match="expected V6 or V7"):
         vd.score(out, err, identity, vd.ac.CONTROLLER, targets)
@@ -42,12 +42,30 @@ def test_vehicle_identity_and_no_trigger(synthetic, controller):
     assert report["states"]["visible"]["matched"] == 2700
     assert report["tracks"]["car_010"]["callback_ms"]["count"] == 270
     assert report["diagnostics"]["events"] == []
+    assert ("coast_blended" in report["diagnostics"]["counts"]) == (controller in (vd.V81, vd.V82))
     with pytest.raises(ValueError, match="wrong replay identity"):
         vd.ev.parse(out, err, identity, targets)  # V5 parser still requires its original hash.
     with pytest.raises(ValueError, match="wrong replay identity"):
         vd.score(out, err, dict(identity, binary="changed"), controller, targets)
     with pytest.raises(ValueError, match="expected V6 or V7"):
         vd.score(out, err, dict(identity, manifest=vd.ev.FLAT), controller, targets)
+
+
+def test_v82_keeps_v81_diagnostics_but_binds_new_controller(synthetic):
+    out, err, identity, targets = synthetic
+    out = out.replace(vd.ac.CONTROLLER, vd.V82)
+    with pytest.raises(ValueError, match="coast blend diagnostic"):
+        vd.score(out, err, identity, vd.V82, targets)
+    out = (out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0 ")
+           .replace("phase=TRACKING accepted=1 observed=1", "phase=SEARCHING accepted=0 observed=0", 1)
+           .replace("source=OBSERVATION", "source=MOTION_SEARCH", 1)
+           .replace("observation_present=1 observation_valid=1 motion_control_authorized=0",
+                    "observation_present=0 observation_valid=0 motion_control_authorized=1", 1)
+           .replace("coast_blended=0", "coast_blended=1", 1))
+    report = vd.score(out, err, identity, vd.V82, targets)
+    assert report["profile"] == "v82" and report["diagnostics"]["counts"]["coast_blended"] == 1
+    with pytest.raises(ValueError, match="wrong replay identity"):
+        vd.score(out, err, identity, vd.V81, targets)
 
 
 def test_template_transactions_span_targets(synthetic):

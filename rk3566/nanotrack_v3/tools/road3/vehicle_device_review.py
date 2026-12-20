@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline V6/V7, V7/V8 or V7/V8.1 viewer. Uses recorded crops and replay logs."""
+"""Offline V6/V7, V7/V8, V7/V8.1 or V8.1/V8.2 viewer for recorded crops and replay logs."""
 import argparse
 from base64 import b64encode
 from collections import Counter
@@ -33,6 +33,7 @@ PROFILE = {
     "7": "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d",
     "8": "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6",
     "81": "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417",
+    "82": "8c69e54528dd0a7c236d61a488a2e41b4569219f7d240a3f61b9eef1961a5928",
 }
 EXPECTED = dict(
     video="eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d",
@@ -102,13 +103,40 @@ def read_log(path, binary, tag, *, v8=False):
             control = vector(d, ("control_x", "control_y", "control_w", "control_h"))
             if frame["control"] == "1" and min(control[2:]) <= 0:
                 raise ValueError(f"invalid control extent: {tag} {i}")
-            if tag[1:] == "81" and (
+            if tag[1:] in ("81", "82") and (
                     d.get("coast_blended") not in ("0", "1") or
                     (d["coast_blended"] == "1" and
                      (frame["source"] != "MOTION_SEARCH" or frame["phase"] != "SEARCHING"
                       or frame["accepted"] != "0" or d["motion_control_authorized"] != "1"))):
                 raise ValueError(f"invalid coast_blended diagnostic: {tag} {i}")
+            if tag[1:] == "82":
+                check_shrink(frame, d, control, tag, i)
+            elif d.get("shrink_blended") == "1":
+                raise ValueError(f"unexpected shrink_blended flag before V8.2: {tag} {i}")
     return (frames, diagnostics), sha(raw)
+
+
+def check_shrink(frame, d, control, tag, i):
+    if any(d.get(k) not in ("0", "1") for k in ("shrink_supported", "shrink_blended")):
+        raise ValueError(f"missing or invalid shrink diagnostic: {tag} {i}")
+    if d["motion_gate_reason"] == "VEHICLE_SHRINK_PROBE" and (
+            d["shrink_supported"] != "1" or frame["accepted"] != "0" or
+            d["template_action"] != "NONE"):
+        raise ValueError(f"invalid shrink probe: {tag} {i}")
+    # A public tracking offset can decay after the last supported probe.
+    # The independent motion prediction must still drive control.
+    shifted = d["shrink_blended"] == "1"
+    if d["state_change_reason"] != "VEHICLE_PREDICTION_TAKEOVER":
+        if shifted:
+            raise ValueError(f"shrink_blended outside prediction takeover: {tag} {i}")
+        return
+    prediction = vector(d, ("prediction_x", "prediction_y", "prediction_w", "prediction_h"))
+    if (frame["source"] != "MOTION_SEARCH" or frame["phase"] != "SEARCHING" or
+            frame["accepted"] != "0" or frame["reacquired"] != "0" or
+            d["motion_control_authorized"] != "1" or d["observation_present"] != "0" or
+            d["coast_blended"] != "0" or control != prediction or
+            (not shifted and vector(frame, "xywh") != prediction)):
+        raise ValueError(f"invalid shrink_blended takeover or control: {tag} {i}")
 
 
 def vector(row, keys):
@@ -138,15 +166,19 @@ def observation(log, i, *, v8=False):
                       retained=d["coast_retained"] == "1", trimmed=d["trail_trimmed"] == "1")
         if "coast_blended" in d:
             result["coast_blended"] = d["coast_blended"] == "1"
+        if "shrink_blended" in d:
+            result.update(shrink_blended=d["shrink_blended"] == "1",
+                          shrink_supported=d["shrink_supported"] == "1")
     return result
 
 
-def verified_logs(run, left, right, v81_run):
+def verified_logs(run, left, right, v81_run, v82_run=None):
     """Bind each report to its own executable, profile and replay logs."""
     logs, hashes = {}, {"vehicle-v1/identity.json": CAR_SHA}
+    roots = {"81": v81_run, "82": v82_run}
     for tag in (f"a{left}", f"a{right}", f"b{right}", f"b{left}"):
         version = tag[1:]
-        root = v81_run if version == "81" else run
+        root = roots.get(version, run)
         prefix = f"v{version}/" if v81_run else ""
         track = prefix + "payload/track"
         if track not in hashes:
@@ -156,7 +188,7 @@ def verified_logs(run, left, right, v81_run):
                 checked(root/config, PROFILE[version])
                 hashes[prefix+config] = PROFILE[version]
         key = "logs/"+tag+".stdout"
-        logs[tag], hashes[prefix+key] = read_log(root/key, hashes[track], tag, v8=left == 7)
+        logs[tag], hashes[prefix+key] = read_log(root/key, hashes[track], tag, v8=left != 6)
         report_bytes = (root/(tag+".json")).read_bytes()
         report = json.loads(report_bytes)
         if (report["stdout_sha256"] != hashes[prefix+key] or report["profile"] != "v"+version
@@ -172,11 +204,18 @@ def verified_logs(run, left, right, v81_run):
     return logs, hashes
 
 
-def generate(run, *, v8=False, v81_run=None):
+def generate(run, *, v8=False, v81_run=None, v82_run=None):
     """Use reports previously verified by vehicle_device_eval for the same logs."""
+    if v82_run and not (v81_run and v8):
+        raise ValueError("--v82-run requires --v8 and --v81-run")
     if v81_run and not v8:
         raise ValueError("--v81-run requires --v8")
-    left, right = (7, 81 if v81_run else 8) if v8 else (6, 7)
+    if v82_run:
+        left, right = 81, 82
+    elif v81_run:
+        left, right = 7, 81
+    else:
+        left, right = (7, 8) if v8 else (6, 7)
     src = run.parent/"vehicle-v1"
     manifest = json.loads(checked(src/"identity.json", CAR_SHA))
     if manifest["video"] != EXPECTED["video"]:
@@ -185,7 +224,7 @@ def generate(run, *, v8=False, v81_run=None):
     for file, key in (("vehicle", "input_sha256"), ("trace", "trace_sha256")):
         data = checked(src/(file+".jsonl"), manifest[key])
         items[file] = {r["id"]: r for r in map(json.loads, data.splitlines())}
-    logs, hashes = verified_logs(run, left, right, v81_run)
+    logs, hashes = verified_logs(run, left, right, v81_run, v82_run)
     clips = []
     counts = Counter()
     pictures = {}
@@ -218,18 +257,19 @@ def generate(run, *, v8=False, v81_run=None):
 
 
 def render_page(v8, left, right):
-    """Keep both earlier pages reproducible byte for byte."""
-    v81 = right == 81
-    candidate = "8.1" if v81 else str(right)
-    index = f"[{left},{right}][n]" if v81 else f"({left}+n)"
+    """Keep all earlier pages reproducible byte for byte."""
+    split = right in (81, 82)
+    versions = {81: "8.1", 82: "8.2"}
+    baseline, candidate = (versions.get(v, str(v)) for v in (left, right))
+    index = f"[{left},{right}][n]" if split else f"({left}+n)"
     tokens = {
         "LEFT": str(left), "RIGHT": str(right),
-        "CANDIDATE": candidate, "VERSION": '(v===81?"8.1":v)' if v81 else "v",
+        "BASELINE": baseline, "CANDIDATE": candidate,
+        "VERSION": '(v===81?"8.1":v)' if split else "v",
+        "LOAD": "", "LOAD_NOTE": "",
         "INDEX": index,
-        "ROUNDS": ("V7 与 V8.1 使用各自的程序分批回放。V8.1 的 B 轮为设备重启后的补测，"
-                   "当时 viewlink 同时运行，不能直接比较耗时。"
-                   if v81 else f"A 轮先 V{left} 后 V{right}，B 轮先 V{right} 后 V{left}。"),
-        "TITLE": f"V{left} / V{candidate} · ",
+        "ROUNDS": f"A 轮先 V{left} 后 V{right}，B 轮先 V{right} 后 V{left}。",
+        "TITLE": f"V{baseline} / V{candidate} · ",
         "REASONS": "",
         "CONTROL": '<label><input id="showcontrol" type="checkbox">'
                    '<span style="color:#ff94af"><i style="border-style:dashed"></i>控制框</span></label>',
@@ -246,7 +286,19 @@ def render_page(v8, left, right):
                  '(e.code==="KeyA"||e.code==="KeyB")){e.preventDefault();'
                  '$("round").value=e.code==="KeyA"?"a":"b";$("round").onchange();return;}\n '),
     }
-    if v81:
+    if right == 81:
+        tokens["ROUNDS"] = ("V7 与 V8.1 使用各自的程序分批回放。V8.1 的 B 轮为设备重启后的补测，"
+                            "当时 viewlink 同时运行，不能直接比较耗时。")
+    elif right == 82:
+        tokens["VERSION"] = '(v===81?"8.1":"8.2")'
+        tokens["ROUNDS"] = ("V8.1 与 V8.2 使用各自的程序分批回放。V8.1 的 A 轮暂停了 viewlink，"
+                            "B 轮为设备重启后的补测。V8.2 两轮均保持 viewlink 运行。"
+                            "只有 B 轮的服务运行状态相同，A 轮耗时不可直接比较。")
+        tokens["LOAD_NOTE"] = '<span id="roundLoad" class="muted"></span>'
+        tokens["LOAD"] = ('$("roundLoad").textContent=$("round").value==="a"'
+                          '?"A 轮 · viewlink 在 V8.1 暂停，在 V8.2 运行"'
+                          ':"B 轮 · 两版均运行 viewlink";')
+    if split:
         tokens["REASONS"] = ('VEHICLE_RECOVERY_EXTENT_CONFLICT:"重捕框尺度异常",'
                              'VEHICLE_BORDER_FRAGMENT:"边缘残片保护",')
         tokens["MARKS"] += ',r.coast_blended?"外观渐进修正":""'
@@ -255,11 +307,21 @@ def render_page(v8, left, right):
                             '].coast_blended)))label="外观渐进修正";'
                             'if(rr.some(x=>x.recovery==="VEHICLE_RECOVERY_EXTENT_CONFLICT"))'
                             'label="重捕框尺度异常";')
-        tokens["INFO"] += ("V8.1 的外观渐进修正只平移跟踪框与显示框，控制框仍按运动预测输出。"
+        versions_text = "两版" if right == 82 else "V8.1 "
+        tokens["INFO"] += (versions_text+"的外观渐进修正只平移跟踪框与显示框，控制框仍按运动预测输出。"
                            "修正量可在外观线索消失后逐步衰减，标志不代表重捕成功。")
+    if right == 82:
+        tokens["REASONS"] += 'VEHICLE_SHRINK_PROBE:"缩小目标局部核验",'
+        tokens["MARKS"] += ',r.shrink_blended?"缩小目标位置修正":""'
+        tokens["JUMPS"] += ('if(rr.some(x=>x.gate==="VEHICLE_SHRINK_PROBE"))label="缩小目标局部核验";'
+                            'if(rr.some((x,n)=>x.shrink_blended&&'
+                            '(!prev||!prev.runs[$("round").value+' + index +
+                            '].shrink_blended)))label=[label,"位置修正"].filter(Boolean).join(" · ");')
+        tokens["INFO"] += ("V8.2 检测到目标缩小后，可在局部继续核验。预测接管期间的位置修正"
+                           "只影响跟踪框和显示框，控制框始终与独立运动预测一致。")
     result = PAGE
     for name, value in tokens.items():
-        base = name in ("LEFT", "RIGHT", "CANDIDATE", "VERSION", "INDEX", "ROUNDS")
+        base = name in ("LEFT", "RIGHT", "BASELINE", "CANDIDATE", "VERSION", "INDEX", "ROUNDS")
         result = result.replace("@@"+name+"@@", value if v8 or base else "")
     return result
 
@@ -303,11 +365,11 @@ footer{margin-top:12px;line-height:1.7;color:var(--muted);font-size:12px}#notice
 <div class="tools"><select id="car" aria-label="选择车辆"></select><select id="round" aria-label="选择测试轮次"><option value="a">A 轮</option><option value="b">B 轮</option></select>
 <button id="prev" title="上一帧（←）">←</button><label>帧 <input id="frame" type="number" step="1" aria-label="输入原视频帧号"></label><button id="next" title="下一帧（→）">→</button>
 <button id="play">播放</button><select id="speed" aria-label="选择回放速度"><option value="2">2 帧/秒</option><option value="5" selected>5 帧/秒</option><option value="10">10 帧/秒</option><option value="30">30 帧/秒</option></select>
-<span id="truth"></span></div>
+<span id="truth"></span>@@LOAD_NOTE@@</div>
 <div class="slider"><small id="start"></small><div class="ribbon"><input id="seek" aria-label="定位回放帧" type="range"><div id="states"></div></div><small id="end"></small></div>
 <div id="jumps"></div></section>
 <div class="legend"><label><input id="showtruth" type="checkbox" checked><span style="color:#6dffb7"><i style="border-style:dashed"></i>真值框 / 部分可见中心</span></label>
-<label><input id="showbox" type="checkbox" checked>跟踪输出 <b style="color:var(--a)">V@@LEFT@@</b> / <b style="color:var(--b)">V@@CANDIDATE@@</b></label>@@CONTROL@@
+<label><input id="showbox" type="checkbox" checked>跟踪输出 <b style="color:var(--a)">V@@BASELINE@@</b> / <b style="color:var(--b)">V@@CANDIDATE@@</b></label>@@CONTROL@@
 <label><input id="showpred" type="checkbox"><span style="color:#f1a0ff"><i style="border-style:dotted"></i>独立运动预测</span></label>
 <span id="roi" class="muted"></span></div>
 <div class="grid" id="views"></div>
@@ -405,7 +467,7 @@ function sync(){
 }
 function jump(i){stop();pos=Math.max(0,Math.min(clip.frames.length-1,Math.round(i)));sync()}
 function choose(){
- stop();clip=data.clips[$("car").selectedIndex];
+ stop();clip=data.clips[$("car").selectedIndex];@@LOAD@@
  const first=clip.frames[0].f,last=clip.frames.at(-1).f;
  for(const id of ["seek","frame"]){$(id).min=first;$(id).max=last}
  $("start").textContent=first;$("end").textContent=last;
@@ -454,15 +516,18 @@ $("car").onchange();
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--v8", action="store_true", help="Use V7 as baseline and V8 diagnostics")
+    parser.add_argument("--v8", action="store_true", help="Use V8 diagnostics and clips")
     parser.add_argument("--v81-run", type=Path, help="Compare a7/b7 from --run to a81/b81 from this directory, requires --v8")
+    parser.add_argument("--v82-run", type=Path, help="Compare a81/b81 from --v81-run to a82/b82 here, requires --v8")
     parser.add_argument("--check-only", action="store_true", help="Compare against existing vehicle-review.html")
-    parser.add_argument("--run", type=Path, required=True, help="Verified four-run directory next to vehicle-v1")
+    parser.add_argument("--run", type=Path, required=True, help="Original four-run directory next to vehicle-v1 crops")
     args = parser.parse_args(argv)
+    if args.v82_run and not (args.v81_run and args.v8):
+        parser.error("--v82-run requires --v8 and --v81-run")
     if args.v81_run and not args.v8:
         parser.error("--v81-run requires --v8")
-    raw = generate(args.run, v8=args.v8, v81_run=args.v81_run)
-    out = (args.v81_run or args.run)/"vehicle-review.html"
+    raw = generate(args.run, v8=args.v8, v81_run=args.v81_run, v82_run=args.v82_run)
+    out = (args.v82_run or args.v81_run or args.run)/"vehicle-review.html"
     if args.check_only:
         if out.read_bytes() != raw:
             raise ValueError("different vehicle-review.html")

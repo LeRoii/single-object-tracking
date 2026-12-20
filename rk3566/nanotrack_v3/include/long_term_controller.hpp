@@ -58,6 +58,9 @@ struct SearchPlan {
   // A unique matching detector sequence supports target presence only. It
   // cannot directly accept the tracker box or alter the tracker crop.
   bool suspected_detector_presence = false;
+  // Two unique hits with a fresh, strong match to the *decoded* vehicle.
+  // Only permits continued local probing, never acceptance or learning.
+  bool vehicle_shrink_supported = false;
   // One fresh unique match allows a short wait for the independent second hit.
   bool suspected_detector_pending = false;
   // A unique fresh detector batch agrees with the already accepted staged

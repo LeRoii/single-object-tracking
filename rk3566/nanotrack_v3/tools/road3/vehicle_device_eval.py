@@ -14,7 +14,8 @@ V6 = "2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399"
 V7 = "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d"
 V8 = "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6"
 V81 = "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417"
-PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81"}
+V82 = "8c69e54528dd0a7c236d61a488a2e41b4569219f7d240a3f61b9eef1961a5928"
+PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81", V82: "v82"}
 REASONS = ("motion_gate_reason", "state_change_reason", "recovery_reason",
            "template_action", "template_transition_result", "template_transition_reason",
            "selected_template")
@@ -29,7 +30,21 @@ EXTRA_EVENTS = {"VEHICLE_BORDER_FRAGMENT": "motion_gate_reason",
                 "VEHICLE_RECOVERY_EXTENT_CONFLICT": "recovery_reason"}
 
 
-def extra_events(row, frame):
+SCALE_EVENTS = ("VEHICLE_SHRINK_PROBE", "shrink_blended", "suspected_crop", "larger_crop")
+
+
+def extra_events(row, frame, *, v82=False):
+    if v82:
+        if row["motion_gate_reason"] == SCALE_EVENTS[0]:
+            if (row.get("shrink_supported") != "1" or frame["accepted"] != "0" or
+                    row["template_action"] != "NONE"):
+                raise ValueError("shrink probe requires corroboration and no acceptance or learning")
+            yield SCALE_EVENTS[0]
+        for key in SCALE_EVENTS[1:]:
+            if row.get(key, "0") not in ("0", "1"):
+                raise ValueError("invalid vehicle scale flag")
+            if row.get(key) == "1":
+                yield key
     for reason, key in EXTRA_EVENTS.items():
         if row[key] == reason:
             if frame["accepted"] == "1" or row["template_action"] == "STAGE_RECENT":
@@ -45,7 +60,7 @@ def extra_events(row, frame):
         yield "coast_blended"
 
 
-def verify_diagnostic(row, frame, j):
+def verify_diagnostic(row, frame, j, *, v82=False):
     if (row["frame"] != str(j) or row["target"] != frame["target"]
             or row["observation_valid"] != frame["observed"]
             or any(row[k] not in ("0", "1") for k in FLAGS)
@@ -67,15 +82,21 @@ def verify_diagnostic(row, frame, j):
             (row["motion_control_authorized"] != "1" or row["observation_present"] != "0"
              or frame["phase"] != "SEARCHING" or frame["accepted"] != "0")):
         raise ValueError("invalid motion search control")
-    if row["state_change_reason"] == "VEHICLE_PREDICTION_TAKEOVER":
-        # These recordings have camera motion compensation disabled. A
-        # takeover must publish the independent coast, never the suspect box.
+    shifted = row.get("shrink_blended") == "1"
+    takeover = row["state_change_reason"] == "VEHICLE_PREDICTION_TAKEOVER"
+    if shifted and not (v82 and takeover):
+        raise ValueError("unexpected shrink blend outside V8.2 takeover")
+    if takeover:
+        # Tracking may follow a dual-confirmed visual tracklet in V8.2.
+        # Independent prediction must still be the only source of control.
+        axes = ("x", "y", "w", "h")
         if (frame["source"] != "MOTION_SEARCH" or frame["reacquired"] != "0"
-                or any(float(frame[k]) != float(row["prediction_"+k]) for k in ("x", "y", "w", "h"))):
+                or (v82 and any(float(row["control_"+k]) != float(row["prediction_"+k]) for k in axes))
+                or (not shifted and any(float(frame[k]) != float(row["prediction_"+k]) for k in axes))):
             raise ValueError("takeover must publish the independent prediction")
 
 
-def diagnostics(stdout, episodes, targets, report, *, v81=False):
+def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False):
     rows = keyed(stdout.splitlines(), "VEHICLE_DIAG", "id")
     events, counts, unaccepted = [], Counter(), Counter()
     transactions = []
@@ -88,9 +109,9 @@ def diagnostics(stdout, episodes, targets, report, *, v81=False):
             row = rows.pop(int(frame["id"]), None)
             if row is None:
                 raise ValueError("missing vehicle diagnostic")
-            verify_diagnostic(row, frame, j)
+            verify_diagnostic(row, frame, j, v82=v82)
             if v81:
-                counts.update(extra_events(row, frame))
+                counts.update(extra_events(row, frame, v82=v82))
             tx = int(row.get("template_transaction", "-1"))
             if row["template_action"] == "NONE":
                 if tx != 0 or row["template_transition_result"] != "NONE":
@@ -116,18 +137,21 @@ def diagnostics(stdout, episodes, targets, report, *, v81=False):
     if rows:
         raise ValueError("unexpected vehicle diagnostic")
     names = (*EVENTS, *EXTRA_EVENTS, "coast_blended") if v81 else EVENTS
+    if v82:
+        names = (*names, *SCALE_EVENTS)
     return dict(counts={k: counts[k] for k in names}, events=events, transactions=transactions,
                 unaccepted_observation_control=dict(unaccepted))
 
 
 def score(stdout, stderr, identity, controller, targets):
     if controller not in PROFILES or identity["manifest"] != ev.STAGED:
-        raise ValueError("expected V6 or V7 or V8 or V8.1 with the original staged detector")
+        raise ValueError("expected V6 or V7 or V8 or V8.1 or V8.2 with the original staged detector")
     episodes, meta = ev.parse(stdout, stderr, identity, targets, controller_sha256=controller)
     report = ev.evaluate(episodes, targets)
     if report["flag_inconsistencies"]:
         raise ValueError("inconsistent observation or control flags")
-    detail = diagnostics(stdout, episodes, targets, report, v81=controller == V81)
+    detail = diagnostics(stdout, episodes, targets, report, v81=controller in (V81, V82),
+                         v82=controller == V82)
     return dict(**meta, **report, profile=PROFILES[controller], diagnostics=detail)
 
 

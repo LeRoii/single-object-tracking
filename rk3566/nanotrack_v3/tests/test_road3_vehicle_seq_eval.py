@@ -43,24 +43,97 @@ def replay(monkeypatch, tmp_path):
     return tmp_path
 
 
-def test_extent_veto_and_blended_coast(replay):
+@pytest.mark.parametrize("profile", ["v81", "v82"])
+def test_extent_veto_and_blended_coast(replay, profile):
     log = replay/"logs"
-    out = (log/"s1v7.stdout").read_text().replace(seq.vd.V7, seq.vd.V81)
+    controller = seq.vd.V81 if profile == "v81" else seq.vd.V82
+    out = (log/"s1v7.stdout").read_text().replace(seq.vd.V7, controller)
     out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0 ")
     out = out.replace("coast_blended=0 id=4", "coast_blended=1 id=4")
     out = out.replace("frame=3 target=seq1 motion_gate_reason=NONE",
                       "frame=3 target=seq1 motion_gate_reason=VEHICLE_BORDER_FRAGMENT")
-    (log/"s1v81.stderr").write_bytes((log/"s1v7.stderr").read_bytes())
-    path = log/"s1v81.stdout"
+    (log/f"s1{profile}.stderr").write_bytes((log/"s1v7.stderr").read_bytes())
+    path = log/f"s1{profile}.stdout"
     path.write_text(out)
-    _, meta = seq.device(replay, 1, "v81", {"binary": "exe"})
+    _, meta = seq.device(replay, 1, profile, {"binary": "exe"})
     assert meta["events"]["VEHICLE_BORDER_FRAGMENT"] == [3]
     assert meta["events"]["coast_blended"] == [3]
-    for invalid in (out.replace("coast_blended=0 id=2", "coast_blended=1 id=2"),
+    other = seq.vd.V82 if profile == "v81" else seq.vd.V81
+    for invalid in (out.replace(controller, other),
+                    out.replace("coast_blended=0 ", ""),
+                    out.replace("coast_blended=0 id=2", "coast_blended=1 id=2"),
                     out.replace("recovery_reason=NONE", "recovery_reason=VEHICLE_RECOVERY_EXTENT_CONFLICT", 1)):
         path.write_text(invalid)
         with pytest.raises(ValueError):
-            seq.device(replay, 1, "v81", {"binary": "exe"})
+            seq.device(replay, 1, profile, {"binary": "exe"})
+
+
+def test_exclusive_profiles():
+    common = ["--run", ".", "--videos", ".", "--artifacts", ".", "--out", "report.json", "--check-only"]
+    for variant in ("", "v81", "v82"):
+        args = seq.parse_args(common + (["--" + variant] if variant else []))
+        assert (args.v81, args.v82, args.check_only) == (variant == "v81", variant == "v82", True)
+    with pytest.raises(SystemExit) as exc:
+        seq.parse_args(common + ["--v81", "--v82"])
+    assert exc.value.code == 2
+    args.v81 = args.v82 = True
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        seq.run(args)
+
+
+@pytest.mark.parametrize("profile", ["v81", "v82"])
+def test_separate_report_roundtrip(replay, monkeypatch, profile):
+    """Exercise the real report keys and check-only path with a four-frame fixture."""
+    samples, meta = seq.device(replay, 1, "v7", {"binary": "exe"})
+    config = seq.vd.V81 if profile == "v81" else seq.vd.V82
+    meta["identity"]["controller"] = config
+    monkeypatch.setitem(seq.SEQUENCES, 2, seq.SEQUENCES[1])
+    monkeypatch.setattr(seq.ev, "bundle_identity", lambda _: (
+        {"manifest": seq.ev.STAGED, "model": "model", "labels": "labels"}, None))
+    monkeypatch.setattr(seq, "file_info", lambda path, expected=None: {"sha256": expected})
+    monkeypatch.setattr(seq, "history", lambda root, n: (samples, {}))
+
+    def device(run, n, selected, common):
+        assert n == 2 and selected == profile
+        return samples, meta
+
+    monkeypatch.setattr(seq, "device", device)
+    path = replay/"report.json"
+    args = seq.parse_args(["--run", str(replay), "--artifacts", str(replay), "--videos", str(replay),
+                           "--seq", "2", "--out", str(path), "--" + profile])
+    seq.run(args)
+    report = json.loads(path.read_text())
+    assert report["files"][profile]["sha256"] == config
+    result = report["sequences"]["seq2"]
+    assert result[profile]["accepted"] == 1 and "v7_to_v8" not in result
+    assert result["history_to_" + profile]["tracking_px"]["maximum"] == 0
+    args.check_only = True
+    seq.run(args)
+    result[profile]["accepted"] += 1
+    path.write_text(json.dumps(report))
+    with pytest.raises(ValueError, match="changed comparison report"):
+        seq.run(args)
+
+
+def test_only_tracking_can_follow_confirmed_shrink(replay):
+    log = replay/"logs"
+    path = log/"s1v82.stdout"
+    (log/"s1v82.stderr").write_bytes((log/"s1v7.stderr").read_bytes())
+    out = (log/"s1v7.stdout").read_text().replace(seq.vd.V7, seq.vd.V82)
+    out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0 ")
+    out = out.replace("frame=2 target=seq1 motion_gate_reason=NONE",
+                      "frame=2 target=seq1 shrink_blended=1 shrink_supported=1 motion_gate_reason=VEHICLE_SHRINK_PROBE")
+    out = out.replace("source=MOTION_SEARCH accepted=0 observed=0 control=1 reacquired=0 x=30",
+                      "source=MOTION_SEARCH accepted=0 observed=0 control=1 reacquired=0 x=34", 1)
+    path.write_text(out)
+    samples, meta = seq.device(replay, 1, "v82", {"binary": "exe"})
+    assert samples[2].center[0] == samples[2].control[0] + 4
+    assert meta["events"]["shrink_blended"] == meta["events"]["VEHICLE_SHRINK_PROBE"] == [2]
+    for key, val in (("shrink_supported=1", "shrink_supported=0"), ("shrink_blended=1", "shrink_blended=0"),
+                     ("control_x=30", "control_x=34"), ("shrink_blended=1", "shrink_blended=2")):
+        path.write_text(out.replace(key, val))
+        with pytest.raises(ValueError):
+            seq.device(replay, 1, "v82", {"binary": "exe"})
 
 
 def test_frame_number_and_prediction_separation(replay):
