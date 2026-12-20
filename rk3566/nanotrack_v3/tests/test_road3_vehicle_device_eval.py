@@ -29,7 +29,7 @@ def synthetic():
     return out+"\n"+"\n".join(rows), err, identity, targets
 
 
-@pytest.mark.parametrize("controller", [vd.V6, vd.V7])
+@pytest.mark.parametrize("controller", [vd.V6, vd.V7, vd.V8])
 def test_vehicle_identity_and_no_trigger(synthetic, controller):
     out, err, identity, targets = synthetic
     with pytest.raises(ValueError, match="expected V6 or V7"):

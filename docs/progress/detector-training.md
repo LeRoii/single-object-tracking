@@ -1,5 +1,13 @@
 # Detector 训练任务进度
 
+## 2026-12-20T13:03:29+08:00 · Road3 V8 车辆预测与七段历史对照
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `0fc3386c6c775c6aa373378b7e00354684a06a2f`。提交由 `git log -1 --format=%H -S 'Road3 V8 车辆预测与七段历史对照' -- docs/progress/detector-training.md` 取得。见[实测范围、阻塞及复现命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v8.md)与[145 项输入输出 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v8.sha256)。
+
+- 三个实验开关默认关闭，未改模型、阈值和默认交付配置。主机 Debug CTest 34/34、pytest 342/342，十车 d1/d2 V7 决策哈希复现。`road3.vehicle_replay`、`vehicle_comparison`、`vehicle_device_eval`、`vehicle_seq_eval`、`vehicle_device_review` 复算通过。
+- `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v8` 的 `payload/track` 为 `4a5bd13feb8586831a7dcc357edd8eb92e98d8464a51bffceeeacac83d33127d`。同机 18 组共 37974 帧，校验 36 个日志。两轮 V8 可见匹配比 V7 多 14/13，弱档首帧改善。预测内部最大跳动下降，但切换变差且 003 第 217 帧全遮误接受两次。两版均出现 seq1 短时丢失、seq2 过大框误接受和 seq3、7 串车。seq4–6 未见新增失车。历史不是人工真值。
+- Handoff 仅记录独立文件实验。下一步验证异常尺度阻断、外观渐进过渡和贴边判定。未交接生产，不修改公共契约、不合并，不作为开发板或真实吊舱人工验收。
+
 ## 2026-12-20T12:17:20+08:00 · Road3 V7 车辆遮挡接管与弱候选模板保护
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `c37225e6c32d008328df088360ef5e29dc85173b`。结果提交可用 `git log -1 --format=%H -S 'Road3 V7 车辆遮挡接管与弱候选模板保护' -- docs/progress/detector-training.md` 取得。见[实测、对照、命令与限制](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v7.md)及[输入输出绝对路径与 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v7.sha256)。

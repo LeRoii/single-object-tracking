@@ -3156,6 +3156,34 @@ BBox LongTermController::stabilize_accepted_center(
   return stabilized;
 }
 
+// After an occlusion both the weak detector and the tracker can include
+// background behind the moving vehicle. Preserve their measured leading
+// edge only when both agree and growth is limited to the direction of
+// travel. A uniform scale change or stale direction is not such evidence.
+static bool trim_weak_recovery_trail(BBox& box, const BBox& support,
+                                     const SearchPlan& plan) {
+  const auto& prior = plan.motion_predicted_bbox;
+  const bool vertical = std::fabs(plan.motion_velocity_y) > std::fabs(plan.motion_velocity_x);
+  const float speed = vertical ? plan.motion_velocity_y : plan.motion_velocity_x;
+  float& size = vertical ? box.height : box.width;
+  float& origin = vertical ? box.y : box.x;
+  const float length = vertical ? prior.height : prior.width;
+  const float breadth = vertical ? prior.width : prior.height;
+  const float cross = vertical ? box.width : box.height;
+  const float supported = vertical ? support.height : support.width;
+  const float leading_edge = (vertical ? support.y : support.x) +
+                             (speed > 0 ? supported : 0.F);
+  if (std::fabs(speed) < .25F * length ||
+      size < 1.30F * length || size > 1.80F * length ||
+      cross < .80F * breadth || cross > 1.20F * breadth ||
+      supported < 1.15F * length ||
+      std::fabs(leading_edge - (origin + (speed > 0 ? size : 0.F))) > .25F * length)
+    return false;
+  if (speed > 0) origin += size - length;
+  size = length;
+  return true;
+}
+
 void LongTermController::defer_recovery_acceptance(
     const SearchPlan& plan, const EvaluatedObservation& selected,
     ControllerOutput& output) {
@@ -3191,9 +3219,9 @@ void LongTermController::defer_recovery_acceptance(
   if (config_.detector_target_mode == DetectorTargetMode::kFullObject &&
       output.recovery_candidate_key) {
     const auto* candidate = recovery_candidates_.find(*output.recovery_candidate_key);
-    recovery->weak_vehicle = config_.road3_vehicle_weak_template_guard &&
-        config_.staged_vehicle(target_class_.target_class_id) && candidate &&
+    const bool weak_vehicle = config_.staged_vehicle(target_class_.target_class_id) && candidate &&
         candidate->has_detector_supported_hit() && candidate->supported_detector_tier == 1;
+    recovery->weak_vehicle = config_.road3_vehicle_weak_template_guard && weak_vehicle;
     std::optional<BBox> center_reference;
     bool verified_support_reference = false;
     if (target_class_.status != TargetClassStatus::kUnknown && candidate &&
@@ -3228,6 +3256,17 @@ void LongTermController::defer_recovery_acceptance(
                           0.5F * (tracker_cy + detector_cy), bbox, frame_size_);
       output.recovery_detector_center_fused = true;
       output.recovery_supported_center_fused = verified_support_reference;
+    }
+    if (config_.road3_vehicle_weak_recovery_refine && weak_vehicle &&
+        verified_support_reference && plan.motion_prediction_confident &&
+        plan.motion_velocity_age_ms >= 0 &&
+        plan.motion_velocity_age_ms <= config_.motion_search_confidence_ms &&
+        !plan.camera_motion_applied && !plan.detector_same_class_ambiguous &&
+        !selected.observation.edge_clip && !touches_image_boundary(plan.motion_predicted_bbox, frame_size_) &&
+        bbox.height == selected.observation.bbox.height &&
+        trim_weak_recovery_trail(bbox, *center_reference, plan)) {
+      output.selected_observation_bbox = selected.observation.bbox;
+      output.weak_recovery_trail_trimmed = true;
     }
   }
   recovery->bbox = bbox;
@@ -4114,10 +4153,31 @@ ControllerOutput LongTermController::finish_frame(
   } else {
     vehicle_extent_ = {};
   }
+  // Border clipping alone is normal. After a sustained motion freeze, a
+  // flattened, widening response at that same border can follow background
+  // even after the target leaves. Do not reanchor or keep steering by it.
+  const bool border_fragment = [&] {
+    if (!config_.road3_vehicle_fragment_entry_guard || !config_.road3_vehicle_high_score_guard ||
+        !config_.road3_vehicle_occlusion_guard || !config_.staged_vehicle(target_class_.target_class_id) ||
+        !ordinary_recent || !recent || !recent->observation.decoded_bbox ||
+        plan.visual_occlusion_search || recent_probation_ || recovery_probation_ ||
+        !motion_freeze_since_ms_ || !motion_frozen_response_reference_ ||
+        plan.timestamp_ms - *motion_freeze_since_ms_ < config_.uncertain_ms)
+      return false;
+    const auto& b = *recent->observation.decoded_bbox;
+    const auto& p = plan.motion_predicted_bbox;
+    const auto& m = recent->observation.metrics;
+    const bool shared_edge = (b.y <= 1 && p.y <= 1) ||
+        (b.y + b.height >= frame_size_.height - 1 && p.y + p.height >= frame_size_.height - 1);
+    return shared_edge && m.peak_margin < .30F * motion_frozen_response_reference_->peak_margin &&
+        (b.height < .35F * p.height ||
+         (b.height < .60F * p.height && b.width > 1.10F * p.width));
+  }();
   const auto shrink_reanchor_bbox = plan.detector_pair_shrink_reanchor_bbox
       ? plan.detector_pair_shrink_reanchor_bbox
       : plan.visual_pair_shrink_reanchor_bbox;
-  if (ordinary_recent && !high_score_fragment && plan.tracking_phase == TrackingPhase::kSuspected &&
+  if (ordinary_recent && !high_score_fragment && !border_fragment &&
+      plan.tracking_phase == TrackingPhase::kSuspected &&
       shrink_reanchor_bbox && recent && safe &&
       target_class_.status != TargetClassStatus::kUnknown &&
       !recent_probation_ && !recovery_probation_ &&
@@ -4567,6 +4627,10 @@ ControllerOutput LongTermController::finish_frame(
       disposition = RecentDisposition::kDirect;
       detector_paired_safe_reanchor = true;
     }
+    if (border_fragment && disposition != RecentDisposition::kSearch) {
+      output.motion_gate_reason = "VEHICLE_BORDER_FRAGMENT";
+      disposition = RecentDisposition::kSearch;
+    }
     // Occlusion can leave a high score on the visible fragment. Once both
     // extent and peak separation collapse, a second template viewing the
     // same fragment must not reanchor the track. Never downgrade a search.
@@ -4584,9 +4648,21 @@ ControllerOutput LongTermController::finish_frame(
       // The joint failure also counts when appearance alone would not start
       // the timer. A detector guard clearing suspicion cannot restart it.
       if (!unaccepted_since_ms_) unaccepted_since_ms_ = plan.timestamp_ms;
-      if (plan.timestamp_ms - *unaccepted_since_ms_ >= config_.uncertain_ms) {
+      // A late high score may arrive as an occluder clears. If the tracker
+      // was going to keep probing locally anyway, veto the observation but
+      // allow one more probe before escalating. Never grant a direct accept
+      // or postpone a search already required by independent evidence.
+      const bool expired = plan.timestamp_ms - *unaccepted_since_ms_ >= config_.uncertain_ms;
+      const bool probe_once = config_.road3_vehicle_fragment_entry_guard &&
+          high_score_fragment && expired && !vehicle_extent_.deferred_search &&
+          disposition == RecentDisposition::kTentative &&
+          plan.tracking_phase == TrackingPhase::kSuspected &&
+          trusted_control_live(plan.timestamp_ms) && plan.motion_velocity_age_ms >= 0 &&
+          plan.motion_velocity_age_ms <= config_.motion_search_confidence_ms;
+      if (expired && !probe_once) {
         disposition = RecentDisposition::kSearch;
       } else {
+        vehicle_extent_.deferred_search |= probe_once;
         if (!response_degraded_since_ms_) response_degraded_since_ms_ = plan.timestamp_ms;
         if (!suspected_since_ms_) suspected_since_ms_ = plan.timestamp_ms;
         response_clean_since_ms_.reset();
@@ -4595,6 +4671,7 @@ ControllerOutput LongTermController::finish_frame(
         return output;
       }
     }
+    if (disposition == RecentDisposition::kDirect) vehicle_extent_.deferred_search = false;
     if (disposition == RecentDisposition::kTentative) {
       const bool paired_extent_verified =
           config_.suspected_tracklet_hold_enabled && recent && safe &&

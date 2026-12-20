@@ -1,4 +1,4 @@
-"""Verify one paced RK3588 V6 or V7 vehicle replay with per-frame diagnostics."""
+"""Verify one paced RK3588 vehicle replay with per-frame diagnostics."""
 import argparse
 from collections import Counter
 import hashlib
@@ -12,7 +12,8 @@ from .io_utils import digest, dump
 
 V6 = "2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399"
 V7 = "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d"
-PROFILES = {V6: "v6", V7: "v7"}
+V8 = "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6"
+PROFILES = {V6: "v6", V7: "v7", V8: "v8"}
 REASONS = ("motion_gate_reason", "state_change_reason", "recovery_reason",
            "template_action", "template_transition_result", "template_transition_reason",
            "selected_template")
@@ -99,7 +100,7 @@ def diagnostics(stdout, episodes, targets, report):
 
 def score(stdout, stderr, identity, controller, targets):
     if controller not in PROFILES or identity["manifest"] != ev.STAGED:
-        raise ValueError("expected V6 or V7 with the original staged detector")
+        raise ValueError("expected V6 or V7 or V8 with the original staged detector")
     episodes, meta = ev.parse(stdout, stderr, identity, targets, controller_sha256=controller)
     report = ev.evaluate(episodes, targets)
     if report["flag_inconsistencies"]:

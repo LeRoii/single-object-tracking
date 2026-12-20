@@ -126,6 +126,7 @@ struct RuntimeFrameResult {
   bool detector_size_output_retained = false;
   bool detector_center_output_applied = false;
   bool search_output_smoothed = false;
+  bool vehicle_coast_retained = false;
   bool recovery_state_restored = false;
   bool recovery_rollback_camera_applied = false;
   bool camera_history_clipped = false;

@@ -302,6 +302,7 @@ struct ControllerOutput {
   std::size_t recovery_confirmation_hits = 0;
   bool recovery_detector_center_fused = false;
   bool recovery_supported_center_fused = false;
+  bool weak_recovery_trail_trimmed = false;
   bool recovery_conflict = false;
   std::vector<DetectorCandidateDiagnostic> detector_candidate_diagnostics;
   TargetClassState target_class{};
@@ -530,6 +531,7 @@ class LongTermController {
     std::array<BBox, 3> previous{};
     std::size_t count = 0;
     bool last_peak_drop = false;
+    bool deferred_search = false;
   };
   bool vehicle_fragment(const SearchPlan& plan, const TrackerObservation& recent,
                         const ResponseReference& reference);

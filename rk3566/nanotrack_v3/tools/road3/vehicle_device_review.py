@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline V6/V7 side-by-side viewer. Reads only recorded crops and replay logs."""
+"""Offline V6/V7 or V7/V8 viewer. Reads only recorded crops and replay logs."""
 import argparse
 from base64 import b64encode
 from collections import Counter
@@ -18,10 +18,20 @@ CLIPS = (
     (8, 237, 270, 257, "片尾重捕"),
     (10, 145, 193, 168, "遮挡末端"),
 )
-TAGS = ("a6", "a7", "b7", "b6")
+V8_CLIPS = (
+    (2, 208, 236, 226, "运动预测连续性"),
+    (3, 136, 159, 146, "弱候选与回滚"),
+    (3, 205, 246, 217, "高分残片"),
+    (4, 130, 157, 138, "搜索与预测保留"),
+    (4, 232, 248, 241, "出画边界"),
+    (6, 207, 230, 214, "弱候选首帧修正"),
+    (8, 237, 270, 249, "接管转搜索"),
+    (10, 145, 193, 168, "遮挡末端"),
+)
 PROFILE = {
     "6": "2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399",
     "7": "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d",
+    "8": "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6",
 }
 EXPECTED = dict(
     video="eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d",
@@ -53,7 +63,7 @@ def fields(line):
     return obj
 
 
-def read_log(path, binary, tag):
+def read_log(path, binary, tag, *, v8=False):
     raw = path.read_bytes()
     headers, ends, frames, diagnostics = [], [], {}, {}
     for line in raw.decode(errors="replace").splitlines():
@@ -82,6 +92,15 @@ def read_log(path, binary, tag):
                 or (frame["source"] == "NONE") != (frame["control"] == "0")
                 or "template_transaction" not in d):
             raise ValueError(f"bad flags or diagnostic version: {tag} {i}")
+        if v8:
+            if (any(d.get(k) not in ("0", "1") for k in ("coast_retained", "trail_trimmed")) or
+                    any("control_"+axis not in d for axis in "xywh") or
+                    (d["coast_retained"] == "1" and frame["source"] != "MOTION_SEARCH") or
+                    (d["trail_trimmed"] == "1" and frame["reacquired"] != "1")):
+                raise ValueError(f"invalid continuity or trim diagnostic: {tag} {i}")
+            control = vector(d, ("control_x", "control_y", "control_w", "control_h"))
+            if frame["control"] == "1" and min(control[2:]) <= 0:
+                raise ValueError(f"invalid control extent: {tag} {i}")
     return (frames, diagnostics), sha(raw)
 
 
@@ -92,9 +111,9 @@ def vector(row, keys):
     return values
 
 
-def observation(log, i):
+def observation(log, i, *, v8=False):
     frame, d = log[0][i], log[1][i]
-    return dict(
+    result = dict(
         box=vector(frame, ("x", "y", "w", "h")),
         pred=vector(d, ("prediction_x", "prediction_y", "prediction_w", "prediction_h")),
         accepted=frame["accepted"] == "1", reacquired=frame["reacquired"] == "1",
@@ -106,9 +125,14 @@ def observation(log, i):
         head=d["selected_template"], reused=d["safe_reused_recent"] == "1",
         score=d.get("recent_score"), margin=d.get("recent_peak_margin"),
         width=d.get("recent_width"), height=d.get("recent_height"))
+    if v8:
+        result.update(control=vector(d, ("control_x", "control_y", "control_w", "control_h"))
+                      if frame["control"] == "1" else None,
+                      retained=d["coast_retained"] == "1", trimmed=d["trail_trimmed"] == "1")
+    return result
 
 
-def generate(run):
+def generate(run, *, v8=False):
     """Use reports previously verified by vehicle_device_eval for the same logs."""
     src = run.parent/"vehicle-v1"
     manifest = json.loads(checked(src/"identity.json", CAR_SHA))
@@ -120,9 +144,10 @@ def generate(run):
         items[file] = {r["id"]: r for r in map(json.loads, data.splitlines())}
     hashes = {"vehicle-v1/identity.json": CAR_SHA, "payload/track": sha((run/"payload/track").read_bytes())}
     logs = {}
-    for tag in TAGS:
+    left, right = (7, 8) if v8 else (6, 7)
+    for tag in (f"a{left}", f"a{right}", f"b{right}", f"b{left}"):
         key = "logs/"+tag+".stdout"
-        logs[tag], hashes[key] = read_log(run/key, hashes["payload/track"], tag)
+        logs[tag], hashes[key] = read_log(run/key, hashes["payload/track"], tag, v8=v8)
         report = json.loads((run/(tag+".json")).read_text())
         if (report["stdout_sha256"] != hashes[key] or report["profile"] != "v"+tag[-1]
                 or report["vehicle_identity_sha256"] != CAR_SHA
@@ -131,7 +156,7 @@ def generate(run):
     clips = []
     counts = Counter()
     pictures = {}
-    for number, first, last, entry, title in CLIPS:
+    for number, first, last, entry, title in (V8_CLIPS if v8 else CLIPS):
         name = f"car_{number:03d}"
         frames = []
         for f in range(first, last+1):
@@ -149,18 +174,46 @@ def generate(run):
             counts[r["state"]] += 1
             frames.append(dict(id=key, f=f, origin=r["roi"][:2], truth=r["truth"], state=r["state"],
                                partial=r["partial_center"],
-                               runs={tag: observation(log, (number-1)*271+f+1) for tag, log in logs.items()}))
+                               runs={tag: observation(log, (number-1)*271+f+1, v8=v8)
+                                     for tag, log in logs.items()}))
         clips.append(dict(name=name, entry=entry, title=title, frames=frames))
     payload = dict(clips=clips, hashes=hashes, pictures=pictures)
     data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
-    doc = PAGE.replace("@@DATA@@", data).encode("utf-8")
+    doc = render_page(v8, left, right).replace("@@DATA@@", data).encode("utf-8")
     print("recheck", len(pictures), dict(counts), len(doc), sha(doc))
     return doc
+
+
+def render_page(v8, left, right):
+    """Keep the original V6/V7 page reproducible byte for byte."""
+    tokens = {
+        "LEFT": str(left), "RIGHT": str(right),
+        "TITLE": f"V{left} / V{right} · ",
+        "CONTROL": '<label><input id="showcontrol" type="checkbox">'
+                   '<span style="color:#ff94af"><i style="border-style:dashed"></i>控制框</span></label>',
+        "INFO": "控制框仅在算法授权时显示。保留运动轨迹指跟踪框继续沿用运动搜索结果。"
+                "弱档裁剪指首次重捕时收短运动方向上的拖尾。两者均按逐帧记录显示。",
+        "SHORTCUTS": "A / B 切换轮次，",
+        "PLOT": 'if($("showcontrol").checked&&r.control)svg+=boxSvg(r.control,f.origin,"#ff94af","2 4",3);',
+        "MARKS": ',r.retained?"保留运动轨迹":"",r.trimmed?"弱档裁剪":""',
+        "JUMPS": ('if(rr.some(x=>x.trimmed))label="弱档裁剪";'
+                  'else if(prev&&rr.some((x,n)=>x.retained&&!prev.runs[$("round").value+('
+                  + str(left) + '+n)].retained))label="保留运动轨迹";'),
+        "TOGGLE": ',"showcontrol"',
+        "KEYS": ('if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.target.matches("input")&&'
+                 '(e.code==="KeyA"||e.code==="KeyB")){e.preventDefault();'
+                 '$("round").value=e.code==="KeyA"?"a":"b";$("round").onchange();return;}\n '),
+    }
+    result = PAGE
+    for name, value in tokens.items():
+        result = result.replace("@@"+name+"@@", value if v8 or name in ("LEFT", "RIGHT") else "")
+    return result
+
 
 PAGE = r'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
-<title>RK3588 · 车辆遮挡与重捕对照</title>
+<title>RK3588 · @@TITLE@@车辆遮挡与重捕对照</title>
 <style>
 :root{color-scheme:dark;--ink:#eff4fa;--bg:#101720;--card:#16222f;--muted:#9daec3;--line:#304255;--a:#68d4ff;--b:#ffbf6b;--ok:#71efb7;--fail:#ff909b}
 *{box-sizing:border-box}body{margin:0;font:14px/1.55 system-ui,"Microsoft Yahei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums;background:var(--bg);color:var(--ink)}
@@ -190,7 +243,7 @@ footer{margin-top:12px;line-height:1.7;color:var(--muted);font-size:12px}#notice
 @media(max-width:620px){.grid{grid-template-columns:1fr}article{max-width:100%}.view{max-width:416px}.tools input,.tools select,.tools button{padding:6px 8px}.legend label{font-size:12px}}
 </style></head>
 <body><main>
-<header><div><h1>车辆遮挡与重捕对照</h1><p class="muted">RK3588 · 真实视频裁片 · 同一目标、同一帧并排查看</p></div>
+<header><div><h1>@@TITLE@@车辆遮挡与重捕对照</h1><p class="muted">RK3588 · 真实视频裁片 · 同一目标、同一帧并排查看</p></div>
 <div><p id="notice"></p><span id="sample" class="muted"></span></div></header>
 <section class="toolbar" aria-label="查看回放">
 <div class="tools"><select id="car" aria-label="选择车辆"></select><select id="round" aria-label="选择测试轮次"><option value="a">A 轮</option><option value="b">B 轮</option></select>
@@ -200,7 +253,7 @@ footer{margin-top:12px;line-height:1.7;color:var(--muted);font-size:12px}#notice
 <div class="slider"><small id="start"></small><div class="ribbon"><input id="seek" aria-label="定位回放帧" type="range"><div id="states"></div></div><small id="end"></small></div>
 <div id="jumps"></div></section>
 <div class="legend"><label><input id="showtruth" type="checkbox" checked><span style="color:#6dffb7"><i style="border-style:dashed"></i>真值框 / 部分可见中心</span></label>
-<label><input id="showbox" type="checkbox" checked>跟踪输出 <b style="color:var(--a)">V6</b> / <b style="color:var(--b)">V7</b></label>
+<label><input id="showbox" type="checkbox" checked>跟踪输出 <b style="color:var(--a)">V@@LEFT@@</b> / <b style="color:var(--b)">V@@RIGHT@@</b></label>@@CONTROL@@
 <label><input id="showpred" type="checkbox"><span style="color:#f1a0ff"><i style="border-style:dotted"></i>独立运动预测</span></label>
 <span id="roi" class="muted"></span></div>
 <div class="grid" id="views"></div>
@@ -208,8 +261,8 @@ footer{margin-top:12px;line-height:1.7;color:var(--muted);font-size:12px}#notice
 <details><summary>评分口径与数据来源</summary>
 <p>每车首帧为 0。横轴色带表示人工标注，绿色可见、黄色部分遮挡、红色完全遮挡、灰色出画。两列使用同一 416 × 416 原图裁片，来自上个有效真值中心附近。实际检测窗口可能不同。框以原图坐标投影，超出裁片会截断。</p>
 <p>实线为跟踪输出，即使未接受也会显示。可见帧同时满足观测有效、已接受和 IoU ≥ 0.45 才计为正确。部分遮挡只标注可见中心，缺少标注时不画点。完全遮挡和出画不计算 IoU，估计位置只作参考。遮挡期间的预测控制不代表已经找回。</p>
-<p>控制记录是算法输出标志。视频文件按 30 Hz 离线回放，不含实际伺服响应。A 轮先 V6 后 V7，B 轮先 V7 后 V6。分数和峰差来自 Recent 跟踪响应。网页只提供选定帧，不替代全程评分。</p><pre id="hashes"></pre></details>
-<footer>← / → 切换帧，空格播放或暂停。帧号与回放日志一致。显示刷新速度受浏览器性能影响。</footer>
+<p>控制记录是算法输出标志。视频文件按 30 Hz 离线回放，不含实际伺服响应。A 轮先 V@@LEFT@@ 后 V@@RIGHT@@，B 轮先 V@@RIGHT@@ 后 V@@LEFT@@。@@INFO@@分数和峰差来自 Recent 跟踪响应。网页只提供选定帧，不替代全程评分。</p><pre id="hashes"></pre></details>
+<footer>@@SHORTCUTS@@← / → 切换帧，空格播放或暂停。帧号与回放日志一致。显示刷新速度受浏览器性能影响。</footer>
 </main><script id="data" type="application/json">@@DATA@@</script>
 <script>
 "use strict";
@@ -249,10 +302,10 @@ function iou(b,t){
  return intersection/(w*h+(r-l)*(d-u)-intersection);
 }
 function panel(f,v){
- const r=f.runs[$("round").value+v], shade=v===6?"#68d4ff":"#ffbf6b";
+ const r=f.runs[$("round").value+v], shade=v===@@LEFT@@?"#68d4ff":"#ffbf6b";
  let svg="",metric="不计 IoU",status=r.accepted?"已接受":r.present?"观测未接受":"无有效观测",style="";
  if($("showpred").checked)svg+=boxSvg(r.pred,f.origin,"#f1a0ff","2 4",2);
- if($("showbox").checked)svg+=boxSvg(r.box,f.origin,shade);
+ if($("showbox").checked)svg+=boxSvg(r.box,f.origin,shade);@@PLOT@@
  if(f.truth){
   const overlap=iou(r.box,f.truth);
   metric="IoU "+overlap.toFixed(3);
@@ -271,9 +324,9 @@ function panel(f,v){
  const reasons=[r.change,r.gate,r.recovery].filter(k=>k!=="NONE"&&k!=="VEHICLE_PREDICTION_TAKEOVER");
  const action=r.action==="NONE"?"本帧无变更":text(r.action)+" · "+text(r.status)+(Number(r.slot)>0?" #"+r.slot:"");
  const score=r.score===undefined||r.score===null?"无响应":Number(r.score).toFixed(6)+" / "+Number(r.margin).toFixed(3);
- $("head"+v).innerHTML='<h2>V'+v+(v===6?'　基线':'　候选')+'</h2><span class="pill '+style+'">'+status+'</span><strong>'+metric+'</strong>';
+ $("head"+v).innerHTML='<h2>V'+v+(v===@@LEFT@@?'　基线':'　候选')+'</h2><span class="pill '+style+'">'+status+'</span><strong>'+metric+'</strong>';
  $("svg"+v).innerHTML=svg;
- const marks=[text(r.phase),r.reacquired?"内部重捕":"",active?"预测接管":""].filter(Boolean);
+ const marks=[text(r.phase),r.reacquired?"内部重捕":"",active?"预测接管":""@@MARKS@@].filter(Boolean);
  const rows=[
  ["控制来源",r.source==="NONE"?"无有效控制":text(r.source)],["核验来源",(r.hyp==="DETECTOR"?"检测候选":r.hyp==="MOTION"?"运动区域":"无")+(r.tier!=="none"?" · "+text(r.tier):"")],
  ["选用模板",text(r.head)+(r.reused?" · 安全模板复用近期响应":"")],["模板操作",action],["分数 / 峰差",score],
@@ -286,7 +339,7 @@ function sync(){
  const f=clip.frames[pos];
  if(loaded!==f.id){
    const uri="data:image/png;base64,"+data.pictures[f.id];
-   for(const v of [6,7]){$("img"+v).src=uri;$("img"+v).alt=f.id+" 原图";}
+   for(const v of [@@LEFT@@,@@RIGHT@@]){$("img"+v).src=uri;$("img"+v).alt=f.id+" 原图";}
    loaded=f.id;
  }
  $("frame").value=f.f;$("seek").value=f.f;$("truth").textContent=truthNames[f.state];$("truth").style.color=color[f.state];
@@ -294,7 +347,7 @@ function sync(){
  $("prev").disabled=!pos;$("next").disabled=pos===clip.frames.length-1;
  $("states").querySelectorAll("button").forEach((b,i)=>b.classList.toggle("active",i===pos));
  $("jumps").querySelectorAll("button").forEach(b=>b.classList.toggle("active",+b.dataset.i===pos));
- for(const v of [6,7])panel(f,v);
+ for(const v of [@@LEFT@@,@@RIGHT@@])panel(f,v);
 }
 function jump(i){stop();pos=Math.max(0,Math.min(clip.frames.length-1,Math.round(i)));sync()}
 function choose(){
@@ -306,9 +359,9 @@ function choose(){
  const make=(i,label)=>{const b=document.createElement("button");b.textContent=label;b.dataset.i=i;b.onclick=()=>jump(i);return b};
  clip.frames.forEach((f,i)=>{
    const mark=make(i,"");mark.style.background=color[f.state];mark.title=f.f+" · "+truthNames[f.state];mark.setAttribute("aria-label",mark.title);$("states").append(mark);
-   const prev=clip.frames[i-1],rr=[6,7].map(v=>f.runs[$("round").value+v]);
+   const prev=clip.frames[i-1],rr=[@@LEFT@@,@@RIGHT@@].map(v=>f.runs[$("round").value+v]);
    let label=!prev||prev.state!==f.state?truthNames[f.state]:rr.some(x=>x.reacquired)?"重捕":rr.some(x=>x.action!=="NONE")?"模板":f.f===clip.entry?"关注":"";
-   if(!label&&rr.some((x,n)=>x.change==="VEHICLE_PREDICTION_TAKEOVER"&&prev.runs[$("round").value+(6+n)].change!==x.change))label="接管";
+   if(!label&&rr.some((x,n)=>x.change==="VEHICLE_PREDICTION_TAKEOVER"&&prev.runs[$("round").value+(@@LEFT@@+n)].change!==x.change))label="接管";@@JUMPS@@
    if(label)$("jumps").append(make(i,f.f+" "+label));
  });
 }
@@ -317,9 +370,9 @@ function start(){
  $("play").textContent="暂停";
  timer=setInterval(()=>{pos++;sync();if(pos===clip.frames.length-1)stop()},1000/Number($("speed").value));
 }
-for(const v of [6,7]){
+for(const v of [@@LEFT@@,@@RIGHT@@]){
  const card=document.createElement("article");
- card.innerHTML='<div class="tagline" id="head'+v+'" style="color:var(--'+(v===6?"a":"b")+')"></div><div class="art"><div class="view"><img id="img'+v+'" alt=""><svg id="svg'+v+'" viewBox="0 0 416 416" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg></div></div><div class="body" id="body'+v+'"></div>';
+ card.innerHTML='<div class="tagline" id="head'+v+'" style="color:var(--'+(v===@@LEFT@@?"a":"b")+')"></div><div class="art"><div class="view"><img id="img'+v+'" alt=""><svg id="svg'+v+'" viewBox="0 0 416 416" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg></div></div><div class="body" id="body'+v+'"></div>';
  $("views").append(card);
  const pre=document.createElement("pre");pre.id="dbg"+v;$("debug").append(pre);
 }
@@ -335,9 +388,9 @@ $("frame").onkeydown=e=>{if(e.code==="Enter")e.target.blur()};
 $("seek").oninput=e=>jump(+e.target.value-clip.frames[0].f);
 $("play").onclick=()=>timer?stop():start();
 $("speed").onchange=()=>{if(timer){stop();start()}};
-for(const id of ["showtruth","showbox","showpred"])$(id).onchange=sync;
+for(const id of ["showtruth","showbox","showpred"@@TOGGLE@@])$(id).onchange=sync;
 document.addEventListener("keydown",e=>{
- if(e.altKey||e.ctrlKey||e.metaKey||e.target.matches("input,select"))return;
+ @@KEYS@@if(e.altKey||e.ctrlKey||e.metaKey||e.target.matches("input,select"))return;
  if(e.code==="ArrowRight"||e.code==="ArrowLeft"){e.preventDefault();jump(pos+(e.code==="ArrowLeft"?-1:1))}
  if(e.code==="Space"&&!e.target.matches("button,summary")){e.preventDefault();$("play").click()}
 });
@@ -347,10 +400,11 @@ $("car").onchange();
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--v8", action="store_true", help="Compare V7 and V8 using a7, a8, b8 and b7")
     parser.add_argument("--check-only", action="store_true", help="Compare against existing vehicle-review.html")
     parser.add_argument("--run", type=Path, required=True, help="Verified four-run directory next to vehicle-v1")
     args = parser.parse_args()
-    raw = generate(args.run)
+    raw = generate(args.run, v8=args.v8)
     out = args.run/"vehicle-review.html"
     if args.check_only:
         if out.read_bytes() != raw:

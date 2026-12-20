@@ -344,7 +344,10 @@ int main() {
                             "road3_vehicle_occlusion_guard=true",
                             "road3_vehicle_motion_takeover=true",
                             "road3_vehicle_high_score_guard=true",
-                            "road3_vehicle_weak_template_guard=true"}) {
+                            "road3_vehicle_weak_template_guard=true",
+                            "road3_vehicle_coast_continuity=true",
+                            "road3_vehicle_weak_recovery_refine=true",
+                            "road3_vehicle_fragment_entry_guard=true"}) {
     write_file(config_path, std::string(entry) + "\n");
     const auto enabled = load_controller_config(config_path);
     expect_true(controller_config_identity(enabled) != controller_config_identity(current_texture_config),

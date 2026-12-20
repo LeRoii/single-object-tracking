@@ -490,6 +490,9 @@ void LongTermRuntime::publish_vehicle_prediction(RuntimeFrameResult& result, Fra
   if (!(box.x > 0 && box.y > 0 && box.width > 0 && box.height > 0 &&
         box.x + box.width < size.width && box.y + box.height < size.height)) return;
   out.tracking_bbox = out.control_bbox = out.display_bbox = out.bbox = box;
+  // Keep the public smoothing history on the coast. previous_output_phase_
+  // must still record SUSPECTED for the controller and detector arbitration.
+  if (cfg.road3_vehicle_coast_continuity) last_published_output_bbox_ = box;
   out.tracking_phase = TrackingPhase::kSearching;
   out.observation_present = false;
   out.selected_observation_bbox.reset();
@@ -2900,8 +2903,28 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.output.accepted_observation_path == AcceptedObservationPath::kDirect &&
       result.output.selected_template == TemplateKind::kRecent &&
       recent != result.observations.end() && !recent->edge_clip;
-  if (controller_.config().guarded_visual_tracking_enabled)
+  if (size_config.guarded_visual_tracking_enabled) {
+    const auto tracking = result.output.tracking_bbox;
+    const auto display = result.output.display_bbox;
+    const auto source = result.adaptive_display.source;
     tracker_.finish_visual_tracking(image, result);
+    // LocalSearch can temporarily move the public boxes to an appearance
+    // match, then snap back to the coast on the next miss. Keep its evidence
+    // but publish the existing motion path while it is trusted. An edge
+    // projection has a different source and retains its visible extent.
+    auto& out = result.output;
+    if (size_config.road3_vehicle_coast_continuity &&
+        size_config.staged_vehicle(result.target_class.target_class_id) &&
+        result.adaptive_display.source == DisplayBoxSource::kSearchAppearance &&
+        out.tracking_phase == TrackingPhase::kSearching && !out.accepted &&
+        out.control_source == ControlSource::kMotionSearch && out.control_valid &&
+        out.motion_prediction_confident && out.motion_control_authorized) {
+      out.tracking_bbox = tracking;
+      out.display_bbox = out.bbox = display;
+      result.adaptive_display.source = source;
+      result.vehicle_coast_retained = true;
+    }
+  }
   publish_vehicle_prediction(result, FrameSize{image.width, image.height});
   if (calibrate_output) {
     result.output.tracking_bbox = calibrated_vehicle_box(

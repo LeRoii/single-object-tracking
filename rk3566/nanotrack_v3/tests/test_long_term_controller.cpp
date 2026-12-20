@@ -2015,6 +2015,56 @@ void test_road3_recovery_verifies_weak_fallback() {
               "two consistent tracker frames can confirm the original weak proposal");
 }
 
+void test_road3_weak_recovery_refinement() {
+  using namespace nanotrack;
+  enum class Case { Forward, Reverse, Sideways, Strong, Disabled, Slow, Stale, Zoom, Camera };
+  for (const auto variant : {Case::Forward, Case::Reverse, Case::Sideways, Case::Strong,
+                             Case::Disabled, Case::Slow, Case::Stale, Case::Zoom, Case::Camera}) {
+    ControllerConfig cfg;
+    cfg.detector_target_mode = DetectorTargetMode::kFullObject;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    cfg.road3_vehicle_weak_recovery_refine = variant != Case::Disabled;
+    cfg.motion_search_enabled = true;
+    cfg.recovery_requires_detector_support = true;
+    const bool horizontal = variant == Case::Sideways;
+    const BBox prior{100, 100, 40, 40};
+    const BBox measured = variant == Case::Zoom ? BBox{94, 94, 52, 52} :
+                          horizontal ? BBox{90, 100, 60, 40} : BBox{100, 90, 40, 60};
+    ResolvedControllerFixture c(cfg);
+    c.initialize(prior, 0, 0, {400, 300}, make_fixed_target_class(2, true));
+    reject_frame(c, 1, 40);
+    auto plan = c.begin_frame(2, 80, true);
+    DetectorBatch batch{2, 80, {{measured, variant == Case::Strong ? .7F : .45F, 2}}};
+    if (plan.detector_request) batch.generation = plan.detector_request->generation;
+    expect_true(!c.finish_frame(plan, {}, batch).accepted, "a weak extent cannot bypass verification");
+    for (int i = 3; i <= 4; ++i) {
+      plan = c.begin_frame(i, 40 * i, false);
+      plan.motion_predicted_bbox = prior;
+      plan.motion_prediction_confident = true;
+      plan.motion_velocity_age_ms = variant == Case::Stale ? cfg.motion_search_confidence_ms + 1 : 80;
+      plan.motion_velocity_x = horizontal ? 20.F : 0.F;
+      plan.motion_velocity_y = horizontal ? 0.F : variant == Case::Reverse ? -20.F :
+                               variant == Case::Slow ? 1.F : 20.F;
+      plan.camera_motion_applied = variant == Case::Camera;
+      const auto out = c.finish_frame(plan, reliable_pair(plan, measured, i), std::nullopt);
+      expect_true(out.reacquired == (i == 4) && out.accepted == (i == 4),
+                  "refinement keeps the recovery confirmation window");
+      if (i == 3) continue;
+      const bool refine = variant == Case::Forward || variant == Case::Reverse || horizontal;
+      const BBox expected = !refine ? measured : horizontal ? BBox{110, 100, 40, 40}
+          : BBox{100, variant == Case::Reverse ? 90.F : 110.F, 40, 40};
+      expect_true(out.weak_recovery_trail_trimmed == refine && out.template_transition &&
+                  bbox_iou(out.template_transition->bbox, expected) > .999F &&
+                  bbox_iou(c.current_bbox(), expected) > .999F &&
+                  bbox_iou(out.control_bbox, expected) > .999F &&
+                  bbox_iou(out.tracking_bbox, expected) > .999F,
+                  "template, motion and published extent share recovery geometry case " +
+                      std::to_string(static_cast<int>(variant)));
+    }
+  }
+}
+
 void test_road3_weak_recovery_trial_offset() {
   using namespace nanotrack;
   const BBox target{100, 100, 40, 40};
@@ -7843,6 +7893,7 @@ int main() {
   test_time_based_motion_search_control();
   test_unified_recovery_candidate_cleanup();
   test_road3_recovery_verifies_weak_fallback();
+  test_road3_weak_recovery_refinement();
   test_road3_weak_recovery_trial_offset();
   test_fresh_detector_anchor_survives_unconfirmed_tracker_offset();
   test_early_detector_validation_is_independent();

@@ -145,6 +145,9 @@ struct ControllerConfig {
   bool road3_vehicle_motion_takeover = false;
   bool road3_vehicle_high_score_guard = false;
   bool road3_vehicle_weak_template_guard = false;
+  bool road3_vehicle_coast_continuity = false;
+  bool road3_vehicle_weak_recovery_refine = false;
+  bool road3_vehicle_fragment_entry_guard = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
   std::int64_t tracking_instance_guide_max_age_ms = 300;

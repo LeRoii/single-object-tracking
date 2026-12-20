@@ -10,16 +10,23 @@ from .io_utils import digest, dump
 
 MANIFEST = "b5aafb057237db6a1cb622882f4af0e2b2e5dffc6bf1bba634051b414a0cbd16"
 MODES = ("base", "two", "scale", "size", "guard", "guard-symmetric", "candidate",
-         "output-only", "output", "motion", "fragment", "weak-template", "v7")
+         "output-only", "output", "motion", "fragment", "weak-template", "v7",
+         "continuity", "refine", "entry", "v8")
 
 V7_OPTIONS = {"motion": b"road3_vehicle_motion_takeover=true\n",
               "fragment": b"road3_vehicle_high_score_guard=true\n",
               "weak-template": b"road3_vehicle_weak_template_guard=true\n"}
+V8_OPTIONS = {"continuity": b"road3_vehicle_coast_continuity=true\n",
+              "refine": b"road3_vehicle_weak_recovery_refine=true\n",
+              "entry": b"road3_vehicle_fragment_entry_guard=true\n"}
 
 
 def profile(base, mode):
     if mode not in MODES or not base.endswith(b"\n"):
         raise ValueError("unknown vehicle experiment or incomplete controller")
+    if mode in V8_OPTIONS or mode == "v8":
+        extra = b"".join(V8_OPTIONS.values()) if mode == "v8" else V8_OPTIONS[mode]
+        return profile(base, "v7") + extra
     if mode in V7_OPTIONS or mode == "v7":
         extra = b"".join(V7_OPTIONS.values()) if mode == "v7" else V7_OPTIONS[mode]
         return profile(base, "output") + extra

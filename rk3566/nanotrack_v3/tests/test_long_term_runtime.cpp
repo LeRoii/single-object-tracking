@@ -30,6 +30,7 @@ class FakeTracker final : public nanotrack::ShortTermTracker {
   bool reuse_safe = false;
   bool guarded_visual = false;
   std::optional<nanotrack::BBox> measured_shape;
+  std::function<void(nanotrack::RuntimeFrameResult&)> on_visual_finish;
   int visual_completions = 0;
   void configure_visual_tracking(const nanotrack::ControllerConfig& config) override {
     guarded_visual = config.guarded_visual_tracking_enabled;
@@ -39,6 +40,7 @@ class FakeTracker final : public nanotrack::ShortTermTracker {
                               nanotrack::RuntimeFrameResult& result) override {
     ++visual_completions;
     if (measured_shape) result.output.tracking_bbox = *measured_shape;
+    if (on_visual_finish) on_visual_finish(result);
   }
   void initialize(const nanotrack::ImageView&,
                   const nanotrack::BBox& bbox) override {
@@ -2564,6 +2566,111 @@ void test_vehicle_prediction_takeover() {
     const auto next = runtime.process_frame(image, id + 1, (id + 1) * 40);
     expect_true(next.plan.tracking_phase == TrackingPhase::kSuspected,
                 "published motion does not advance internal recovery or clear verification");
+  }
+}
+
+void test_vehicle_coast_continuity() {
+  using namespace nanotrack;
+  const BBox seed{40, 30, 20, 20};
+  std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+  const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+  ControllerConfig cfg;
+  cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+  cfg.detector_profile.staged = true;
+  cfg.motion_search_enabled = true;
+  cfg.guarded_visual_tracking_enabled = true;
+  cfg.adaptive_display_enabled = true;
+  cfg.road3_vehicle_occlusion_guard = true;
+  cfg.road3_vehicle_motion_takeover = true;
+  cfg.search_output_smoothing_alpha = .5F;
+  cfg.occlusion_min_reference_samples = 3;
+  cfg.stable_frames_for_update = 50;
+  enum class Case { Normal, Disabled, Rider, Edge };
+  for (const auto test : {Case::Normal, Case::Disabled, Case::Rider, Case::Edge}) {
+    cfg.road3_vehicle_coast_continuity = test != Case::Disabled;
+    FakeTracker tracker;
+    FakeDetector detector;
+    tracker.emit_recent_safe_roles = true;
+    LongTermRuntime runtime(cfg, tracker, detector, {test == Case::Rider ? 1 : 2, 3, {}});
+    runtime.initialize(image, seed, 0, 0);
+    for (int i = 1; i <= 4; ++i) runtime.process_frame(image, i, i * 40);
+    tracker.emit_reliable = false;
+    const BBox visual{60, 40, 20, 20};
+    BBox tracked, displayed, control;
+    tracker.on_visual_finish = [&](RuntimeFrameResult& r) {
+      tracked = r.output.tracking_bbox;
+      displayed = r.output.display_bbox;
+      control = r.output.control_bbox;
+      r.output.tracking_bbox = r.output.display_bbox = r.output.bbox = visual;
+      if (test != Case::Edge) r.adaptive_display.source = DisplayBoxSource::kSearchAppearance;
+    };
+    const auto r = runtime.process_frame(image, 5, 200);
+    const bool keep = test == Case::Normal;
+    expect_true(r.output.tracking_phase == TrackingPhase::kSearching && !r.output.accepted &&
+                    r.output.control_valid && same_bbox(r.output.control_bbox, control) &&
+                    r.vehicle_coast_retained == keep &&
+                    same_bbox(r.output.tracking_bbox, keep ? tracked : visual) &&
+                    same_bbox(r.output.display_bbox, keep ? displayed : visual) &&
+                    same_bbox(r.output.bbox, r.output.display_bbox) &&
+                    (!keep || r.adaptive_display.source == DisplayBoxSource::kSearchPredicted),
+                "only a trusted vehicle coast overrides local appearance, case " +
+                    std::to_string(static_cast<int>(test)));
+  }
+}
+
+void test_vehicle_takeover_smoothing_history() {
+  using namespace nanotrack;
+  std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+  const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+  for (bool continuity : {false, true}) {
+    ControllerConfig cfg;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    cfg.motion_search_enabled = true;
+    cfg.road3_vehicle_occlusion_guard = true;
+    cfg.road3_vehicle_motion_takeover = true;
+    cfg.road3_vehicle_coast_continuity = continuity;
+    cfg.search_output_smoothing_alpha = .5F;
+    cfg.occlusion_min_reference_samples = 3;
+    cfg.stable_frames_for_update = 50;
+    FakeTracker tracker;
+    FakeDetector detector;
+    tracker.emit_recent_safe_roles = true;
+    LongTermRuntime runtime(cfg, tracker, detector, {2, 3, {}});
+    runtime.initialize(image, {40, 30, 20, 20}, 0, 0);
+    // First freeze the trusted velocity, then leave a high-scoring strip
+    // ten pixels away from it. Lose the observation on the following frame.
+    tracker.on_infer = [&] {
+      const auto& p = tracker.inferred_plans.back();
+      const auto f = p.frame_id;
+      auto box = p.predicted_bbox;
+      const float offsets[] = {0, .25F, .25F, .25F, .25F, 2, -2, 1.5F, 2, 2.5F, 10};
+      if (f > 10) {
+        tracker.observation_override->clear();
+        return;
+      }
+      box.x += offsets[f];
+      const float margin = f == 10 ? .20F : (f <= 4 || f == 6 ? .60F : .55F);
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {f, p.timestamp_ms, box, {.98F, .96F, 20.F, 30.F, margin}, TemplateKind::kRecent, f}};
+      if (f == 10) {
+        box.height *= .75F;
+        tracker.observation_override->front().decoded_bbox = box;
+      }
+    };
+    for (int f = 1; f <= 9; ++f) runtime.process_frame(image, f, f * 50);
+    const auto coast = runtime.process_frame(image, 10, 500);
+    const auto search = runtime.process_frame(image, 11, 550);
+    expect_true(std::string(coast.output.state_change_reason) == "VEHICLE_PREDICTION_TAKEOVER" &&
+                    search.plan.tracking_phase == TrackingPhase::kSuspected &&
+                    search.output.tracking_phase == TrackingPhase::kSearching &&
+                    search.output.motion_input_frozen && !search.output.accepted &&
+                    search.output.control_source == ControlSource::kMotionSearch,
+                "smoothing history fixture enters search from a tentative coast");
+    expect_true(search.search_output_smoothed == !continuity &&
+                    same_bbox(search.output.tracking_bbox, search.output.control_bbox) &&
+                    (std::fabs(search.output.tracking_bbox.x - coast.output.tracking_bbox.x) < 2.F) == continuity,
+                "search starts from the published coast instead of the discarded strip");
   }
 }
 
@@ -5095,6 +5202,8 @@ int main() {
   test_identity_refresh_without_display(image);
   test_visual_suspect_gate();
   test_vehicle_prediction_takeover();
+  test_vehicle_coast_continuity();
+  test_vehicle_takeover_smoothing_history();
   test_visual_probe_corrob_requires_reliable_tracker_response();
   test_visual_probe_tracklet_supports_off_motion_target();
   test_recovery_probation_keeps_staged_head_during_suspicion();

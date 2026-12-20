@@ -25,6 +25,29 @@ constexpr const char* seeds_sha = "52fed467a4b9d4bd2a60e6fc285c3b6a255911ed1664f
 constexpr const char* controller_sha = "838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38";
 constexpr const char* vehicle_v6_sha = "2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399";
 constexpr const char* vehicle_v7_sha = "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d";
+constexpr const char* vehicle_v8_sha = "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6";
+constexpr const char* seq_seeds = "c324e14a4f82cc7a6cf49f825a92a3ec9b945ce0ac0767d180b307be785aaee2";
+// The MOV headers include samples not delivered by the decoder. Require
+// the complete decoded sequence used by the historical fixed-ROI replays.
+struct Sequence {
+  int number, width, height, count, period_us;
+  const char* sha;
+};
+constexpr Sequence sequences[] = {
+    {1, 1280, 720, 2877, 33333, "1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51"},
+    {2, 1920, 1080, 2664, 33333, "4d6b96e88bce8eefde5f4ba5e1660129642cd4a961fbfbaa4f53b8453732a808"},
+    {3, 1920, 1080, 2477, 33333, "7bcc7d703342604f541b6d2b97aa95d9883ea3d09190289dfa5337095fb4cc8f"},
+    {4, 1920, 1080, 708, 33333, "23b94bd249e8109b4a3e61ec22c395147b0aad983bb4f7f0ae92a7bdad1bc6e6"},
+    {5, 1280, 720, 478, 33333, "372aa446b266449e4737007baed8eab764fc2a6325f97a65d46e4fb83e3790ba"},
+    {6, 1280, 720, 999, 33333, "a126d01a076e2c99487c182eab8486636cc970e314b09e33b2faaa83024d12ab"},
+    {7, 2340, 1080, 3364, 41509, "88f46c47169f452e92c5e210be105c7dbd6fdcda1f48a16fdf2e0012b0cd6fe9"},
+};
+
+std::string target_name(int index, const Sequence* seq) {
+  if (seq) return "seq" + std::to_string(seq->number);
+  const std::string number = std::to_string(index + 1);
+  return "car_" + std::string(3 - number.size(), '0') + number;
+}
 constexpr const char* staged_manifest_sha = "82bd69ae3bc0fce63252fe75af608af074abca6b0fe05579879fc631f3814254";
 
 std::int64_t micros() {
@@ -128,6 +151,8 @@ struct VehicleDiagnostic {
   bool present, valid, authorized, reused;
   std::uint64_t transaction;
   BBox prediction;
+  BBox control;
+  bool retained, trimmed;
   std::optional<ResponseMetrics> recent;
   std::optional<BBox> decoded;
 
@@ -139,7 +164,8 @@ struct VehicleDiagnostic {
         valid(r.output.observation_valid), authorized(r.output.motion_control_authorized),
         reused(r.template_heads.safe_reused_recent),
         transaction(r.output.template_transition ? r.output.template_transition->transaction_id : 0),
-        prediction(r.plan.motion_predicted_bbox) {
+        prediction(r.plan.motion_predicted_bbox), control(r.output.control_bbox),
+        retained(r.vehicle_coast_retained), trimmed(r.output.weak_recovery_trail_trimmed) {
     for (const auto& obs : r.observations) {
       if (obs.template_kind != TemplateKind::kRecent) continue;
       recent = obs.metrics;
@@ -148,9 +174,9 @@ struct VehicleDiagnostic {
     }
   }
 
-  void write(int index, int frame) const {
+  void write(int index, int frame, const std::string& target) const {
     std::cout << "VEHICLE_DIAG id=" << index*frames+frame+1 << " frame=" << frame
-              << " target=car_" << std::setfill('0') << std::setw(3) << index+1 << std::setfill(' ')
+              << " target=" << target
               << " motion_gate_reason=" << gate << " state_change_reason=" << change
               << " recovery_reason=" << recovery << " template_transition_reason=" << transition
               << " template_action=" << to_string(action) << " template_transition_result=" << to_string(result)
@@ -158,6 +184,9 @@ struct VehicleDiagnostic {
               << " observation_valid=" << valid << " motion_control_authorized=" << authorized
               << " safe_reused_recent=" << reused
               << " template_transaction=" << transaction
+              << " coast_retained=" << retained << " trail_trimmed=" << trimmed
+              << " control_x=" << control.x << " control_y=" << control.y
+              << " control_w=" << control.width << " control_h=" << control.height
               << " prediction_x=" << prediction.x << " prediction_y=" << prediction.y
               << " prediction_w=" << prediction.width << " prediction_h=" << prediction.height;
     if (recent)
@@ -170,21 +199,24 @@ struct VehicleDiagnostic {
 
 void episode(int index, const std::string& path, const BBox& seed, LongTermRuntime& runtime,
              Concurrent& detector, const ControllerConfig& cfg,
-             bool paced = false, bool vehicle = false) {
+             bool paced = false, bool vehicle = false, const Sequence* seq = nullptr) {
+  const int count = seq ? seq->count : frames;
+  const std::string target = target_name(index, seq);
   cv::VideoCapture cap(path);
   cv::Mat image;
   std::vector<Sample> samples;
-  samples.reserve(frames);
+  samples.reserve(count);
   std::vector<VehicleDiagnostic> diagnostics;
-  if (vehicle) diagnostics.reserve(frames-1);
-  for (int i = 0; i < frames; ++i) {
-    if (!cap.read(image) || image.type() != CV_8UC3 || image.rows != 1080 || image.cols != 1920)
+  if (vehicle) diagnostics.reserve(count-1);
+  for (int i = 0; i < count; ++i) {
+    if (!cap.read(image) || image.type() != CV_8UC3 ||
+        image.rows != (seq ? seq->height : 1080) || image.cols != (seq ? seq->width : 1920))
       throw std::runtime_error("unexpected video frame");
     const ImageView view{image.data, image.cols, image.rows, image.step[0], 3};
     const auto id = static_cast<std::uint64_t>(index*frames+i+1);
     // Pace by acquisition, never deliver an artificial burst after a slow frame.
     if (paced && !samples.empty()) {
-      const auto delay = samples.back().begin + 33333 - micros();
+      const auto delay = samples.back().begin + (seq ? seq->period_us : 33333) - micros();
       if (delay > 0) std::this_thread::sleep_for(std::chrono::microseconds(delay));
     }
     const auto begin = micros();
@@ -194,7 +226,7 @@ void episode(int index, const std::string& path, const BBox& seed, LongTermRunti
     detector.begin(id, ts);
     if (i == 0) {
       const auto init = runtime.initialize(view, seed, id, ts);
-      if (!init.batch || !init.detector_error.empty())
+      if ((seq ? init.batch.has_value() : !init.batch) || !init.detector_error.empty())
         throw std::runtime_error("initialization failed: " + init.detector_error);
       samples.push_back({begin, micros(), "INIT", init.tracker_seed_bbox, false, false, false});
       samples.back().class_id = init.target_class.target_class_id.value_or(-1);
@@ -236,33 +268,37 @@ void episode(int index, const std::string& path, const BBox& seed, LongTermRunti
     if (paced)
       std::cout << " control=" << s.control << " source=" << s.source
                 << " hypothesis=" << s.hypothesis << " tier=" << s.tier
-                << " target=car_" << std::setfill('0') << std::setw(3) << index+1
-                << std::setfill(' ') << " adopted=" << s.adopted << " class=" << s.class_id;
+                << " target=" << target << " adopted=" << s.adopted << " class=" << s.class_id;
     std::cout << '\n';
   }
   for (std::size_t j = 0; j < diagnostics.size(); ++j)
-    diagnostics[j].write(index, static_cast<int>(j)+1);
+    diagnostics[j].write(index, static_cast<int>(j)+1, target);
   std::cout.flush();
 }
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
-    const bool paced = argc == 10 && std::string(argv[9]) == "--offline-30hz";
+    const Sequence* seq = nullptr;
+    if (argc == 11 && std::string(argv[9]) == "--offline-seq") {
+      for (const auto& item : sequences)
+        if (std::to_string(item.number) == argv[10]) seq = &item;
+    }
+    const bool paced = seq || (argc == 10 && std::string(argv[9]) == "--offline-30hz");
     if (argc != 9 && !paced)
-      throw std::invalid_argument("expected video seeds tracker-dir controller model manifest labels rounds [--offline-30hz]");
-    // The unpaced benchmark retains its original fixed controller. Only
-    // the offline vehicle comparison can use the two extra profiles.
+      throw std::invalid_argument("expected video seeds tracker-dir controller model manifest labels rounds [--offline-30hz | --offline-seq 1..7]");
     const auto actual_controller_sha = sha256_file(argv[4]);
-    const bool vehicle = paced && (actual_controller_sha == vehicle_v6_sha ||
-                                   actual_controller_sha == vehicle_v7_sha);
-    if (sha256_file(argv[1]) != video_sha || sha256_file(argv[2]) != seeds_sha ||
-        (actual_controller_sha != controller_sha && !vehicle))
+    const bool vehicle = paced && ((!seq && actual_controller_sha == vehicle_v6_sha) ||
+                                   actual_controller_sha == vehicle_v7_sha ||
+                                   actual_controller_sha == vehicle_v8_sha);
+    const auto video = sha256_file(argv[1]), seed_hash = sha256_file(argv[2]);
+    if (video != (seq ? seq->sha : video_sha) || seed_hash != (seq ? seq_seeds : seeds_sha) ||
+        (!vehicle && (seq || actual_controller_sha != controller_sha)))
       throw std::invalid_argument("wrong video, seeds or controller");
     if (vehicle && sha256_file(argv[6]) != staged_manifest_sha)
       throw std::invalid_argument("vehicle replay requires the original staged Road3 manifest");
     std::ifstream input(argv[2]);
-    std::vector<BBox> seeds(10);
+    std::vector<BBox> seeds(seq ? 7 : 10);
     for (auto& s : seeds)
       if (!(input >> s.x >> s.y >> s.width >> s.height))
         throw std::invalid_argument("bad initial seed");
@@ -285,6 +321,7 @@ int main(int argc, char** argv) {
     if (paced ? (rounds != 1 || host) : (rounds < (host ? 0 : 3) || rounds > 12))
       throw std::invalid_argument("use 3-12 rounds on the development board");
     TargetClassRuntimeConfig classes;
+    if (seq) classes.requested_class_id = 2;  // Preserve the original fixed vehicle seed.
     classes.class_count = engine->labels().size();
     classes.match_config.detector_profile = engine->detector_profile();
     controller.detector_vocabulary = engine->detector_profile().vocabulary;
@@ -296,10 +333,11 @@ int main(int argc, char** argv) {
               << "ASYNC_ID binary=" << sha256_file("/proc/self/exe")
               << " model=" << engine->model_sha256() << " labels=" << engine->labels_sha256()
               << " manifest=" << engine->manifest_sha256() << " classes=" << classes.class_count
-              << " video=" << video_sha << " controller=" << actual_controller_sha << " seeds=" << seeds_sha
+              << " video=" << video << " controller=" << actual_controller_sha << " seeds=" << seed_hash
               << " opencv=" << CV_VERSION << " rounds=" << rounds << " host=" << host
               << " stale_ms=" << controller.detector_stale_ms << " camera=off";
     if (paced) std::cout << " pod=1 tracker=" << sha256_file(std::string(argv[3])+"/manifest.json");
+    if (seq) std::cout << " sequence=" << seq->number << " pace_us=" << seq->period_us;
     std::cout << "\nASYNC_RUNTIME " << engine->api_version() << '\n'
               << "ASYNC_DRIVER " << engine->driver_version() << '\n';
     Concurrent detector(std::move(engine), host);
@@ -308,11 +346,15 @@ int main(int argc, char** argv) {
     LongTermRuntime runtime(controller, tracker, detector, classes);
     // Warm up one complete trajectory before the ten-car rounds.
     if (!paced) episode(0, argv[1], seeds.front(), runtime, detector, controller);
-    for (int i = 0; i < rounds*10; ++i)
-      episode(i+!paced, argv[1], seeds[i%10], runtime, detector, controller, paced, vehicle);
+    if (seq) {
+      episode(0, argv[1], seeds[seq->number-1], runtime, detector, controller, true, true, seq);
+    } else {
+      for (int i = 0; i < rounds*10; ++i)
+        episode(i+!paced, argv[1], seeds[i%10], runtime, detector, controller, paced, vehicle);
+    }
     rusage usage{};
     if (getrusage(RUSAGE_SELF, &usage) != 0) throw std::runtime_error("resource read failed");
-    std::cout << "ASYNC_END frames=" << frames*(rounds*10+!paced)
+    std::cout << "ASYNC_END frames=" << (seq ? seq->count : frames*(rounds*10+!paced))
               << " maxrss_kib=" << usage.ru_maxrss << std::endl;
     return std::cout ? 0 : 1;
   } catch (const std::exception& e) {
