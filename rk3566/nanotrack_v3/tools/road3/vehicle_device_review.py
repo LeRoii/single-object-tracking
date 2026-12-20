@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline V6/V7, V7/V8, V7/V8.1 or V8.1/V8.2 viewer for recorded crops and replay logs."""
+"""Offline vehicle viewer for recorded crops and replay logs from V6 through V8.3."""
 import argparse
 from base64 import b64encode
 from collections import Counter
@@ -50,6 +50,19 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def profile_hash(version):
+    if version != "83":
+        return PROFILE[version]
+    # Older reports can be reproduced with only the Python standard library.
+    if not __package__:
+        import sys
+        tools = str(Path(__file__).resolve().parents[1])
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+    from road3.vehicle_device_eval import V83
+    return V83
+
+
 def checked(path, expected):
     data = path.read_bytes()
     if sha(data) != expected:
@@ -86,7 +99,7 @@ def read_log(path, binary, tag, *, v8=False):
     end, = ends
     if (len(frames) != 2710 or len(diagnostics) != 2700 or end["frames"] != "2710" or
             any(header.get(k) != v for k, v in dict(EXPECTED, binary=binary,
-                                                    controller=PROFILE[tag[1:]]).items())):
+                                                    controller=profile_hash(tag[1:])).items())):
         raise ValueError(f"wrong replay or incomplete data: {tag}")
     for i, d in diagnostics.items():
         frame = frames[i]
@@ -103,13 +116,13 @@ def read_log(path, binary, tag, *, v8=False):
             control = vector(d, ("control_x", "control_y", "control_w", "control_h"))
             if frame["control"] == "1" and min(control[2:]) <= 0:
                 raise ValueError(f"invalid control extent: {tag} {i}")
-            if tag[1:] in ("81", "82") and (
+            if tag[1:] in ("81", "82", "83") and (
                     d.get("coast_blended") not in ("0", "1") or
                     (d["coast_blended"] == "1" and
                      (frame["source"] != "MOTION_SEARCH" or frame["phase"] != "SEARCHING"
                       or frame["accepted"] != "0" or d["motion_control_authorized"] != "1"))):
                 raise ValueError(f"invalid coast_blended diagnostic: {tag} {i}")
-            if tag[1:] == "82":
+            if tag[1:] in ("82", "83"):
                 check_shrink(frame, d, control, tag, i)
             elif d.get("shrink_blended") == "1":
                 raise ValueError(f"unexpected shrink_blended flag before V8.2: {tag} {i}")
@@ -172,21 +185,22 @@ def observation(log, i, *, v8=False):
     return result
 
 
-def verified_logs(run, left, right, v81_run, v82_run=None):
+def verified_logs(run, left, right, v81_run, v82_run=None, v83_run=None):
     """Bind each report to its own executable, profile and replay logs."""
     logs, hashes = {}, {"vehicle-v1/identity.json": CAR_SHA}
-    roots = {"81": v81_run, "82": v82_run}
+    roots = {"81": v81_run, "82": v82_run, "83": v83_run}
+    split = right in (81, 82, 83)
     for tag in (f"a{left}", f"a{right}", f"b{right}", f"b{left}"):
         version = tag[1:]
         root = roots.get(version, run)
-        prefix = f"v{version}/" if v81_run else ""
+        prefix = f"v{version}/" if split else ""
         track = prefix + "payload/track"
         if track not in hashes:
             hashes[track] = sha((root/"payload/track").read_bytes())
-            if v81_run:
+            if split:
                 config = f"payload/v{version}.conf"
-                checked(root/config, PROFILE[version])
-                hashes[prefix+config] = PROFILE[version]
+                hashes[prefix+config] = profile_hash(version)
+                checked(root/config, hashes[prefix+config])
         key = "logs/"+tag+".stdout"
         logs[tag], hashes[prefix+key] = read_log(root/key, hashes[track], tag, v8=left != 6)
         report_bytes = (root/(tag+".json")).read_bytes()
@@ -195,8 +209,8 @@ def verified_logs(run, left, right, v81_run, v82_run=None):
                 or report["vehicle_identity_sha256"] != CAR_SHA
                 or report["stderr_sha256"] != sha((root/"logs"/(tag+".stderr")).read_bytes())):
             raise ValueError(f"mismatched report for {tag}")
-        if v81_run:
-            expected = dict(EXPECTED, binary=hashes[track], controller=PROFILE[version])
+        if split:
+            expected = dict(EXPECTED, binary=hashes[track], controller=profile_hash(version))
             if any(report["identity"].get(k) != v for k, v in expected.items()):
                 raise ValueError(f"mismatched report identity for {tag}")
             hashes[prefix+tag+".json"] = sha(report_bytes)
@@ -204,18 +218,28 @@ def verified_logs(run, left, right, v81_run, v82_run=None):
     return logs, hashes
 
 
-def generate(run, *, v8=False, v81_run=None, v82_run=None):
-    """Use reports previously verified by vehicle_device_eval for the same logs."""
+def comparison(v8, v81_run, v82_run, v83_run):
+    if v83_run:
+        if not v82_run:
+            raise ValueError("--v83-run requires the archived --v82-run")
+        if v82_run.resolve() == v83_run.resolve():
+            raise ValueError("the V8.2 archive and V8.3 run must be separate directories")
+        return 82, 83
     if v82_run and not (v81_run and v8):
         raise ValueError("--v82-run requires --v8 and --v81-run")
     if v81_run and not v8:
         raise ValueError("--v81-run requires --v8")
     if v82_run:
-        left, right = 81, 82
-    elif v81_run:
-        left, right = 7, 81
-    else:
-        left, right = (7, 8) if v8 else (6, 7)
+        return 81, 82
+    if v81_run:
+        return 7, 81
+    return (7, 8) if v8 else (6, 7)
+
+
+def generate(run, *, v8=False, v81_run=None, v82_run=None, v83_run=None):
+    """Use reports previously verified by vehicle_device_eval for the same logs."""
+    left, right = comparison(v8, v81_run, v82_run, v83_run)
+    v8 = left != 6
     src = run.parent/"vehicle-v1"
     manifest = json.loads(checked(src/"identity.json", CAR_SHA))
     if manifest["video"] != EXPECTED["video"]:
@@ -224,7 +248,7 @@ def generate(run, *, v8=False, v81_run=None, v82_run=None):
     for file, key in (("vehicle", "input_sha256"), ("trace", "trace_sha256")):
         data = checked(src/(file+".jsonl"), manifest[key])
         items[file] = {r["id"]: r for r in map(json.loads, data.splitlines())}
-    logs, hashes = verified_logs(run, left, right, v81_run, v82_run)
+    logs, hashes = verified_logs(run, left, right, v81_run, v82_run, v83_run)
     clips = []
     counts = Counter()
     pictures = {}
@@ -258,8 +282,8 @@ def generate(run, *, v8=False, v81_run=None, v82_run=None):
 
 def render_page(v8, left, right):
     """Keep all earlier pages reproducible byte for byte."""
-    split = right in (81, 82)
-    versions = {81: "8.1", 82: "8.2"}
+    versions = {81: "8.1", 82: "8.2", 83: "8.3"}
+    split = right in versions
     baseline, candidate = (versions.get(v, str(v)) for v in (left, right))
     index = f"[{left},{right}][n]" if split else f"({left}+n)"
     tokens = {
@@ -298,6 +322,14 @@ def render_page(v8, left, right):
         tokens["LOAD"] = ('$("roundLoad").textContent=$("round").value==="a"'
                           '?"A 轮 · viewlink 在 V8.1 暂停，在 V8.2 运行"'
                           ':"B 轮 · 两版均运行 viewlink";')
+    elif right == 83:
+        tokens["VERSION"] = '(v===82?"8.2":"8.3")'
+        tokens["ROUNDS"] = ("V8.2 与 V8.3 分批回放，两轮均有 viewlink 同时运行。"
+                            "左列始终使用 V8.2 存档。使用 V8.3 程序额外复跑的 V8.2 A 轮另行记录。"
+                            "本页只对照跟踪结果，不比较时延。")
+        tokens["LOAD_NOTE"] = '<span id="roundLoad" class="muted"></span>'
+        tokens["LOAD"] = ('$("roundLoad").textContent=$("round").value.toUpperCase()+'
+                          '" 轮 · V8.2 存档 · 两版均运行 viewlink";')
     if split:
         tokens["REASONS"] = ('VEHICLE_RECOVERY_EXTENT_CONFLICT:"重捕框尺度异常",'
                              'VEHICLE_BORDER_FRAGMENT:"边缘残片保护",')
@@ -307,17 +339,18 @@ def render_page(v8, left, right):
                             '].coast_blended)))label="外观渐进修正";'
                             'if(rr.some(x=>x.recovery==="VEHICLE_RECOVERY_EXTENT_CONFLICT"))'
                             'label="重捕框尺度异常";')
-        versions_text = "两版" if right == 82 else "V8.1 "
+        versions_text = "两版" if right in (82, 83) else "V8.1 "
         tokens["INFO"] += (versions_text+"的外观渐进修正只平移跟踪框与显示框，控制框仍按运动预测输出。"
                            "修正量可在外观线索消失后逐步衰减，标志不代表重捕成功。")
-    if right == 82:
+    if right in (82, 83):
         tokens["REASONS"] += 'VEHICLE_SHRINK_PROBE:"缩小目标局部核验",'
         tokens["MARKS"] += ',r.shrink_blended?"缩小目标位置修正":""'
         tokens["JUMPS"] += ('if(rr.some(x=>x.gate==="VEHICLE_SHRINK_PROBE"))label="缩小目标局部核验";'
                             'if(rr.some((x,n)=>x.shrink_blended&&'
                             '(!prev||!prev.runs[$("round").value+' + index +
                             '].shrink_blended)))label=[label,"位置修正"].filter(Boolean).join(" · ");')
-        tokens["INFO"] += ("V8.2 检测到目标缩小后，可在局部继续核验。预测接管期间的位置修正"
+        shrink_text = "两版" if right == 83 else "V8.2 "
+        tokens["INFO"] += (shrink_text+"检测到目标缩小后，可在局部继续核验。预测接管期间的位置修正"
                            "只影响跟踪框和显示框，控制框始终与独立运动预测一致。")
     result = PAGE
     for name, value in tokens.items():
@@ -518,16 +551,20 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--v8", action="store_true", help="Use V8 diagnostics and clips")
     parser.add_argument("--v81-run", type=Path, help="Compare a7/b7 from --run to a81/b81 from this directory, requires --v8")
-    parser.add_argument("--v82-run", type=Path, help="Compare a81/b81 from --v81-run to a82/b82 here, requires --v8")
+    parser.add_argument("--v82-run", type=Path, help="Archived a82/b82 for comparison with --v83-run or --v8 --v81-run")
+    parser.add_argument("--v83-run", type=Path, help="Compare archived a82/b82 from --v82-run to a83/b83 here")
     parser.add_argument("--check-only", action="store_true", help="Compare against existing vehicle-review.html")
-    parser.add_argument("--run", type=Path, required=True, help="Original four-run directory next to vehicle-v1 crops")
+    parser.add_argument("--run", type=Path, help="Directory next to vehicle-v1 crops, defaults to --v82-run for V8.3")
     args = parser.parse_args(argv)
-    if args.v82_run and not (args.v81_run and args.v8):
-        parser.error("--v82-run requires --v8 and --v81-run")
-    if args.v81_run and not args.v8:
-        parser.error("--v81-run requires --v8")
-    raw = generate(args.run, v8=args.v8, v81_run=args.v81_run, v82_run=args.v82_run)
-    out = (args.v82_run or args.v81_run or args.run)/"vehicle-review.html"
+    try:
+        comparison(args.v8, args.v81_run, args.v82_run, args.v83_run)
+    except ValueError as err:
+        parser.error(str(err))
+    if not args.run and not args.v83_run:
+        parser.error("--run is required")
+    raw = generate(args.run or args.v82_run, v8=args.v8, v81_run=args.v81_run,
+                   v82_run=args.v82_run, v83_run=args.v83_run)
+    out = (args.v83_run or args.v82_run or args.v81_run or args.run)/"vehicle-review.html"
     if args.check_only:
         if out.read_bytes() != raw:
             raise ValueError("different vehicle-review.html")

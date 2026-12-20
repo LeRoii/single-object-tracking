@@ -43,6 +43,20 @@ def replay(monkeypatch, tmp_path):
     return tmp_path
 
 
+def test_injected_delay_isolated_from_natural_replay(replay):
+    log = replay/"logs/s1v7.stdout"
+    injected = log.read_text().replace("binary=exe", "binary=exe delay_id=2").replace(
+        "purpose=3 x=0 y=0 returned=3 age_ms=34", "purpose=5 x=0 y=0 returned=4 age_ms=68")
+    log.write_text(injected)
+    with pytest.raises(ValueError, match="unexpected delay"):
+        seq.device(replay, 1, "v7", {"binary": "exe"})
+    _, meta = seq.device(replay, 1, "v7", {"binary": "exe"}, delay_id=2)
+    assert meta["detector"]["age_ms"]["maximum"] == 68
+    log.write_text(injected.replace("returned=4", "returned=3"))
+    with pytest.raises(ValueError, match="two frames late"):
+        seq.device(replay, 1, "v7", {"binary": "exe"}, delay_id=2)
+
+
 @pytest.mark.parametrize("profile", ["v81", "v82"])
 def test_extent_veto_and_blended_coast(replay, profile):
     log = replay/"logs"
@@ -70,8 +84,9 @@ def test_extent_veto_and_blended_coast(replay, profile):
 
 def test_exclusive_profiles():
     common = ["--run", ".", "--videos", ".", "--artifacts", ".", "--out", "report.json", "--check-only"]
-    for variant in ("", "v81", "v82"):
+    for variant in ("", "v81", "v82", "v83"):
         args = seq.parse_args(common + (["--" + variant] if variant else []))
+        assert args.v83 == (variant == "v83")
         assert (args.v81, args.v82, args.check_only) == (variant == "v81", variant == "v82", True)
     with pytest.raises(SystemExit) as exc:
         seq.parse_args(common + ["--v81", "--v82"])
@@ -81,11 +96,11 @@ def test_exclusive_profiles():
         seq.run(args)
 
 
-@pytest.mark.parametrize("profile", ["v81", "v82"])
+@pytest.mark.parametrize("profile", ["v81", "v82", "v83"])
 def test_separate_report_roundtrip(replay, monkeypatch, profile):
     """Exercise the real report keys and check-only path with a four-frame fixture."""
     samples, meta = seq.device(replay, 1, "v7", {"binary": "exe"})
-    config = seq.vd.V81 if profile == "v81" else seq.vd.V82
+    config = {"v81": seq.vd.V81, "v82": seq.vd.V82, "v83": seq.vd.V83}[profile]
     meta["identity"]["controller"] = config
     monkeypatch.setitem(seq.SEQUENCES, 2, seq.SEQUENCES[1])
     monkeypatch.setattr(seq.ev, "bundle_identity", lambda _: (

@@ -454,6 +454,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   vehicle_previous_frame_.reset();
   vehicle_coast_blend_ = {};
   vehicle_shrink_blend_ = {};
+  vehicle_transition_ = {};
   initialized_ = true;
   return result;
 }
@@ -493,6 +494,116 @@ bool LongTermRuntime::blend_vehicle_coast(RuntimeFrameResult& result, std::optio
   out.tracking_bbox = shifted(box);
   out.bbox = out.display_bbox = shifted(out.display_bbox);
   return true;
+}
+
+// Only supply a search region. The normal guard must still consume this
+// response exactly once and verify the new NanoTrack observations.
+std::optional<BBox> LongTermRuntime::fresh_shrink_crop(
+    const DetectorBatch& batch, const BBox& predicted, std::uint64_t frame,
+    std::int64_t now, FrameSize size) const {
+  const auto& cfg = controller_.config();
+  if (batch.purpose != DetectorRequestPurpose::kSuspectedValidation ||
+      !pending_suspected_detector_source_ || !confirmed_suspected_detector_ms_ ||
+      !confirmed_suspected_detector_crop_ ||
+      pending_suspected_detector_ms_ != confirmed_suspected_detector_ms_ ||
+      last_guard_batch_frame_id_ != pending_suspected_detector_source_ ||
+      guard_hits_ < std::max(2, cfg.suspected_detector_guard_required_hits) ||
+      batch.source_frame_id <= *pending_suspected_detector_source_ ||
+      batch.source_frame_id >= frame || frame - batch.source_frame_id > 2 ||
+      batch.source_timestamp_ms <= *confirmed_suspected_detector_ms_ ||
+      batch.source_timestamp_ms - *confirmed_suspected_detector_ms_ > cfg.detector_stale_ms ||
+      batch.source_timestamp_ms > now || now - batch.source_timestamp_ms > cfg.detector_stale_ms)
+    return std::nullopt;
+  auto source = std::find_if(guard_observations_.begin(), guard_observations_.end(),
+      [&](const auto& s) { return s.frame_id == batch.source_frame_id; });
+  if (source == guard_observations_.end() || source->timestamp_ms != batch.source_timestamp_ms ||
+      guard_observations_.back().frame_id + 1 != frame) return std::nullopt;
+  const auto& prior = *confirmed_suspected_detector_crop_;
+  const auto& last = guard_observations_.back().recent_bbox;
+  std::optional<BBox> unique;
+  for (const auto& candidate : batch.candidates) {
+    const auto& b = candidate.bbox;
+    if (candidate.class_id != 2 || !std::isfinite(candidate.confidence) ||
+        candidate.confidence < cfg.suspected_detector_guard_min_confidence ||
+        !std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.width) ||
+        !std::isfinite(b.height) || b.width <= 0 || b.height <= 0 ||
+        bbox_iou(b, source->recent_bbox) < .15F) continue;
+    if (unique || candidate.confidence < .75F || b.x <= 0 || b.y <= 0 ||
+        b.x + b.width >= size.width || b.y + b.height >= size.height ||
+        b.width < .50F * predicted.width || b.height < .65F * predicted.height ||
+        b.width >= .90F * predicted.width || b.height >= predicted.height ||
+        bbox_iou(b, prior) < .55F || bbox_iou(b, last) < .55F ||
+        bbox_iou(b, source->recent_bbox) < .55F) return std::nullopt;
+    unique = b;
+  }
+  return unique;
+}
+
+void VehicleScaleTransition::apply(RuntimeFrameResult& result, FrameSize size,
+                                   std::int64_t max_dt_ms) {
+  auto& out = result.output;
+  const auto& plan = result.plan;
+  const bool takeover = !out.accepted && out.control_source == ControlSource::kMotionSearch &&
+      out.motion_control_authorized && out.motion_prediction_confident &&
+      std::string_view(out.state_change_reason) == "VEHICLE_PREDICTION_TAKEOVER";
+  const bool observed = out.accepted && out.observation_present && out.observation_valid &&
+      out.control_source == ControlSource::kObservation && out.tracking_phase == TrackingPhase::kTracking;
+  const auto interior = [&](const BBox& b) {
+    return b.x > 0 && b.y > 0 && b.width > 0 && b.height > 0 &&
+           b.x + b.width < size.width && b.y + b.height < size.height;
+  };
+  if (!out.control_valid || !(takeover || observed) || out.reacquired ||
+      out.template_transition || result.recovery_state_restored ||
+      result.camera_prediction_outside_view || result.camera_visible_extent_applied ||
+      !interior(out.tracking_bbox) || !interior(out.control_bbox)) {
+    *this = {};
+    return;
+  }
+  const bool growth = result.full_object_crop_applied;
+  const bool shrink = takeover && (result.vehicle_shrink_blended ||
+                                  result.suspected_detector_crop_applied);
+  const auto now = plan.timestamp_ms;
+  if (!previous_ || plan.frame_id != previous_->frame + 1 ||
+      now <= previous_->ms || now - previous_->ms > max_dt_ms) {
+    *this = {};
+  } else if (observed) {
+    // Bound only the short transition after a crop change or a return from
+    // an independently predicted coast. Discard residual lag at the deadline.
+    const auto& prev = *previous_;
+    if (growth != prev.growth) growth_until_ = now + 133;
+    if (prev.shrink) return_until_ = now + 166;
+    const bool resizing = now < growth_until_;
+    const bool returning = now < return_until_;
+    if (resizing || returning) {
+      const float dt = std::clamp((now - prev.ms) * .03F, .5F, 2.F);
+      auto ease = [&](BBox& box, const BBox& last, bool center) {
+        const float dx = box.x - last.x + .5F * (box.width - last.width);
+        const float dy = box.y - last.y + .5F * (box.height - last.height);
+        const float distance = std::hypot(dx, dy);
+        const float short_axis = std::min(box.width, box.height);
+        // Repeated crop changes can renew the time window faster than a
+        // moving vehicle settles. Never accumulate an unbounded offset.
+        const float step = std::max(.11F * short_axis * dt, distance - .40F * short_axis);
+        const float gain = center && distance > step ? step / distance : 1.F;
+        const auto extent = [&](float x, float prior) {
+          return std::clamp(x, prior * (1.F - .14F * dt), prior * (1.F + .14F * dt));
+        };
+        const float w = extent(box.width, last.width), h = extent(box.height, last.height);
+        if (gain == 1.F && w == box.width && h == box.height) return false;
+        const BBox next{box.x + (gain - 1.F) * dx + .5F * (box.width - w),
+                        box.y + (gain - 1.F) * dy + .5F * (box.height - h), w, h};
+        if (!interior(next)) return false;
+        box = next;
+        return true;
+      };
+      result.vehicle_control_eased = ease(out.control_bbox, prev.control, true);
+      result.vehicle_tracking_eased = ease(out.tracking_bbox, prev.tracking, resizing);
+    }
+  } else {
+    // Never shift, resize or extend an unaccepted prediction.
+    growth_until_ = return_until_ = 0;
+  }
+  previous_ = Sample{plan.frame_id, now, out.control_bbox, out.tracking_bbox, growth, shrink};
 }
 
 // Keep crop verification and output authority separate. A suspect visual
@@ -665,6 +776,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                       guard_stream_active_);
   result.guard_stream_active = guard_stream;
 
+  // When the tracker covers only a part of a growing vehicle, the idle
+  // display cadence can outlast a fresh crop. Request confirmation at the
+  // existing guard cadence until the size discrepancy clears.
+  const bool refresh_growth = growth_probe && guard_config.road3_vehicle_scale_transition &&
+      guard_config.adaptive_display_enabled && guard_config.display_detector_refresh_enabled &&
+      full_object_crop_hits_ > 0 && pending_full_object_crop_ms_ &&
+      timestamp_ms - *pending_full_object_crop_ms_ >= guard_config.detector_interval_ms &&
+      timestamp_ms - *pending_full_object_crop_ms_ <= guard_config.motion_max_dt_ms;
   std::optional<DetectorRequest> display_request;
   if (result.plan.request_detector && result.plan.detector_request) {
     result.plan.detector_request->purpose = DetectorRequestPurpose::kSearchRecovery;
@@ -685,7 +804,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                               timestamp_ms,
                                               result.detector.ready) ||
               (result.plan.tracking_phase == TrackingPhase::kTracking &&
-               result.detector.ready && next_identity.should_request(timestamp_ms)))) {
+               result.detector.ready && (refresh_growth || next_identity.should_request(timestamp_ms))))) {
     display_request = adaptive_display_.make_request(frame_id, timestamp_ms);
     display_request->roi = detector_crop_roi(result.plan.predicted_bbox,
                                              image.width, image.height);
@@ -795,18 +914,36 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
              (b.width >= 1.2F * predicted.width && b.height >= 1.2F * predicted.height &&
               b.width <= 2.F * predicted.width && b.height <= 2.F * predicted.height);
     }();
-    if ((guard_config.detector_full_object_crop_enabled || resize_probe) &&
+    const bool may_crop = (guard_config.detector_full_object_crop_enabled || resize_probe) &&
         confirmed_suspected_detector_crop_ && confirmed_suspected_detector_ms_ &&
         result.plan.tracking_phase == TrackingPhase::kSuspected &&
         !result.visual_local_crop_reused && !result.plan.visual_occlusion_search &&
         !controller_.recovery_probation_ && !controller_.recent_probation_ &&
-        timestamp_ms >= *confirmed_suspected_detector_ms_ &&
-        timestamp_ms - *confirmed_suspected_detector_ms_ <=
-            controller_.config().detector_stale_ms) {
+        timestamp_ms >= *confirmed_suspected_detector_ms_;
+    std::optional<BBox> crop;
+    if (may_crop && timestamp_ms - *confirmed_suspected_detector_ms_ <= guard_config.detector_stale_ms) {
+      crop = confirmed_suspected_detector_crop_;
+    } else if (may_crop && resize_probe && guard_config.road3_vehicle_scale_transition &&
+               guard_stream && !visual_request_pending_ && !result.detector.request_submitted &&
+               result.detector.error.empty() && detector_.available()) {
+      // When a second-frame response would otherwise miss this inference,
+      // peek non-blockingly. Never extend the previous source's lifetime.
+      try {
+        if (!prefetched_batch) prefetched_batch = detector_.poll();
+      } catch (const std::exception& error) {
+        result.detector.error = error.what();
+      }
+      if (prefetched_batch) {
+        crop = fresh_shrink_crop(*prefetched_batch, predicted, frame_id, timestamp_ms,
+                                 {image.width, image.height});
+        result.suspected_crop_refreshed = crop.has_value();
+      }
+    }
+    if (crop) {
       // Only the NanoTrack inference crop changes. The controller retains its
       // original prediction and still has to validate both tracker heads.
       inference_plan.predicted_bbox = clip_bbox(
-          *confirmed_suspected_detector_crop_, image.width, image.height);
+          *crop, image.width, image.height);
       inference_plan.tentative_visual_crop.reset();
       inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
       result.suspected_detector_crop_bbox = inference_plan.predicted_bbox;
@@ -2284,11 +2421,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         full_object_crop_hits_ = 0;
       } else {
         const auto source_ms = vehicle_scale ? display_batch->source_timestamp_ms : timestamp_ms;
+        // Refresh cadence can be slower than transport, especially when the
+        // display is stable. Only the new, fresh box supplies crop geometry.
+        const auto pair_ms = guard_config.road3_vehicle_scale_transition
+            ? std::max(guard_config.detector_stale_ms,
+                       std::min(guard_config.motion_max_dt_ms, guard_config.display_detector_initial_interval_ms))
+            : guard_config.detector_stale_ms;
         full_object_crop_hits_ = pending_full_object_crop_ &&
             pending_full_object_crop_ms_ &&
             (!vehicle_scale || source_ms > *pending_full_object_crop_ms_) &&
             source_ms - *pending_full_object_crop_ms_ <=
-                (vehicle_scale ? guard_config.detector_stale_ms : 400) &&
+                (vehicle_scale ? pair_ms : 400) &&
             bbox_iou(*pending_full_object_crop_, *unique) >= 0.35F
             ? std::min(full_object_crop_hits_ + 1, 2) : 1;
         pending_full_object_crop_ = unique;
@@ -2438,7 +2581,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     if (!result.output.accepted || result.output.reacquired ||
         result.output.selected_template != TemplateKind::kRecent)
       edge_support.reset();
-    guard_observations_.push_back(GuardObservation{frame_id, recent->bbox, edge_support});
+    guard_observations_.push_back(GuardObservation{frame_id, recent->bbox, edge_support, timestamp_ms});
     while (guard_observations_.size() > 8) guard_observations_.pop_front();
   }
   // Keep requesting ordinary guard checks for one confirmation window
@@ -3048,6 +3191,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         result.output.tracking_bbox, FrameSize{image.width, image.height},
         size_config.road3_vehicle_output_scale);
   }
+  if (vehicle_scale && size_config.road3_vehicle_scale_transition &&
+      !controller_.recent_probation_ && !controller_.recovery_probation_)
+    vehicle_transition_.apply(result, {image.width, image.height}, size_config.motion_max_dt_ms);
+  else
+    vehicle_transition_ = {};
   return result;
 }
 

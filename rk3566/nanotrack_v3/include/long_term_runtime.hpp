@@ -75,6 +75,7 @@ const char* to_string(TemplateSlotRevocationReason reason);
 struct RuntimeFrameResult {
   bool tracking_safe_retry = false;
   bool suspected_detector_crop_applied = false;
+  bool suspected_crop_refreshed = false;
   bool suspected_detector_crop_confirmed = false;
   bool raw_pair_detector_presence = false;
   bool visual_raw_pair_crop_refreshed = false;
@@ -129,6 +130,8 @@ struct RuntimeFrameResult {
   bool vehicle_coast_retained = false;
   bool vehicle_coast_blended = false;
   bool vehicle_shrink_blended = false;
+  bool vehicle_control_eased = false;
+  bool vehicle_tracking_eased = false;
   bool recovery_state_restored = false;
   bool recovery_rollback_camera_applied = false;
   bool camera_history_clipped = false;
@@ -178,6 +181,23 @@ struct RuntimeFrameResult {
   std::optional<TargetClassInitializationResult> initialization;
 };
 
+// Publication only. Never used for tracker geometry, detector validation,
+// motion updates or permission to control.
+class VehicleScaleTransition {
+ public:
+  void apply(RuntimeFrameResult& result, FrameSize size, std::int64_t max_dt_ms);
+
+ private:
+  struct Sample {
+    std::uint64_t frame;
+    std::int64_t ms;
+    BBox control, tracking;
+    bool growth, shrink;
+  };
+  std::optional<Sample> previous_;
+  std::int64_t growth_until_ = 0, return_until_ = 0;
+};
+
 class LongTermRuntime {
  public:
   LongTermRuntime(const ControllerConfig& config,
@@ -212,6 +232,8 @@ class LongTermRuntime {
   void abandon_staged_recent(
       std::optional<TemplateSlotRevocationReason> reason = std::nullopt) noexcept;
   static void validate_image(const ImageView& image);
+  std::optional<BBox> fresh_shrink_crop(const DetectorBatch& batch, const BBox& predicted,
+                                        std::uint64_t frame, std::int64_t now, FrameSize size) const;
 
   ShortTermTracker& tracker_;
   DetectorAdapter& detector_;
@@ -233,6 +255,7 @@ class LongTermRuntime {
     std::optional<BBox> candidate;
     float dx = 0, dy = 0;
   } vehicle_coast_blend_, vehicle_shrink_blend_;
+  VehicleScaleTransition vehicle_transition_;
   bool blend_vehicle_coast(RuntimeFrameResult& result, std::optional<BBox> candidate,
                            FrameSize size, VehicleCoastBlend& state);
   bool frame_open_ = false;
@@ -259,6 +282,7 @@ class LongTermRuntime {
     std::uint64_t frame_id = 0;
     BBox recent_bbox{};
     std::optional<VisualSearchHint> edge_support = std::nullopt;
+    std::int64_t timestamp_ms = 0;
   };
   std::deque<GuardObservation> guard_observations_;
   DetectorTrackIdentity detector_identity_;

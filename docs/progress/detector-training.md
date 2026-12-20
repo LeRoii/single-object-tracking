@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-20T16:07:49+08:00 · Road3 V8.3 车辆尺度切换与检测延迟对照
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `c8244944d64b76f67cd44b4a9645246dad38afa0`。本节与代码、测试、[实验结果与复算命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v83.md)、[工件路径与 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v83.sha256) 同提交，提交号可用 `git log -1 --diff-filter=A --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v83.md` 取得。
+
+- Linux 工件根目录 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v83g`。`payload/track` 为 `fe6ab8cbcb678c6df9cef1ac4163c648260d88e46d38bba6720ed7aad49e6c65`，`payload/v8/detector-rk3588-int8.rknn` 为 `37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0`。保留原版 YOLOv8n 640 INT8 与 NanoTrack，配置仅添加默认关闭的 `road3_vehicle_scale_transition`。Linux Debug CTest 34/34，pytest 385/385，A8 单测独立重复 5 次通过。主机 ONNX 固定晚 1、2 帧和交替时，seq1 搜索从 22、27、35 均降至 0，晚 1 帧仍有 9 帧控制无效。
+- 最终 RK3588 隔离回放 14 次，33692 帧，28 个日志取回并逐一核验。同程序 seq1 正常时均无搜索，控制中心最大单步 48.55 → 19.91 px，跟踪尺寸最大单步 39.61% → 14.28%。第 835 帧控制中心暂时落后跟踪中心 36.32 px，839 重合。仅要求第 825 帧检测最早在 827 返回时，旧版搜索 10 帧、控制无效 65 帧，新版均为 0。七段与十车复核页为 `seq-review.html`、`paired-review.html`、`delay-review.html`、`vehicle-review.html`。
+- 对比存档 seq2、4、5、6 的接受集合和控制有效性一致。seq3 视角突变只记录。seq7 同程序搜索 1130 → 1145，仍有旁车误捕。十车同程序可见匹配 2446/2481 → 2441/2481（两轮），差异在 car_003，均未触发新的取片衔接和平滑。三轮可见接受低于线均有 2 帧（car_005），完全遮挡和出画均无误接受，仍有运动预测授权，9/9 在 7 帧内返回。
+- 中间版 d 期间设备断连且重启，原因未明，未拼接中断数据。最终批次前后业务和看门狗进程标识一致，未操作业务。`control_bbox` 与 A8 按 `tracking_bbox` 生成的 `rect[0]` 有别，未测实际伺服。没有原生开发板 Debug、生产移交或人工实装验收结论。
+
+### Handoff
+
+请协调者仅登记独立实验提交，保持默认关闭，不更新公共契约，不建议合并。下一步核对接口实际输出和控制滞后，分析 car_003 回滚及 car_005 低质量观测。seq7 仅作身份风险观察。设备重启原因与先前的 RGA 异常仍待查。
+
 ## 2026-12-20T14:43:53+08:00 · Road3 V8.2 车辆尺度与 seq1 对照
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `347adaa2f94d2c89d58daf504d3c06ae6f09560a`。本节与控制器、测试、[结果与复核命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v82.md)、[工件路径与 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v82.sha256) 同提交，提交号由 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v82.md` 取得。

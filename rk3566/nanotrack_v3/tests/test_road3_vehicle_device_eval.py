@@ -29,10 +29,12 @@ def synthetic():
     return out+"\n"+"\n".join(rows), err, identity, targets
 
 
-@pytest.mark.parametrize("controller", [vd.V6, vd.V7, vd.V8, vd.V81, vd.V82])
+@pytest.mark.parametrize("controller", [vd.V6, vd.V7, vd.V8, vd.V81, vd.V82, vd.V83])
 def test_vehicle_identity_and_no_trigger(synthetic, controller):
     out, err, identity, targets = synthetic
-    if controller in (vd.V81, vd.V82):
+    if controller == vd.V83:
+        out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG control_eased=0 tracking_eased=0 ")
+    if controller in (vd.V81, vd.V82, vd.V83):
         out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0 ")
     with pytest.raises(ValueError, match="expected V6 or V7"):
         vd.score(out, err, identity, vd.ac.CONTROLLER, targets)
@@ -42,13 +44,32 @@ def test_vehicle_identity_and_no_trigger(synthetic, controller):
     assert report["states"]["visible"]["matched"] == 2700
     assert report["tracks"]["car_010"]["callback_ms"]["count"] == 270
     assert report["diagnostics"]["events"] == []
-    assert ("coast_blended" in report["diagnostics"]["counts"]) == (controller in (vd.V81, vd.V82))
+    assert ("coast_blended" in report["diagnostics"]["counts"]) == (controller in (vd.V81, vd.V82, vd.V83))
     with pytest.raises(ValueError, match="wrong replay identity"):
         vd.ev.parse(out, err, identity, targets)  # V5 parser still requires its original hash.
     with pytest.raises(ValueError, match="wrong replay identity"):
         vd.score(out, err, dict(identity, binary="changed"), controller, targets)
     with pytest.raises(ValueError, match="expected V6 or V7"):
         vd.score(out, err, dict(identity, manifest=vd.ev.FLAT), controller, targets)
+
+
+def test_transition_does_not_authorize_control():
+    frame = dict(accepted="1", observed="1", reacquired="0", phase="TRACKING",
+                 control="1", source="OBSERVATION")
+    row = dict(control_eased="1", tracking_eased="0", template_action="NONE", observation_present="1")
+    assert list(vd.transitions(row, frame, True)) == ["control_eased"]
+    refreshed = dict(row, control_eased="0", suspected_crop="1", crop_refreshed="1")
+    assert list(vd.transitions(refreshed, frame, True)) == ["crop_refreshed"]
+    with pytest.raises(ValueError, match="invalid refresh"):
+        list(vd.transitions(dict(refreshed, suspected_crop="0"), frame, True))
+    for key, value in (("accepted", "0"), ("observed", "0"), ("reacquired", "1"),
+                       ("phase", "SEARCHING"), ("source", "MOTION_SEARCH"), ("control", "0")):
+        with pytest.raises(ValueError):
+            list(vd.transitions(row, {**frame, key: value}, True))
+    with pytest.raises(ValueError):
+        list(vd.transitions(row, frame, False))
+    with pytest.raises(ValueError):
+        list(vd.transitions({}, frame, True))
 
 
 def test_v82_keeps_v81_diagnostics_but_binds_new_controller(synthetic):

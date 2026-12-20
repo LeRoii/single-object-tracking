@@ -1,4 +1,4 @@
-"""Same-binary seq1 V8.1 and V8.2 trajectory comparisons without identity ground truth."""
+"""Same-binary seq1 trajectory comparisons without identity ground truth."""
 import argparse
 import csv
 import json
@@ -42,7 +42,7 @@ def window(samples, history, proxy, first, last):
         reacquired=reacquired, reacquired_step_px=seq.displacement({i: steps[i] for i in reacquired}))
 
 
-def paired_replays(run):
+def paired_replays(run, profiles=PROFILES, *, delay_id=None):
     # Use one validated input bundle for both profiles. seq.device binds each
     # log to the same binary, tracker, detector, video, seed file and pacing.
     payload = run/"payload"
@@ -59,9 +59,10 @@ def paired_replays(run):
     common = dict(detector, binary=files["track"]["sha256"], seeds=seq.SEEDS,
                   tracker=seq.ac.TRACKER["manifest.json"])
     trajectories, logs = {}, {}
-    for profile in PROFILES:
+    for profile in profiles:
         files[profile] = seq.file_info(payload/(profile+".conf"), seq.controller_hash(profile))
-        trajectories[profile], logs[profile] = seq.device(run, 1, profile, common)
+        kwargs = {} if delay_id is None else {"delay_id": delay_id}
+        trajectories[profile], logs[profile] = seq.device(run, 1, profile, common, **kwargs)
     if len({(v["runtime"], v["driver"], v["identity"]["opencv"]) for v in logs.values()}) != 1:
         raise ValueError("different RKNN, driver or OpenCV versions across seq1 replays")
     return trajectories, dict(files=files, logs=logs)
@@ -77,9 +78,16 @@ def evaluate(a):
         proxy = [seq.center(tuple(map(float, row))) for row in csv.reader(stream)]
     if len(proxy) != spec.frames or proxy[0] != history[0].center:
         raise ValueError("different seq1 reference frame count or seed")
-    trajectories, identities = paired_replays(a.run)
+    scale = getattr(a, "compare_scale", False)
+    delay = getattr(a, "delay_frame", None)
+    if delay is not None and (not scale or not 1 <= delay < spec.frames-2):
+        raise ValueError("invalid injection or missing --compare-scale")
+    if delay is not None:
+        trajectories, identities = paired_replays(a.run, ("v82", "v83"), delay_id=delay+1)
+    else:
+        trajectories, identities = paired_replays(a.run, ("v82", "v83")) if scale else paired_replays(a.run)
     windows = {}
-    for first, last in WINDOWS:
+    for first, last in WINDOWS + (((370, 400), (1435, 1490)) if scale else ()):
         windows[f"{first}-{last}"] = {
             v: window(samples, history, proxy, first, last) for v, samples in trajectories.items()}
     return dict(
@@ -120,4 +128,6 @@ if __name__ == "__main__":
     for arg in ("run", "videos", "artifacts", "out"):
         parser.add_argument("--"+arg, type=Path, required=True)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--compare-scale", action="store_true", help="compare V8.2 with V8.3")
+    parser.add_argument("--delay-frame", type=int, help="verify an injected two-frame delivery at this index")
     run(parser.parse_args())

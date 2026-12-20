@@ -171,9 +171,12 @@ def trajectory(frames, diagnostics, n, profile, pace):
             samples.append(Sample(begin/1000, "INIT", False, "NONE", False, center(b), None))
             continue
         d = diagnostics[j+1]
-        vd.verify_diagnostic(d, r, j, v82=profile == "v82")
-        if profile in ("v81", "v82"):
-            for event in vd.extra_events(d, r, v82=profile == "v82"):
+        scale = profile in ("v82", "v83")
+        vd.verify_diagnostic(d, r, j, v82=scale)
+        for event in vd.transitions(d, r, profile == "v83"):
+            events.setdefault(event, []).append(j)
+        if profile == "v81" or scale:
+            for event in vd.extra_events(d, r, v82=scale):
                 events.setdefault(event, []).append(j)
         ctrl = box(d, "control_") if r["control"] == "1" else None
         if any(not math.isfinite(float(d["control_"+k])) for k in ("x", "y", "w", "h")):
@@ -210,16 +213,20 @@ def controller_hash(profile):
         return vd.V81
     if profile == "v82":
         return vd.V82
+    if profile == "v83":
+        return vd.V83
     return PROFILES[profile]
 
 
-def device(run, n, profile, common):
+def device(run, n, profile, common, *, delay_id=None):
     spec = SEQUENCES[n]
     tag = f"s{n}{profile}"
     out, err = [run/"logs"/f"{tag}.{ext}" for ext in ("stdout", "stderr")]
     blobs = [f.read_bytes() for f in (out, err)]
     lines, trace = [data.decode(errors="replace").splitlines() for data in blobs]
     identity = fields("ID "+single(lines, "ASYNC_ID"))
+    if identity.get("delay_id") != (str(delay_id) if delay_id is not None else None):
+        raise ValueError("unexpected delay injection")
     pace = 41509 if n == 7 else 33333
     controller = controller_hash(profile)
     expected = dict(common, sequence=str(n), pace_us=str(pace), video=spec.video, controller=controller,
@@ -238,11 +245,21 @@ def device(run, n, profile, common):
     if int(end["frames"]) != spec.frames or int(end["maxrss_kib"]) <= 0:
         raise ValueError(f"incomplete replay: {tag}")
     frames = keyed(lines, "ASYNC_FRAME", "id")
+    if delay_id is not None:
+        call = keyed(lines, "ASYNC_CALL", "id").get(delay_id)
+        if n != 1 or not call or int(call["returned"]) != delay_id+2 or call["purpose"] != "5":
+            raise ValueError("expected one suspected-validation request delivered two frames late")
     samples, meta = trajectory(frames, keyed(lines, "VEHICLE_DIAG", "id"), n, profile, pace)
+    calls = keyed(lines, "ASYNC_CALL", "id")
+    fresh_returns = {int(c["returned"])-1 for i, c in calls.items()
+                     if c["purpose"] == "5" and 1 <= int(c["returned"])-i <= 2
+                     and 0 <= int(c["age_ms"]) <= ac.STALE}
+    if not set(meta["events"].get("crop_refreshed", [])) <= fresh_returns:
+        raise ValueError("crop refresh without fresh suspected-validation result")
     for key, path, data in zip(("stdout", "stderr"), (out, err), blobs):
         meta[key] = dict(path=str(path.resolve()), sha256=hashlib.sha256(data).hexdigest())
     meta.update(runtime=runtime, driver=driver,
-                identity=identity, detector=detector_timing(trace, keyed(lines, "ASYNC_CALL", "id"), frames, spec))
+                identity=identity, detector=detector_timing(trace, calls, frames, spec))
     return samples, meta
 
 
@@ -310,9 +327,13 @@ def compare(before, after):
 
 
 def run(a):
-    selected = [key for key in ("v81", "v82") if getattr(a, key, False)]
+    selected = [key for key in ("v81", "v82", "v83") if getattr(a, key, False)]
+    delay = getattr(a, "delay_frame", None)
+    if delay is not None and (a.seq != [1] or selected not in (["v82"], ["v83"]) or
+                              not 1 <= delay < SEQUENCES[1].frames-2):
+        raise ValueError("delay injection requires a single seq1 scale profile")
     if len(selected) > 1:
-        raise ValueError("--v81 and --v82 are mutually exclusive")
+        raise ValueError("vehicle replay profiles are mutually exclusive")
     profiles = {key: controller_hash(key) for key in selected} if selected else PROFILES
     payload = a.run/"payload"
     identity, _ = ev.bundle_identity(payload/"v8")
@@ -337,7 +358,8 @@ def run(a):
         result["history"] = dict(meta, **summary(historical))
         versions = {"history": historical}
         for profile in profiles:
-            samples, meta = device(a.run, n, profile, common)
+            kwargs = {} if delay is None else {"delay_id": delay+1}
+            samples, meta = device(a.run, n, profile, common, **kwargs)
             environments.add((meta["runtime"], meta["driver"], meta["identity"]["opencv"]))
             versions[profile] = samples
             result[profile] = dict(meta, **summary(samples))
@@ -392,6 +414,8 @@ def parse_args(argv=None):
     variants = parser.add_mutually_exclusive_group()
     variants.add_argument("--v81", action="store_true", help="Verify the separate V8.1 replay against history")
     variants.add_argument("--v82", action="store_true", help="Verify the separate V8.2 replay against history")
+    variants.add_argument("--v83", action="store_true", help="Verify the separate V8.3 replay against history")
+    parser.add_argument("--delay-frame", type=int, help="verify one delayed request in an isolated seq1 run")
     return parser.parse_args(argv)
 
 

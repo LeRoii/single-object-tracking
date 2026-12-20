@@ -3886,12 +3886,102 @@ void test_vehicle_shrink_detector_evidence(const nanotrack::ImageView& image) {
   }
 }
 
+void test_vehicle_scale_transition() {
+  using namespace nanotrack;
+  const BBox coast{100, 100, 200, 100};
+  const BBox seen{100, 110, 120, 80};
+  const auto frame = [&](int id, bool observed, BBox box) {
+    RuntimeFrameResult r;
+    r.plan.frame_id = id;
+    r.plan.timestamp_ms = id * 33;
+    auto& out = r.output;
+    out.tracking_bbox = out.display_bbox = out.control_bbox = out.bbox = box;
+    out.control_valid = true;
+    out.observation_present = out.observation_valid = out.accepted = observed;
+    out.motion_control_authorized = out.motion_prediction_confident = !observed;
+    out.control_source = observed ? ControlSource::kObservation : ControlSource::kMotionSearch;
+    out.tracking_phase = observed ? TrackingPhase::kTracking : TrackingPhase::kSearching;
+    out.state_change_reason = observed ? "NONE" : "VEHICLE_PREDICTION_TAKEOVER";
+    r.vehicle_shrink_blended = !observed;
+    return r;
+  };
+  VehicleScaleTransition transition;
+  const auto apply = [&](RuntimeFrameResult& result) { transition.apply(result, {640, 480}, 200); };
+  auto prediction = frame(1, false, coast);
+  prediction.output.tracking_bbox = seen;
+  apply(prediction);
+  expect_true(same_bbox(prediction.output.control_bbox, coast), "coast stays independent");
+  float last = 200.F;
+  for (int id = 2; id <= 8; ++id) {
+    auto r = frame(id, true, seen);
+    apply(r);
+    const auto& b = r.output.control_bbox;
+    const float x = b.x + .5F * b.width;
+    expect_true(x >= 159.99F && x <= last && last - x <= 8.81F &&
+                    same_bbox(r.output.display_bbox, seen) && r.output.control_valid &&
+                    r.output.control_source == ControlSource::kObservation,
+                "accepted control settles monotonically without changing display or source");
+    if (id == 2) expect_true(r.vehicle_control_eased && !r.vehicle_tracking_eased &&
+                           b.width > seen.width, "only the separated control needs to catch up");
+    if (id == 8) expect_true(same_bbox(b, seen), "no permanent lag");
+    last = x;
+  }
+  VehicleScaleTransition fast;
+  for (int i = 0; i < 20; ++i) {
+    const BBox moving{50.F + i * 15.F, 100, 100, 100};
+    auto r = frame(i + 1, true, moving);
+    r.full_object_crop_applied = (i / 3) % 2 != 0;
+    fast.apply(r, {640, 480}, 200);
+    expect_true(std::abs(r.output.tracking_bbox.x - moving.x) <= 40.001F &&
+                    std::abs(r.output.control_bbox.x - moving.x) <= 40.001F &&
+                    same_bbox(r.output.display_bbox, moving),
+                "repeated crop switches cannot accumulate unlimited center lag");
+    if (i == 19) expect_true(r.vehicle_control_eased, "exercise repeated transitions");
+  }
+  auto large = frame(9, true, coast);
+  large.full_object_crop_applied = true;
+  apply(large);
+  expect_true(large.vehicle_control_eased && large.vehicle_tracking_eased &&
+                  same_bbox(large.output.control_bbox, large.output.tracking_bbox) &&
+                  large.output.tracking_bbox.width < 140.F, "limit entry into a larger crop");
+  auto back = frame(10, true, seen);
+  apply(back);
+  auto settled = frame(11, true, seen);
+  apply(settled);
+  expect_true(back.vehicle_control_eased &&
+                  same_bbox(settled.output.control_bbox, seen), "exit respects the smaller step then settles");
+  for (int i = 0; i < 9; ++i) {
+    transition = {};
+    auto prev = frame(1, false, coast);
+    apply(prev);
+    auto r = frame(2, true, seen);
+    switch (i) {
+      case 0: r.output.control_valid = false; break;
+      case 1: r.output.reacquired = true; break;
+      case 2: r.recovery_state_restored = true; break;
+      case 3: r.plan.frame_id = 3; break;
+      case 4: r.plan.timestamp_ms = 33; break;
+      case 5: r.plan.timestamp_ms = 234; break;
+      case 6: r.camera_visible_extent_applied = true; break;
+      case 7: r.output.tracking_bbox.x = 0; break;
+      case 8: r.output.template_transition.emplace(); break;
+    }
+    apply(r);
+    expect_true(!r.vehicle_control_eased && !r.vehicle_tracking_eased &&
+                    same_bbox(r.output.control_bbox, seen) && r.output.control_valid == (i != 0),
+                "no easing through invalid control, recovery, gaps, edge or template changes");
+  }
+}
+
 void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   enum class Case { kFresh, kReuseSafe, kDuplicateFrame, kDuplicateTime, kSourceGap,
                     kDelayed, kWeakFirst, kWeakSecond, kAmbiguous, kRevoke, kMissingTracker,
                     kUnrelated, kGrowing, kWeakGrowing, kBlend, kBlendOff,
-                    kPortrait, kShortWidth, kShortHeight, kBelowCap };
+                    kPortrait, kShortWidth, kShortHeight, kBelowCap, kCadence, kLate, kExpired,
+                    kFaster, kFasterOff, kTooSoon,
+                    kRefresh, kRefreshOff, kRefreshWeak, kRefreshAmbiguous, kRefreshWrongSource,
+                    kRefreshWrongPurpose, kRefreshStale };
   const auto run = [&](bool smaller, Case test) {
     const std::string label = std::string(smaller ? " smaller" : " larger") +
                               " case=" + std::to_string(static_cast<int>(test));
@@ -3908,9 +3998,23 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
     cfg.reliable_peak_margin = .04F;
     const bool growing = test == Case::kGrowing || test == Case::kWeakGrowing;
     const bool coast = test == Case::kBlend || test == Case::kBlendOff;
+    const bool refresh = test >= Case::kRefresh;
+    const bool cadence = test == Case::kFaster || test == Case::kFasterOff || test == Case::kTooSoon;
+    if (cadence) {
+      cfg.adaptive_display_enabled = cfg.display_detector_refresh_enabled = true;
+      cfg.display_detector_initial_interval_ms = cfg.display_detector_max_interval_ms = 10000;
+      cfg.detector_interval_ms = test == Case::kTooSoon ? 41 : 40;
+    }
+    cfg.road3_vehicle_scale_transition = (cadence && test != Case::kFasterOff) ||
+                                         test == Case::kCadence || test == Case::kLate ||
+                                         test == Case::kExpired || (refresh && test != Case::kRefreshOff);
+    if (test == Case::kLate) {
+      cfg.display_detector_min_interval_ms = 40;
+      cfg.display_detector_initial_interval_ms = 79;
+    }
     cfg.road3_vehicle_motion_takeover = cfg.road3_vehicle_coast_continuity = coast;
     cfg.road3_vehicle_coast_blend = test == Case::kBlend;
-    cfg.detector_stale_ms = test == Case::kRevoke ? 80 : 40;
+    cfg.detector_stale_ms = refresh ? 80 : (test == Case::kRevoke ? 80 : 40);
     // Normal tracking can accumulate enlargement evidence only from a
     // resolved vehicle. Check the short axis in both orientations.
     BBox box = smaller ? BBox{40, 30, 20, 20} : BBox{64, 28, 72, 64};
@@ -3952,11 +4056,13 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
       expect_true(runtime.process_frame(image, id, id * 40).output.accepted, "warm scale crop" + label);
     const auto frame = [&](int step) {
       const int id = warm + step;
-      detector.ready = false;
+      detector.ready = cadence && step == 2;
       if (step <= 2 || (step == 3 && test == Case::kRevoke)) {
         // A one-frame delivery delay makes both batches fresh on arrival.
         // Vary their source interval separately from the arrival interval.
-        const bool delayed = test == Case::kDelayed || (test == Case::kSourceGap && step == 1) ||
+        const bool delayed = test == Case::kDelayed || test == Case::kExpired ||
+                             ((test == Case::kSourceGap || test == Case::kCadence ||
+                               test == Case::kLate) && step == 1) ||
                              (test == Case::kDuplicateFrame && step == 2);
         DetectorBatch batch;
         batch.source_frame_id = id - delayed;
@@ -3976,14 +4082,22 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
     };
     const auto first = frame(1);
     const auto second = frame(2);
+    if (cadence) {
+      expect_true(first.full_object_crop_hits == 1 && second.full_object_crop_hits == 2 &&
+                      second.detector.request_submitted == (test == Case::kFaster) &&
+                      !second.full_object_crop_applied,
+                  "refresh only during growth, at guard cadence, without early crop" + label);
+      return;
+    }
     if (test == Case::kShortWidth || test == Case::kShortHeight)
       expect_true(first.output.accepted && second.output.accepted &&
                       first.full_object_crop_hits == 0 && second.full_object_crop_hits == 0,
                   "a 63-pixel short axis cannot accumulate vehicle growth hits" + label);
-    const bool confirmed = test == Case::kFresh || test == Case::kReuseSafe ||
+    const bool confirmed = refresh || test == Case::kFresh || test == Case::kReuseSafe ||
                            test == Case::kDelayed || test == Case::kRevoke ||
                            test == Case::kMissingTracker || test == Case::kGrowing || coast ||
-                           test == Case::kPortrait || test == Case::kBelowCap;
+                           test == Case::kPortrait || test == Case::kBelowCap ||
+                           (!smaller && test == Case::kCadence) || test == Case::kExpired;
     expect_true(!first.suspected_detector_crop_confirmed && !first.full_object_crop_confirmed &&
                     !second.suspected_detector_crop_applied && !second.full_object_crop_applied &&
                     second.plan.vehicle_shrink_supported == (smaller && confirmed && !growing) &&
@@ -3991,7 +4105,7 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
                     second.full_object_crop_confirmed == (!smaller && confirmed),
                 "require two fresh independent strong matches before changing scale" + label);
     const auto third = frame(3);
-    const bool applied = confirmed && test != Case::kDelayed;
+    const bool applied = confirmed && test != Case::kDelayed && test != Case::kExpired;
     expect_true(third.suspected_detector_crop_applied == (smaller && applied) &&
                     third.full_object_crop_applied == (!smaller && applied) &&
                     third.plan.vehicle_shrink_supported ==
@@ -4036,6 +4150,32 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
     }
     if (test == Case::kMissingTracker) return;
     const auto fourth = frame(4);
+    if (refresh) {
+      expect_true(fourth.suspected_detector_crop_applied, "previous pair valid through inclusive deadline");
+      DetectorBatch batch;
+      batch.purpose = test == Case::kRefreshWrongPurpose ? DetectorRequestPurpose::kDisplayRefresh
+                                                         : DetectorRequestPurpose::kSuspectedValidation;
+      batch.source_frame_id = warm + 3;
+      batch.source_timestamp_ms = batch.source_frame_id * 40;
+      if (test == Case::kRefreshWrongSource) ++batch.source_timestamp_ms;
+      if (test == Case::kRefreshStale) --batch.source_timestamp_ms;
+      BBox newer = crop;
+      newer.x += 1.F;
+      batch.candidates = {{newer, test == Case::kRefreshWeak ? .74F : .85F, 2}};
+      if (test == Case::kRefreshAmbiguous) batch.candidates.push_back(batch.candidates.front());
+      detector.next_batch = batch;
+      const auto fifth = frame(5);
+      const bool refreshed = test == Case::kRefresh;
+      expect_true(fifth.detector.batch_received && fifth.detector.batch_frame_id == batch.source_frame_id &&
+                      fifth.suspected_crop_refreshed == refreshed &&
+                      fifth.suspected_detector_crop_applied == refreshed &&
+                      same_bbox(fifth.plan.motion_predicted_bbox, box) &&
+                      (!refreshed || (same_bbox(tracker.inferred_plans.back().predicted_bbox, newer) &&
+                                     !fifth.output.accepted && !fifth.output.template_transition &&
+                                     fifth.output.control_source != ControlSource::kObservation)),
+                  "fresh replacement guides only inference and still reaches ordinary guard" + label);
+      return;
+    }
     expect_true(!fourth.suspected_detector_crop_applied && !fourth.full_object_crop_applied,
                 "expiry or a weaker replacement batch revokes the crop" + label);
   };
@@ -4045,6 +4185,12 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
                       Case::kAmbiguous, Case::kRevoke, Case::kMissingTracker,
                       Case::kUnrelated}) run(smaller, test);
   for (auto test : {Case::kGrowing, Case::kWeakGrowing, Case::kBlend, Case::kBlendOff})
+    run(true, test);
+  for (auto test : {Case::kCadence, Case::kLate, Case::kExpired}) run(false, test);
+  for (auto test : {Case::kFaster, Case::kFasterOff, Case::kTooSoon}) run(false, test);
+  run(true, Case::kCadence);
+  for (auto test : {Case::kRefresh, Case::kRefreshOff, Case::kRefreshWeak, Case::kRefreshAmbiguous,
+                    Case::kRefreshWrongSource, Case::kRefreshWrongPurpose, Case::kRefreshStale})
     run(true, test);
   for (auto test : {Case::kPortrait, Case::kShortWidth, Case::kShortHeight, Case::kBelowCap})
     run(false, test);
@@ -5531,6 +5677,7 @@ int main() {
   test_lower_band_visibility_veto();
   test_guard_confirmation_waits_one_frame_for_reliable_tracker(image);
   test_vehicle_shrink_detector_evidence(image);
+  test_vehicle_scale_transition();
   test_vehicle_scale_inference_crops(image);
   test_suspected_detector_guard(image);
   test_suspected_guard_short_gap_bridge(image);

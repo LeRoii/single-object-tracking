@@ -1,4 +1,4 @@
-"""Create a self-contained viewer for verified seq1–7 replays, up to V8.2."""
+"""Create a self-contained viewer for verified seq1–7 replays, up to V8.3."""
 import argparse
 from base64 import b64encode
 from collections import defaultdict
@@ -14,6 +14,9 @@ from . import vehicle_seq_eval as seq
 
 
 SEQ1_WINDOWS = ((370, 400), (760, 940), (1435, 1475), (2790, 2876))
+SCALE_EVENTS = {"VEHICLE_SHRINK_PROBE": "缩小探测", "larger_crop": "放大裁剪",
+                "crop_refreshed": "新检测衔接", "control_eased": "控制平滑", "tracking_eased": "跟踪框平滑",
+                "suspected_crop": "疑似期裁剪", "shrink_blended": "中心修正"}
 
 
 # Fixed review questions survive shifts in asynchronous event timing.
@@ -41,6 +44,9 @@ REVIEW = {
 def choose_frames(n, report, rows):
     """Retain neighbors for each event. Bound storage even on noisy trajectories."""
     _, before, after, *extra = rows
+    scale = "v83" in report
+    old, new = ("v82", "v83") if scale else ("v7", "v8")
+    old_name, new_name = ("V8.2", "V8.3") if scale else ("V7", "V8")
     end = len(before) - 1
     candidates = defaultdict(list)
 
@@ -53,9 +59,13 @@ def choose_frames(n, report, rows):
 
     mark(0, "初始框")
     mark(end, "末帧")
-    for frame, label in REVIEW.get(n, {}).items():
+    questions = REVIEW.get(n, {})
+    if scale and n == 1:
+        questions = {808: "观察缩小时的跟踪框", 840: "恢复后的控制中心",
+                     875: "与历史轨迹的偏离", 918: "核对原车位置"}
+    for frame, label in questions.items():
         mark(frame, "复核 · " + label)
-    profiles = [("history", "历史"), ("v8", "V8"), ("v7", "V7")]
+    profiles = [("history", "历史"), (new, new_name), (old, old_name)]
     for profile, name, prev, a, b in zip(("v81", "v82"), ("V8.1", "V8.2"),
                                          ("V8", "V8.1"), rows[2:], extra):
         profiles.append((profile, name))
@@ -71,7 +81,7 @@ def choose_frames(n, report, rows):
         for key, label in (("removed_spans", "未接受"), ("added_spans", "新接受")):
             if contrast[key]:
                 mark(longest(contrast[key])[0][0], f"相比 {prev}，{name} " + label)
-    pair = report["v7_to_v8"]
+    pair = seq.compare(before, after) if scale else report["v7_to_v8"]
     for key, label in (("tracking_px", "跟踪中心最大分歧"), ("common_control_px", "控制中心最大分歧")):
         stat = pair[key]
         if stat.get("maximum", 0) >= .05:
@@ -81,18 +91,24 @@ def choose_frames(n, report, rows):
     for frame in {2: (400,), 4: (363,)}.get(n, ()):
         mark(frame, "早期关注帧")
     for label, check in (
-            ("V8 新增搜索", lambda a, b: b.searching and not a.searching),
-            ("仅 V7 搜索", lambda a, b: a.searching and not b.searching),
-            ("V8 新增内部重捕", lambda a, b: b.reacquired and not a.reacquired),
-            ("V8 新增接管", lambda a, b: b.takeover and not a.takeover)):
+            (f"{new_name} 新增搜索", lambda a, b: b.searching and not a.searching),
+            (f"仅 {old_name} 搜索", lambda a, b: a.searching and not b.searching),
+            (f"{new_name} 新增内部重捕", lambda a, b: b.reacquired and not a.reacquired),
+            (f"{new_name} 新增接管", lambda a, b: b.takeover and not a.takeover)):
         spans = seq.spans(i for i in range(1, end + 1) if check(before[i], after[i]))
         if spans:
             mark(longest(spans)[0][0], label)
     for key, label in (("coast_retained", "保留预测"), ("trail_trimmed", "裁剪拖尾"),
                        ("WEAK_RECOVERY_TEMPLATE_OFFSET", "模板偏移")):
-        hits = report["v8"]["events"].get(key, [])
+        hits = report[new]["events"].get(key, [])
         if hits:
             mark(hits[0], label)
+    if scale:
+        for key, name in profiles[1:]:
+            for event, label in SCALE_EVENTS.items():
+                hits = report[key]["events"].get(event, [])
+                if hits:
+                    mark(hits[0], f"{name} {label}")
     # Interleave sources so a noisy run cannot crowd out the others.
     for key, name in profiles:
         stats = report[key]
@@ -102,8 +118,8 @@ def choose_frames(n, report, rows):
                 mark(longest(stats[spans])[0][0], name + label)
         if stats["reacquired"]:
             mark(stats["reacquired"][0], name + "内部重捕")
-    mark(report["history_to_v8"]["tracking_px"]["peak_frame"], "历史与 V8 最大分歧")
-    for key, label in (("removed_spans", "V8 未接受"), ("added_spans", "V8 新接受")):
+    mark(report["history_to_" + new]["tracking_px"]["peak_frame"], f"历史与 {new_name} 最大分歧")
+    for key, label in (("removed_spans", f"{new_name} 未接受"), ("added_spans", f"{new_name} 新接受")):
         if pair[key]:
             mark(longest(pair[key])[0][0], label)
     for key, name in profiles:
@@ -133,8 +149,13 @@ def choose_frames(n, report, rows):
         mark(370, "接管前后的连续性")
         mark(400, "核对接管后的目标位置")
         mark(760, "长搜索前的接管与恢复")
-        mark(809, "V8.1 转入长搜索的首帧")
-        mark(917, "V8.1 内部重捕前的预测")
+        if scale:
+            mark(809, "核对缩小时的连续性")
+            mark(835, "复核恢复时的控制中心跳动")
+            mark(917, "核对长搜索区间末端的位置")
+        else:
+            mark(809, "V8.1 转入长搜索的首帧")
+            mark(917, "V8.1 内部重捕前的预测")
         mark(940, "复核重捕后的位置")
         mark(1435, "转弯前的跟踪中心")
         mark(1448, "转弯时的框尺寸变化")
@@ -145,13 +166,13 @@ def choose_frames(n, report, rows):
     if n == 7 and "v82" in report:
         # The tree crossing has several brief returns. Don't let the general
         # sampling budget hide either the archived or the new return frames.
-        for key in ("v81", "v82"):
+        for key in (("v82", "v83") if scale else ("v81", "v82")):
             for i in report[key]["reacquired"][:12]:
                 selected.update(range(max(0, i-1), min(end, i+1)+1))
     return {i: candidates.get(i, []) for i in sorted(selected)}
 
 
-def seq1_reference(meta, selected, rows):
+def seq1_reference(meta, selected, rows, names=("V8.1", "V8.2")):
     """Compare two independently recorded center references, neither a truth label."""
     raw = Path(meta["path"]).read_bytes()
     if hashlib.sha256(raw).hexdigest() != meta["sha256"]:
@@ -159,7 +180,7 @@ def seq1_reference(meta, selected, rows):
     proxy = [seq.center(tuple(map(float, r))) for r in csv.reader(raw.decode().splitlines())]
     history = [r.center for r in rows[0]]
     for first, last in SEQ1_WINDOWS:
-        for name, samples in zip(("V8.1", "V8.2"), rows[-2:]):
+        for name, samples in zip(names, rows[-2:]):
             for label, reference in (("历史", history), ("独立参考", proxy)):
                 distance = {i: math.dist(samples[i].center, reference[i]) for i in range(first, last+1)}
                 peak = max(distance, key=distance.get)
@@ -225,28 +246,41 @@ def verified_report(a, run, path, profile=None):
     # Recompute the supplied report in its entirety, including hashes, detector
     # traces, template transitions and historical class/seed/frame checks.
     seq.run(argparse.Namespace(run=run, videos=a.videos, artifacts=a.artifacts,
+                               delay_frame=getattr(a, "delay_frame", None),
                                out=path, seq=included, check_only=True,
-                               v81=profile == "v81", v82=profile == "v82"))
+                               v81=profile == "v81", v82=profile == "v82", v83=profile == "v83"))
     if path.read_bytes() != raw:
         raise ValueError("report changed during verification")
     return manifest, included, hashlib.sha256(raw).hexdigest()
 
 
 def generate(a):
-    if a.next_run and not a.extra_run:
+    scale = getattr(a, "compare_scale", False)
+    if scale and (a.extra_run or not a.next_run):
+        raise ValueError("--compare-scale requires --next-run and excludes --extra-run")
+    if not scale and a.next_run and not a.extra_run:
         raise ValueError("--next-run requires --extra-run")
-    paired = a.next_run is not None and a.extra_run.resolve() == a.next_run.resolve()
+    baseline = a.run if scale else a.extra_run
+    paired = a.next_run is not None and baseline.resolve() == a.next_run.resolve()
+    delay = getattr(a, "delay_frame", None)
+    if delay is not None and (not scale or not paired or a.seq != [1]):
+        raise ValueError("delay review requires same-binary seq1 only")
     if paired and not a.seq:
         raise ValueError("specify the sequences replayed with both profiles")
-    manifest, included, sha = verified_report(a, a.run, a.report)
-    runs = dict(v7=a.run, v8=a.run)
+    if scale and paired and a.report.resolve() != (a.run/"seq-paired-v82.json").resolve():
+        raise ValueError("paired --compare-scale requires --report <run>/seq-paired-v82.json")
+    manifest, included, sha = verified_report(a, a.run, a.report, "v82" if scale else None)
+    runs = dict(v82=a.run) if scale else dict(v7=a.run, v8=a.run)
     payload = dict(report=sha, files=manifest["files"], decoder=cv2.__version__)
     reports = {}
-    for profile, run in (("v81", a.extra_run), ("v82", a.next_run)):
+    extras = (("v83", a.next_run),) if scale else (("v81", a.extra_run), ("v82", a.next_run))
+    for profile, run in extras:
         if not run:
             continue
         filename = f"seq-paired-{profile}.json" if paired else "seq-comparison.json"
         extra, _, sha = verified_report(a, run, run/filename, profile)
+        if scale and paired and manifest["files"]["track"] != extra["files"]["track"]:
+            raise ValueError("different paired replay binaries")
         reports[profile] = extra["sequences"]
         runs[profile] = run
         payload[profile] = dict(report_sha256=sha, files=extra["files"])
@@ -263,11 +297,22 @@ def generate(a):
             other = sequences[name]
             if any(other.get(k) != r.get(k) for k in ("video", "seed", "history", "position_reference")):
                 raise ValueError(f"different {profile} inputs for {name}")
+            if scale:
+                r["history_to_v83"] = other["history_to_v83"]
+                if paired:
+                    left, right = r["v82"], other["v83"]
+                    if (any(left[k] != right[k] for k in ("runtime", "driver"))
+                            or left["identity"]["opencv"] != right["identity"]["opencv"]):
+                        raise ValueError(f"different paired replay environments for {name}")
             r[profile] = other[profile]
         sources = load_tracks(runs, a.artifacts, n, r)
         rows = [s for s, _ in sources]
         selected = choose_frames(n, r, rows)
-        ref = seq1_reference(r["position_reference"], selected, rows) if a.next_run and n == 1 else None
+        if delay is not None:
+            selected.setdefault(delay, []).append("人为延迟 · 发出疑似验证请求")
+            selected.setdefault(delay+2, []).append("人为延迟 · 两帧后收到结果")
+        ref_names = ("V8.2", "V8.3") if scale else ("V8.1", "V8.2")
+        ref = seq1_reference(r["position_reference"], selected, rows, ref_names) if a.next_run and n == 1 else None
         frames = [dict(index=i, labels=selected[i], image=image,
                        runs=[observation(s, b, i) for s, b in sources])
                   for i, image in pictures(Path(r["video"]["path"]), spec, selected)]
@@ -278,7 +323,7 @@ def generate(a):
                            count=spec.frames, source=r["history"]["source"], summary=summary,
                            history=r["history"]["csv"], video=r["video"],
                            logs=[r[v]["stdout"] for v in runs],
-                           pace=int(r["v8"]["identity"]["pace_us"])))
+                           pace=int(r["v82" if scale else "v8"]["identity"]["pace_us"])))
         if ref is not None:
             videos[-1]["proxy"] = r["position_reference"]
             for frame in frames:
@@ -287,9 +332,15 @@ def generate(a):
         raise ValueError("no sequences selected")
     payload["videos"] = videos
     js = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    page = PAGE
-    for token, code in NEXT.items():
-        if paired and token == "NAMES":
+    note = "同一程序的两次回放" if paired else "V8.2 存档与 V8.3 回放"
+    if delay is not None:
+        note += f" · 第 {delay} 帧检测延迟两帧"
+    page = (PAGE.replace("@@TITLE@@", note if scale else "同帧对照")
+            .replace("@@BASE@@", "V8.2" if scale else "V7")
+            .replace("@@OTHER@@", "V8.3" if scale else "V8")
+            .replace("@@EXTRA@@", "v83:data.v83" if scale else "v81:data.v81"))
+    for token, code in (SCALE if scale else NEXT).items():
+        if not scale and paired and token == "NAMES":
             code = code.replace("V8.1 存档", "V8.1 同程序").replace('"V8.2"', '"V8.2 同程序"')
         page = page.replace("@@" + token + "@@", code if a.next_run else "")
     return page.replace("@@DATA@@", js.replace("<", "\\u003c")).encode("utf-8")
@@ -343,9 +394,29 @@ main{max-width:1800px}
 }
 
 
+# Reuse the same window, event and zoom controls in the compact view.
+# Keep the independent crosshair separate from the control-center toggle.
+SCALE = {
+    **NEXT,
+    "STYLE": NEXT["STYLE"] + "#peaks{max-width:min(100%,375px)}\n",
+    "NAMES": "",
+    "WINDOW": NEXT["WINDOW"].replace("白圈标示独立参考中心", "白色十字标示独立参考中心")
+                            .replace("760–940 长搜索", "760–940 缩小与恢复"),
+    "RING": """
+ if(f.proxy&&$("proxy").checked){
+  const [x,y]=f.proxy,d=10*scale;
+  const cross='M'+(x-d)+','+y+'h'+2*d+' M'+x+','+(y-d)+'v'+2*d;
+  for(const [color,width] of [["#080b10",4],["#fff",2]]){
+   svg.insertAdjacentHTML("beforeend",'<path class="reference" d="'+cross+'" stroke="'+color+'" stroke-width="'+width*scale+'"/>');
+  }
+ }""",
+    "HASHES": ",position_reference:video.proxy",
+}
+
+
 PAGE = r'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>车辆跟踪复查 · 同帧对照</title>
+<title>车辆跟踪复查 · @@TITLE@@</title>
 <style>
 *{box-sizing:border-box}body{background:#0d1520;color:#eef4fa;margin:0;font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
 main{max-width:1440px;margin:auto;padding:22px}h1,h2,p{margin:0}h1{font-size:23px}h2{font-size:16px}
@@ -373,7 +444,7 @@ th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 @media(max-width:720px){#panels,.four #panels{grid-template-columns:1fr}.context{padding:9px}.data,.cardtitle{font-size:14px}.bar,nav{gap:7px}nav select{max-width:100%}}
 @@STYLE@@</style></head>
 <body><main>
-<header><div><h1>车辆跟踪复查 · 同帧对照</h1>
+<header><div><h1>车辆跟踪复查 · @@TITLE@@</h1>
 <p>实线框为跟踪输出，十字为有效控制中心，折线连接最多 10 帧跟踪中心。无逐帧身份真值。</p></div>
 <strong id="coverage"></strong></header>
 <nav aria-label="序列和帧导航">
@@ -401,7 +472,7 @@ th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 <div id="report"></div>
 <p id="reference"></p>
 <p id="timing"></p>
-<p>按解码帧号对齐。时间从各自初始化时刻开始计算，Δ 表示该栏减去 V7 的经过时间。异步检测的返回帧可能随负载变化。</p>
+<p>按解码帧号对齐。时间从各自初始化时刻开始计算，Δ 表示该栏减去 @@BASE@@ 的经过时间。异步检测的返回帧可能随负载变化。</p>
 </div></section>
 <details><summary>复查说明与输入身份</summary>
 <p>历史列使用同步 x86 ONNX 与 VisDrone9，其余列使用 RK3588 异步 Road3 INT8。固定车辆类别和同一初始框。历史版本与时钟均有差异，不宜把差异全部归因于本轮改动。</p>
@@ -414,7 +485,7 @@ th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 "use strict";
 const $=id=>document.getElementById(id), data=JSON.parse($("data").textContent);
 $("data").remove();
-const names=["历史","V7","V8"], colors=["#c3b3ff","#58d4ff","#ffbd67","#55e0a0"];
+const names=["历史","@@BASE@@","@@OTHER@@"], colors=["#c3b3ff","#58d4ff","#ffbd67","#55e0a0"];
 if(data.v81){names.push("V8.1");document.body.classList.add("four")}@@NAMES@@
 const phases={TRACKING:"跟踪",SEARCHING:"搜索",SUSPECTED:"疑似",INVALID:"无效",INIT:"初始化"};
 const sources={NONE:"无控制",OBSERVATION:"观测",MOTION_SEARCH:"运动预测"};
@@ -425,7 +496,7 @@ const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 let video,pos=0,timer=null;
 $("coverage").textContent=data.videos.length+" 段 · "+data.videos.reduce((n,v)=>n+v.frames.length,0)+" 张抽取帧";
 for(const [i,v] of data.videos.entries()) $("seq").add(new Option(v.name,i));
-const fields=["跟踪中心","框宽 × 高","控制来源","控制中心","经过时间","相对 V7 的 Δ"];@@FIELDS@@
+const fields=["跟踪中心","框宽 × 高","控制来源","控制中心","经过时间","相对 @@BASE@@ 的 Δ"];@@FIELDS@@
 for(let i=0;i<names.length;i++){
  const card=document.createElement("article");card.style.setProperty("--line",colors[i]);
  card.innerHTML='<div class="cardtitle"><h2>'+names[i]+'</h2><b id="state'+i+'"></b></div><svg id="focus'+i+'" role="img" aria-label="'+names[i]+' 局部画面"></svg><div class="data">'+fields.map((k,j)=>'<span>'+k+'</span><span id="val'+i+j+'"></span>').join("")+'</div>';
@@ -495,7 +566,7 @@ function choose(index){
  });
  $("reference").textContent="历史 x86 · VisDrone9 · "+video.source.slice(0,10)+(video.name==="seq3"?"（较早版本）":"")+"。"+names.slice(1).join(" / ")+" · RK3588 · Road3 INT8";
  $("timing").textContent="原图 "+video.width+" × "+video.height+" · "+video.count+" 帧 · 设备最小回调间隔 "+(video.pace/1000).toFixed(3)+" ms";
- $("hashes").textContent=JSON.stringify({report_sha256:data.report,decoder:data.decoder,source:video.source,history:video.history,video:video.video,logs:video.logs,files:data.files,v81:data.v81@@HASHES@@},null,2);@@CHOOSE@@
+ $("hashes").textContent=JSON.stringify({report_sha256:data.report,decoder:data.decoder,source:video.source,history:video.history,video:video.video,logs:video.logs,files:data.files,@@EXTRA@@@@HASHES@@},null,2);@@CHOOSE@@
  jump(0);
 }
 function play(){
@@ -526,7 +597,11 @@ if __name__ == "__main__":
     p.add_argument("--extra-run", type=Path, help="V8.1 run with seq-comparison.json, or the same directory "
                    "as --next-run with seq-paired-v81.json, seq-paired-v82.json and explicit --seq "
                    "for same-binary comparisons")
-    p.add_argument("--next-run", type=Path, help="add V8.2 to V8.1, including continuous seq1 frames")
+    p.add_argument("--next-run", type=Path, help="V8.2 run, or V8.3 when --compare-scale is set")
+    p.add_argument("--delay-frame", type=int, help="require and label an injected two-frame delay")
+    p.add_argument("--compare-scale", action="store_true",
+                   help="show history, V8.2 (--run and --report) and V8.3 (--next-run). "
+                        "For the same directory use --report <run>/seq-paired-v82.json and --seq.")
     p.add_argument("--check-only", action="store_true")
     args = p.parse_args()
     document = generate(args)

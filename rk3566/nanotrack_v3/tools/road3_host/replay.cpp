@@ -51,7 +51,9 @@ class FixedDelay final : public DetectorAdapter {
           pending_->purpose != request.purpose || pending_->generation != request.generation)
         throw std::runtime_error("wrong detector response");
       ++submitted_;
-      due_ = frame_ + (request.purpose == DetectorRequestPurpose::kInitialization ? 0 : delay_);
+      // Only the fixed-seed seq1 stress test uses an alternating schedule.
+      const auto lag = delay_ == 0 ? 1 + (submitted_ - 1) % 2 : delay_;
+      due_ = frame_ + (request.purpose == DetectorRequestPurpose::kInitialization ? 0 : lag);
     } catch (...) {
       failed_ = true;
       throw;
@@ -92,13 +94,14 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   cfg.manifest_path = argv[4];
   cfg.labels_path = argv[5];
   const BBox seed{std::stof(argv[7]), std::stof(argv[8]), std::stof(argv[9]), std::stof(argv[10])};
-  const int delay = std::stoi(argv[11]);
+  const std::string schedule = argv[11];
+  const int delay = schedule == "1" ? 1 : schedule == "2" ? 2 : 0;
   if (seq1 && (seed.x != 590 || seed.y != 440 || seed.width != 78 || seed.height != 86 ||
                sha256_file(argv[6]) != "1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51"))
     throw std::invalid_argument("seq1 video or historical seed mismatch");
   const int expected_frames = seq1 ? 2877 : 271;
   const auto manifest = detector_manifest::load_manifest(cfg);
-  if ((delay != 1 && delay != 2) || fs::exists(argv[12]) ||
+  if ((!delay && !(seq1 && schedule == "alternate")) || fs::exists(argv[12]) ||
       fs::path(cfg.model_path).extension() != (simulate ? ".rknn" : ".onnx") ||
       (!simulate && manifest.quantized))
     throw std::invalid_argument("invalid model, delay or existing host output");
@@ -177,6 +180,16 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       if (!motion.error.empty()) throw std::runtime_error(motion.error);
       // The current runtime computes its own lower-band evidence.
       const auto result = runtime.process_frame(image, i, ts, false, camera);
+      if (seq1 && (result.full_object_crop_hits || result.full_object_crop_applied ||
+                   result.suspected_detector_crop_applied || result.vehicle_shrink_blended ||
+                   result.vehicle_control_eased || result.vehicle_tracking_eased)) {
+        std::cout << "HOST_SCALE frame=" << i << " hits=" << result.full_object_crop_hits
+                  << " larger=" << result.full_object_crop_applied
+                  << " suspect=" << result.suspected_detector_crop_applied
+                  << " blend=" << result.vehicle_shrink_blended
+                  << " control_eased=" << result.vehicle_control_eased
+                  << " tracking_eased=" << result.vehicle_tracking_eased << '\n';
+      }
       if (seq1 && result.plan.tracking_phase == TrackingPhase::kSuspected) {
         std::cout << "HOST_SUSPECT frame=" << i << " guard=" << result.plan.suspected_detector_guard
                   << " hits=" << result.suspected_detector_guard_hits
@@ -198,7 +211,7 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   }
   file.close();
   if (i != expected_frames || (!fixed_car && !detector.submitted())) throw std::runtime_error("incomplete replay");
-  std::cout << "HOST_END frames=" << i << " delay=" << delay << " camera=" << camera_enabled
+  std::cout << "HOST_END frames=" << i << " delay=" << schedule << " camera=" << camera_enabled
             << " submitted=" << detector.submitted() << " delivered=" << detector.received() << '\n';
 }
 }  // namespace
@@ -212,7 +225,8 @@ int main(int argc, char** argv) {
     if (argc != 13 && !((argc == 14 || toolkit || keep_seed || fixed_car) &&
                         std::string(argv[13]) == "--camera-off"))
       throw std::invalid_argument(
-          "expected tracker-dir controller.conf model manifest labels video x y w h delay csv "
+          "expected tracker-dir controller.conf model manifest labels video x y w h "
+          "delay(1|2|alternate for seq1) csv "
           "[--camera-off [--toolkit|--keep-seed|--fixed-car|--seq1]]");
     replay(argv, argc == 13, toolkit, keep_seed, fixed_car, seq1);
     return 0;

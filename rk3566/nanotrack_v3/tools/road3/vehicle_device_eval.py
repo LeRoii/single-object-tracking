@@ -15,7 +15,8 @@ V7 = "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d"
 V8 = "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6"
 V81 = "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417"
 V82 = "8c69e54528dd0a7c236d61a488a2e41b4569219f7d240a3f61b9eef1961a5928"
-PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81", V82: "v82"}
+V83 = "8c4312291a8a090077e1e0352399af3223627671564a2efb6b201cef88adc1cb"
+PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81", V82: "v82", V83: "v83"}
 REASONS = ("motion_gate_reason", "state_change_reason", "recovery_reason",
            "template_action", "template_transition_result", "template_transition_reason",
            "selected_template")
@@ -31,6 +32,27 @@ EXTRA_EVENTS = {"VEHICLE_BORDER_FRAGMENT": "motion_gate_reason",
 
 
 SCALE_EVENTS = ("VEHICLE_SHRINK_PROBE", "shrink_blended", "suspected_crop", "larger_crop")
+TRANSITION_FLAGS = ("control_eased", "tracking_eased")
+
+
+def transitions(row, frame, enabled):
+    refreshed = row.get("crop_refreshed", "0")
+    if refreshed not in ("0", "1") or (refreshed == "1" and
+                                       (not enabled or row.get("suspected_crop") != "1")):
+        raise ValueError("invalid refresh on expired crop")
+    if refreshed == "1":
+        yield "crop_refreshed"
+    for flag in TRANSITION_FLAGS:
+        value = row.get(flag, None if enabled else "0")
+        if value not in ("0", "1"):
+            raise ValueError("missing or invalid scale transition diagnostic")
+        if value == "1":
+            if (not enabled or frame["accepted"] != "1" or frame["observed"] != "1"
+                    or frame["reacquired"] != "0" or frame["phase"] != "TRACKING"
+                    or frame["source"] != "OBSERVATION" or frame["control"] != "1"
+                    or row["template_action"] != "NONE" or row["observation_present"] != "1"):
+                raise ValueError("unexpected scale transition on unverified observation")
+            yield flag
 
 
 def extra_events(row, frame, *, v82=False):
@@ -96,7 +118,7 @@ def verify_diagnostic(row, frame, j, *, v82=False):
             raise ValueError("takeover must publish the independent prediction")
 
 
-def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False):
+def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False, v83=False):
     rows = keyed(stdout.splitlines(), "VEHICLE_DIAG", "id")
     events, counts, unaccepted = [], Counter(), Counter()
     transactions = []
@@ -110,6 +132,7 @@ def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False):
             if row is None:
                 raise ValueError("missing vehicle diagnostic")
             verify_diagnostic(row, frame, j, v82=v82)
+            counts.update(transitions(row, frame, v83))
             if v81:
                 counts.update(extra_events(row, frame, v82=v82))
             tx = int(row.get("template_transaction", "-1"))
@@ -139,19 +162,23 @@ def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False):
     names = (*EVENTS, *EXTRA_EVENTS, "coast_blended") if v81 else EVENTS
     if v82:
         names = (*names, *SCALE_EVENTS)
+    if v83:
+        names = (*names, *TRANSITION_FLAGS)
+        if counts["crop_refreshed"]:
+            names += ("crop_refreshed",)
     return dict(counts={k: counts[k] for k in names}, events=events, transactions=transactions,
                 unaccepted_observation_control=dict(unaccepted))
 
 
 def score(stdout, stderr, identity, controller, targets):
     if controller not in PROFILES or identity["manifest"] != ev.STAGED:
-        raise ValueError("expected V6 or V7 or V8 or V8.1 or V8.2 with the original staged detector")
+        raise ValueError("expected V6 or V7 or V8 or V8.1 or V8.2 or V8.3 with the original staged detector")
     episodes, meta = ev.parse(stdout, stderr, identity, targets, controller_sha256=controller)
     report = ev.evaluate(episodes, targets)
     if report["flag_inconsistencies"]:
         raise ValueError("inconsistent observation or control flags")
-    detail = diagnostics(stdout, episodes, targets, report, v81=controller in (V81, V82),
-                         v82=controller == V82)
+    detail = diagnostics(stdout, episodes, targets, report, v81=controller in (V81, V82, V83),
+                         v82=controller in (V82, V83), v83=controller == V83)
     return dict(**meta, **report, profile=PROFILES[controller], diagnostics=detail)
 
 

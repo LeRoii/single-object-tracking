@@ -28,6 +28,7 @@ constexpr const char* vehicle_v7_sha = "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8
 constexpr const char* vehicle_v8_sha = "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6";
 constexpr const char* vehicle_v81_sha = "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417";
 constexpr const char* vehicle_v82_sha = "8c69e54528dd0a7c236d61a488a2e41b4569219f7d240a3f61b9eef1961a5928";
+constexpr const char* vehicle_v83_sha = "8c4312291a8a090077e1e0352399af3223627671564a2efb6b201cef88adc1cb";
 constexpr const char* seq_seeds = "c324e14a4f82cc7a6cf49f825a92a3ec9b945ce0ac0767d180b307be785aaee2";
 // The MOV headers include samples not delivered by the decoder. Require
 // the complete decoded sequence used by the historical fixed-ROI replays.
@@ -60,8 +61,9 @@ std::int64_t micros() {
 // Track all returned batches, not only the one retained in frame diagnostics.
 class Concurrent final : public DetectorAdapter {
  public:
-  explicit Concurrent(std::unique_ptr<DetectorEngine> engine, bool host)
-      : detector_(std::move(engine), {host ? std::vector<int>{} : std::vector<int>{4, 5, 6, 7}, true}) {
+  explicit Concurrent(std::unique_ptr<DetectorEngine> engine, bool host, std::uint64_t delay_id)
+      : detector_(std::move(engine), {host ? std::vector<int>{} : std::vector<int>{4, 5, 6, 7}, true}),
+        delay_id_(delay_id) {
     calls.reserve(frames);
   }
 
@@ -86,6 +88,10 @@ class Concurrent final : public DetectorAdapter {
   }
 
   std::optional<DetectorBatch> poll() override {
+    // Offline fault injection: keep one result in the worker until frame +2.
+    if (delay_id_ && !calls.empty() && !calls.back().returned &&
+        calls.back().request.frame_id == delay_id_ && frame_ < delay_id_ + 2)
+      return std::nullopt;
     auto batch = detector_.poll();
     if (!batch) return batch;
     if (calls.empty()) throw std::logic_error("unsolicited result");
@@ -126,6 +132,7 @@ class Concurrent final : public DetectorAdapter {
 
  private:
   YoloDetectorAdapter detector_;
+  const std::uint64_t delay_id_;
   std::uint64_t serial_ = 0, frame_ = 0;
   std::int64_t time_ = 0;
 };
@@ -157,6 +164,7 @@ struct VehicleDiagnostic {
   bool retained, trimmed, blended;
   bool guard, shrink_supported;
   bool suspected_crop, larger_crop, shrink_blended;
+  bool control_eased, tracking_eased, refreshed;
   std::optional<ResponseMetrics> recent;
   std::optional<BBox> decoded;
 
@@ -173,7 +181,8 @@ struct VehicleDiagnostic {
         blended(r.vehicle_coast_blended), guard(r.plan.suspected_detector_guard),
         shrink_supported(r.plan.vehicle_shrink_supported),
         suspected_crop(r.suspected_detector_crop_applied), larger_crop(r.full_object_crop_applied),
-        shrink_blended(r.vehicle_shrink_blended) {
+        shrink_blended(r.vehicle_shrink_blended), control_eased(r.vehicle_control_eased),
+        tracking_eased(r.vehicle_tracking_eased), refreshed(r.suspected_crop_refreshed) {
     for (const auto& obs : r.observations) {
       if (obs.template_kind != TemplateKind::kRecent) continue;
       recent = obs.metrics;
@@ -197,6 +206,8 @@ struct VehicleDiagnostic {
               << " guard=" << guard << " shrink_supported=" << shrink_supported
               << " suspected_crop=" << suspected_crop << " larger_crop=" << larger_crop
               << " shrink_blended=" << shrink_blended
+              << " control_eased=" << control_eased << " tracking_eased=" << tracking_eased
+              << " crop_refreshed=" << refreshed
               << " control_x=" << control.x << " control_y=" << control.y
               << " control_w=" << control.width << " control_h=" << control.height
               << " prediction_x=" << prediction.x << " prediction_y=" << prediction.y
@@ -293,9 +304,18 @@ void episode(int index, const std::string& path, const BBox& seed, LongTermRunti
 int main(int argc, char** argv) {
   try {
     const Sequence* seq = nullptr;
-    if (argc == 11 && std::string(argv[9]) == "--offline-seq") {
+    if ((argc == 11 || argc == 13) && std::string(argv[9]) == "--offline-seq") {
       for (const auto& item : sequences)
         if (std::to_string(item.number) == argv[10]) seq = &item;
+    }
+    std::uint64_t delay_id = 0;
+    if (argc == 13) {
+      if (!seq || seq->number != 1 || std::string(argv[11]) != "--delay-frame")
+        throw std::invalid_argument("delay injection requires offline seq1");
+      const auto frame = std::stoul(argv[12]);
+      if (!frame || frame >= 2875 || std::to_string(frame) != argv[12])
+        throw std::invalid_argument("invalid zero-based delay frame");
+      delay_id = frame + 1;
     }
     const bool paced = seq || (argc == 10 && std::string(argv[9]) == "--offline-30hz");
     if (argc != 9 && !paced)
@@ -305,7 +325,8 @@ int main(int argc, char** argv) {
                                    actual_controller_sha == vehicle_v7_sha ||
                                    actual_controller_sha == vehicle_v8_sha ||
                                    actual_controller_sha == vehicle_v81_sha ||
-                                   actual_controller_sha == vehicle_v82_sha);
+                                   actual_controller_sha == vehicle_v82_sha ||
+                                   actual_controller_sha == vehicle_v83_sha);
     const auto video = sha256_file(argv[1]), seed_hash = sha256_file(argv[2]);
     if (video != (seq ? seq->sha : video_sha) || seed_hash != (seq ? seq_seeds : seeds_sha) ||
         (!vehicle && (seq || actual_controller_sha != controller_sha)))
@@ -353,9 +374,10 @@ int main(int argc, char** argv) {
               << " stale_ms=" << controller.detector_stale_ms << " camera=off";
     if (paced) std::cout << " pod=1 tracker=" << sha256_file(std::string(argv[3])+"/manifest.json");
     if (seq) std::cout << " sequence=" << seq->number << " pace_us=" << seq->period_us;
+    if (delay_id) std::cout << " delay_id=" << delay_id;
     std::cout << "\nASYNC_RUNTIME " << engine->api_version() << '\n'
               << "ASYNC_DRIVER " << engine->driver_version() << '\n';
-    Concurrent detector(std::move(engine), host);
+    Concurrent detector(std::move(engine), host, delay_id);
     // Runtime and tracker share a template transaction sequence. Reinitialize
     // them together for each target so stale IDs are never issued again.
     LongTermRuntime runtime(controller, tracker, detector, classes);
