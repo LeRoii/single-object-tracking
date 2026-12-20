@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-20T13:19:26+08:00 · Road3 V8.1 大框保护与原车身份复核
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `7ad3dd886735693691e721096d8d082dc58cb4d2`。结果用 `git log -1 --format=%H -S 'Road3 V8.1 大框保护与原车身份复核' -- docs/progress/detector-training.md` 查询。[复现命令、分段结论和设备异常](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v81.md) · [100 项工件清单及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v81.sha256)。
+
+- `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v81` 下 `payload/track` 为 `2e1c6e543ae8b4e6a645a6a75c09dde4ebf45f4a82e8b4d6969db2d71620529e`，`payload/v81.conf` 为 `f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417`，模型仍用 `37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0`。主机 CTest 34/34、pytest 347/347。`vehicle_replay`、`vehicle_comparison`、`vehicle_device_eval`、`vehicle_seq_eval` 与两页离线复算通过。新开关默认关闭。
+- RK3588 吊舱隔离视频回放，七段各一轮和十车两轮，共保留 18987 帧。seq2 第 255 帧阻止异常框进入模板，258 找回，搜索 20 帧，历史 21。seq4–6 未见新增失车。seq1 仍有 109 帧搜索，seq3 三次错车，seq7 末段高分跟杆。两轮十车各 2441/2481 正确，9/9 返回，全遮误接受 0，出画误接受 2 / 0。无完整身份真值。
+- 设备在首批末轮回收时重启，前一启动记录显示 `vpss_chn_proc0` 线程的 RGA 内核 Oops。重启根因待查。该末轮日志丢失，B 轮已在 viewlink 运行下重新取得，不能混用耗时。现有服务状态已复核。尚无人工吊舱验收反馈。
+
+### Handoff
+
+请协调者仅登记实验提交。保留现有契约，不建议合入默认配置或交接生产。先排查 RGA 异常与服务恢复风险，算法再验证长时身份、出画、背景锁定及控制权限。
+
 ## 2026-12-20T13:03:29+08:00 · Road3 V8 车辆预测与七段历史对照
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `0fc3386c6c775c6aa373378b7e00354684a06a2f`。提交由 `git log -1 --format=%H -S 'Road3 V8 车辆预测与七段历史对照' -- docs/progress/detector-training.md` 取得。见[实测范围、阻塞及复现命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v8.md)与[145 项输入输出 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v8.sha256)。

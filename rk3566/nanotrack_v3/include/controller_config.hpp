@@ -148,6 +148,9 @@ struct ControllerConfig {
   bool road3_vehicle_coast_continuity = false;
   bool road3_vehicle_weak_recovery_refine = false;
   bool road3_vehicle_fragment_entry_guard = false;
+  bool road3_vehicle_recovery_extent_guard = false;
+  bool road3_vehicle_coast_blend = false;
+  bool road3_vehicle_border_strip_guard = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
   std::int64_t tracking_instance_guide_max_age_ms = 300;

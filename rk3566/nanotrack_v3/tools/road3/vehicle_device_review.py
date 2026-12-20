@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline V6/V7 or V7/V8 viewer. Reads only recorded crops and replay logs."""
+"""Offline V6/V7, V7/V8 or V7/V8.1 viewer. Uses recorded crops and replay logs."""
 import argparse
 from base64 import b64encode
 from collections import Counter
@@ -32,6 +32,7 @@ PROFILE = {
     "6": "2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399",
     "7": "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d",
     "8": "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6",
+    "81": "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417",
 }
 EXPECTED = dict(
     video="eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d",
@@ -84,7 +85,7 @@ def read_log(path, binary, tag, *, v8=False):
     end, = ends
     if (len(frames) != 2710 or len(diagnostics) != 2700 or end["frames"] != "2710" or
             any(header.get(k) != v for k, v in dict(EXPECTED, binary=binary,
-                                                    controller=PROFILE[tag[-1]]).items())):
+                                                    controller=PROFILE[tag[1:]]).items())):
         raise ValueError(f"wrong replay or incomplete data: {tag}")
     for i, d in diagnostics.items():
         frame = frames[i]
@@ -101,6 +102,12 @@ def read_log(path, binary, tag, *, v8=False):
             control = vector(d, ("control_x", "control_y", "control_w", "control_h"))
             if frame["control"] == "1" and min(control[2:]) <= 0:
                 raise ValueError(f"invalid control extent: {tag} {i}")
+            if tag[1:] == "81" and (
+                    d.get("coast_blended") not in ("0", "1") or
+                    (d["coast_blended"] == "1" and
+                     (frame["source"] != "MOTION_SEARCH" or frame["phase"] != "SEARCHING"
+                      or frame["accepted"] != "0" or d["motion_control_authorized"] != "1"))):
+                raise ValueError(f"invalid coast_blended diagnostic: {tag} {i}")
     return (frames, diagnostics), sha(raw)
 
 
@@ -129,11 +136,47 @@ def observation(log, i, *, v8=False):
         result.update(control=vector(d, ("control_x", "control_y", "control_w", "control_h"))
                       if frame["control"] == "1" else None,
                       retained=d["coast_retained"] == "1", trimmed=d["trail_trimmed"] == "1")
+        if "coast_blended" in d:
+            result["coast_blended"] = d["coast_blended"] == "1"
     return result
 
 
-def generate(run, *, v8=False):
+def verified_logs(run, left, right, v81_run):
+    """Bind each report to its own executable, profile and replay logs."""
+    logs, hashes = {}, {"vehicle-v1/identity.json": CAR_SHA}
+    for tag in (f"a{left}", f"a{right}", f"b{right}", f"b{left}"):
+        version = tag[1:]
+        root = v81_run if version == "81" else run
+        prefix = f"v{version}/" if v81_run else ""
+        track = prefix + "payload/track"
+        if track not in hashes:
+            hashes[track] = sha((root/"payload/track").read_bytes())
+            if v81_run:
+                config = f"payload/v{version}.conf"
+                checked(root/config, PROFILE[version])
+                hashes[prefix+config] = PROFILE[version]
+        key = "logs/"+tag+".stdout"
+        logs[tag], hashes[prefix+key] = read_log(root/key, hashes[track], tag, v8=left == 7)
+        report_bytes = (root/(tag+".json")).read_bytes()
+        report = json.loads(report_bytes)
+        if (report["stdout_sha256"] != hashes[prefix+key] or report["profile"] != "v"+version
+                or report["vehicle_identity_sha256"] != CAR_SHA
+                or report["stderr_sha256"] != sha((root/"logs"/(tag+".stderr")).read_bytes())):
+            raise ValueError(f"mismatched report for {tag}")
+        if v81_run:
+            expected = dict(EXPECTED, binary=hashes[track], controller=PROFILE[version])
+            if any(report["identity"].get(k) != v for k, v in expected.items()):
+                raise ValueError(f"mismatched report identity for {tag}")
+            hashes[prefix+tag+".json"] = sha(report_bytes)
+            hashes[prefix+"logs/"+tag+".stderr"] = report["stderr_sha256"]
+    return logs, hashes
+
+
+def generate(run, *, v8=False, v81_run=None):
     """Use reports previously verified by vehicle_device_eval for the same logs."""
+    if v81_run and not v8:
+        raise ValueError("--v81-run requires --v8")
+    left, right = (7, 81 if v81_run else 8) if v8 else (6, 7)
     src = run.parent/"vehicle-v1"
     manifest = json.loads(checked(src/"identity.json", CAR_SHA))
     if manifest["video"] != EXPECTED["video"]:
@@ -142,17 +185,7 @@ def generate(run, *, v8=False):
     for file, key in (("vehicle", "input_sha256"), ("trace", "trace_sha256")):
         data = checked(src/(file+".jsonl"), manifest[key])
         items[file] = {r["id"]: r for r in map(json.loads, data.splitlines())}
-    hashes = {"vehicle-v1/identity.json": CAR_SHA, "payload/track": sha((run/"payload/track").read_bytes())}
-    logs = {}
-    left, right = (7, 8) if v8 else (6, 7)
-    for tag in (f"a{left}", f"a{right}", f"b{right}", f"b{left}"):
-        key = "logs/"+tag+".stdout"
-        logs[tag], hashes[key] = read_log(run/key, hashes["payload/track"], tag, v8=v8)
-        report = json.loads((run/(tag+".json")).read_text())
-        if (report["stdout_sha256"] != hashes[key] or report["profile"] != "v"+tag[-1]
-                or report["vehicle_identity_sha256"] != CAR_SHA
-                or report["stderr_sha256"] != sha((run/"logs"/(tag+".stderr")).read_bytes())):
-            raise ValueError(f"mismatched report for {tag}")
+    logs, hashes = verified_logs(run, left, right, v81_run)
     clips = []
     counts = Counter()
     pictures = {}
@@ -185,10 +218,19 @@ def generate(run, *, v8=False):
 
 
 def render_page(v8, left, right):
-    """Keep the original V6/V7 page reproducible byte for byte."""
+    """Keep both earlier pages reproducible byte for byte."""
+    v81 = right == 81
+    candidate = "8.1" if v81 else str(right)
+    index = f"[{left},{right}][n]" if v81 else f"({left}+n)"
     tokens = {
         "LEFT": str(left), "RIGHT": str(right),
-        "TITLE": f"V{left} / V{right} · ",
+        "CANDIDATE": candidate, "VERSION": '(v===81?"8.1":v)' if v81 else "v",
+        "INDEX": index,
+        "ROUNDS": ("V7 与 V8.1 使用各自的程序分批回放。V8.1 的 B 轮为设备重启后的补测，"
+                   "当时 viewlink 同时运行，不能直接比较耗时。"
+                   if v81 else f"A 轮先 V{left} 后 V{right}，B 轮先 V{right} 后 V{left}。"),
+        "TITLE": f"V{left} / V{candidate} · ",
+        "REASONS": "",
         "CONTROL": '<label><input id="showcontrol" type="checkbox">'
                    '<span style="color:#ff94af"><i style="border-style:dashed"></i>控制框</span></label>',
         "INFO": "控制框仅在算法授权时显示。保留运动轨迹指跟踪框继续沿用运动搜索结果。"
@@ -197,16 +239,28 @@ def render_page(v8, left, right):
         "PLOT": 'if($("showcontrol").checked&&r.control)svg+=boxSvg(r.control,f.origin,"#ff94af","2 4",3);',
         "MARKS": ',r.retained?"保留运动轨迹":"",r.trimmed?"弱档裁剪":""',
         "JUMPS": ('if(rr.some(x=>x.trimmed))label="弱档裁剪";'
-                  'else if(prev&&rr.some((x,n)=>x.retained&&!prev.runs[$("round").value+('
-                  + str(left) + '+n)].retained))label="保留运动轨迹";'),
+                  'else if(prev&&rr.some((x,n)=>x.retained&&!prev.runs[$("round").value+'
+                  + index + '].retained))label="保留运动轨迹";'),
         "TOGGLE": ',"showcontrol"',
         "KEYS": ('if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.target.matches("input")&&'
                  '(e.code==="KeyA"||e.code==="KeyB")){e.preventDefault();'
                  '$("round").value=e.code==="KeyA"?"a":"b";$("round").onchange();return;}\n '),
     }
+    if v81:
+        tokens["REASONS"] = ('VEHICLE_RECOVERY_EXTENT_CONFLICT:"重捕框尺度异常",'
+                             'VEHICLE_BORDER_FRAGMENT:"边缘残片保护",')
+        tokens["MARKS"] += ',r.coast_blended?"外观渐进修正":""'
+        tokens["JUMPS"] += ('if(rr.some((x,n)=>x.coast_blended&&'
+                            '(!prev||!prev.runs[$("round").value+' + index +
+                            '].coast_blended)))label="外观渐进修正";'
+                            'if(rr.some(x=>x.recovery==="VEHICLE_RECOVERY_EXTENT_CONFLICT"))'
+                            'label="重捕框尺度异常";')
+        tokens["INFO"] += ("V8.1 的外观渐进修正只平移跟踪框与显示框，控制框仍按运动预测输出。"
+                           "修正量可在外观线索消失后逐步衰减，标志不代表重捕成功。")
     result = PAGE
     for name, value in tokens.items():
-        result = result.replace("@@"+name+"@@", value if v8 or name in ("LEFT", "RIGHT") else "")
+        base = name in ("LEFT", "RIGHT", "CANDIDATE", "VERSION", "INDEX", "ROUNDS")
+        result = result.replace("@@"+name+"@@", value if v8 or base else "")
     return result
 
 
@@ -253,7 +307,7 @@ footer{margin-top:12px;line-height:1.7;color:var(--muted);font-size:12px}#notice
 <div class="slider"><small id="start"></small><div class="ribbon"><input id="seek" aria-label="定位回放帧" type="range"><div id="states"></div></div><small id="end"></small></div>
 <div id="jumps"></div></section>
 <div class="legend"><label><input id="showtruth" type="checkbox" checked><span style="color:#6dffb7"><i style="border-style:dashed"></i>真值框 / 部分可见中心</span></label>
-<label><input id="showbox" type="checkbox" checked>跟踪输出 <b style="color:var(--a)">V@@LEFT@@</b> / <b style="color:var(--b)">V@@RIGHT@@</b></label>@@CONTROL@@
+<label><input id="showbox" type="checkbox" checked>跟踪输出 <b style="color:var(--a)">V@@LEFT@@</b> / <b style="color:var(--b)">V@@CANDIDATE@@</b></label>@@CONTROL@@
 <label><input id="showpred" type="checkbox"><span style="color:#f1a0ff"><i style="border-style:dotted"></i>独立运动预测</span></label>
 <span id="roi" class="muted"></span></div>
 <div class="grid" id="views"></div>
@@ -261,7 +315,7 @@ footer{margin-top:12px;line-height:1.7;color:var(--muted);font-size:12px}#notice
 <details><summary>评分口径与数据来源</summary>
 <p>每车首帧为 0。横轴色带表示人工标注，绿色可见、黄色部分遮挡、红色完全遮挡、灰色出画。两列使用同一 416 × 416 原图裁片，来自上个有效真值中心附近。实际检测窗口可能不同。框以原图坐标投影，超出裁片会截断。</p>
 <p>实线为跟踪输出，即使未接受也会显示。可见帧同时满足观测有效、已接受和 IoU ≥ 0.45 才计为正确。部分遮挡只标注可见中心，缺少标注时不画点。完全遮挡和出画不计算 IoU，估计位置只作参考。遮挡期间的预测控制不代表已经找回。</p>
-<p>控制记录是算法输出标志。视频文件按 30 Hz 离线回放，不含实际伺服响应。A 轮先 V@@LEFT@@ 后 V@@RIGHT@@，B 轮先 V@@RIGHT@@ 后 V@@LEFT@@。@@INFO@@分数和峰差来自 Recent 跟踪响应。网页只提供选定帧，不替代全程评分。</p><pre id="hashes"></pre></details>
+<p>控制记录是算法输出标志。视频文件按 30 Hz 离线回放，不含实际伺服响应。@@ROUNDS@@@@INFO@@分数和峰差来自 Recent 跟踪响应。网页只提供选定帧，不替代全程评分。</p><pre id="hashes"></pre></details>
 <footer>@@SHORTCUTS@@← / → 切换帧，空格播放或暂停。帧号与回放日志一致。显示刷新速度受浏览器性能影响。</footer>
 </main><script id="data" type="application/json">@@DATA@@</script>
 <script>
@@ -270,7 +324,7 @@ const $=id=>document.getElementById(id), data=JSON.parse($("data").textContent);
 $("data").remove();
 const truthNames={visible:"完全可见",partial_occlusion:"部分遮挡",full_occlusion:"完全遮挡",out_of_view:"出画"};
 const color={visible:"#71e8b4",partial_occlusion:"#ffca69",full_occlusion:"#ff909b",out_of_view:"#9daec3"};
-const labels={
+const labels={@@REASONS@@
  OBSERVATION:"观测控制", MOTION_SEARCH:"运动预测控制", NONE:"无", TRACKING:"跟踪", SUSPECTED:"疑似", SEARCHING:"搜索", INVALID:"无效",
  STAGED:"试用", SAFE:"安全", RECENT:"近期", ANCHOR:"锚点", strong:"强候选", weak:"弱候选", none:"未分档",
  STAGE_RECENT:"暂存模板",COMMIT_RECENT:"提交模板",ROLLBACK_RECENT:"回滚模板",APPLIED:"成功",PREPARE_FAILED:"准备失败",TRACKER_REJECTED:"跟踪器拒绝",PENDING:"等待",
@@ -324,7 +378,7 @@ function panel(f,v){
  const reasons=[r.change,r.gate,r.recovery].filter(k=>k!=="NONE"&&k!=="VEHICLE_PREDICTION_TAKEOVER");
  const action=r.action==="NONE"?"本帧无变更":text(r.action)+" · "+text(r.status)+(Number(r.slot)>0?" #"+r.slot:"");
  const score=r.score===undefined||r.score===null?"无响应":Number(r.score).toFixed(6)+" / "+Number(r.margin).toFixed(3);
- $("head"+v).innerHTML='<h2>V'+v+(v===@@LEFT@@?'　基线':'　候选')+'</h2><span class="pill '+style+'">'+status+'</span><strong>'+metric+'</strong>';
+ $("head"+v).innerHTML='<h2>V'+@@VERSION@@+(v===@@LEFT@@?'　基线':'　候选')+'</h2><span class="pill '+style+'">'+status+'</span><strong>'+metric+'</strong>';
  $("svg"+v).innerHTML=svg;
  const marks=[text(r.phase),r.reacquired?"内部重捕":"",active?"预测接管":""@@MARKS@@].filter(Boolean);
  const rows=[
@@ -332,7 +386,7 @@ function panel(f,v){
  ["选用模板",text(r.head)+(r.reused?" · 安全模板复用近期响应":"")],["模板操作",action],["分数 / 峰差",score],
  ["本帧原因",Array.from(new Set(reasons)).map(text).join(" · ")||"—"]];
  $("body"+v).innerHTML='<div class="row"><strong>'+esc(marks.join(" · "))+'</strong><small>'+r.box[2].toFixed(1)+' × '+r.box[3].toFixed(1)+' px</small></div><dl>'+rows.map(q=>'<dt>'+q[0]+'</dt><dd>'+esc(q[1])+'</dd>').join("")+'</dl>';
- $("dbg"+v).textContent="V"+v+" · "+f.id+"\n"+JSON.stringify(r,null,2);
+ $("dbg"+v).textContent="V"+@@VERSION@@+" · "+f.id+"\n"+JSON.stringify(r,null,2);
 }
 function stop(){clearInterval(timer);timer=null;$("play").textContent="播放"}
 function sync(){
@@ -361,7 +415,7 @@ function choose(){
    const mark=make(i,"");mark.style.background=color[f.state];mark.title=f.f+" · "+truthNames[f.state];mark.setAttribute("aria-label",mark.title);$("states").append(mark);
    const prev=clip.frames[i-1],rr=[@@LEFT@@,@@RIGHT@@].map(v=>f.runs[$("round").value+v]);
    let label=!prev||prev.state!==f.state?truthNames[f.state]:rr.some(x=>x.reacquired)?"重捕":rr.some(x=>x.action!=="NONE")?"模板":f.f===clip.entry?"关注":"";
-   if(!label&&rr.some((x,n)=>x.change==="VEHICLE_PREDICTION_TAKEOVER"&&prev.runs[$("round").value+(@@LEFT@@+n)].change!==x.change))label="接管";@@JUMPS@@
+   if(!label&&rr.some((x,n)=>x.change==="VEHICLE_PREDICTION_TAKEOVER"&&prev.runs[$("round").value+@@INDEX@@].change!==x.change))label="接管";@@JUMPS@@
    if(label)$("jumps").append(make(i,f.f+" "+label));
  });
 }
@@ -398,14 +452,17 @@ $("car").onchange();
 </script></body></html>'''
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--v8", action="store_true", help="Compare V7 and V8 using a7, a8, b8 and b7")
+    parser.add_argument("--v8", action="store_true", help="Use V7 as baseline and V8 diagnostics")
+    parser.add_argument("--v81-run", type=Path, help="Compare a7/b7 from --run to a81/b81 from this directory, requires --v8")
     parser.add_argument("--check-only", action="store_true", help="Compare against existing vehicle-review.html")
     parser.add_argument("--run", type=Path, required=True, help="Verified four-run directory next to vehicle-v1")
-    args = parser.parse_args()
-    raw = generate(args.run, v8=args.v8)
-    out = args.run/"vehicle-review.html"
+    args = parser.parse_args(argv)
+    if args.v81_run and not args.v8:
+        parser.error("--v81-run requires --v8")
+    raw = generate(args.run, v8=args.v8, v81_run=args.v81_run)
+    out = (args.v81_run or args.run)/"vehicle-review.html"
     if args.check_only:
         if out.read_bytes() != raw:
             raise ValueError("different vehicle-review.html")
@@ -414,3 +471,7 @@ if __name__ == "__main__":
         with out.open("xb") as fp:
             fp.write(raw)
         print(out)
+
+
+if __name__ == "__main__":
+    main()

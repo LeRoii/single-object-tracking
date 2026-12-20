@@ -182,6 +182,9 @@ void set_value(ControllerConfig& config,
   else if (key == "road3_vehicle_coast_continuity") config.road3_vehicle_coast_continuity = parse_bool(key, value);
   else if (key == "road3_vehicle_weak_recovery_refine") config.road3_vehicle_weak_recovery_refine = parse_bool(key, value);
   else if (key == "road3_vehicle_fragment_entry_guard") config.road3_vehicle_fragment_entry_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_recovery_extent_guard") config.road3_vehicle_recovery_extent_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_coast_blend") config.road3_vehicle_coast_blend = parse_bool(key, value);
+  else if (key == "road3_vehicle_border_strip_guard") config.road3_vehicle_border_strip_guard = parse_bool(key, value);
   else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
   else if (key == "tracking_instance_guide_prefetch_enabled") config.tracking_instance_guide_prefetch_enabled = parse_bool(key, value);
   else if (key == "detector_full_object_crop_enabled") config.detector_full_object_crop_enabled = parse_bool(key, value);
@@ -818,6 +821,9 @@ std::string controller_config_identity(const ControllerConfig& config) {
   if (config.road3_vehicle_coast_continuity) stream << "|road3_vehicle_coast_continuity=1";
   if (config.road3_vehicle_weak_recovery_refine) stream << "|road3_vehicle_weak_recovery_refine=1";
   if (config.road3_vehicle_fragment_entry_guard) stream << "|road3_vehicle_fragment_entry_guard=1";
+  if (config.road3_vehicle_recovery_extent_guard) stream << "|road3_vehicle_recovery_extent_guard=1";
+  if (config.road3_vehicle_coast_blend) stream << "|road3_vehicle_coast_blend=1";
+  if (config.road3_vehicle_border_strip_guard) stream << "|road3_vehicle_border_strip_guard=1";
   return stream.str();
 }
 

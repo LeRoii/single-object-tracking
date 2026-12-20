@@ -172,6 +172,9 @@ def trajectory(frames, diagnostics, n, profile, pace):
             continue
         d = diagnostics[j+1]
         vd.verify_diagnostic(d, r, j)
+        if profile == "v81":
+            for event in vd.extra_events(d, r):
+                events.setdefault(event, []).append(j)
         ctrl = box(d, "control_") if r["control"] == "1" else None
         if any(not math.isfinite(float(d["control_"+k])) for k in ("x", "y", "w", "h")):
             raise ValueError("non-finite control box")
@@ -210,7 +213,8 @@ def device(run, n, profile, common):
     lines, trace = [data.decode(errors="replace").splitlines() for data in blobs]
     identity = fields("ID "+single(lines, "ASYNC_ID"))
     pace = 41509 if n == 7 else 33333
-    expected = dict(common, sequence=str(n), pace_us=str(pace), video=spec.video, controller=PROFILES[profile],
+    controller = vd.V81 if profile == "v81" else PROFILES[profile]
+    expected = dict(common, sequence=str(n), pace_us=str(pace), video=spec.video, controller=controller,
                     host="0", pod="1", rounds="1", camera="off", stale_ms=str(ac.STALE))
     runtime, driver = single(lines, "ASYNC_RUNTIME"), single(lines, "ASYNC_DRIVER")
     if (any(identity.get(k) != v for k, v in expected.items()) or runtime == "ONNXRuntime"
@@ -298,6 +302,7 @@ def compare(before, after):
 
 
 def run(a):
+    profiles = {"v81": vd.V81} if getattr(a, "v81", False) else PROFILES
     payload = a.run/"payload"
     identity, _ = ev.bundle_identity(payload/"v8")
     if identity["manifest"] != ev.STAGED:
@@ -306,7 +311,7 @@ def run(a):
              "seq-seeds.txt": file_info(payload/"seq-seeds.txt", SEEDS)}
     for key, sha in ac.TRACKER.items():
         files["nano/"+key] = file_info(payload/"nano"/key, sha)
-    for profile, sha in PROFILES.items():
+    for profile, sha in profiles.items():
         files[profile] = file_info(payload/(profile+".conf"), sha)
     for key, name in (("model", "detector-rk3588-int8.rknn"), ("labels", "road3.txt"),
                       ("manifest", "detector-manifest.json")):
@@ -320,13 +325,14 @@ def run(a):
         historical, meta = history(a.artifacts, n)
         result["history"] = dict(meta, **summary(historical))
         versions = {"history": historical}
-        for profile in PROFILES:
+        for profile in profiles:
             samples, meta = device(a.run, n, profile, common)
             environments.add((meta["runtime"], meta["driver"], meta["identity"]["opencv"]))
             versions[profile] = samples
             result[profile] = dict(meta, **summary(samples))
             result["history_to_"+profile] = compare(historical, samples)
-        result["v7_to_v8"] = compare(versions["v7"], versions["v8"])
+        if "v8" in profiles:
+            result["v7_to_v8"] = compare(versions["v7"], versions["v8"])
         if n == 1:
             proxy = a.artifacts/"seq1-nanotrackv3-20261211/bboxes.csv"
             result["position_reference"] = file_info(
@@ -359,10 +365,11 @@ def run(a):
             raise ValueError("changed comparison report")
     else:
         dump(a.out, report)
+    pair = "v7_to_v8" if "v8" in profiles else "history_to_v81"
     for name, result in results.items():
         print(name, *(f"{key}={result[key]['accepted']}/{result[key]['searching']}/{result[key]['takeover']}"
-                      for key in ("history", "v7", "v8")),
-              "v7_to_v8_center_over10="+str(result["v7_to_v8"]["tracking_px"]["over10"]))
+                      for key in ("history", *profiles)),
+              pair+"_center_over10="+str(result[pair]["tracking_px"]["over10"]))
 
 
 if __name__ == "__main__":
@@ -371,4 +378,5 @@ if __name__ == "__main__":
         parser.add_argument("--"+arg, type=Path, required=True)
     parser.add_argument("--seq", type=int, choices=SEQUENCES, nargs="+", default=list(SEQUENCES))
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--v81", action="store_true", help="Verify the separate V8.1 replay against history")
     run(parser.parse_args())

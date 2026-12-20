@@ -2898,10 +2898,32 @@ LongTermController::verify_recovery_candidate(
         output.recovery_support_reference = reference;
         output.recovery_support_frame = candidate->detector_supported_hit_frame;
         const BBox raw = selected->observation.decoded_bbox.value_or(selected->observation.bbox);
+        const auto& motion = plan.motion_predicted_bbox;
+        // Repeated peaks may include a neighbouring object. Compare Recent's
+        // decoded extent before aspect restoration against independent motion,
+        // never the detector-centred probe. Near-uniform growth can be real
+        // perspective change or zoom. Require a large aspect change as well.
+        if (config_.road3_vehicle_recovery_extent_guard &&
+            config_.staged_vehicle(target_class_.target_class_id) && recent_confirmed &&
+            plan.motion_prediction_confident && plan.motion_velocity_age_ms >= 0 &&
+            plan.motion_velocity_age_ms <= config_.motion_search_confidence_ms &&
+            !selected->observation.edge_clip && !touches_image_boundary(raw, frame_size_) &&
+            !touches_image_boundary(motion, frame_size_) &&
+            !touches_image_boundary(*reference, frame_size_) &&
+            (raw.width > 2.0F * motion.width || raw.height > 2.0F * motion.height) &&
+            (raw.width * motion.height > 1.5F * raw.height * motion.width ||
+             raw.height * motion.width > 1.5F * raw.width * motion.height) &&
+            raw.width * raw.height > 2.2F * motion.width * motion.height) {
+          candidates.clear();
+          output.search_hint.reset();
+          output.detector_candidate_locked = false;
+          output.detector_confirmation_hits = output.recovery_confirmation_hits = 0;
+          output.recovery_reason = "VEHICLE_RECOVERY_EXTENT_CONFLICT";
+          return std::nullopt;
+        }
         // A reused Safe response is only one appearance match. In a
         // crowded search after an identity conflict it cannot justify both
         // a displaced center and a new aspect on a different vehicle.
-        const auto& motion = plan.motion_predicted_bbox;
         if (config_.guarded_visual_tracking_enabled && recovery_conflict_seen_ &&
             !plan.motion_prediction_confident && recovery_safe &&
             !recovery_safe->observation.paired_reanchor_eligible &&
@@ -4169,9 +4191,14 @@ ControllerOutput LongTermController::finish_frame(
     const auto& m = recent->observation.metrics;
     const bool shared_edge = (b.y <= 1 && p.y <= 1) ||
         (b.y + b.height >= frame_size_.height - 1 && p.y + p.height >= frame_size_.height - 1);
+    // A detector correction can widen the reference before the target
+    // disappears. If both the peak and the raw score have also decayed,
+    // a flat strip as wide as the prediction is already unreliable.
+    const bool fading_strip = config_.road3_vehicle_border_strip_guard &&
+        m.raw_score < .99F && b.width >= p.width;
     return shared_edge && m.peak_margin < .30F * motion_frozen_response_reference_->peak_margin &&
         (b.height < .35F * p.height ||
-         (b.height < .60F * p.height && b.width > 1.10F * p.width));
+         (b.height < .60F * p.height && (b.width > 1.10F * p.width || fading_strip)));
   }();
   const auto shrink_reanchor_bbox = plan.detector_pair_shrink_reanchor_bbox
       ? plan.detector_pair_shrink_reanchor_bbox

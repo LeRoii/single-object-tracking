@@ -452,8 +452,47 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   initialization_seed_pending_ = result.detector_aligned_seed;
   vehicle_motion_verified_ = false;
   vehicle_previous_frame_.reset();
+  vehicle_coast_blend_ = {};
   initialized_ = true;
   return result;
+}
+
+// Filter only the offset from this frame's motion path. Never feed it back
+// into motion, search crops, controller history or template verification.
+void LongTermRuntime::blend_vehicle_coast(RuntimeFrameResult& result,
+                                         std::optional<BBox> candidate, FrameSize size) {
+  const auto& cfg = controller_.config();
+  const auto& plan = result.plan;
+  auto& s = vehicle_coast_blend_;
+  auto& out = result.output;
+  const auto& box = out.tracking_bbox;
+  if (!s.frame || plan.frame_id != *s.frame + 1 || plan.timestamp_ms <= s.ms ||
+      plan.timestamp_ms - s.ms > cfg.motion_max_dt_ms || result.recovery_state_restored)
+    s = {};
+  float dx = 0, dy = 0;
+  if (candidate && s.candidate &&
+      bbox_iou(*candidate, *s.candidate) >= cfg.occlusion_confirmation_iou) {
+    dx = candidate->x - box.x + .5F * (candidate->width - box.width);
+    dy = candidate->y - box.y + .5F * (candidate->height - box.height);
+    if (dx * s.dx + dy * s.dy < 0.F) dx = dy = 0.F;
+  }
+  s.frame = plan.frame_id;
+  s.ms = plan.timestamp_ms;
+  s.candidate = candidate;
+  const float distance = std::hypot(dx - s.dx, dy - s.dy);
+  const float step = .35F * std::min(box.width, box.height);
+  const float gain = distance < .5F ? 1.F : std::min(.55F, step / distance);
+  s.dx += gain * (dx - s.dx);
+  s.dy += gain * (dy - s.dy);
+  if (s.dx == 0.F && s.dy == 0.F) return;
+  const auto shifted = [&](BBox b) {
+    b.x += s.dx;
+    b.y += s.dy;
+    return clip_bbox(b, size.width, size.height);
+  };
+  out.tracking_bbox = shifted(box);
+  out.bbox = out.display_bbox = shifted(out.display_bbox);
+  result.vehicle_coast_blended = true;
 }
 
 // Keep crop verification and output authority separate. A suspect visual
@@ -2915,14 +2954,21 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     auto& out = result.output;
     if (size_config.road3_vehicle_coast_continuity &&
         size_config.staged_vehicle(result.target_class.target_class_id) &&
-        result.adaptive_display.source == DisplayBoxSource::kSearchAppearance &&
         out.tracking_phase == TrackingPhase::kSearching && !out.accepted &&
         out.control_source == ControlSource::kMotionSearch && out.control_valid &&
         out.motion_prediction_confident && out.motion_control_authorized) {
-      out.tracking_bbox = tracking;
-      out.display_bbox = out.bbox = display;
-      result.adaptive_display.source = source;
-      result.vehicle_coast_retained = true;
+      std::optional<BBox> appearance;
+      if (result.adaptive_display.source == DisplayBoxSource::kSearchAppearance) {
+        appearance = out.tracking_bbox;
+        out.tracking_bbox = tracking;
+        out.display_bbox = out.bbox = display;
+        result.adaptive_display.source = source;
+        result.vehicle_coast_retained = true;
+      }
+      if (size_config.road3_vehicle_coast_blend && out.tracking_bbox.x == tracking.x &&
+          out.tracking_bbox.y == tracking.y && out.tracking_bbox.width == tracking.width &&
+          out.tracking_bbox.height == tracking.height)
+        blend_vehicle_coast(result, appearance, FrameSize{image.width, image.height});
     }
   }
   publish_vehicle_prediction(result, FrameSize{image.width, image.height});

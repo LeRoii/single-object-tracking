@@ -43,6 +43,26 @@ def replay(monkeypatch, tmp_path):
     return tmp_path
 
 
+def test_extent_veto_and_blended_coast(replay):
+    log = replay/"logs"
+    out = (log/"s1v7.stdout").read_text().replace(seq.vd.V7, seq.vd.V81)
+    out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0 ")
+    out = out.replace("coast_blended=0 id=4", "coast_blended=1 id=4")
+    out = out.replace("frame=3 target=seq1 motion_gate_reason=NONE",
+                      "frame=3 target=seq1 motion_gate_reason=VEHICLE_BORDER_FRAGMENT")
+    (log/"s1v81.stderr").write_bytes((log/"s1v7.stderr").read_bytes())
+    path = log/"s1v81.stdout"
+    path.write_text(out)
+    _, meta = seq.device(replay, 1, "v81", {"binary": "exe"})
+    assert meta["events"]["VEHICLE_BORDER_FRAGMENT"] == [3]
+    assert meta["events"]["coast_blended"] == [3]
+    for invalid in (out.replace("coast_blended=0 id=2", "coast_blended=1 id=2"),
+                    out.replace("recovery_reason=NONE", "recovery_reason=VEHICLE_RECOVERY_EXTENT_CONFLICT", 1)):
+        path.write_text(invalid)
+        with pytest.raises(ValueError):
+            seq.device(replay, 1, "v81", {"binary": "exe"})
+
+
 def test_frame_number_and_prediction_separation(replay):
     samples, meta = seq.device(replay, 1, "v7", {"binary": "exe"})
     assert meta["detector"]["calls"] == 1

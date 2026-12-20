@@ -13,7 +13,8 @@ from .io_utils import digest, dump
 V6 = "2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399"
 V7 = "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d"
 V8 = "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6"
-PROFILES = {V6: "v6", V7: "v7", V8: "v8"}
+V81 = "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417"
+PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81"}
 REASONS = ("motion_gate_reason", "state_change_reason", "recovery_reason",
            "template_action", "template_transition_result", "template_transition_reason",
            "selected_template")
@@ -24,6 +25,24 @@ EVENTS = {"VEHICLE_PREDICTION_TAKEOVER": "state_change_reason",
           "VEHICLE_EXTENT_RESPONSE_DROP": "motion_gate_reason",
           "WEAK_RECOVERY_TEMPLATE_OFFSET": "recovery_reason",
           "RECOVERY_PROBATION_REJECTED": "recovery_reason"}
+EXTRA_EVENTS = {"VEHICLE_BORDER_FRAGMENT": "motion_gate_reason",
+                "VEHICLE_RECOVERY_EXTENT_CONFLICT": "recovery_reason"}
+
+
+def extra_events(row, frame):
+    for reason, key in EXTRA_EVENTS.items():
+        if row[key] == reason:
+            if frame["accepted"] == "1" or row["template_action"] == "STAGE_RECENT":
+                raise ValueError("rejected candidate cannot be staged or accepted")
+            yield reason
+    if row.get("coast_blended") not in ("0", "1"):
+        raise ValueError("missing or invalid coast blend diagnostic")
+    if row["coast_blended"] == "1":
+        if (frame["source"] != "MOTION_SEARCH" or frame["accepted"] != "0"
+                or frame["phase"] != "SEARCHING" or row["motion_control_authorized"] != "1"
+                or row["state_change_reason"] == "VEHICLE_PREDICTION_TAKEOVER"):
+            raise ValueError("unexpected blend outside motion search")
+        yield "coast_blended"
 
 
 def verify_diagnostic(row, frame, j):
@@ -56,7 +75,7 @@ def verify_diagnostic(row, frame, j):
             raise ValueError("takeover must publish the independent prediction")
 
 
-def diagnostics(stdout, episodes, targets, report):
+def diagnostics(stdout, episodes, targets, report, *, v81=False):
     rows = keyed(stdout.splitlines(), "VEHICLE_DIAG", "id")
     events, counts, unaccepted = [], Counter(), Counter()
     transactions = []
@@ -70,6 +89,8 @@ def diagnostics(stdout, episodes, targets, report):
             if row is None:
                 raise ValueError("missing vehicle diagnostic")
             verify_diagnostic(row, frame, j)
+            if v81:
+                counts.update(extra_events(row, frame))
             tx = int(row.get("template_transaction", "-1"))
             if row["template_action"] == "NONE":
                 if tx != 0 or row["template_transition_result"] != "NONE":
@@ -94,18 +115,19 @@ def diagnostics(stdout, episodes, targets, report):
                                        recent={k: float(v) for k, v in row.items() if k.startswith("recent_")}))
     if rows:
         raise ValueError("unexpected vehicle diagnostic")
-    return dict(counts={k: counts[k] for k in EVENTS}, events=events, transactions=transactions,
+    names = (*EVENTS, *EXTRA_EVENTS, "coast_blended") if v81 else EVENTS
+    return dict(counts={k: counts[k] for k in names}, events=events, transactions=transactions,
                 unaccepted_observation_control=dict(unaccepted))
 
 
 def score(stdout, stderr, identity, controller, targets):
     if controller not in PROFILES or identity["manifest"] != ev.STAGED:
-        raise ValueError("expected V6 or V7 or V8 with the original staged detector")
+        raise ValueError("expected V6 or V7 or V8 or V8.1 with the original staged detector")
     episodes, meta = ev.parse(stdout, stderr, identity, targets, controller_sha256=controller)
     report = ev.evaluate(episodes, targets)
     if report["flag_inconsistencies"]:
         raise ValueError("inconsistent observation or control flags")
-    detail = diagnostics(stdout, episodes, targets, report)
+    detail = diagnostics(stdout, episodes, targets, report, v81=controller == V81)
     return dict(**meta, **report, profile=PROFILES[controller], diagnostics=detail)
 
 

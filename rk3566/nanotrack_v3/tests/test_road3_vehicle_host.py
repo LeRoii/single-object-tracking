@@ -39,6 +39,7 @@ def test_profile_ablation_is_explicit():
     for key, option in vehicle_replay.V7_OPTIONS.items():
         assert profile(base, key) == profile(base, "output")+option
     assert profile(base, "v8") == profile(base, "v7")+b"".join(vehicle_replay.V8_OPTIONS.values())
+    assert profile(base, "v81") == profile(base, "v8")+vehicle_replay.V81_OPTIONS
     for key, option in vehicle_replay.V8_OPTIONS.items():
         assert profile(base, key) == profile(base, "v7")+option
     with pytest.raises(ValueError):

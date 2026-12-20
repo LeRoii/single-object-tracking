@@ -1,4 +1,4 @@
-"""Create a self-contained diagnostic viewer for verified seq1–7 paired replays."""
+"""Create a self-contained viewer for verified seq1–7 replays, optionally including V8.1."""
 import argparse
 from base64 import b64encode
 from collections import defaultdict
@@ -12,9 +12,31 @@ import cv2
 from . import vehicle_seq_eval as seq
 
 
+# Fixed review questions survive shifts in asynchronous event timing.
+# Frame numbers use zero-based video indices, not the device's one-based IDs.
+REVIEW = {
+    1: {808: "预测接管转入搜索", 840: "长搜索中的控制中心",
+        875: "搜索期间与历史轨迹的偏离", 918: "长搜索后重捕位置"},
+    2: {238: "首次搜索起点", 252: "重捕前的预测方向", 255: "设备重捕时的目标身份",
+        259: "与历史重捕位置对照", 295: "重捕后的同车连续性",
+        393: "再次疑似时的目标身份", 420: "长搜索初段的轨迹分离",
+        1594: "与历史共同接受时的位置差异"},
+    3: {1017: "变焦前蓝车后方的原车", 1186: "首次重捕时的目标身份", 1431: "第二次搜索的恢复时差",
+        1964: "第三次搜索的恢复时差", 2000: "恢复后各版本是否仍跟随同车",
+        2306: "末段短暂重捕位置", 2346: "末段再次搜索与重捕", 2476: "末帧目标归属"},
+    7: {1674: "首次重捕时的目标身份", 2150: "持续接受与搜索的分歧",
+        2298: "短暂重捕的目标身份", 2451: "与历史重捕位置对照",
+        2540: "长搜索期间的同车连续性", 2674: "后段首次恢复时差",
+        2741: "后段恢复后是否跟随同车", 2929: "树遮挡后的目标身份",
+        3035: "灯杆穿过车辆时的重捕", 3045: "车辆刚与灯杆分开",
+        3060: "核对车辆与灯杆位置",
+        3089: "高分接受时的背景位置", 3128: "末段重捕位置"},
+}
+
+
 def choose_frames(n, report, rows):
     """Retain neighbors for each event. Bound storage even on noisy trajectories."""
-    _, before, after = rows
+    _, before, after, *extra = rows
     end = len(before) - 1
     candidates = defaultdict(list)
 
@@ -27,6 +49,23 @@ def choose_frames(n, report, rows):
 
     mark(0, "初始框")
     mark(end, "末帧")
+    for frame, label in REVIEW.get(n, {}).items():
+        mark(frame, "复核 · " + label)
+    profiles = [("history", "历史"), ("v8", "V8"), ("v7", "V7")]
+    if extra:
+        profiles.append(("v81", "V8.1"))
+        contrast = seq.compare(after, extra[0])
+        for key, label in (("tracking_px", "跟踪中心"), ("common_control_px", "控制中心")):
+            stat = contrast[key]
+            if stat.get("maximum", 0) >= .05:
+                mark(stat["peak_frame"], "V8 / V8.1 " + label + "最大分歧")
+        for key, label in (("coast_blended", "外观渐进修正"), ("coast_retained", "保留预测")):
+            hits = report["v81"]["events"].get(key, [])
+            if hits:
+                mark(hits[0], "V8.1 " + label)
+        for key, label in (("removed_spans", "未接受"), ("added_spans", "新接受")):
+            if contrast[key]:
+                mark(longest(contrast[key])[0][0], "相比 V8，V8.1 " + label)
     pair = report["v7_to_v8"]
     for key, label in (("tracking_px", "跟踪中心最大分歧"), ("common_control_px", "控制中心最大分歧")):
         stat = pair[key]
@@ -49,8 +88,8 @@ def choose_frames(n, report, rows):
         hits = report["v8"]["events"].get(key, [])
         if hits:
             mark(hits[0], label)
-    # Interleave the three sources so a noisy run cannot crowd out the others.
-    for key, name in (("history", "历史"), ("v8", "V8"), ("v7", "V7")):
+    # Interleave sources so a noisy run cannot crowd out the others.
+    for key, name in profiles:
         stats = report[key]
         for spans, label in (("search_spans", "搜索"), ("takeover_spans", "接管"),
                              ("suspected_spans", "疑似")):
@@ -62,7 +101,7 @@ def choose_frames(n, report, rows):
     for key, label in (("removed_spans", "V8 未接受"), ("added_spans", "V8 新接受")):
         if pair[key]:
             mark(longest(pair[key])[0][0], label)
-    for key, name in (("history", "历史"), ("v8", "V8"), ("v7", "V7")):
+    for key, name in profiles:
         for frame in report[key]["reacquired"][1:]:
             mark(frame, name + "内部重捕")
         for start, _ in longest(report[key]["search_spans"])[1:]:
@@ -75,23 +114,23 @@ def choose_frames(n, report, rows):
     selected = set()
     for i in candidates:
         nearby = set(range(max(0, i-1), min(end, i+1)+1))
-        if len(selected | nearby) <= 48:
+        if len(selected | nearby) <= 54:
             selected.update(nearby)
     for i in candidates:
         if i in selected:
             for j in (i-2, i+2):
-                if 0 <= j <= end and len(selected) < 56:
+                if 0 <= j <= end and len(selected) < 60:
                     selected.add(j)
     return {i: candidates.get(i, []) for i in sorted(selected)}
 
 
-def load_tracks(run, artifacts, n, report):
+def load_tracks(runs, artifacts, n, report):
     sources = []
     history, meta = seq.history(artifacts, n)
     with Path(meta["csv"]["path"]).open() as data:
         boxes = [seq.box(r, "tracking_", True) for r in csv.DictReader(data)]
     sources.append((history, boxes))
-    for profile in ("v7", "v8"):
+    for profile, run in runs.items():
         meta = report[profile]
         path = run/"logs"/f"s{n}{profile}.stdout"
         raw = path.read_bytes()
@@ -136,40 +175,57 @@ def pictures(path, spec, indices):
         cap.release()
 
 
-def generate(a):
-    raw = a.report.read_bytes()
+def verified_report(a, run, path, v81, included=None):
+    raw = path.read_bytes()
     manifest = json.loads(raw)
-    included = [n for n in seq.SEQUENCES if f"seq{n}" in manifest["sequences"]]
+    if included is None:
+        included = [n for n in seq.SEQUENCES if f"seq{n}" in manifest["sequences"]]
     # Recompute the supplied report in its entirety, including hashes, detector
     # traces, template transitions and historical class/seed/frame checks.
-    seq.run(argparse.Namespace(run=a.run, videos=a.videos, artifacts=a.artifacts,
-                               out=a.report, seq=included, check_only=True))
-    if a.report.read_bytes() != raw:
+    seq.run(argparse.Namespace(run=run, videos=a.videos, artifacts=a.artifacts,
+                               out=path, seq=included, check_only=True, v81=v81))
+    if path.read_bytes() != raw:
         raise ValueError("report changed during verification")
+    return manifest, included, hashlib.sha256(raw).hexdigest()
+
+
+def generate(a):
+    manifest, included, sha = verified_report(a, a.run, a.report, False)
+    runs = dict(v7=a.run, v8=a.run)
+    payload = dict(report=sha, files=manifest["files"], decoder=cv2.__version__)
+    if a.extra_run:
+        path = a.extra_run/"seq-comparison.json"
+        extra, _, sha = verified_report(a, a.extra_run, path, True, included)
+        runs["v81"] = a.extra_run
+        payload["v81"] = dict(report_sha256=sha, files=extra["files"])
     videos = []
     cv2.setNumThreads(1)
     for n in sorted(set(a.seq or included)):
         name = f"seq{n}"
         if n not in included:
             raise ValueError(f"missing {name} in report")
-        r, spec = manifest["sequences"][name], seq.SEQUENCES[n]
-        sources = load_tracks(a.run, a.artifacts, n, r)
+        r, spec = manifest["sequences"][name].copy(), seq.SEQUENCES[n]
+        if a.extra_run:
+            other = extra["sequences"][name]
+            if any(other[k] != r[k] for k in ("video", "seed", "history")):
+                raise ValueError(f"different V8.1 inputs for {name}")
+            r["v81"] = other["v81"]
+        sources = load_tracks(runs, a.artifacts, n, r)
         selected = choose_frames(n, r, [s for s, _ in sources])
         frames = [dict(index=i, labels=selected[i], image=image,
                        runs=[observation(s, b, i) for s, b in sources])
                   for i, image in pictures(Path(r["video"]["path"]), spec, selected)]
         print(name, len(frames), "frames selected from", spec.frames, flush=True)
         summary = [{k: r[v][k] for k in ("accepted", "searching", "takeover", "reacquired")}
-                   for v in ("history", "v7", "v8")]
+                   for v in ("history", *runs)]
         videos.append(dict(name=name, width=spec.width, height=spec.height, frames=frames,
                            count=spec.frames, source=r["history"]["source"], summary=summary,
                            history=r["history"]["csv"], video=r["video"],
-                           logs=[r[v]["stdout"] for v in ("v7", "v8")],
+                           logs=[r[v]["stdout"] for v in runs],
                            pace=int(r["v8"]["identity"]["pace_us"])))
     if not videos:
         raise ValueError("no sequences selected")
-    payload = dict(videos=videos, report=hashlib.sha256(raw).hexdigest(), files=manifest["files"],
-                   decoder=cv2.__version__)
+    payload["videos"] = videos
     js = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     return PAGE.replace("@@DATA@@", js.replace("<", "\\u003c")).encode("utf-8")
 
@@ -187,6 +243,8 @@ header,nav,.bar,.cardtitle{display:flex;gap:12px;align-items:center;flex-wrap:wr
 nav{margin:16px 0 7px}#jump{max-width:min(100%,340px)}#label{color:#f1ca77}
 #seek{width:100%;margin:3px 0 9px}#frames{font-weight:650}#gap{font-size:13px;color:#b8c7d5}
 #panels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:9px 0}
+.four #panels{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:1160px){.four #panels{grid-template-columns:repeat(2,minmax(0,1fr))}}
 article,.context,details{background:#142131;border:1px solid #2a4055;border-radius:12px;overflow:hidden}
 article{border-top:3px solid var(--line)}article h2{color:var(--line)}.cardtitle,.data{padding:9px 12px}
 svg{width:100%;height:auto;display:block;background:#090f15}
@@ -199,7 +257,7 @@ summary{cursor:pointer}details{margin-top:12px;padding:12px}pre{white-space:pre-
 #stats{width:100%;border-collapse:collapse;text-align:right}th,td{padding:5px;border-bottom:1px solid #344658}
 th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 @media(max-width:930px){main{padding:12px}#panels{gap:6px}.cardtitle,.data{padding:6px;font-size:12px}.context{grid-template-columns:1fr}.data{gap:2px 5px}}
-@media(max-width:720px){#panels{grid-template-columns:1fr}.context{padding:9px}.data,.cardtitle{font-size:14px}.bar,nav{gap:7px}nav select{max-width:100%}}
+@media(max-width:720px){#panels,.four #panels{grid-template-columns:1fr}.context{padding:9px}.data,.cardtitle{font-size:14px}.bar,nav{gap:7px}nav select{max-width:100%}}
 </style></head>
 <body><main>
 <header><div><h1>车辆跟踪复查 · 同帧对照</h1>
@@ -215,7 +273,7 @@ th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 </nav>
 <input id="seek" aria-label="选择抽取帧" type="range" min="0" value="0">
 <div class="bar">
-<label>局部视野 <select id="zoom"><option value="0">三栏同区域</option><option value="1">各自居中</option><option value="2">全画面</option></select></label>
+<label>局部视野 <select id="zoom"><option value="0">各栏同区域</option><option value="1">各自居中</option><option value="2">全画面</option></select></label>
 <label><input type="checkbox" id="trail" checked>轨迹</label>
 <label><input type="checkbox" id="control" checked>控制中心</label>
 <label><input type="checkbox" id="box" checked>跟踪框</label>
@@ -223,7 +281,7 @@ th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 </div>
 <section id="panels"></section>
 <section class="context">
-<svg id="scene" role="img" aria-label="同一原图与三条轨迹"></svg>
+<svg id="scene" role="img" aria-label="同一原图与各版本轨迹"></svg>
 <div>
 <h2>整段统计 · 不含初始化帧</h2>
 <table id="stats"><thead><tr><th>回放</th><th>接受帧</th><th>搜索帧</th><th>接管帧</th><th>重捕次数</th></tr></thead><tbody></tbody></table>
@@ -233,8 +291,8 @@ th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 <p>按解码帧号对齐。时间从各自初始化时刻开始计算，Δ 表示该栏减去 V7 的经过时间。异步检测的返回帧可能随负载变化。</p>
 </div></section>
 <details><summary>复查说明与输入身份</summary>
-<p>历史列使用同步 x86 ONNX 与 VisDrone9，V7 和 V8 使用 RK3588 异步 Road3 INT8。固定车辆类别和同一初始框。历史版本与时钟均有差异，不宜把差异全部归因于本轮改动。</p>
-<p>按状态变化、中心距离峰值和均匀间隔抽取代表帧及前后帧。滑块和播放会跨越未抽取区间，途经空档时标明跳帧。上下键切换序列，左右键切换抽取帧，空格播放或暂停。</p>
+<p>历史列使用同步 x86 ONNX 与 VisDrone9，其余列使用 RK3588 异步 Road3 INT8。固定车辆类别和同一初始框。历史版本与时钟均有差异，不宜把差异全部归因于本轮改动。</p>
+<p>标有“复核”的帧用于检查指定问题，提示不代表已确认目标身份。另按状态变化、中心距离峰值和均匀间隔抽取代表帧及前后帧。滑块和播放会跨越未抽取区间，途经空档时标明跳帧。上下键切换序列，左右键切换抽取帧，空格播放或暂停。</p>
 <p>每段从第 0 帧开始。未接受时也显示输出框。重捕为程序内部事件，接管指疑似期的运动预测，统计搜索时已扣除接管。控制中心仅来自日志有效标志。没有真实伺服输出或逐帧精度判定。</p>
 <p>全景与局部视图共用按比例缩小的原视频帧，坐标和距离均为原图像素。早期关注帧对应 12 月 14 日 events.csv 中 seq2 第 400 帧和 seq4 第 363 帧，仅供定位历史问题。</p>
 <pre id="hashes"></pre></details>
@@ -243,7 +301,8 @@ th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 "use strict";
 const $=id=>document.getElementById(id), data=JSON.parse($("data").textContent);
 $("data").remove();
-const names=["历史","V7","V8"], colors=["#c3b3ff","#58d4ff","#ffbd67"];
+const names=["历史","V7","V8"], colors=["#c3b3ff","#58d4ff","#ffbd67","#55e0a0"];
+if(data.v81){names.push("V8.1");document.body.classList.add("four")}
 const phases={TRACKING:"跟踪",SEARCHING:"搜索",SUSPECTED:"疑似",INVALID:"无效",INIT:"初始化"};
 const sources={NONE:"无控制",OBSERVATION:"观测",MOTION_SEARCH:"运动预测"};
 const fmt=x=>x.toFixed(1), pt=p=>p?fmt(p[0])+"，"+fmt(p[1]):"—";
@@ -254,7 +313,7 @@ let video,pos=0,timer=null;
 $("coverage").textContent=data.videos.length+" 段 · "+data.videos.reduce((n,v)=>n+v.frames.length,0)+" 张抽取帧";
 for(const [i,v] of data.videos.entries()) $("seq").add(new Option(v.name,i));
 const fields=["跟踪中心","框宽 × 高","控制来源","控制中心","经过时间","相对 V7 的 Δ"];
-for(let i=0;i<3;i++){
+for(let i=0;i<names.length;i++){
  const card=document.createElement("article");card.style.setProperty("--line",colors[i]);
  card.innerHTML='<div class="cardtitle"><h2>'+names[i]+'</h2><b id="state'+i+'"></b></div><svg id="focus'+i+'" role="img" aria-label="'+names[i]+' 局部画面"></svg><div class="data">'+fields.map((k,j)=>'<span>'+k+'</span><span id="val'+i+j+'"></span>').join("")+'</div>';
  $("panels").append(card);
@@ -300,9 +359,13 @@ function display(){
   [pt(points[i]),fmt(r.box[2])+" × "+fmt(r.box[3]),sources[r.source]||r.source,pt(r.control),(r.ms/1000).toFixed(3)+" s",delta(r.ms-f.runs[1].ms)+" ms"].forEach((x,j)=>$("val"+i+j).textContent=x);
   draw("focus"+i,viewport($("zoom").value==="1"?[r]:f.runs),f,[i]);
  }
- const a=f.runs[1].control,b=f.runs[2].control;
- $("report").innerHTML="<b>V7 / V8 跟踪中心差 "+dist(points[1],points[2])+"</b><b>控制中心差 "+(a&&b?dist(a,b):"无共同控制")+"</b>";
- draw("scene",[0,0,video.width,video.height],f,[0,1,2]);
+ $("report").replaceChildren();
+ for(let i=2;i<names.length;i++){
+  const a=f.runs[i-1].control,b=f.runs[i].control,badge=document.createElement("b");
+  badge.textContent=names[i-1]+" / "+names[i]+" 跟踪中心差 "+dist(points[i-1],points[i])+" · 控制中心差 "+(a&&b?dist(a,b):"无共同控制");
+  $("report").append(badge);
+ }
+ draw("scene",[0,0,video.width,video.height],f,[...f.runs.keys()]);
 }
 function stop(){clearInterval(timer);timer=null;$("play").textContent="播放"}
 function jump(i){stop();pos=clamp(i,0,video.frames.length-1);display()}
@@ -317,9 +380,9 @@ function choose(index){
   [names[i],r.accepted,r.searching,r.takeover,r.reacquired.length].forEach(x=>tr.insertCell().textContent=x);
   tr.cells[0].style.color=colors[i];
  });
- $("reference").textContent="历史 x86 · VisDrone9 · "+video.source.slice(0,10)+(video.name==="seq3"?"（较早版本）":"")+"。V7 / V8 · RK3588 · Road3 INT8";
+ $("reference").textContent="历史 x86 · VisDrone9 · "+video.source.slice(0,10)+(video.name==="seq3"?"（较早版本）":"")+"。"+names.slice(1).join(" / ")+" · RK3588 · Road3 INT8";
  $("timing").textContent="原图 "+video.width+" × "+video.height+" · "+video.count+" 帧 · 设备最小回调间隔 "+(video.pace/1000).toFixed(3)+" ms";
- $("hashes").textContent=JSON.stringify({report_sha256:data.report,decoder:data.decoder,source:video.source,history:video.history,video:video.video,logs:video.logs,files:data.files},null,2);
+ $("hashes").textContent=JSON.stringify({report_sha256:data.report,decoder:data.decoder,source:video.source,history:video.history,video:video.video,logs:video.logs,files:data.files,v81:data.v81},null,2);
  jump(0);
 }
 function play(){
@@ -347,6 +410,7 @@ if __name__ == "__main__":
     for arg in ("run", "videos", "artifacts", "report", "out"):
         p.add_argument("--"+arg, type=Path, required=True)
     p.add_argument("--seq", type=int, choices=seq.SEQUENCES, nargs="+")
+    p.add_argument("--extra-run", type=Path, help="verified V8.1 run with seq-comparison.json")
     p.add_argument("--check-only", action="store_true")
     args = p.parse_args()
     document = generate(args)

@@ -26,6 +26,7 @@ constexpr const char* controller_sha = "838a463b974da06e3040c6e9f60f6995de9c8fa1
 constexpr const char* vehicle_v6_sha = "2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399";
 constexpr const char* vehicle_v7_sha = "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d";
 constexpr const char* vehicle_v8_sha = "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9852848d136a28af0995ef1d6";
+constexpr const char* vehicle_v81_sha = "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417";
 constexpr const char* seq_seeds = "c324e14a4f82cc7a6cf49f825a92a3ec9b945ce0ac0767d180b307be785aaee2";
 // The MOV headers include samples not delivered by the decoder. Require
 // the complete decoded sequence used by the historical fixed-ROI replays.
@@ -152,7 +153,7 @@ struct VehicleDiagnostic {
   std::uint64_t transaction;
   BBox prediction;
   BBox control;
-  bool retained, trimmed;
+  bool retained, trimmed, blended;
   std::optional<ResponseMetrics> recent;
   std::optional<BBox> decoded;
 
@@ -165,7 +166,8 @@ struct VehicleDiagnostic {
         reused(r.template_heads.safe_reused_recent),
         transaction(r.output.template_transition ? r.output.template_transition->transaction_id : 0),
         prediction(r.plan.motion_predicted_bbox), control(r.output.control_bbox),
-        retained(r.vehicle_coast_retained), trimmed(r.output.weak_recovery_trail_trimmed) {
+        retained(r.vehicle_coast_retained), trimmed(r.output.weak_recovery_trail_trimmed),
+        blended(r.vehicle_coast_blended) {
     for (const auto& obs : r.observations) {
       if (obs.template_kind != TemplateKind::kRecent) continue;
       recent = obs.metrics;
@@ -185,6 +187,7 @@ struct VehicleDiagnostic {
               << " safe_reused_recent=" << reused
               << " template_transaction=" << transaction
               << " coast_retained=" << retained << " trail_trimmed=" << trimmed
+              << " coast_blended=" << blended
               << " control_x=" << control.x << " control_y=" << control.y
               << " control_w=" << control.width << " control_h=" << control.height
               << " prediction_x=" << prediction.x << " prediction_y=" << prediction.y
@@ -290,7 +293,8 @@ int main(int argc, char** argv) {
     const auto actual_controller_sha = sha256_file(argv[4]);
     const bool vehicle = paced && ((!seq && actual_controller_sha == vehicle_v6_sha) ||
                                    actual_controller_sha == vehicle_v7_sha ||
-                                   actual_controller_sha == vehicle_v8_sha);
+                                   actual_controller_sha == vehicle_v8_sha ||
+                                   actual_controller_sha == vehicle_v81_sha);
     const auto video = sha256_file(argv[1]), seed_hash = sha256_file(argv[2]);
     if (video != (seq ? seq->sha : video_sha) || seed_hash != (seq ? seq_seeds : seeds_sha) ||
         (!vehicle && (seq || actual_controller_sha != controller_sha)))

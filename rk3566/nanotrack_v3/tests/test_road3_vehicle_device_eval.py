@@ -29,9 +29,11 @@ def synthetic():
     return out+"\n"+"\n".join(rows), err, identity, targets
 
 
-@pytest.mark.parametrize("controller", [vd.V6, vd.V7, vd.V8])
+@pytest.mark.parametrize("controller", [vd.V6, vd.V7, vd.V8, vd.V81])
 def test_vehicle_identity_and_no_trigger(synthetic, controller):
     out, err, identity, targets = synthetic
+    if controller == vd.V81:
+        out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0 ")
     with pytest.raises(ValueError, match="expected V6 or V7"):
         vd.score(out, err, identity, vd.ac.CONTROLLER, targets)
     out = out.replace(vd.ac.CONTROLLER, controller)

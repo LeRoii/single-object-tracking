@@ -2015,6 +2015,66 @@ void test_road3_recovery_verifies_weak_fallback() {
               "two consistent tracker frames can confirm the original weak proposal");
 }
 
+void test_road3_recovery_extent_guard() {
+  using namespace nanotrack;
+  enum class Case { Tall, Wide, Disabled, Rider, Stale, Uncertain, Edge, AreaOnly, AxisOnly, Zoom };
+  for (const auto variant : {Case::Tall, Case::Wide, Case::Disabled, Case::Rider, Case::Stale,
+                             Case::Uncertain, Case::Edge, Case::AreaOnly, Case::AxisOnly, Case::Zoom}) {
+    ControllerConfig cfg;
+    cfg.detector_target_mode = DetectorTargetMode::kFullObject;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    cfg.road3_vehicle_recovery_extent_guard = variant != Case::Disabled;
+    cfg.motion_search_enabled = true;
+    cfg.recovery_requires_detector_support = true;
+    cfg.recovery_confirmation_required = 3;
+    cfg.recovery_restore_initial_aspect = true;
+    const int label = variant == Case::Rider ? 1 : 2;
+    const BBox prior{125, 125, 50, 50};
+    const BBox decoded = variant == Case::Zoom ? BBox{109, 98, 82, 104} :
+                         variant == Case::AreaOnly ? BBox{115, 100, 70, 100} :
+                         variant == Case::AxisOnly ? BBox{125, 95, 50, 110} :
+                         variant == Case::Wide ? BBox{92, 116, 116, 68} :
+                         BBox{116, 92, 68, 116};
+    // Probe and clamped tracker boxes are ordinary. Only the decoded
+    // Recent extent exposes the excessive scale before aspect restoration.
+    ResolvedControllerFixture c(cfg);
+    c.initialize(prior, 0, 0, {400, 300}, make_fixed_target_class(label, true));
+    reject_frame(c, 1, 40);
+    auto plan = c.begin_frame(2, 80, true);
+    DetectorBatch batch{2, 80, {{prior, .90F, label}}};
+    if (plan.detector_request) batch.generation = plan.detector_request->generation;
+    c.finish_frame(plan, {}, batch);
+    for (int i = 3; i <= 5; ++i) {
+      plan = c.begin_frame(i, 40 * i, false);
+      plan.motion_predicted_bbox = prior;
+      plan.motion_prediction_confident = variant != Case::Uncertain;
+      plan.motion_velocity_age_ms = variant == Case::Stale ? cfg.motion_search_confidence_ms + 1 : 80;
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, prior, i);
+      recent.decoded_bbox = decoded;
+      if (variant == Case::Edge) recent.edge_clip = TrackerObservation::EdgeClip{decoded, prior, true};
+      const auto out = c.finish_frame(plan, {recent}, std::nullopt);
+      const auto tag = " extent case " + std::to_string(static_cast<int>(variant));
+      if (i < 5) {
+        expect_true(!out.accepted && out.recovery_confirmation_hits == std::size_t(i - 2),
+                    "three hits still required" + tag);
+      } else if (variant == Case::Tall || variant == Case::Wide) {
+        expect_true(!out.accepted && !out.reacquired && !out.template_transition &&
+                    std::string(out.recovery_reason) == "VEHICLE_RECOVERY_EXTENT_CONFLICT" &&
+                    !out.search_hint && c.recovery_candidates_.size() == 0,
+                    "excessive decoded extent resets confirmation before STAGE" + tag);
+        plan = c.begin_frame(6, 240, false);
+        const auto next = c.finish_frame(plan, reliable_pair(plan, prior, 6), std::nullopt);
+        expect_true(!next.accepted && !next.template_transition,
+                    "one tracker frame cannot reuse old detector support" + tag);
+      } else {
+        expect_true(out.accepted && out.reacquired && out.template_transition,
+                    "ordinary verification remains available" + tag);
+      }
+    }
+  }
+}
+
 void test_road3_weak_recovery_refinement() {
   using namespace nanotrack;
   enum class Case { Forward, Reverse, Sideways, Strong, Disabled, Slow, Stale, Zoom, Camera };
@@ -6760,6 +6820,66 @@ void test_road3_vehicle_fragment_history() {
   cfg.stable_frames_for_update = 50;
   const BBox box{100, 90, 60, 50};
   const ResponseMetrics clean{.9999F, .94F, 10.F, 20.F, .50F};
+  const auto boundary = [&](int test) {
+    auto config = cfg;
+    config.road3_vehicle_fragment_entry_guard = true;
+    config.road3_vehicle_border_strip_guard = test != 2;
+    ResolvedControllerFixture c(config);
+    // At the edge the public box is clipped, but the frozen predictor
+    // retains the pre-occlusion height.
+    const BBox seed = test < 6 ? BBox{100, 452, 60, 28} : box;
+    c.initialize(seed, 0, 0, {640, 480}, make_fixed_target_class(2, true));
+    const int warm = config.occlusion_reference_window;
+    for (int i = 1; i <= warm; ++i) {
+      const auto p = c.begin_frame(i, i * 40, false);
+      auto sample = reliable_observation(p, TemplateKind::kRecent, seed, i);
+      sample.metrics = clean;
+      expect_true(c.finish_frame(p, {sample}, std::nullopt).accepted, "warm road3 recovery");
+    }
+    const int id = warm + 1, ts = id * 40;
+    auto plan = c.begin_frame(id, ts, false);
+    auto obs = reliable_observation(plan, TemplateKind::kRecent, seed, id);
+    obs.metrics = clean;
+    if (test < 6) {
+      plan.motion_predicted_bbox = {100, 430, 60, 50};
+      c.motion_freeze_since_ms_ = ts - config.uncertain_ms + (test == 3);
+      c.motion_frozen_response_reference_ = ResponseReference{10, 20, .50F};
+      obs.metrics.raw_score = test == 5 ? .99F : .98F;
+      obs.metrics.peak_margin = .12F;
+      obs.decoded_bbox = BBox{94, test == 4 ? 440.F : 453.F, test == 0 ? 72.F : 63.F, 27};
+      const auto out = c.finish_frame(plan, {obs}, std::nullopt);
+      if (test < 2) {
+        expect_true(!out.accepted && !out.template_transition && !out.motion_update_valid &&
+                        out.tracking_phase == TrackingPhase::kSearching &&
+                        std::string(out.motion_gate_reason) == "VEHICLE_BORDER_FRAGMENT",
+                    "reject sustained flattened border strip before reanchoring");
+      } else if (test == 5) {
+        expect_true(out.accepted, "border alone cannot suppress a valid observation");
+      } else {
+        expect_true(out.tracking_phase == TrackingPhase::kSuspected &&
+                        std::string(out.motion_gate_reason) == "VEHICLE_EXTENT_RESPONSE_DROP",
+                    "an unconfirmed strip retains the original tentative response path");
+      }
+      return;
+    }
+    c.vehicle_extent_.previous.fill(box);
+    c.vehicle_extent_.count = 3;
+    c.vehicle_extent_.last_peak_drop = true;
+    c.vehicle_extent_.deferred_search = test == 7;
+    c.unaccepted_since_ms_ = ts - config.uncertain_ms;
+    plan.tracking_phase = TrackingPhase::kSuspected;
+    plan.visual_local_verified = test != 8;
+    plan.motion_velocity_age_ms = test == 9 ? config.motion_search_confidence_ms + 1 : 40;
+    obs.decoded_bbox = BBox{100, 93, 60, 44};
+    obs.metrics.peak_margin = .42F;
+    const auto out = c.finish_frame(plan, {obs}, std::nullopt);
+    expect_true(!out.accepted && !out.template_transition && !out.motion_update_valid &&
+                    (test == 6 ? out.tracking_phase == TrackingPhase::kSuspected &&
+                                     c.vehicle_extent_.deferred_search && !out.control_valid
+                               : out.tracking_phase == TrackingPhase::kSearching),
+                "defer a tentative local probe at most once with fresh motion " + std::to_string(test));
+  };
+  for (int test = 0; test < 10; ++test) boundary(test);
   enum class Case { kFragment, kTentative, kOff, kStable, kWider, kOnePeak,
                     kLowerApce, kFrameGap, kTimeGap, kMissing, kEdge,
                     kTrial, kGeometrySearch, kVisualSearch };
@@ -7893,6 +8013,7 @@ int main() {
   test_time_based_motion_search_control();
   test_unified_recovery_candidate_cleanup();
   test_road3_recovery_verifies_weak_fallback();
+  test_road3_recovery_extent_guard();
   test_road3_weak_recovery_refinement();
   test_road3_weak_recovery_trial_offset();
   test_fresh_detector_anchor_survives_unconfirmed_tracker_offset();

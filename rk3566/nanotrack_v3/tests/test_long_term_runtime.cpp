@@ -2618,6 +2618,59 @@ void test_vehicle_coast_continuity() {
   }
 }
 
+void test_vehicle_coast_blend() {
+  using namespace nanotrack;
+  std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+  const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+  ControllerConfig cfg;
+  cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+  cfg.detector_profile.staged = true;
+  cfg.motion_search_enabled = cfg.guarded_visual_tracking_enabled = true;
+  cfg.adaptive_display_enabled = cfg.road3_vehicle_occlusion_guard = true;
+  cfg.road3_vehicle_motion_takeover = cfg.road3_vehicle_coast_continuity = true;
+  cfg.road3_vehicle_coast_blend = true;
+  cfg.occlusion_min_reference_samples = 3;
+  cfg.stable_frames_for_update = 50;
+  FakeTracker tracker;
+  FakeDetector detector;
+  tracker.emit_recent_safe_roles = true;
+  LongTermRuntime runtime(cfg, tracker, detector, {2, 3, {}});
+  runtime.initialize(image, {40, 30, 20, 20}, 0, 0);
+  for (int i = 1; i <= 4; ++i) runtime.process_frame(image, i, i * 40);
+  tracker.emit_reliable = false;
+  const auto coast = [&](int i, float offset) {
+    BBox tracking, display, control;
+    tracker.on_visual_finish = [&](RuntimeFrameResult& r) {
+      tracking = r.output.tracking_bbox;
+      display = r.output.display_bbox;
+      control = r.output.control_bbox;
+      if (!offset) return;
+      r.output.tracking_bbox.x += offset;
+      r.output.bbox = r.output.display_bbox = r.output.tracking_bbox;
+      r.adaptive_display.source = DisplayBoxSource::kSearchAppearance;
+    };
+    const auto r = runtime.process_frame(image, i, i * 40);
+    const float dx = r.output.tracking_bbox.x - tracking.x;
+    expect_true(!r.output.accepted && r.output.control_valid &&
+                    r.output.control_source == ControlSource::kMotionSearch &&
+                    same_bbox(r.output.control_bbox, control) &&
+                    same_bbox(r.output.bbox, r.output.display_bbox) &&
+                    std::abs(r.output.display_bbox.x - display.x - dx) < .001F &&
+                    r.vehicle_coast_blended == (dx != 0),
+                "blend moves only public geometry on frame " + std::to_string(i));
+    return dx;
+  };
+  expect_true(coast(5, 16) == 0, "a single appearance hit cannot shift coasting");
+  const float supported = coast(6, 16);
+  const float reverse = coast(7, -16);
+  const float missing = coast(8, 0);
+  expect_true(supported > 0 && supported <= 7.001F && reverse < supported &&
+                  reverse > missing && missing > 0,
+              "bound the step, then decay without reversing on a contradictory hit or miss");
+  expect_true(coast(9, 16) > 0 && coast(11, 16) == 0,
+              "a frame gap flushes both appearance history and the public offset");
+}
+
 void test_vehicle_takeover_smoothing_history() {
   using namespace nanotrack;
   std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
@@ -5203,6 +5256,7 @@ int main() {
   test_visual_suspect_gate();
   test_vehicle_prediction_takeover();
   test_vehicle_coast_continuity();
+  test_vehicle_coast_blend();
   test_vehicle_takeover_smoothing_history();
   test_visual_probe_corrob_requires_reliable_tracker_response();
   test_visual_probe_tracklet_supports_off_motion_target();
