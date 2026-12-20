@@ -219,6 +219,11 @@ class LongTermRuntime {
   bool detector_configured_ = false;
   bool initialized_ = false;
   bool initialization_seed_pending_ = false;
+  // Only actual accepted post-initialization motion evidence can seed coasting.
+  bool vehicle_motion_verified_ = false;
+  std::optional<std::uint64_t> vehicle_previous_frame_;
+  std::int64_t vehicle_previous_ms_ = 0;
+  void publish_vehicle_prediction(RuntimeFrameResult& result, FrameSize size);
   bool frame_open_ = false;
   std::optional<std::uint64_t> staged_template_slot_id_;
   std::optional<TemplateSlotRevocation> pending_template_slot_revocation_;

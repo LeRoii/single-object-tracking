@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-20T12:17:20+08:00 · Road3 V7 车辆遮挡接管与弱候选模板保护
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `c37225e6c32d008328df088360ef5e29dc85173b`。结果提交可用 `git log -1 --format=%H -S 'Road3 V7 车辆遮挡接管与弱候选模板保护' -- docs/progress/detector-training.md` 取得。见[实测、对照、命令与限制](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v7.md)及[输入输出绝对路径与 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v7.sha256)。
+
+- 车辆实验开关默认关闭。已实现独立运动预测接管、连续解码框和峰差联合保护、弱档恢复后双模板偏移保护。保留原 YOLOv8n 640 INT8、NanoTrack 和分阶段阈值。主机 Debug `ctest` 34/34，`pytest` 324/324。ONNX 固定 1、2 帧延迟共 10 组回放和配对复算均一致，关闭新开关时决策哈希与 V6 一致。V7 全遮误收均为 0，10 车严格通过数 5、7。
+- 实验根目录 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v7-recheck`。主机 `cli/road3_host_replay` SHA-256 `eb9be3e03a1440553975c48c4b41c2e35c3ce0cce3893d8bead814c83c659ed2`。隔离回放 `payload/track` SHA-256 `356f325bd6926bc2509c9f24323faae38c6121ad22a03b8430796ff215f2ae4f`，`payload/SHA256SUMS` SHA-256 `c288fef7328485e76233b779ddd12fa62565387b822f5351b9ef99f091ab3c80`。前序 `road3-v7` 四组发现跨车复用模板事务号，保留但排除。修正回放程序生命周期，评分增加跨车编号递增与执行结果核验，旧 V5 重捕时延也应复测。
+- 用户授权 RK3588 吊舱隔离文件实验及临时暂停 viewlink。WSL 工具链只构建回放程序。`ok3588` 上 30 Hz 顺序 a6、a7、b7、b6 各 2710 帧，`road3.vehicle_device_eval --check-only` 四组通过。两轮 V6 → V7 全遮误收 5 → 0，109 帧全遮全部由运动预测输出，两版均在 30 帧内找回 9/9。可见正确分别 2436 → 2427、2435 → 2428，低重叠接受 11 → 3、12 → 3。V7 非初始化回调均值 7.58–7.59 ms，异步检测均值 19.96–19.99 ms。`vehicle-review.html` 7 段 219 帧含两轮。结束后确认原 PID 1531 恢复 S、看门狗 1532 仍运行，临时副本已清理。未进入摄像机、控制和业务部署，未完成人工验收。
+
+### Handoff
+
+请协调者只登记 RK3588 隔离实验与主机证据。全遮改善伴随可见覆盖下降。V7 A 轮 `car_004` 出画仍接受第 241 帧，`car_006` 214 首次弱档接受仍偏，`car_003` 回滚和 `car_010` 提前转搜索均损失可见帧。下一步优先验证出画片段、弱档首帧和预测跳变，人工复核 `car_002` 213–214 天桥处遮挡边界。未改标注，行人和骑行者未验证。暂不更新公共契约、不合并、不移交生产交叉编译，不替代原生开发板 Debug 和真实吊舱人工验收。
+
 ## 2026-12-19T20:32:35+08:00 · Road3 车辆尺寸和全遮误接受的主机对照
 
 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `5729d50f9f2ae0898831d33db494df3a6e5ce3b8`。同提交记录实现、测试、[分析与复现命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v6.md)和[绝对路径、SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v6.sha256)。结果提交可用 `git log -1 --format=%H -S 'Road3 车辆尺寸和全遮误接受的主机对照' -- docs/progress/detector-training.md` 取得。

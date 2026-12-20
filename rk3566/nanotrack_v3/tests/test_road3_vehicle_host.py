@@ -35,6 +35,9 @@ def test_profile_ablation_is_explicit():
     assert options == tracking_int8_host.ALLOWED
     assert b"vehicle_size_scale" not in profile(base, "output")
     assert profile(base, "output-only") == base+b"road3_vehicle_output_scale=0.95\n"
+    assert profile(base, "v7") == profile(base, "output")+b"".join(vehicle_replay.V7_OPTIONS.values())
+    for key, option in vehicle_replay.V7_OPTIONS.items():
+        assert profile(base, key) == profile(base, "output")+option
     with pytest.raises(ValueError):
         profile(b"", "guard")
     with pytest.raises(ValueError):

@@ -23,6 +23,9 @@ constexpr int frames = 271;
 constexpr const char* video_sha = "eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d";
 constexpr const char* seeds_sha = "52fed467a4b9d4bd2a60e6fc285c3b6a255911ed1664fac322c3942f2e4c752b";
 constexpr const char* controller_sha = "838a463b974da06e3040c6e9f60f6995de9c8fa1a4446bf6ae9fdd6759514d38";
+constexpr const char* vehicle_v6_sha = "2e35228ba84d179771c28318f8fe5fbc3539a1fe961820a9651ab30ca89f3399";
+constexpr const char* vehicle_v7_sha = "865fe11b65f01dd5780d1ff50ad1ba5491acc5e8ba7869f7ae35b6a3d172826d";
+constexpr const char* staged_manifest_sha = "82bd69ae3bc0fce63252fe75af608af074abca6b0fe05579879fc631f3814254";
 
 std::int64_t micros() {
   return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count();
@@ -115,14 +118,65 @@ struct Sample {
   bool adopted = false;
 };
 
-void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& tracker,
-             Concurrent& detector, const ControllerConfig& cfg, const TargetClassRuntimeConfig& classes,
-             bool paced = false) {
-  LongTermRuntime runtime(cfg, tracker, detector, classes);
+// Keep diagnostic I/O outside the callbacks. The public tracking box and
+// control source are already recorded on ASYNC_FRAME with the same id.
+struct VehicleDiagnostic {
+  const char *gate, *change, *recovery, *transition;
+  TemplateAction action;
+  TemplateTransitionResult result;
+  TemplateKind selected;
+  bool present, valid, authorized, reused;
+  std::uint64_t transaction;
+  BBox prediction;
+  std::optional<ResponseMetrics> recent;
+  std::optional<BBox> decoded;
+
+  explicit VehicleDiagnostic(const RuntimeFrameResult& r)
+      : gate(r.output.motion_gate_reason), change(r.output.state_change_reason),
+        recovery(r.output.recovery_reason), transition(r.output.template_transition_reason),
+        action(r.output.template_action), result(r.output.template_transition_result),
+        selected(r.output.selected_template), present(r.output.observation_present),
+        valid(r.output.observation_valid), authorized(r.output.motion_control_authorized),
+        reused(r.template_heads.safe_reused_recent),
+        transaction(r.output.template_transition ? r.output.template_transition->transaction_id : 0),
+        prediction(r.plan.motion_predicted_bbox) {
+    for (const auto& obs : r.observations) {
+      if (obs.template_kind != TemplateKind::kRecent) continue;
+      recent = obs.metrics;
+      decoded = obs.decoded_bbox;
+      break;
+    }
+  }
+
+  void write(int index, int frame) const {
+    std::cout << "VEHICLE_DIAG id=" << index*frames+frame+1 << " frame=" << frame
+              << " target=car_" << std::setfill('0') << std::setw(3) << index+1 << std::setfill(' ')
+              << " motion_gate_reason=" << gate << " state_change_reason=" << change
+              << " recovery_reason=" << recovery << " template_transition_reason=" << transition
+              << " template_action=" << to_string(action) << " template_transition_result=" << to_string(result)
+              << " selected_template=" << to_string(selected) << " observation_present=" << present
+              << " observation_valid=" << valid << " motion_control_authorized=" << authorized
+              << " safe_reused_recent=" << reused
+              << " template_transaction=" << transaction
+              << " prediction_x=" << prediction.x << " prediction_y=" << prediction.y
+              << " prediction_w=" << prediction.width << " prediction_h=" << prediction.height;
+    if (recent)
+      std::cout << " recent_score=" << recent->raw_score << " recent_peak_margin=" << recent->peak_margin;
+    if (decoded)
+      std::cout << " recent_width=" << decoded->width << " recent_height=" << decoded->height;
+    std::cout << '\n';
+  }
+};
+
+void episode(int index, const std::string& path, const BBox& seed, LongTermRuntime& runtime,
+             Concurrent& detector, const ControllerConfig& cfg,
+             bool paced = false, bool vehicle = false) {
   cv::VideoCapture cap(path);
   cv::Mat image;
   std::vector<Sample> samples;
   samples.reserve(frames);
+  std::vector<VehicleDiagnostic> diagnostics;
+  if (vehicle) diagnostics.reserve(frames-1);
   for (int i = 0; i < frames; ++i) {
     if (!cap.read(image) || image.type() != CV_8UC3 || image.rows != 1080 || image.cols != 1920)
       throw std::runtime_error("unexpected video frame");
@@ -155,6 +209,7 @@ void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& 
       if (o.frame_id != id || o.timestamp_ms != ts) throw std::runtime_error("wrong frame identity");
       samples.push_back({begin, micros(), to_string(o.tracking_phase), o.tracking_bbox,
                          o.accepted, o.observation_valid, o.reacquired});
+      if (vehicle) diagnostics.emplace_back(result);
       auto& s = samples.back();
       s.control = o.control_valid;
       s.source = to_string(o.control_source);
@@ -185,6 +240,8 @@ void episode(int index, const std::string& path, const BBox& seed, NanoTrackV3& 
                 << std::setfill(' ') << " adopted=" << s.adopted << " class=" << s.class_id;
     std::cout << '\n';
   }
+  for (std::size_t j = 0; j < diagnostics.size(); ++j)
+    diagnostics[j].write(index, static_cast<int>(j)+1);
   std::cout.flush();
 }
 }  // namespace
@@ -194,9 +251,16 @@ int main(int argc, char** argv) {
     const bool paced = argc == 10 && std::string(argv[9]) == "--offline-30hz";
     if (argc != 9 && !paced)
       throw std::invalid_argument("expected video seeds tracker-dir controller model manifest labels rounds [--offline-30hz]");
+    // The unpaced benchmark retains its original fixed controller. Only
+    // the offline vehicle comparison can use the two extra profiles.
+    const auto actual_controller_sha = sha256_file(argv[4]);
+    const bool vehicle = paced && (actual_controller_sha == vehicle_v6_sha ||
+                                   actual_controller_sha == vehicle_v7_sha);
     if (sha256_file(argv[1]) != video_sha || sha256_file(argv[2]) != seeds_sha ||
-        sha256_file(argv[4]) != controller_sha)
+        (actual_controller_sha != controller_sha && !vehicle))
       throw std::invalid_argument("wrong video, seeds or controller");
+    if (vehicle && sha256_file(argv[6]) != staged_manifest_sha)
+      throw std::invalid_argument("vehicle replay requires the original staged Road3 manifest");
     std::ifstream input(argv[2]);
     std::vector<BBox> seeds(10);
     for (auto& s : seeds)
@@ -210,6 +274,10 @@ int main(int argc, char** argv) {
     cfg.manifest_path = argv[6];
     cfg.labels_path = argv[7];
     auto engine = std::make_unique<YoloRknnEngine>(cfg);
+    if (vehicle && (engine->manifest_sha256() != staged_manifest_sha ||
+                    !engine->detector_profile().tiered_recovery() ||
+                    sha256_file(argv[4]) != actual_controller_sha))
+      throw std::runtime_error("vehicle replay profile changed");
     const bool host = engine->api_version() == "ONNXRuntime" && engine->driver_version() == "x86 CPU";
     if (tracker.api_version() != engine->api_version() || tracker.driver_version() != engine->driver_version())
       throw std::runtime_error("tracker and detector runtime versions disagree");
@@ -228,17 +296,20 @@ int main(int argc, char** argv) {
               << "ASYNC_ID binary=" << sha256_file("/proc/self/exe")
               << " model=" << engine->model_sha256() << " labels=" << engine->labels_sha256()
               << " manifest=" << engine->manifest_sha256() << " classes=" << classes.class_count
-              << " video=" << video_sha << " controller=" << controller_sha << " seeds=" << seeds_sha
+              << " video=" << video_sha << " controller=" << actual_controller_sha << " seeds=" << seeds_sha
               << " opencv=" << CV_VERSION << " rounds=" << rounds << " host=" << host
               << " stale_ms=" << controller.detector_stale_ms << " camera=off";
     if (paced) std::cout << " pod=1 tracker=" << sha256_file(std::string(argv[3])+"/manifest.json");
     std::cout << "\nASYNC_RUNTIME " << engine->api_version() << '\n'
               << "ASYNC_DRIVER " << engine->driver_version() << '\n';
     Concurrent detector(std::move(engine), host);
+    // Runtime and tracker share a template transaction sequence. Reinitialize
+    // them together for each target so stale IDs are never issued again.
+    LongTermRuntime runtime(controller, tracker, detector, classes);
     // Warm up one complete trajectory before the ten-car rounds.
-    if (!paced) episode(0, argv[1], seeds.front(), tracker, detector, controller, classes);
+    if (!paced) episode(0, argv[1], seeds.front(), runtime, detector, controller);
     for (int i = 0; i < rounds*10; ++i)
-      episode(i+!paced, argv[1], seeds[i%10], tracker, detector, controller, classes, paced);
+      episode(i+!paced, argv[1], seeds[i%10], runtime, detector, controller, paced, vehicle);
     rusage usage{};
     if (getrusage(RUSAGE_SELF, &usage) != 0) throw std::runtime_error("resource read failed");
     std::cout << "ASYNC_END frames=" << frames*(rounds*10+!paced)

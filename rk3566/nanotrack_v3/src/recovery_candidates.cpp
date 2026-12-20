@@ -408,6 +408,7 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
       if (shape_changed || (latest && !temporally_consistent(latest->bbox, bbox))) {
         hits = {};
         entry->detector_supported_hit_frame.reset();
+        entry->supported_detector_tier = 0;
         entry->supported_detector_bbox.reset();
         entry->supported_motion_bbox.reset();
         shape_window_reset_ = shape_window_reset_ || shape_changed;
@@ -424,6 +425,7 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     // actual match; an earlier genuine hit keeps its own bounded lifetime.
     if (support && geometry_consistent(support->bbox, bbox)) {
       entry->detector_supported_hit_frame = frame_->frame_id;
+      entry->supported_detector_tier = support->detector_tier;
       entry->supported_detector_bbox = support->bbox;
       entry->supported_motion_bbox = motion_reference;
     }
@@ -439,6 +441,7 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     for (auto& candidate : entries_) {
       candidate.verifications = {};
       candidate.detector_supported_hit_frame.reset();
+      candidate.supported_detector_tier = 0;
       candidate.supported_detector_bbox.reset();
       candidate.supported_motion_bbox.reset();
       candidate.detector_handoff.reset();
@@ -560,6 +563,7 @@ bool RecoveryCandidateTable::focus_detector(RecoveryCandidateKey key) noexcept {
     if (retain_history && entry.key == key) focus_retained_hits_ = entry.hits();
     else entry.verifications = {};
     entry.detector_supported_hit_frame.reset();
+    entry.supported_detector_tier = 0;
     entry.supported_detector_bbox.reset();
     entry.supported_motion_bbox.reset();
     entry.detector_handoff.reset();
@@ -613,6 +617,7 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::focus_triad(
     if (retain_history && candidate.key == *key) focus_retained_hits_ = candidate.hits();
     else candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
+    candidate.supported_detector_tier = 0;
     candidate.supported_detector_bbox.reset();
     candidate.supported_motion_bbox.reset();
     candidate.detector_handoff.reset();
@@ -779,6 +784,7 @@ void RecoveryCandidateTable::mark_identity_conflict(const char* origin) noexcept
   for (auto& candidate : entries_) {
     candidate.verifications = {};
     candidate.detector_supported_hit_frame.reset();
+    candidate.supported_detector_tier = 0;
     candidate.supported_detector_bbox.reset();
     candidate.supported_motion_bbox.reset();
     candidate.detector_handoff.reset();

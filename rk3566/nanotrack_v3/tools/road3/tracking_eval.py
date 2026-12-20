@@ -53,7 +53,7 @@ def bundle_identity(path):
     return dict(hashes, classes=str(info["class_count"])), info.get("thresholds")
 
 
-def parse(stdout, stderr, expected, targets):
+def parse(stdout, stderr, expected, targets, *, controller_sha256=ac.CONTROLLER):
     lines, trace = stdout.splitlines(), stderr.splitlines()
     identity = fields("ID "+single(lines, "ASYNC_ID"))
     worker = fields("ID "+single(trace, "AI_DET_WORKER"))
@@ -64,7 +64,7 @@ def parse(stdout, stderr, expected, targets):
                                                               (1, detector_outputs, 0, 0)]):
         raise ValueError("missing or different RKNN core assignments")
     runtime, driver = single(lines, "ASYNC_RUNTIME"), single(lines, "ASYNC_DRIVER")
-    required = dict(video=VIDEO, controller=ac.CONTROLLER, seeds=ac.SEEDS, host="0", pod="1",
+    required = dict(video=VIDEO, controller=controller_sha256, seeds=ac.SEEDS, host="0", pod="1",
                     tracker=ac.TRACKER["manifest.json"], rounds="1", stale_ms=str(ac.STALE), camera="off")
     if (any(identity.get(k) != v for meta in (required, expected) for k, v in meta.items())
             or not identity.get("opencv") or runtime == "ONNXRuntime" or driver == "x86 CPU"

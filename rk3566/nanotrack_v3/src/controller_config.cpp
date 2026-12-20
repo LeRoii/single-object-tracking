@@ -176,6 +176,9 @@ void set_value(ControllerConfig& config,
   else if (key == "road3_vehicle_output_scale") config.road3_vehicle_output_scale = parse_float(key, value);
   else if (key == "road3_vehicle_symmetric_size") config.road3_vehicle_symmetric_size = parse_bool(key, value);
   else if (key == "road3_vehicle_occlusion_guard") config.road3_vehicle_occlusion_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_motion_takeover") config.road3_vehicle_motion_takeover = parse_bool(key, value);
+  else if (key == "road3_vehicle_high_score_guard") config.road3_vehicle_high_score_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_weak_template_guard") config.road3_vehicle_weak_template_guard = parse_bool(key, value);
   else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
   else if (key == "tracking_instance_guide_prefetch_enabled") config.tracking_instance_guide_prefetch_enabled = parse_bool(key, value);
   else if (key == "detector_full_object_crop_enabled") config.detector_full_object_crop_enabled = parse_bool(key, value);
@@ -806,6 +809,9 @@ std::string controller_config_identity(const ControllerConfig& config) {
     stream << "|road3_vehicle_output_scale=" << config.road3_vehicle_output_scale;
   if (config.road3_vehicle_symmetric_size) stream << "|road3_vehicle_symmetric_size=1";
   if (config.road3_vehicle_occlusion_guard) stream << "|road3_vehicle_occlusion_guard=1";
+  if (config.road3_vehicle_motion_takeover) stream << "|road3_vehicle_motion_takeover=1";
+  if (config.road3_vehicle_high_score_guard) stream << "|road3_vehicle_high_score_guard=1";
+  if (config.road3_vehicle_weak_template_guard) stream << "|road3_vehicle_weak_template_guard=1";
   return stream.str();
 }
 

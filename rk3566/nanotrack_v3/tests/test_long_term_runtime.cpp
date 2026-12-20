@@ -2509,6 +2509,64 @@ void test_suspected_inference_retry_restores_prediction() {
 
 }  // namespace
 
+void test_vehicle_prediction_takeover() {
+  using namespace nanotrack;
+  std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
+  const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
+  enum class Case { Normal, Disabled, Unverified, Gap, Rider, Edge, Expired };
+  for (auto test : {Case::Normal, Case::Disabled, Case::Unverified, Case::Gap,
+                    Case::Rider, Case::Edge, Case::Expired}) {
+    ControllerConfig cfg;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    cfg.motion_search_enabled = true;
+    cfg.road3_vehicle_occlusion_guard = true;
+    cfg.road3_vehicle_motion_takeover = test != Case::Disabled;
+    // Request a Safe cross-check immediately after the first suspect output.
+    cfg.suspected_tracklet_hold_enabled = true;
+    cfg.recognized_suspect_min_failed_metrics = 1;
+    cfg.suspicion_enter_ms = 1;
+    if (test == Case::Expired) cfg.motion_search_confidence_ms = 30;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    LongTermRuntime runtime(cfg, tracker, detector, {test == Case::Rider ? 1 : 2, 3, {}});
+    const BBox seed{test == Case::Edge ? 0.F : 40.F, 30, 20, 20};
+    runtime.initialize(image, seed, 0, 0);
+    for (int frame = 1; frame <= 4; ++frame)
+      runtime.process_frame(image, frame, frame * 40);
+    if (test == Case::Unverified) runtime.initialize(image, seed, 4, 160);
+    tracker.on_infer = [&] {
+      const auto& plan = tracker.inferred_plans.back();
+      BBox shifted = plan.predicted_bbox;
+      shifted.x += 2;
+      tracker.observation_override = std::vector<TrackerObservation>{TrackerObservation{
+          plan.frame_id, plan.timestamp_ms, shifted, ResponseMetrics{.92F, .90F, 10.F, 12.F, .04F},
+          TemplateKind::kRecent, tracker.search_token + 1}};
+    };
+    const auto id = test == Case::Gap ? 6 : 5;
+    const auto frame = runtime.process_frame(image, id, id * 40);
+    const auto& out = frame.output;
+    const bool takeover = std::string(out.state_change_reason) == "VEHICLE_PREDICTION_TAKEOVER";
+    expect_true(takeover == (test == Case::Normal),
+                "vehicle coast requires fresh, continuous trusted motion and interior vehicle, case " +
+                std::to_string(static_cast<int>(test)));
+    if (test != Case::Normal) continue;
+    expect_true(!out.accepted && !out.observation_present && !out.observation_valid &&
+                    !out.trusted_for_state_update && !out.motion_update_valid &&
+                    out.control_valid && out.motion_control_authorized &&
+                    out.motion_prediction_confident && out.tracking_phase == TrackingPhase::kSearching &&
+                    out.control_source == ControlSource::kMotionSearch &&
+                    same_bbox(out.tracking_bbox, frame.plan.motion_predicted_bbox) &&
+                    same_bbox(out.control_bbox, frame.plan.motion_predicted_bbox) &&
+                    !same_bbox(out.control_bbox, frame.observations.front().bbox),
+                "motion coast publishes only the independent prediction, never the suspect crop");
+    const auto next = runtime.process_frame(image, id + 1, (id + 1) * 40);
+    expect_true(next.plan.tracking_phase == TrackingPhase::kSuspected,
+                "published motion does not advance internal recovery or clear verification");
+  }
+}
+
 void test_visual_suspect_gate() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -5036,6 +5094,7 @@ int main() {
   test_known_neighbor_cannot_recover(image);
   test_identity_refresh_without_display(image);
   test_visual_suspect_gate();
+  test_vehicle_prediction_takeover();
   test_visual_probe_corrob_requires_reliable_tracker_response();
   test_visual_probe_tracklet_supports_off_motion_target();
   test_recovery_probation_keeps_staged_head_during_suspicion();

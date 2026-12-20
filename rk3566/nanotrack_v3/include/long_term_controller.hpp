@@ -8,6 +8,7 @@
 #include "response_baseline.hpp"
 #include "recovery_candidates.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -525,6 +526,15 @@ class LongTermController {
     int peak_clean_frames = 0;
   };
 
+  struct VehicleExtentHistory {
+    std::array<BBox, 3> previous{};
+    std::size_t count = 0;
+    bool last_peak_drop = false;
+  };
+  bool vehicle_fragment(const SearchPlan& plan, const TrackerObservation& recent,
+                        const ResponseReference& reference);
+  VehicleExtentHistory vehicle_extent_{};
+
   struct PredictionCheckpoint {
     MotionEstimator motion;
     std::optional<MotionEstimator> shadow_motion;
@@ -547,6 +557,7 @@ class LongTermController {
     int motion_risk_streak;
     std::optional<std::int64_t> motion_response_drop_since_ms;
     TrackingMode mode;
+    VehicleExtentHistory vehicle_extent;
   };
 
   // Trusted state retained across a recovery template trial. Frame IDs,
@@ -584,6 +595,7 @@ class LongTermController {
   struct RecoveryAcceptance {
     explicit RecoveryAcceptance(const ControllerConfig& config)
         : motion(config), occlusion_evidence(config) {}
+    bool weak_vehicle = false;
     BBox bbox{};
     BBox display_bbox{};
     MotionEstimator motion;
@@ -673,6 +685,8 @@ class LongTermController {
   std::shared_ptr<RecoveryAcceptance> pending_recovery_acceptance_;
   bool recent_probation_ = false;
   bool recovery_probation_ = false;
+  bool weak_vehicle_probation_ = false;
+  int weak_vehicle_split_frames_ = 0;
   bool rollback_pending_ = false;
   bool resume_search_after_rollback_ = false;
   std::optional<BBox> rollback_recent_crop_;

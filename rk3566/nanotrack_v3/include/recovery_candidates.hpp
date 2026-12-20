@@ -30,6 +30,8 @@ struct RecoveryCandidate {
   // occurs. Keep that association through the second hit even if the detector
   // metadata ages out between the two frames.
   std::optional<std::uint64_t> detector_supported_hit_frame = std::nullopt;
+  // The tier of that hit survives detector expiry and unrelated refreshes.
+  int supported_detector_tier = 0;
   // Preserve the actual detector geometry behind the bound verification,
   // separately from subsequently decoded tracker shapes.
   std::optional<BBox> supported_detector_bbox;

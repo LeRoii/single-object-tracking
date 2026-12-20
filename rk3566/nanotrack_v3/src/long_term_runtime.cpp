@@ -450,8 +450,55 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_initialization_ = result;
   unknown_history_count_ = unknown_history_next_ = 0;
   initialization_seed_pending_ = result.detector_aligned_seed;
+  vehicle_motion_verified_ = false;
+  vehicle_previous_frame_.reset();
   initialized_ = true;
   return result;
+}
+
+// Keep crop verification and output authority separate. A suspect visual
+// response may guide the next probe, but must never steer this prediction.
+void LongTermRuntime::publish_vehicle_prediction(RuntimeFrameResult& result, FrameSize size) {
+  const auto& cfg = controller_.config();
+  if (!cfg.road3_vehicle_motion_takeover || !cfg.road3_vehicle_occlusion_guard ||
+      !cfg.motion_search_enabled || !cfg.staged_vehicle(result.target_class.target_class_id))
+    return;
+  const auto& plan = result.plan;
+  auto& out = result.output;
+  if (!vehicle_previous_frame_ || plan.frame_id != *vehicle_previous_frame_ + 1 ||
+      plan.timestamp_ms <= vehicle_previous_ms_ ||
+      plan.timestamp_ms - vehicle_previous_ms_ > cfg.motion_max_dt_ms ||
+      out.reacquired || result.recovery_state_restored || result.initialization_seed_unverified)
+    vehicle_motion_verified_ = false;
+  vehicle_previous_frame_ = plan.frame_id;
+  vehicle_previous_ms_ = plan.timestamp_ms;
+  if (out.accepted) {
+    if (!out.reacquired && out.observation_valid && out.motion_update_valid &&
+        out.motion_correction_applied && !controller_.recent_probation_)
+      vehicle_motion_verified_ = true;
+    return;
+  }
+  if (!vehicle_motion_verified_ || out.tracking_phase != TrackingPhase::kSuspected ||
+      out.control_valid || out.template_transition || out.motion_update_valid ||
+      !controller_.shadow_motion_ || out.mode == TrackingMode::kLost ||
+      !controller_.trusted_control_live(plan.timestamp_ms) ||
+      plan.motion_velocity_age_ms < 0 || plan.motion_velocity_age_ms > cfg.motion_search_confidence_ms ||
+      result.camera_prediction_outside_view) return;
+  const auto& box = result.camera_unclipped_bbox && plan.camera_motion_applied
+      ? *result.camera_unclipped_bbox : plan.motion_predicted_bbox;
+  // An edge-clamped crop is not a reliable target center for coasting.
+  if (!(box.x > 0 && box.y > 0 && box.width > 0 && box.height > 0 &&
+        box.x + box.width < size.width && box.y + box.height < size.height)) return;
+  out.tracking_bbox = out.control_bbox = out.display_bbox = out.bbox = box;
+  out.tracking_phase = TrackingPhase::kSearching;
+  out.observation_present = false;
+  out.selected_observation_bbox.reset();
+  out.motion_search_age_ms = plan.timestamp_ms - controller_.last_trusted_timestamp_ms_;
+  out.motion_prediction_confident = true;
+  out.motion_control_authorized = out.control_valid = true;
+  out.control_source = ControlSource::kMotionSearch;
+  out.state_change_reason = "VEHICLE_PREDICTION_TAKEOVER";
+  LongTermController::validate_output_semantics(out);
 }
 
 RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
@@ -2855,6 +2902,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       recent != result.observations.end() && !recent->edge_clip;
   if (controller_.config().guarded_visual_tracking_enabled)
     tracker_.finish_visual_tracking(image, result);
+  publish_vehicle_prediction(result, FrameSize{image.width, image.height});
   if (calibrate_output) {
     result.output.tracking_bbox = calibrated_vehicle_box(
         result.output.tracking_bbox, FrameSize{image.width, image.height},

@@ -1,0 +1,90 @@
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+from road3 import vehicle_device_eval as vd
+from test_road3_tracking_eval import replay
+
+
+@pytest.fixture(scope="module")
+def synthetic():
+    identity = dict(binary="exe", model=vd.ev.MODEL, manifest=vd.ev.STAGED,
+                    labels=vd.ev.LABELS, classes="3")
+    targets, rows = {}, []
+    for n, name in enumerate(vd.ev.vehicle.TARGETS):
+        targets[name] = [dict(frame=j, target=name, roi=[n, 0, 416, 416], state="visible",
+                              truth=[0, 0, 10, 10]) for j in range(vd.ac.FRAMES)]
+        for j in range(1, vd.ac.FRAMES):
+            i = n*vd.ac.FRAMES+j+1
+            rows.append(f"VEHICLE_DIAG id={i} frame={j} target={name} motion_gate_reason=NONE"
+                        " state_change_reason=NONE recovery_reason=NONE template_transition_reason=NONE"
+                        " template_action=NONE template_transition_result=NONE template_transaction=0 selected_template=RECENT"
+                        " observation_present=1 observation_valid=1 motion_control_authorized=0"
+                        " safe_reused_recent=0 prediction_x=0 prediction_y=0 prediction_w=10 prediction_h=10"
+                        " recent_score=0.99 recent_peak_margin=0.1 recent_width=10 recent_height=10")
+    out, err = replay(targets, identity)
+    return out+"\n"+"\n".join(rows), err, identity, targets
+
+
+@pytest.mark.parametrize("controller", [vd.V6, vd.V7])
+def test_vehicle_identity_and_no_trigger(synthetic, controller):
+    out, err, identity, targets = synthetic
+    with pytest.raises(ValueError, match="expected V6 or V7"):
+        vd.score(out, err, identity, vd.ac.CONTROLLER, targets)
+    out = out.replace(vd.ac.CONTROLLER, controller)
+    report = vd.score(out, err, identity, controller, targets)
+    assert report["profile"] == vd.PROFILES[controller]
+    assert report["states"]["visible"]["matched"] == 2700
+    assert report["tracks"]["car_010"]["callback_ms"]["count"] == 270
+    assert report["diagnostics"]["events"] == []
+    with pytest.raises(ValueError, match="wrong replay identity"):
+        vd.ev.parse(out, err, identity, targets)  # V5 parser still requires its original hash.
+    with pytest.raises(ValueError, match="wrong replay identity"):
+        vd.score(out, err, dict(identity, binary="changed"), controller, targets)
+    with pytest.raises(ValueError, match="expected V6 or V7"):
+        vd.score(out, err, dict(identity, manifest=vd.ev.FLAT), controller, targets)
+
+
+def test_template_transactions_span_targets(synthetic):
+    out, err, identity, targets = synthetic
+    out = out.replace(vd.ac.CONTROLLER, vd.V7)
+    for n in (1, 2):
+        old = next(s for s in out.splitlines() if s.startswith(
+            f"VEHICLE_DIAG id={(n-1)*vd.ac.FRAMES+2} "))
+        new = old.replace("template_action=NONE template_transition_result=NONE template_transaction=0",
+                          f"template_action=STAGE_RECENT template_transition_result=APPLIED template_transaction={n}")
+        out = out.replace(old, new)
+    diag = vd.score(out, err, identity, vd.V7, targets)["diagnostics"]
+    assert [r["id"] for r in diag["transactions"]] == [1, 2]
+    for bad in ("APPLIED template_transaction=1", "PREPARE_FAILED template_transaction=2"):
+        with pytest.raises(ValueError, match="template transaction"):
+            vd.score(out.replace("APPLIED template_transaction=2", bad), err, identity, vd.V7, targets)
+
+
+def test_vehicle_diagnostic_identity_and_takeover(synthetic):
+    out, err, identity, targets = synthetic
+    out = (out.replace(vd.ac.CONTROLLER, vd.V7)
+           .replace("phase=TRACKING accepted=1 observed=1", "phase=SEARCHING accepted=0 observed=0", 1)
+           .replace("source=OBSERVATION", "source=MOTION_SEARCH", 1)
+           .replace("observation_present=1 observation_valid=1 motion_control_authorized=0",
+                    "observation_present=0 observation_valid=0 motion_control_authorized=1", 1)
+           .replace("motion_gate_reason=NONE", "motion_gate_reason=VEHICLE_FRAGMENT_HISTORY", 1)
+           .replace("state_change_reason=NONE", "state_change_reason=VEHICLE_PREDICTION_TAKEOVER", 1)
+           .replace("state_change_reason=NONE recovery_reason=NONE",
+                    "state_change_reason=NONE recovery_reason=WEAK_RECOVERY_TEMPLATE_OFFSET", 1))
+    report = vd.score(out, err, identity, vd.V7, targets)
+    assert report["states"]["visible"]["source"]["MOTION_SEARCH"] == 1
+    assert report["diagnostics"]["counts"]["VEHICLE_FRAGMENT_HISTORY"] == 1
+    assert report["diagnostics"]["counts"]["VEHICLE_PREDICTION_TAKEOVER"] == 1
+    assert report["diagnostics"]["counts"]["WEAK_RECOVERY_TEMPLATE_OFFSET"] == 1
+    for old, new in (("VEHICLE_DIAG id=2 ", "missing id=2 "),
+                     ("prediction_x=0", "prediction_x=10"),
+                     ("motion_control_authorized=1", "motion_control_authorized=0"),
+                     ("observation_valid=0", "observation_valid=1"),
+                     ("frame=1 target=car_001", "frame=2 target=car_001"),
+                     ("recent_height=10", "recent_height=nan")):
+        with pytest.raises(ValueError):
+            vd.score(out.replace(old, new, 1), err, identity, vd.V7, targets)
