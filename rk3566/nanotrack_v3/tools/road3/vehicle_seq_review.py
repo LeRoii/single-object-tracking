@@ -1,4 +1,4 @@
-"""Create a self-contained viewer for verified seq1–7 replays, up to V8.3."""
+"""Create a self-contained viewer for verified seq1–7 replays, up to V8.4."""
 import argparse
 from base64 import b64encode
 from collections import defaultdict
@@ -14,8 +14,12 @@ from . import vehicle_seq_eval as seq
 
 
 SEQ1_WINDOWS = ((370, 400), (760, 940), (1435, 1475), (2790, 2876))
+SCALE_PAIR = ("v82", "v83")
+TIGHT_PAIR = ("v83", "v84")
+NAMES = {"v7": "V7", "v8": "V8", "v81": "V8.1", "v82": "V8.2", "v83": "V8.3", "v84": "V8.4"}
 SCALE_EVENTS = {"VEHICLE_SHRINK_PROBE": "缩小探测", "larger_crop": "放大裁剪",
                 "crop_refreshed": "新检测衔接", "control_eased": "控制平滑", "tracking_eased": "跟踪框平滑",
+                "shrink_fit": "预测期间框尺寸修正", "tight_output": "跟踪框贴合", "rect0_eased": "接口框平滑",
                 "suspected_crop": "疑似期裁剪", "shrink_blended": "中心修正"}
 
 
@@ -45,8 +49,8 @@ def choose_frames(n, report, rows):
     """Retain neighbors for each event. Bound storage even on noisy trajectories."""
     _, before, after, *extra = rows
     scale = "v83" in report
-    old, new = ("v82", "v83") if scale else ("v7", "v8")
-    old_name, new_name = ("V8.2", "V8.3") if scale else ("V7", "V8")
+    old, new = TIGHT_PAIR if "v84" in report else SCALE_PAIR if scale else ("v7", "v8")
+    old_name, new_name = NAMES[old], NAMES[new]
     end = len(before) - 1
     candidates = defaultdict(list)
 
@@ -142,7 +146,7 @@ def choose_frames(n, report, rows):
             for j in (i-2, i+2):
                 if 0 <= j <= end and len(selected) < 60:
                     selected.add(j)
-    if n == 1 and "v82" in report:
+    if n == 1 and (scale or "v82" in report):
         # Keep complete transitions at native frame cadence for manual stepping.
         for first, last in SEQ1_WINDOWS:
             selected.update(range(first, last+1))
@@ -163,10 +167,10 @@ def choose_frames(n, report, rows):
         mark(1475, "转弯后的同车连续性")
         mark(2790, "末段运动变化前的跟踪位置")
         mark(2861, "末段恢复时的中心与框尺寸")
-    if n == 7 and "v82" in report:
+    if n == 7 and (scale or "v82" in report):
         # The tree crossing has several brief returns. Don't let the general
         # sampling budget hide either the archived or the new return frames.
-        for key in (("v82", "v83") if scale else ("v81", "v82")):
+        for key in ((old, new) if scale else ("v81", "v82")):
             for i in report[key]["reacquired"][:12]:
                 selected.update(range(max(0, i-1), min(end, i+1)+1))
     return {i: candidates.get(i, []) for i in sorted(selected)}
@@ -210,9 +214,15 @@ def load_tracks(runs, artifacts, n, report):
 
 def observation(samples, boxes, i):
     row = samples[i]
-    return dict(box=boxes[i], control=row.control, ms=round(row.ms - samples[0].ms, 3),
-                phase=row.phase, takeover=row.takeover, accepted=row.accepted, source=row.source,
-                reacquired=row.reacquired, trail=[p.center for p in samples[max(0, i-9):i+1]])
+    result = dict(box=boxes[i], control=row.control, ms=round(row.ms - samples[0].ms, 3),
+                  phase=row.phase, takeover=row.takeover, accepted=row.accepted, source=row.source,
+                  reacquired=row.reacquired, trail=[p.center for p in samples[max(0, i-9):i+1]])
+    if row.rect0 is not None:
+        result["rect0"] = seq.vd.interface_center(row.rect0)
+        result["host_available"] = row.host_available
+        if row.display is not None:
+            result["display"] = row.display
+    return result
 
 
 def pictures(path, spec, indices):
@@ -248,16 +258,20 @@ def verified_report(a, run, path, profile=None):
     seq.run(argparse.Namespace(run=run, videos=a.videos, artifacts=a.artifacts,
                                delay_frame=getattr(a, "delay_frame", None),
                                out=path, seq=included, check_only=True,
-                               v81=profile == "v81", v82=profile == "v82", v83=profile == "v83"))
+                               v81=profile == "v81", v82=profile == "v82", v83=profile == "v83",
+                               v84=profile == "v84"))
     if path.read_bytes() != raw:
         raise ValueError("report changed during verification")
     return manifest, included, hashlib.sha256(raw).hexdigest()
 
 
 def generate(a):
-    scale = getattr(a, "compare_scale", False)
+    tight = getattr(a, "compare_tight", False)
+    scale = tight or getattr(a, "compare_scale", False)
+    old, new = TIGHT_PAIR if tight else SCALE_PAIR if scale else ("v7", "v8")
+    option = "--compare-tight" if tight else "--compare-scale"
     if scale and (a.extra_run or not a.next_run):
-        raise ValueError("--compare-scale requires --next-run and excludes --extra-run")
+        raise ValueError(f"{option} requires --next-run and excludes --extra-run")
     if not scale and a.next_run and not a.extra_run:
         raise ValueError("--next-run requires --extra-run")
     baseline = a.run if scale else a.extra_run
@@ -267,13 +281,13 @@ def generate(a):
         raise ValueError("delay review requires same-binary seq1 only")
     if paired and not a.seq:
         raise ValueError("specify the sequences replayed with both profiles")
-    if scale and paired and a.report.resolve() != (a.run/"seq-paired-v82.json").resolve():
-        raise ValueError("paired --compare-scale requires --report <run>/seq-paired-v82.json")
-    manifest, included, sha = verified_report(a, a.run, a.report, "v82" if scale else None)
-    runs = dict(v82=a.run) if scale else dict(v7=a.run, v8=a.run)
+    if scale and paired and a.report.resolve() != (a.run/f"seq-paired-{old}.json").resolve():
+        raise ValueError(f"paired {option} requires --report <run>/seq-paired-{old}.json")
+    manifest, included, sha = verified_report(a, a.run, a.report, old if scale else None)
+    runs = {old: a.run} if scale else dict(v7=a.run, v8=a.run)
     payload = dict(report=sha, files=manifest["files"], decoder=cv2.__version__)
     reports = {}
-    extras = (("v83", a.next_run),) if scale else (("v81", a.extra_run), ("v82", a.next_run))
+    extras = ((new, a.next_run),) if scale else (("v81", a.extra_run), ("v82", a.next_run))
     for profile, run in extras:
         if not run:
             continue
@@ -298,9 +312,9 @@ def generate(a):
             if any(other.get(k) != r.get(k) for k in ("video", "seed", "history", "position_reference")):
                 raise ValueError(f"different {profile} inputs for {name}")
             if scale:
-                r["history_to_v83"] = other["history_to_v83"]
+                r["history_to_"+new] = other["history_to_"+new]
                 if paired:
-                    left, right = r["v82"], other["v83"]
+                    left, right = r[old], other[new]
                     if (any(left[k] != right[k] for k in ("runtime", "driver"))
                             or left["identity"]["opencv"] != right["identity"]["opencv"]):
                         raise ValueError(f"different paired replay environments for {name}")
@@ -311,7 +325,7 @@ def generate(a):
         if delay is not None:
             selected.setdefault(delay, []).append("人为延迟 · 发出疑似验证请求")
             selected.setdefault(delay+2, []).append("人为延迟 · 两帧后收到结果")
-        ref_names = ("V8.2", "V8.3") if scale else ("V8.1", "V8.2")
+        ref_names = (NAMES[old], NAMES[new]) if scale else ("V8.1", "V8.2")
         ref = seq1_reference(r["position_reference"], selected, rows, ref_names) if a.next_run and n == 1 else None
         frames = [dict(index=i, labels=selected[i], image=image,
                        runs=[observation(s, b, i) for s, b in sources])
@@ -323,7 +337,7 @@ def generate(a):
                            count=spec.frames, source=r["history"]["source"], summary=summary,
                            history=r["history"]["csv"], video=r["video"],
                            logs=[r[v]["stdout"] for v in runs],
-                           pace=int(r["v82" if scale else "v8"]["identity"]["pace_us"])))
+                           pace=int(r[old if scale else "v8"]["identity"]["pace_us"])))
         if ref is not None:
             videos[-1]["proxy"] = r["position_reference"]
             for frame in frames:
@@ -332,17 +346,20 @@ def generate(a):
         raise ValueError("no sequences selected")
     payload["videos"] = videos
     js = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    note = "同一程序的两次回放" if paired else "V8.2 存档与 V8.3 回放"
+    note = "同一程序的两次回放" if paired else f"{NAMES[old]} 存档与 {NAMES[new]} 回放"
     if delay is not None:
         note += f" · 第 {delay} 帧检测延迟两帧"
     page = (PAGE.replace("@@TITLE@@", note if scale else "同帧对照")
-            .replace("@@BASE@@", "V8.2" if scale else "V7")
-            .replace("@@OTHER@@", "V8.3" if scale else "V8")
-            .replace("@@EXTRA@@", "v83:data.v83" if scale else "v81:data.v81"))
-    for token, code in (SCALE if scale else NEXT).items():
+            .replace("@@BASE@@", NAMES[old])
+            .replace("@@OTHER@@", NAMES[new])
+            .replace("@@EXTRA@@", f"{new}:data.{new}" if scale else "v81:data.v81"))
+    tokens = TIGHT if tight else SCALE if scale else NEXT
+    for token, code in tokens.items():
         if not scale and paired and token == "NAMES":
             code = code.replace("V8.1 存档", "V8.1 同程序").replace('"V8.2"', '"V8.2 同程序"')
         page = page.replace("@@" + token + "@@", code if a.next_run else "")
+    page = (page.replace("@@RECT0@@", RECT0 if tight else "")
+            .replace("@@RECT0_TOGGLE@@", RECT0_TOGGLE if tight else ""))
     return page.replace("@@DATA@@", js.replace("<", "\\u003c")).encode("utf-8")
 
 
@@ -414,6 +431,31 @@ SCALE = {
 }
 
 
+RECT0_TOGGLE = ('<label><input type="checkbox" id="rect0" checked>接口中心（粉圈）</label>'
+                '<label><input type="checkbox" id="outline" checked>显示框（青色虚线）</label>')
+RECT0 = """
+ if(r.display&&$("outline").checked){
+  const [x,y,w,h]=r.display;
+  marks+='<rect class="outline" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" stroke="#52f6f2" stroke-dasharray="'+6*scale+' '+4*scale+'"/>';
+ }
+ if(r.rect0&&$("rect0").checked){
+  const [x,y]=r.rect0;
+  marks+='<circle class="rect0" cx="'+x+'" cy="'+y+'" r="'+9*scale+'" stroke="#ff80bf"/>';
+ }
+"""
+TIGHT = {
+    **SCALE,
+    "FIELDS": SCALE["FIELDS"] + 'fields.push("接口中心","接口距跟踪中心","接口状态");',
+    "VALUES": SCALE["VALUES"] + """
+  $("val"+i+"8").textContent=pt(r.rect0);
+  $("val"+i+"9").textContent=r.rect0?dist(points[i],r.rect0):"—";
+  $("val"+i+"10").textContent=r.rect0?(r.host_available?"可用":"不可用"):"—";""",
+    "CHOOSE": SCALE["CHOOSE"] + '$("rect0").onchange=$("outline").onchange=display;',
+    "WINDOW": SCALE["WINDOW"] + """<p>粉圈标出限幅前的 A8 rect[0] 整数中心。缺少记录时显示 —。
+青色虚线是算法原始显示框，实线是跟踪框，均非人工标注。搜索中也可有接口框，不能据此推断上层已采纳或伺服已执行。</p>""",
+}
+
+
 PAGE = r'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>车辆跟踪复查 · @@TITLE@@</title>
@@ -459,7 +501,7 @@ th:first-child,td:first-child{text-align:left}th{color:#a6bbd1;font-weight:500}
 <div class="bar">
 <label>局部视野 <select id="zoom"><option value="0">各栏同区域</option><option value="1">各自居中</option><option value="2">全画面</option></select></label>
 <label><input type="checkbox" id="trail" checked>轨迹</label>
-<label><input type="checkbox" id="control" checked>控制中心</label>
+<label><input type="checkbox" id="control" checked>控制中心</label>@@RECT0_TOGGLE@@
 <label><input type="checkbox" id="box" checked>跟踪框</label>
 <strong id="label"></strong>
 </div>
@@ -521,7 +563,7 @@ function overlay(r,i,scale){
   const [cx,cy]=r.control,d=7*scale;
   marks+='<path d="M'+(cx-d)+','+cy+'h'+2*d+' M'+cx+','+(cy-d)+'v'+2*d+'"/>';
  }
- return paint(marks,"#101621")+paint(marks,color);
+@@RECT0@@ return paint(marks,"#101621")+paint(marks,color);
 }
 function draw(id,view,f,indices){
  const svg=$(id),scale=view[2]/(id==="scene"?740:440);
@@ -597,11 +639,15 @@ if __name__ == "__main__":
     p.add_argument("--extra-run", type=Path, help="V8.1 run with seq-comparison.json, or the same directory "
                    "as --next-run with seq-paired-v81.json, seq-paired-v82.json and explicit --seq "
                    "for same-binary comparisons")
-    p.add_argument("--next-run", type=Path, help="V8.2 run, or V8.3 when --compare-scale is set")
+    p.add_argument("--next-run", type=Path, help="candidate directory for the selected comparison")
     p.add_argument("--delay-frame", type=int, help="require and label an injected two-frame delay")
-    p.add_argument("--compare-scale", action="store_true",
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--compare-scale", action="store_true",
                    help="show history, V8.2 (--run and --report) and V8.3 (--next-run). "
                         "For the same directory use --report <run>/seq-paired-v82.json and --seq.")
+    modes.add_argument("--compare-tight", action="store_true",
+                       help="show history, V8.3 (--run and --report) and V8.4 (--next-run). "
+                            "For the same directory use --report <run>/seq-paired-v83.json and --seq.")
     p.add_argument("--check-only", action="store_true")
     args = p.parse_args()
     document = generate(args)

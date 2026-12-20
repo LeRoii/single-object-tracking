@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from road3 import vehicle_device_eval as vd, vehicle_device_review as review
-from test_road3_vehicle_device_eval import synthetic
+from test_road3_vehicle_device_eval import synthetic, TIGHT_FLAGS
 
 SHRINK_FLAGS = " shrink_supported=0 shrink_blended=0"
 
@@ -100,6 +100,46 @@ def test_v82_takeover_corrects_tracking_only(tmp_path, augmented):
         path.write_text(probe.replace(old, new, 1))
         with pytest.raises(ValueError, match="shrink"):
             review.read_log(path, "exe", "a82", v8=True)
+
+
+def test_paired_tight_run_needs_both_versions_and_both_rounds(tmp_path, augmented, monkeypatch):
+    run = tmp_path/"pair"
+    args = ["--v84-run", str(run)]
+    with pytest.raises(SystemExit):
+        review.main(args)
+    with pytest.raises(SystemExit):
+        review.main([*args, "--v83-run", str(tmp_path/"archive")])
+    assert review.comparison(False, None, None, run, run) == (83, 84)
+    assert review.FIT_CLIP[0:4] == (5, 158, 181, 169)
+    (run/"payload").mkdir(parents=True)
+    (run/"logs").mkdir()
+    binary = b"paired"
+    (run/"payload/track").write_bytes(binary)
+    for v in ("83", "84"):
+        cfg = v.encode()
+        (run/f"payload/v{v}.conf").write_bytes(cfg)
+        monkeypatch.setattr(vd, "V"+v, review.sha(cfg))
+        out = (augmented.replace(vd.V8, review.sha(cfg)).replace("binary=exe", "binary="+review.sha(binary))
+               .replace("trail_trimmed=0", "trail_trimmed=0 coast_blended=0"+SHRINK_FLAGS+TIGHT_FLAGS))
+        if v == "84":
+            out = out.replace("tight_output=0", "tight_output=1", 1)
+        for tag in ("a"+v, "b"+v):
+            (run/f"logs/{tag}.stdout").write_text(out)
+            (run/f"logs/{tag}.stderr").write_bytes(b"")
+            report = dict(identity=dict(review.EXPECTED, binary=review.sha(binary),
+                                        controller=review.sha(cfg), opencv="4.5.1"),
+                          runtime="1.6", driver="0.7", stdout_sha256=review.sha(out.encode()),
+                          stderr_sha256=review.sha(b""), vehicle_identity_sha256=review.CAR_SHA,
+                          profile="v"+v)
+            (run/f"{tag}.json").write_text(json.dumps(report))
+    logs, hashes = review.verified_logs(run, 83, 84, None, None, run, run)
+    assert set(logs) == {"a83", "b83", "a84", "b84"}
+    assert hashes["v83/payload/track"] == hashes["v84/payload/track"]
+    assert review.observation(logs["a84"], 2, v8=True)["tight_output"]
+    assert not review.observation(logs["a83"], 2, v8=True)["tight_output"]
+    (run/"b84.json").write_text(json.dumps(dict(report, driver="other")))
+    with pytest.raises(ValueError, match="environments"):
+        review.verified_logs(run, 83, 84, None, None, run, run)
 
 
 @pytest.mark.parametrize("left,right", [("7", "81"), ("81", "82"), ("82", "83")])
@@ -205,7 +245,7 @@ def test_split_runs_and_report_identity(tmp_path, augmented, monkeypatch, left, 
         review.main(args)
 
 
-@pytest.mark.parametrize("baseline,candidate", [(7, 8), (7, 81), (81, 82), (82, 83)])
+@pytest.mark.parametrize("baseline,candidate", [(7, 8), (7, 81), (81, 82), (82, 83), (83, 84)])
 @pytest.mark.skipif(not os.getenv("ROAD3_BROWSER_TEST"), reason="requires local browser")
 def test_v8_offline_rounds_and_overlays(tmp_path, augmented, baseline, candidate):
     from playwright.sync_api import sync_playwright
@@ -215,17 +255,20 @@ def test_v8_offline_rounds_and_overlays(tmp_path, augmented, baseline, candidate
     log, _ = review.read_log(path, "exe", "a8", v8=True)
     sample = review.observation(log, 2, v8=True)
     a, b = f"a{candidate}", f"b{candidate}"
-    names = {7: "V7", 8: "V8", 81: "V8.1", 82: "V8.2", 83: "V8.3"}
+    names = {7: "V7", 8: "V8", 81: "V8.1", 82: "V8.2", 83: "V8.3", 84: "V8.4"}
     name = names[candidate]
     runs = {tag: dict(sample) for tag in (f"a{baseline}", a, b, f"b{baseline}")}
     runs[a].update(trimmed=True, reacquired=True)
     runs[b].update(retained=True, source="MOTION_SEARCH", accepted=False, phase="SEARCHING")
     frames = [dict(f=i, id=str(i), state="visible", origin=[0, 0], truth=[0, 0, 10, 10],
                    runs={tag: dict(r) for tag, r in runs.items()}) for i in (1, 2, 3)]
-    if candidate in (81, 82, 83):
+    if candidate == 84:
+        frames[0]["runs"][a].update(tight_output=True, host_available=True, rect0=[4, 6, 11, 9],
+                                    display=[7, 8, 20, 21])
+    if candidate in (81, 82, 83, 84):
         frames[1]["runs"][b].update(coast_blended=True, recovery="VEHICLE_RECOVERY_EXTENT_CONFLICT")
         frames[0]["runs"][b].update(coast_blended=True)
-    if candidate in (82, 83):
+    if candidate in (82, 83, 84):
         frames[2]["runs"][b].update(gate="VEHICLE_SHRINK_PROBE", shrink_supported=True,
                                    change="VEHICLE_PREDICTION_TAKEOVER", shrink_blended=True,
                                    retained=False, present=False, authorized=True, pred=sample["control"])
@@ -248,19 +291,29 @@ def test_v8_offline_rounds_and_overlays(tmp_path, augmented, baseline, candidate
             assert "V8.1 暂停" in page.inner_text("#roundLoad")
         if candidate == 83:
             assert "A 轮 · V8.2 存档" in page.inner_text("#roundLoad")
-        assert "弱档裁剪" in page.inner_text(body)
+        trim = "重捕裁剪" if candidate == 84 else "弱档裁剪"
+        assert trim in page.inner_text(body)
+        if candidate == 84:
+            assert "跟踪框贴合" in page.inner_text(body)
+            assert "接口可用" in page.inner_text(body)
+            page.check("#showrect0")
+            assert page.locator('#svg84 rect[stroke="#fff"]').get_attribute("x") == "4"
+            page.check("#showdisplay")
+            assert page.locator('#svg84 rect[stroke="#52f6f2"]').get_attribute("x") == "7"
+            page.evaluate("document.activeElement.blur()")
         page.keyboard.press("ArrowRight")
         page.focus("#car")
         page.keyboard.press("b")
         assert page.input_value("#frame") == "2" and page.input_value("#round") == "b"
         assert "保留运动轨迹" in page.inner_text(body)
         assert "保留运动轨迹" not in page.inner_text(f"#body{baseline}")
-        if candidate in (81, 82, 83):
+        if candidate in (81, 82, 83, 84):
             for label in ("外观渐进修正", "重捕框尺度异常"):
                 assert label in page.inner_text(body) and label in page.inner_text("#jumps")
             assert name in page.text_content(f"#dbg{candidate}")
-        if candidate in (82, 83):
-            assert "两版均运行 viewlink" in page.inner_text("#roundLoad")
+        if candidate in (82, 83, 84):
+            if candidate != 84:
+                assert "两版均运行 viewlink" in page.inner_text("#roundLoad")
             if candidate == 83:
                 assert "B 轮 · V8.2 存档" in page.inner_text("#roundLoad")
             page.locator("#jumps button", has_text="位置修正").click()
@@ -279,7 +332,7 @@ def test_v8_offline_rounds_and_overlays(tmp_path, augmented, baseline, candidate
             assert "V8.1 暂停" in page.inner_text("#roundLoad")
         if candidate == 83:
             assert "A 轮 · V8.2 存档" in page.inner_text("#roundLoad")
-        assert "弱档裁剪" in page.inner_text(body)
+        assert trim in page.inner_text(body)
         page.check("#showcontrol")
         assert page.locator(f'#svg{candidate} rect[stroke="#ff94af"]').count() == 1
         assert not errors

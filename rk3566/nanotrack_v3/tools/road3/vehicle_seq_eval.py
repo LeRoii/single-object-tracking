@@ -63,6 +63,9 @@ class Sample:
     center: tuple
     control: tuple
     takeover: bool = False
+    rect0: tuple = None
+    host_available: bool = None
+    display: tuple = None
 
     @property
     def searching(self):
@@ -171,10 +174,11 @@ def trajectory(frames, diagnostics, n, profile, pace):
             samples.append(Sample(begin/1000, "INIT", False, "NONE", False, center(b), None))
             continue
         d = diagnostics[j+1]
-        scale = profile in ("v82", "v83")
+        scale = profile in ("v82", "v83", "v84")
         vd.verify_diagnostic(d, r, j, v82=scale)
-        for event in vd.transitions(d, r, profile == "v83"):
+        for event in vd.transitions(d, r, profile in ("v83", "v84"), tight=profile == "v84"):
             events.setdefault(event, []).append(j)
+        rect0 = vd.interface_rect(d, r, spec.width, spec.height, tight=profile == "v84")
         if profile == "v81" or scale:
             for event in vd.extra_events(d, r, v82=scale):
                 events.setdefault(event, []).append(j)
@@ -204,7 +208,9 @@ def trajectory(frames, diagnostics, n, profile, pace):
                 events.setdefault(event, []).append(j)
         times.append((end-begin)/1000)
         samples.append(Sample(begin/1000, r["phase"], r["accepted"] == "1", r["source"],
-                              r["reacquired"] == "1", center(b), center(ctrl) if ctrl else None, takeover))
+                              r["reacquired"] == "1", center(b), center(ctrl) if ctrl else None, takeover, rect0,
+                              d.get("host_available") == "1" if rect0 else None,
+                              box(d, "display_") if "display_x" in d else None))
     return samples, dict(events=events, callback_ms=stats(times, 1))
 
 
@@ -215,6 +221,8 @@ def controller_hash(profile):
         return vd.V82
     if profile == "v83":
         return vd.V83
+    if profile == "v84":
+        return vd.V84
     return PROFILES[profile]
 
 
@@ -327,9 +335,9 @@ def compare(before, after):
 
 
 def run(a):
-    selected = [key for key in ("v81", "v82", "v83") if getattr(a, key, False)]
+    selected = [key for key in ("v81", "v82", "v83", "v84") if getattr(a, key, False)]
     delay = getattr(a, "delay_frame", None)
-    if delay is not None and (a.seq != [1] or selected not in (["v82"], ["v83"]) or
+    if delay is not None and (a.seq != [1] or selected not in (["v82"], ["v83"], ["v84"]) or
                               not 1 <= delay < SEQUENCES[1].frames-2):
         raise ValueError("delay injection requires a single seq1 scale profile")
     if len(selected) > 1:
@@ -415,6 +423,7 @@ def parse_args(argv=None):
     variants.add_argument("--v81", action="store_true", help="Verify the separate V8.1 replay against history")
     variants.add_argument("--v82", action="store_true", help="Verify the separate V8.2 replay against history")
     variants.add_argument("--v83", action="store_true", help="Verify the separate V8.3 replay against history")
+    variants.add_argument("--v84", action="store_true", help="Verify the separate V8.4 replay against history")
     parser.add_argument("--delay-frame", type=int, help="verify one delayed request in an isolated seq1 run")
     return parser.parse_args(argv)
 

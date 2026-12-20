@@ -123,6 +123,76 @@ void status_and_output_tests() {
     }
   }
 }
+void road3_control_tests() {
+  using namespace nanotrack;
+  FixtureTracker tracker;
+  FixtureDetector detector;
+  AlgorithmContext context;
+  context.frame_width = 320;
+  context.frame_height = 180;
+  AI_TRACK_INFO info{};
+  RECT_SIZE display{};
+  RuntimeFrameResult sample;
+  sample.target_class.target_class_id = 2;
+  sample.vehicle_control_eased = true;
+  auto& out = sample.output;
+  out.control_valid = out.accepted = out.observation_valid = out.observation_present = true;
+  out.tracking_phase = TrackingPhase::kTracking;
+  out.control_source = ControlSource::kObservation;
+  out.tracking_bbox = {120, 46, 50, 30};
+  out.control_bbox = {146.6F, 66.4F, 44.2F, 25.2F};
+  out.display_bbox = {94, 41, 77, 38};
+  sample.plan.predicted_bbox = {130, 71, 30, 20};
+  const auto matches = [](RECT_SIZE r, int x, int y, int w, int h) {
+    return r.x == x && r.y == y && r.width == w && r.height == h;
+  };
+  const auto emit = [&](const RuntimeFrameResult& r) {
+    set_frame_outputs(context, info, display, r);
+    check(matches(display,94,41,77,38) && matches(info.track_box_result.rect[1],94,41,77,38) &&
+          matches(info.track_box_result.rect[2],130,71,30,20),
+          "A8 control selection cannot move either display output or prediction");
+    return info.track_box_result.rect[0];
+  };
+  ControllerConfig cfg;
+  cfg.detector_vocabulary = cfg.detector_profile.vocabulary = DetectorVocabulary::kRoad3;
+  cfg.detector_profile.staged = true;
+  cfg.road3_vehicle_shrink_continuity = cfg.road3_vehicle_scale_transition = true;
+  context.runtime = std::make_unique<LongTermRuntime>(cfg, tracker, detector);
+  check(matches(emit(sample),120,46,50,30), "default A8 control keeps the tracking rectangle");
+  cfg.road3_vehicle_tight_output = true;
+  context.runtime = std::make_unique<LongTermRuntime>(cfg, tracker, detector);
+  check(matches(emit(sample),147,66,44,26),
+        "A8 rect[0] rounds both edges of the runtime's eased observation");
+  for (int i = 0; i < 9; ++i) {
+    auto rejected = sample;
+    auto& o = rejected.output;
+    switch (i) {
+      case 0: rejected.vehicle_control_eased = false; break;
+      case 1: o.control_valid = false; break;
+      case 2: o.accepted = false; break;
+      case 3: o.observation_present = false; break;
+      case 4: o.observation_valid = false; break;
+      case 5: o.control_source = ControlSource::kMotionSearch; break;
+      case 6: o.tracking_phase = TrackingPhase::kSuspected; break;
+      case 7: o.reacquired = true; break;
+      case 8: rejected.target_class.target_class_id = 0; break;
+    }
+    check(matches(emit(rejected),120,46,50,30), "only a verified eased vehicle may override rect[0]");
+  }
+  auto coast = sample;
+  coast.output.accepted = coast.output.observation_present = coast.output.observation_valid = false;
+  coast.output.control_source = ControlSource::kMotionSearch;
+  coast.output.tracking_phase = TrackingPhase::kSearching;
+  coast.output.motion_control_authorized = coast.output.motion_prediction_confident = true;
+  coast.output.state_change_reason = "VEHICLE_PREDICTION_TAKEOVER";
+  check(matches(emit(coast),120,46,50,30) && !nanotrack_adapter::host_tracking_available(coast),
+        "an authorized prediction does not convert a SEARCHING callback to success");
+  context.control_limit_enabled = true;
+  out.timestamp_ms = 1;
+  check(matches(emit(sample),138,77,44,26), "limiter first centers the selected control rectangle");
+  out.timestamp_ms = 151;
+  check(matches(emit(sample),146,72,44,26), "limiter follows the eased center, not the tracker");
+}
 void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
   auto context=std::make_unique<AlgorithmContext>();
   auto tracker=std::make_unique<FixtureTracker>(); auto* tracker_ptr=tracker.get();
@@ -145,6 +215,11 @@ void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
   g_context=std::move(context);
   AI_TRACK_INFO info{}; RECT_SIZE display{};
   info.platform_type=RK_A8; info.rgb_img_size={rgb.cols,rgb.rows};
+  // Generating the 4K fixture between callbacks can itself exceed the
+  // camera's 200 ms continuity window during concurrent replay tests.
+  const int delta=rgb.cols==3840 ? 12 : 10;
+  auto moved=shift(rgb,delta,0);
+  cv::Mat expected;cv::cvtColor(rgb,expected,cv::COLOR_RGB2BGR);
   info.init_track_box={40,30,20,20}; info.cmd=STATE_INIT_TRACK;
   check(do_tracker_detector(rgb.data,&info,&display), "INIT success keeps true acknowledgement");
   check(detector_ptr->initialization_submissions == 1 && !detector_ptr->pending,
@@ -155,10 +230,7 @@ void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
   info.cmd=STATE_DO_TRACK;
   check(g_context->frame_preprocessor.fused_used()==(fused_enabled && rgb.cols==3840),
         "actual callback selects configured fused path");
-  cv::Mat expected;cv::cvtColor(rgb,expected,cv::COLOR_RGB2BGR);
   check(cv::norm(expected,g_context->bgr_frame,cv::NORM_INF)==0,"actual callback BGR pixels unchanged");
-  const int delta=rgb.cols==3840 ? 12 : 10;
-  auto moved=shift(rgb,delta,0);
   check(do_tracker_detector(moved.data,&info,&display), "first accepted tracking frame returns true");
   check(std::abs(tracker_ptr->last_plan.predicted_bbox.x-(40+delta))<1.,
         "actual callback supplies initial and per-frame motion to instance crop guidance");
@@ -209,8 +281,57 @@ void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
   check(!do_tracker_detector(rgb.data,&info,&display), "missing observation/search returns false");
   g_context.reset(); std::filesystem::remove(log);
 }
+// Re-emit logged noninitialization frames through the SDK-facing function
+// without linking the RKNN runtime or executing any hardware/host control.
+int replay_outputs(const char* path, int width, int height) {
+  using namespace nanotrack;
+  FixtureTracker tracker;
+  FixtureDetector detector;
+  AlgorithmContext context;
+  context.frame_width = width;
+  context.frame_height = height;
+  const auto cfg = load_controller_config(path);
+  context.runtime = std::make_unique<LongTermRuntime>(cfg, tracker, detector);
+  RuntimeFrameResult r;
+  auto& o = r.output;
+  auto read_box = [](BBox& b) { std::cin >> b.x >> b.y >> b.width >> b.height; };
+  auto print_box = [](const RECT_SIZE& b) {
+    std::cout << ' ' << b.x << ' ' << b.y << ' ' << b.width << ' ' << b.height;
+  };
+  while (std::cin >> o.frame_id) {
+    std::string phase, source;
+    int id;
+    if (!(std::cin >> id >> phase >> source >> o.accepted >> o.control_valid >> o.reacquired
+          >> o.observation_present >> o.observation_valid >> r.vehicle_control_eased)) return 2;
+    r.target_class.target_class_id = id;
+    if (phase == "TRACKING") o.tracking_phase = TrackingPhase::kTracking;
+    else if (phase == "SEARCHING") o.tracking_phase = TrackingPhase::kSearching;
+    else if (phase == "SUSPECTED") o.tracking_phase = TrackingPhase::kSuspected;
+    else return 2;
+    if (source == "OBSERVATION") o.control_source = ControlSource::kObservation;
+    else if (source == "MOTION_SEARCH") o.control_source = ControlSource::kMotionSearch;
+    else if (source == "NONE") o.control_source = ControlSource::kNone;
+    else return 2;
+    read_box(o.tracking_bbox);
+    read_box(o.control_bbox);
+    read_box(o.display_bbox);
+    if (!std::cin) return 2;
+    AI_TRACK_INFO info{};
+    RECT_SIZE display{};
+    set_frame_outputs(context, info, display, r);
+    std::cout << o.frame_id << ' ' << nanotrack_adapter::host_tracking_available(r);
+    print_box(info.track_box_result.rect[0]);
+    print_box(info.track_box_result.rect[1]);
+    print_box(display);
+    std::cout << '\n';
+  }
+  return std::cin.eof() ? 0 : 2;
+}
 }  // namespace
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 5 && std::string(argv[1]) == "--replay-outputs")
+    return replay_outputs(argv[2], std::stoi(argv[3]), std::stoi(argv[4]));
+  if (argc != 1) return 2;
   cv::setNumThreads(1);
   check(std::string(accepted_path_name(nanotrack::AcceptedObservationPath::kPairedTrackletReanchor)) ==
             "paired_tracklet_reanchor", "A8 logging must name the v17 reanchor path");
@@ -246,6 +367,7 @@ int main() {
   }
   camera_tests(base);
   status_and_output_tests();
+  road3_control_tests();
   callback_tests(base);
   cv::Mat large;cv::resize(base,large,{3840,2160},0,0,cv::INTER_NEAREST);
   callback_tests(large,true);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline vehicle viewer for recorded crops and replay logs from V6 through V8.3."""
+"""Offline vehicle viewer for recorded crops and replay logs from V6 through V8.4."""
 import argparse
 from base64 import b64encode
 from collections import Counter
@@ -35,6 +35,7 @@ PROFILE = {
     "81": "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417",
     "82": "8c69e54528dd0a7c236d61a488a2e41b4569219f7d240a3f61b9eef1961a5928",
 }
+FIT_CLIP = (5, 158, 181, 169, "遮挡前后的框贴合度")
 EXPECTED = dict(
     video="eb319be66c7b5ae32a02025954ecc6a0f99fb860108f8d2ad4eda509f4c42c7d",
     tracker="3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261",
@@ -50,17 +51,23 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def profile_hash(version):
-    if version != "83":
-        return PROFILE[version]
+def evaluator():
     # Older reports can be reproduced with only the Python standard library.
     if not __package__:
         import sys
         tools = str(Path(__file__).resolve().parents[1])
         if tools not in sys.path:
             sys.path.insert(0, tools)
-    from road3.vehicle_device_eval import V83
-    return V83
+    from road3 import vehicle_device_eval
+    return vehicle_device_eval
+
+
+def profile_hash(version):
+    if version == "83":
+        return evaluator().V83
+    if version == "84":
+        return evaluator().V84
+    return PROFILE[version]
 
 
 def checked(path, expected):
@@ -116,16 +123,21 @@ def read_log(path, binary, tag, *, v8=False):
             control = vector(d, ("control_x", "control_y", "control_w", "control_h"))
             if frame["control"] == "1" and min(control[2:]) <= 0:
                 raise ValueError(f"invalid control extent: {tag} {i}")
-            if tag[1:] in ("81", "82", "83") and (
+            if tag[1:] in ("81", "82", "83", "84") and (
                     d.get("coast_blended") not in ("0", "1") or
                     (d["coast_blended"] == "1" and
                      (frame["source"] != "MOTION_SEARCH" or frame["phase"] != "SEARCHING"
                       or frame["accepted"] != "0" or d["motion_control_authorized"] != "1"))):
                 raise ValueError(f"invalid coast_blended diagnostic: {tag} {i}")
-            if tag[1:] in ("82", "83"):
+            if tag[1:] in ("82", "83", "84"):
                 check_shrink(frame, d, control, tag, i)
             elif d.get("shrink_blended") == "1":
                 raise ValueError(f"unexpected shrink_blended flag before V8.2: {tag} {i}")
+            if tag[1:] == "84" or "tight_output" in d:
+                tight = tag[1:] == "84"
+                vd = evaluator()
+                list(vd.transitions(d, frame, True, tight=tight))
+                vd.interface_rect(d, frame, 1920, 1080, tight=tight)
     return (frames, diagnostics), sha(raw)
 
 
@@ -182,14 +194,22 @@ def observation(log, i, *, v8=False):
         if "shrink_blended" in d:
             result.update(shrink_blended=d["shrink_blended"] == "1",
                           shrink_supported=d["shrink_supported"] == "1")
+        if "tight_output" in d:
+            result.update(tight_output=d["tight_output"] == "1", shrink_fit=d["shrink_fit"] == "1",
+                          rect0_eased=d["rect0_eased"] == "1",
+                          host_available=d["host_available"] == "1",
+                          rect0=vector(d, ("rect0_x", "rect0_y", "rect0_w", "rect0_h")))
+            if "display_x" in d:
+                result["display"] = vector(d, ("display_x", "display_y", "display_w", "display_h"))
     return result
 
 
-def verified_logs(run, left, right, v81_run, v82_run=None, v83_run=None):
+def verified_logs(run, left, right, v81_run, v82_run=None, v83_run=None, v84_run=None):
     """Bind each report to its own executable, profile and replay logs."""
     logs, hashes = {}, {"vehicle-v1/identity.json": CAR_SHA}
-    roots = {"81": v81_run, "82": v82_run, "83": v83_run}
-    split = right in (81, 82, 83)
+    roots = {"81": v81_run, "82": v82_run, "83": v83_run, "84": v84_run}
+    split = right in (81, 82, 83, 84)
+    environments = set()
     for tag in (f"a{left}", f"a{right}", f"b{right}", f"b{left}"):
         version = tag[1:]
         root = roots.get(version, run)
@@ -215,10 +235,18 @@ def verified_logs(run, left, right, v81_run, v82_run=None, v83_run=None):
                 raise ValueError(f"mismatched report identity for {tag}")
             hashes[prefix+tag+".json"] = sha(report_bytes)
             hashes[prefix+"logs/"+tag+".stderr"] = report["stderr_sha256"]
+            if right == 84:
+                environments.add((hashes[track], report["runtime"], report["driver"], report["identity"]["opencv"]))
+    if len(environments) > 1:
+        raise ValueError("different binaries or environments in V8.4 paired replay")
     return logs, hashes
 
 
-def comparison(v8, v81_run, v82_run, v83_run):
+def comparison(v8, v81_run, v82_run, v83_run, v84_run=None):
+    if v84_run:
+        if v8 or v81_run or v82_run or not v83_run or v83_run.resolve() != v84_run.resolve():
+            raise ValueError("--v84-run requires --v83-run from the same paired run")
+        return 83, 84
     if v83_run:
         if not v82_run:
             raise ValueError("--v83-run requires the archived --v82-run")
@@ -236,9 +264,9 @@ def comparison(v8, v81_run, v82_run, v83_run):
     return (7, 8) if v8 else (6, 7)
 
 
-def generate(run, *, v8=False, v81_run=None, v82_run=None, v83_run=None):
+def generate(run, *, v8=False, v81_run=None, v82_run=None, v83_run=None, v84_run=None):
     """Use reports previously verified by vehicle_device_eval for the same logs."""
-    left, right = comparison(v8, v81_run, v82_run, v83_run)
+    left, right = comparison(v8, v81_run, v82_run, v83_run, v84_run)
     v8 = left != 6
     src = run.parent/"vehicle-v1"
     manifest = json.loads(checked(src/"identity.json", CAR_SHA))
@@ -248,11 +276,14 @@ def generate(run, *, v8=False, v81_run=None, v82_run=None, v83_run=None):
     for file, key in (("vehicle", "input_sha256"), ("trace", "trace_sha256")):
         data = checked(src/(file+".jsonl"), manifest[key])
         items[file] = {r["id"]: r for r in map(json.loads, data.splitlines())}
-    logs, hashes = verified_logs(run, left, right, v81_run, v82_run, v83_run)
+    logs, hashes = verified_logs(run, left, right, v81_run, v82_run, v83_run, v84_run)
     clips = []
     counts = Counter()
     pictures = {}
-    for number, first, last, entry, title in (V8_CLIPS if v8 else CLIPS):
+    windows = V8_CLIPS if v8 else CLIPS
+    if right == 84:
+        windows = sorted((*windows, FIT_CLIP))
+    for number, first, last, entry, title in windows:
         name = f"car_{number:03d}"
         frames = []
         for f in range(first, last+1):
@@ -282,7 +313,7 @@ def generate(run, *, v8=False, v81_run=None, v82_run=None, v83_run=None):
 
 def render_page(v8, left, right):
     """Keep all earlier pages reproducible byte for byte."""
-    versions = {81: "8.1", 82: "8.2", 83: "8.3"}
+    versions = {81: "8.1", 82: "8.2", 83: "8.3", 84: "8.4"}
     split = right in versions
     baseline, candidate = (versions.get(v, str(v)) for v in (left, right))
     index = f"[{left},{right}][n]" if split else f"({left}+n)"
@@ -330,6 +361,24 @@ def render_page(v8, left, right):
         tokens["LOAD_NOTE"] = '<span id="roundLoad" class="muted"></span>'
         tokens["LOAD"] = ('$("roundLoad").textContent=$("round").value.toUpperCase()+'
                           '" 轮 · V8.2 存档 · 两版均运行 viewlink";')
+    elif right == 84:
+        tokens["VERSION"] = '(v===83?"8.3":"8.4")'
+        tokens["ROUNDS"] = "同一程序分别回放 V8.3 和 V8.4。两轮均按帧号对齐，异步时序可能不同。"
+        for key in ("INFO", "MARKS", "JUMPS"):
+            tokens[key] = tokens[key].replace("弱档裁剪", "重捕裁剪")
+        tokens["INFO"] += "接口框为限幅前的 A8 rect[0]，即使上层未采纳仍可显示。"
+        tokens["CONTROL"] += ('<label><input id="showrect0" type="checkbox">'
+                              '<span style="color:#fff"><i style="border-style:dashed"></i>接口框</span></label>')
+        tokens["CONTROL"] += ('<label><input id="showdisplay" type="checkbox">'
+                              '<span style="color:#52f6f2"><i style="border-style:dashed"></i>显示框</span></label>')
+        tokens["TOGGLE"] += ',"showrect0","showdisplay"'
+        tokens["PLOT"] += 'if($("showdisplay").checked&&r.display)svg+=boxSvg(r.display,f.origin,"#52f6f2","7 5",2);'
+        tokens["PLOT"] += 'if($("showrect0").checked&&r.rect0)svg+=boxSvg(r.rect0,f.origin,"#fff","7 5",2);'
+        tokens["MARKS"] += (',r.tight_output?"跟踪框贴合":"",r.shrink_fit?"接管尺寸修正":"",'
+                            'r.rect0_eased?"接口框平滑":"",r.host_available?"接口可用":"接口不可用"')
+        tokens["JUMPS"] += ('if(rr.some((x,n)=>x.tight_output&&'
+                            '(!prev||!prev.runs[$("round").value+' + index +
+                            '].tight_output)))label=[label,"跟踪框贴合"].filter(Boolean).join(" · ");')
     if split:
         tokens["REASONS"] = ('VEHICLE_RECOVERY_EXTENT_CONFLICT:"重捕框尺度异常",'
                              'VEHICLE_BORDER_FRAGMENT:"边缘残片保护",')
@@ -339,17 +388,17 @@ def render_page(v8, left, right):
                             '].coast_blended)))label="外观渐进修正";'
                             'if(rr.some(x=>x.recovery==="VEHICLE_RECOVERY_EXTENT_CONFLICT"))'
                             'label="重捕框尺度异常";')
-        versions_text = "两版" if right in (82, 83) else "V8.1 "
+        versions_text = "两版" if right in (82, 83, 84) else "V8.1 "
         tokens["INFO"] += (versions_text+"的外观渐进修正只平移跟踪框与显示框，控制框仍按运动预测输出。"
                            "修正量可在外观线索消失后逐步衰减，标志不代表重捕成功。")
-    if right in (82, 83):
+    if right in (82, 83, 84):
         tokens["REASONS"] += 'VEHICLE_SHRINK_PROBE:"缩小目标局部核验",'
         tokens["MARKS"] += ',r.shrink_blended?"缩小目标位置修正":""'
         tokens["JUMPS"] += ('if(rr.some(x=>x.gate==="VEHICLE_SHRINK_PROBE"))label="缩小目标局部核验";'
                             'if(rr.some((x,n)=>x.shrink_blended&&'
                             '(!prev||!prev.runs[$("round").value+' + index +
                             '].shrink_blended)))label=[label,"位置修正"].filter(Boolean).join(" · ");')
-        shrink_text = "两版" if right == 83 else "V8.2 "
+        shrink_text = "两版" if right in (83, 84) else "V8.2 "
         tokens["INFO"] += (shrink_text+"检测到目标缩小后，可在局部继续核验。预测接管期间的位置修正"
                            "只影响跟踪框和显示框，控制框始终与独立运动预测一致。")
     result = PAGE
@@ -552,19 +601,20 @@ def main(argv=None):
     parser.add_argument("--v8", action="store_true", help="Use V8 diagnostics and clips")
     parser.add_argument("--v81-run", type=Path, help="Compare a7/b7 from --run to a81/b81 from this directory, requires --v8")
     parser.add_argument("--v82-run", type=Path, help="Archived a82/b82 for comparison with --v83-run or --v8 --v81-run")
-    parser.add_argument("--v83-run", type=Path, help="Compare archived a82/b82 from --v82-run to a83/b83 here")
+    parser.add_argument("--v83-run", type=Path, help="a83/b83 with --v82-run or paired --v84-run")
+    parser.add_argument("--v84-run", type=Path, help="a84/b84 and --v83-run from the same program and directory")
     parser.add_argument("--check-only", action="store_true", help="Compare against existing vehicle-review.html")
     parser.add_argument("--run", type=Path, help="Directory next to vehicle-v1 crops, defaults to --v82-run for V8.3")
     args = parser.parse_args(argv)
     try:
-        comparison(args.v8, args.v81_run, args.v82_run, args.v83_run)
+        comparison(args.v8, args.v81_run, args.v82_run, args.v83_run, args.v84_run)
     except ValueError as err:
         parser.error(str(err))
     if not args.run and not args.v83_run:
         parser.error("--run is required")
-    raw = generate(args.run or args.v82_run, v8=args.v8, v81_run=args.v81_run,
-                   v82_run=args.v82_run, v83_run=args.v83_run)
-    out = (args.v83_run or args.v82_run or args.v81_run or args.run)/"vehicle-review.html"
+    raw = generate(args.run or args.v82_run or args.v84_run, v8=args.v8, v81_run=args.v81_run,
+                   v82_run=args.v82_run, v83_run=args.v83_run, v84_run=args.v84_run)
+    out = (args.v84_run or args.v83_run or args.v82_run or args.v81_run or args.run)/"vehicle-review.html"
     if args.check_only:
         if out.read_bytes() != raw:
             raise ValueError("different vehicle-review.html")

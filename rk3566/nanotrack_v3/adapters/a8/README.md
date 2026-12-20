@@ -13,10 +13,31 @@
 - `initialization_seed_unverified` 保留核心现有语义，并通过 `AI_CAMERA` 日志
   输出；适配层不据此清空、固定或移动 `rect[0]`。初始化日志另有
   `seed_unverified` 和 `init_ack`，区分建立模板与接口握手。
-- `rect[0]` 沿用真实跟踪框输出；可选旧限幅保持独立，默认 `AI_CONTROL_LIMIT=0`。
-  检测显示框、宿主库、串口协议和核心质量/几何门槛不改。
+- `rect[0]` 默认沿用跟踪或预测框。Road3 的可选平滑路径见下节。
+  适配层的误差限幅保持独立，默认 `AI_CONTROL_LIMIT=0`。
 - 宿主初始化后可能覆盖返回框的既有限制仍存在；本候选不保证初始化阶段制动，
   也不将 `false` 解释成立即停止伺服。
+
+## Road3 车辆输出
+
+入口 `tracker_detector_init` 按 `production-deployment.conf` 中的
+`controller_config_path` 读取控制器配置。类别表及分档阈值来自经引擎
+校验的模型清单。入口使用自动分类。应核对 `AI_READY` 记录的实际路径、
+`road3_staged` 和 `road3_vehicle_tight_output`。单独替换模型无法启用新路径。
+
+仅在显式开启 `road3_vehicle_tight_output` 且运行时标记
+`vehicle_control_eased` 时，车辆的已接受、有效且获准控制的跟踪观测
+可将 `control_bbox` 写入 `rect[0]`。此时沿用平滑后的中心，并在边界允许时
+沿用已校准的跟踪框宽高。未触发平滑时，跟踪框的位置修正也会影响接口中心。
+重捕帧、疑似帧、搜索帧和未被接受的
+预测仍走原有路径。两条路径都先裁剪至图像范围，对边界四舍五入，
+再进入可选的适配层限幅。日志 `AI_CONTROL_LIMIT` 的 `rect0_eased` 标记
+所选来源，`real_err` 为限幅前偏差，`output_err` 为最终回调框偏差。
+`rect[1]` 和 `rect_show` 仍取 `display_bbox`，没有附加留白。
+
+搜索期间即使内部运动预测获准输出，`STATE_DO_TRACK` 也返回 `false`。
+应分别统计回调框、宿主可用性、串口反馈及实际伺服响应。部分 A8 宿主还会在
+初始化和第一次成功的跟踪回调后用点选框覆盖结果。既有宿主限制和协议均保留。
 
 ## 相机输入
 
@@ -55,10 +76,22 @@ controller/runtime 和 OpenCV。未调用的 RKNN 模型加载函数由链接器
 取消、红外切换、回调异常、UNKNOWN、控制框和返回值组合。26/26 主机测试通过
 不等价于真实模型运行、板端实时性或吊舱验收。
 
+对于含整型输出字段的 V8.3/V8.4 配对回放，以下命令从本模块目录执行。
+`run` 指向含 `payload`、`logs` 的离线回放目录，`build` 是以上主机构建目录。
+
+```sh
+python3 tests/test_a8_control_replay.py --run "$run" --adapter "$build/test_a8_adapter" --out "$run/a8-callback.json"
+python3 tests/test_a8_control_replay.py --run "$run" --adapter "$build/test_a8_adapter" --out "$run/a8-callback.json" --check-only
+```
+
+复算用 SDK 头文件编译的 `set_frame_outputs` 重放日志中的非初始化帧，
+逐帧校验整型 `rect[0]`、平滑来源、可用状态和两个显示出口的一致性。
+该测试关闭适配层限幅，不加载 NPU，不调用宿主或伺服。
+
 ## 后续 A8 构建接线
 
 将本目录的 `native-lib_impl.cpp` 作为 AI 接口编译源，并优先包含本目录的
-`camera_input.hpp`、`host_tracking_status.hpp`、`control_error_limiter.hpp`；
+`camera_input.hpp`、`host_tracking_status.hpp`、`control_rect.hpp`、`control_error_limiter.hpp`；
 核心 include/source 必须来自同一提交。继续使用 SDK 的 `native-lib.h`，
 连接既有 OpenCV core/imgproc 和 RK3588 runtime/算法依赖。不要同时编译旧版
 `native-lib_impl.cpp`。本目录不包含或替换 `libviewlink.a`。

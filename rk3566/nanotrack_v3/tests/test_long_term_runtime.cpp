@@ -3927,6 +3927,78 @@ void test_vehicle_scale_transition() {
     last = x;
   }
   VehicleScaleTransition fast;
+  {
+    VehicleScaleTransition tight;
+    auto previous = frame(1, false, coast);
+    previous.output.tracking_bbox = seen;
+    tight.apply(previous, {640, 480}, 200, true);
+    auto restored = frame(2, true, seen);
+    tight.apply(restored, {640, 480}, 200, true);
+    expect_true(same_bbox(restored.output.control_bbox, seen) &&
+                    same_bbox(previous.output.control_bbox, coast),
+                "do not jump back to the coast when the interface already reached the car");
+    auto growth = frame(3, true, BBox{140, 110, 120, 80});
+    growth.output.tracking_bbox = BBox{143, 112, 114, 76};
+    growth.full_object_crop_applied = true;
+    tight.apply(growth, {640, 480}, 200, true);
+    expect_true(growth.vehicle_control_eased && growth.output.control_bbox.width == 114 &&
+                    growth.output.control_bbox.height == 76 &&
+                    growth.output.control_bbox.x + 57 < 200,
+                "smooth the control center without pulsing the calibrated interface extent");
+  }
+  for (int variant = 0; variant < 9; ++variant) {
+    VehicleScaleTransition tight;
+    const BBox collapsed{97, 104, 56, 38};
+    const BBox prior{100, 100, 50, 50};
+    auto warm = frame(0, true, prior);
+    tight.apply(warm, {640, 480}, 200, true);
+    auto r = frame(1, true, collapsed);
+    auto& out = r.output;
+    out.motion_input_frozen = true;
+    out.motion_gate_reason = "FROZEN_RESPONSE_DEGRADED";
+    out.selected_template = TemplateKind::kRecent;
+    r.plan.motion_velocity_age_ms = 34;
+    r.plan.motion_velocity_y = 30;
+    r.plan.motion_predicted_bbox = prior;
+    TrackerObservation obs{};
+    obs.template_kind = TemplateKind::kRecent;
+    obs.decoded_bbox = collapsed;
+    r.observations.push_back(obs);
+    switch (variant) {
+      case 2: r.plan.motion_velocity_y = 0; break;
+      case 3: out.motion_freeze_age_ms = 101; break;
+      case 4: r.plan.detector_same_class_ambiguous = true; break;
+      case 5: r.plan.camera_motion_applied = true; break;
+      case 6: r.observations.front().decoded_bbox->width = 40; break;
+      case 7: r.plan.motion_velocity_age_ms = 151; break;
+      case 8: out.template_transition.emplace(); break;
+    }
+    tight.apply(r, {640, 480}, 200, variant != 1);
+    expect_true(r.vehicle_tight_output == (variant == 0) &&
+                    same_bbox(out.tracking_bbox, out.display_bbox) &&
+                    same_bbox(out.control_bbox, collapsed) && out.accepted && out.control_valid &&
+                    (variant == 0 ? out.tracking_bbox.height == prior.height &&
+                                        out.tracking_bbox.width <= prior.width &&
+                                        out.tracking_bbox.y == collapsed.y
+                                  : same_bbox(out.tracking_bbox, collapsed)),
+                "repair only a short, directional collapse without changing control authorization");
+    if (variant == 0) {
+      auto next = r;
+      next.vehicle_tight_output = false;
+      next.output.tracking_bbox = collapsed;
+      next.plan.frame_id = 2;
+      next.plan.timestamp_ms = 66;
+      next.plan.motion_velocity_age_ms = 235;
+      next.output.motion_freeze_age_ms = 33;
+      auto reverse = next;
+      reverse.plan.motion_velocity_y = -30;
+      auto snapshot = tight;
+      snapshot.apply(reverse, {640, 480}, 200, true);
+      tight.apply(next, {640, 480}, 200, true);
+      expect_true(next.vehicle_tight_output && !reverse.vehicle_tight_output,
+                  "an older velocity can only sustain the same live direction");
+    }
+  }
   for (int i = 0; i < 20; ++i) {
     const BBox moving{50.F + i * 15.F, 100, 100, 100};
     auto r = frame(i + 1, true, moving);
@@ -3977,7 +4049,7 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   enum class Case { kFresh, kReuseSafe, kDuplicateFrame, kDuplicateTime, kSourceGap,
                     kDelayed, kWeakFirst, kWeakSecond, kAmbiguous, kRevoke, kMissingTracker,
-                    kUnrelated, kGrowing, kWeakGrowing, kBlend, kBlendOff,
+                    kUnrelated, kGrowing, kWeakGrowing, kBlend, kBlendOff, kFit, kCenteredFit,
                     kPortrait, kShortWidth, kShortHeight, kBelowCap, kCadence, kLate, kExpired,
                     kFaster, kFasterOff, kTooSoon,
                     kRefresh, kRefreshOff, kRefreshWeak, kRefreshAmbiguous, kRefreshWrongSource,
@@ -3997,7 +4069,8 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
     cfg.reliable_psr = 5.F;
     cfg.reliable_peak_margin = .04F;
     const bool growing = test == Case::kGrowing || test == Case::kWeakGrowing;
-    const bool coast = test == Case::kBlend || test == Case::kBlendOff;
+    const bool fitting = test == Case::kFit || test == Case::kCenteredFit;
+    const bool coast = test == Case::kBlend || test == Case::kBlendOff || fitting;
     const bool refresh = test >= Case::kRefresh;
     const bool cadence = test == Case::kFaster || test == Case::kFasterOff || test == Case::kTooSoon;
     if (cadence) {
@@ -4013,7 +4086,8 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
       cfg.display_detector_initial_interval_ms = 79;
     }
     cfg.road3_vehicle_motion_takeover = cfg.road3_vehicle_coast_continuity = coast;
-    cfg.road3_vehicle_coast_blend = test == Case::kBlend;
+    cfg.road3_vehicle_coast_blend = test == Case::kBlend || fitting;
+    if (fitting) cfg.road3_vehicle_scale_transition = cfg.road3_vehicle_tight_output = true;
     cfg.detector_stale_ms = refresh ? 80 : (test == Case::kRevoke ? 80 : 40);
     // Normal tracking can accumulate enlargement evidence only from a
     // resolved vehicle. Check the short axis in both orientations.
@@ -4026,6 +4100,7 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
     if (test == Case::kBelowCap) crop = {68, 13, 88, 78};
     if (growing) crop = {38, 28, 24, 24};
     if (coast) crop = {45, 31.5F, 16, 19};
+    if (test == Case::kCenteredFit) crop = {42, 30.5F, 16, 19};
     FakeTracker tracker;
     tracker.reuse_safe = test == Case::kReuseSafe;
     FakeDetector detector;
@@ -4132,24 +4207,32 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
       for (const auto* r : {&second, &third}) {
         const auto& out = r->output;
         const auto& prediction = r->plan.motion_predicted_bbox;
-        const bool blended = r == &third && test == Case::kBlend;
+        const bool fit = r == &third && fitting;
+        const bool blended = fit || (r == &third && test == Case::kBlend);
         expect_true(!out.accepted && !out.observation_valid && !out.motion_update_valid &&
                         !out.trusted_for_state_update && !out.template_transition &&
                         out.control_valid && out.control_source == ControlSource::kMotionSearch &&
                         same_bbox(out.control_bbox, prediction) &&
                         same_bbox(out.display_bbox, out.tracking_bbox) &&
                         same_bbox(out.bbox, out.display_bbox) &&
-                        r->vehicle_shrink_blended == blended &&
+                        r->vehicle_shrink_blended == blended && r->vehicle_shrink_fit == fit &&
                         (blended ? out.tracking_bbox.x > prediction.x &&
                                        out.tracking_bbox.y > prediction.y &&
-                                       out.tracking_bbox.width == prediction.width &&
-                                       out.tracking_bbox.height == prediction.height
+                                       out.tracking_bbox.width == (fit ? 18.F : prediction.width) &&
+                                       out.tracking_bbox.height == (fit ? 19.F : prediction.height)
                                  : same_bbox(out.tracking_bbox, prediction)),
                     "two supported observations may shift only public vehicle centers" + label);
       }
     }
     if (test == Case::kMissingTracker) return;
     const auto fourth = frame(4);
+    if (test == Case::kCenteredFit) {
+      const auto& box = fourth.output.tracking_bbox;
+      expect_true(fourth.vehicle_shrink_fit && box.width > 18.F && box.width < 20.F &&
+                      std::abs(box.x + .5F*box.width - 50.F) < .001F &&
+                      fourth.output.control_bbox.width == 20.F,
+                  "lose support without dropping the previous centered fit in a single step");
+    }
     if (refresh) {
       expect_true(fourth.suspected_detector_crop_applied, "previous pair valid through inclusive deadline");
       DetectorBatch batch;
@@ -4184,7 +4267,8 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
                       Case::kSourceGap, Case::kDelayed, Case::kWeakFirst, Case::kWeakSecond,
                       Case::kAmbiguous, Case::kRevoke, Case::kMissingTracker,
                       Case::kUnrelated}) run(smaller, test);
-  for (auto test : {Case::kGrowing, Case::kWeakGrowing, Case::kBlend, Case::kBlendOff})
+  for (auto test : {Case::kGrowing, Case::kWeakGrowing, Case::kBlend, Case::kBlendOff,
+                    Case::kFit, Case::kCenteredFit})
     run(true, test);
   for (auto test : {Case::kCadence, Case::kLate, Case::kExpired}) run(false, test);
   for (auto test : {Case::kFaster, Case::kFasterOff, Case::kTooSoon}) run(false, test);

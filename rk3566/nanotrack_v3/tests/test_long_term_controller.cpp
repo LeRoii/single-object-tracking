@@ -2077,14 +2077,16 @@ void test_road3_recovery_extent_guard() {
 
 void test_road3_weak_recovery_refinement() {
   using namespace nanotrack;
-  enum class Case { Forward, Reverse, Sideways, Strong, Disabled, Slow, Stale, Zoom, Camera };
+  enum class Case { Forward, Reverse, Sideways, Strong, StrongTrim, StrongAmbiguous, Disabled, Slow, Stale, Zoom, Camera };
   for (const auto variant : {Case::Forward, Case::Reverse, Case::Sideways, Case::Strong,
+                             Case::StrongTrim, Case::StrongAmbiguous,
                              Case::Disabled, Case::Slow, Case::Stale, Case::Zoom, Case::Camera}) {
     ControllerConfig cfg;
     cfg.detector_target_mode = DetectorTargetMode::kFullObject;
     cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
     cfg.detector_profile.staged = true;
     cfg.road3_vehicle_weak_recovery_refine = variant != Case::Disabled;
+    cfg.road3_vehicle_tight_output = variant == Case::StrongTrim || variant == Case::StrongAmbiguous;
     cfg.motion_search_enabled = true;
     cfg.recovery_requires_detector_support = true;
     const bool horizontal = variant == Case::Sideways;
@@ -2095,7 +2097,8 @@ void test_road3_weak_recovery_refinement() {
     c.initialize(prior, 0, 0, {400, 300}, make_fixed_target_class(2, true));
     reject_frame(c, 1, 40);
     auto plan = c.begin_frame(2, 80, true);
-    DetectorBatch batch{2, 80, {{measured, variant == Case::Strong ? .7F : .45F, 2}}};
+    const bool strong = variant == Case::Strong || cfg.road3_vehicle_tight_output;
+    DetectorBatch batch{2, 80, {{measured, strong ? .7F : .45F, 2}}};
     if (plan.detector_request) batch.generation = plan.detector_request->generation;
     expect_true(!c.finish_frame(plan, {}, batch).accepted, "a weak extent cannot bypass verification");
     for (int i = 3; i <= 4; ++i) {
@@ -2107,11 +2110,15 @@ void test_road3_weak_recovery_refinement() {
       plan.motion_velocity_y = horizontal ? 0.F : variant == Case::Reverse ? -20.F :
                                variant == Case::Slow ? 1.F : 20.F;
       plan.camera_motion_applied = variant == Case::Camera;
-      const auto out = c.finish_frame(plan, reliable_pair(plan, measured, i), std::nullopt);
+      plan.detector_same_class_ambiguous = variant == Case::StrongAmbiguous;
+      auto pair = reliable_pair(plan, measured, i);
+      for (auto& obs : pair) obs.decoded_bbox = measured;
+      const auto out = c.finish_frame(plan, pair, std::nullopt);
       expect_true(out.reacquired == (i == 4) && out.accepted == (i == 4),
                   "refinement keeps the recovery confirmation window");
       if (i == 3) continue;
-      const bool refine = variant == Case::Forward || variant == Case::Reverse || horizontal;
+      const bool refine = variant == Case::Forward || variant == Case::Reverse || horizontal ||
+                          variant == Case::StrongTrim;
       const BBox expected = !refine ? measured : horizontal ? BBox{110, 100, 40, 40}
           : BBox{100, variant == Case::Reverse ? 90.F : 110.F, 40, 40};
       expect_true(out.weak_recovery_trail_trimmed == refine && out.template_transition &&
@@ -6824,10 +6831,11 @@ void test_road3_vehicle_fragment_history() {
     auto config = cfg;
     config.road3_vehicle_fragment_entry_guard = true;
     config.road3_vehicle_border_strip_guard = test != 2;
+    config.road3_vehicle_tight_output = test >= 10 && test != 12;
     ResolvedControllerFixture c(config);
     // At the edge the public box is clipped, but the frozen predictor
     // retains the pre-occlusion height.
-    const BBox seed = test < 6 ? BBox{100, 452, 60, 28} : box;
+    const BBox seed = test < 6 || test >= 10 ? BBox{100, 452, 60, 28} : box;
     c.initialize(seed, 0, 0, {640, 480}, make_fixed_target_class(2, true));
     const int warm = config.occlusion_reference_window;
     for (int i = 1; i <= warm; ++i) {
@@ -6862,6 +6870,28 @@ void test_road3_vehicle_fragment_history() {
       }
       return;
     }
+    if (test >= 10) {
+      const auto strip = [&](SearchPlan p) {
+        p.motion_predicted_bbox = {100, 430, 60, 50};
+        auto sample = reliable_observation(p, TemplateKind::kRecent, seed, p.frame_id);
+        sample.metrics = clean;
+        sample.metrics.peak_margin = .08F;
+        sample.decoded_bbox = BBox{94, 453, 72, 27};
+        return c.finish_frame(p, {sample}, std::nullopt);
+      };
+      const auto first = strip(plan);
+      expect_true(std::string(first.motion_gate_reason) != "VEHICLE_BORDER_FRAGMENT",
+                  "one edge response cannot confirm a strip");
+      const int next = id + (test == 11 ? 2 : 1);
+      const auto second = strip(c.begin_frame(next, next * 40, false));
+      expect_true((std::string(second.motion_gate_reason) == "VEHICLE_BORDER_FRAGMENT") == (test == 10) &&
+                      (test != 10 || (!second.accepted && !second.template_transition &&
+                                      !second.motion_update_valid &&
+                                      second.tracking_phase == TrackingPhase::kSearching &&
+                                      second.control_source == ControlSource::kMotionSearch)),
+                  "adjacent ambiguous high-score edge strips require tight guard " + std::to_string(test));
+      return;
+    }
     c.vehicle_extent_.previous.fill(box);
     c.vehicle_extent_.count = 3;
     c.vehicle_extent_.last_peak_drop = true;
@@ -6879,7 +6909,7 @@ void test_road3_vehicle_fragment_history() {
                                : out.tracking_phase == TrackingPhase::kSearching),
                 "defer a tentative local probe at most once with fresh motion " + std::to_string(test));
   };
-  for (int test = 0; test < 10; ++test) boundary(test);
+  for (int test = 0; test < 13; ++test) boundary(test);
   enum class Case { kFragment, kTentative, kOff, kStable, kWider, kOnePeak,
                     kLowerApce, kFrameGap, kTimeGap, kMissing, kEdge,
                     kTrial, kGeometrySearch, kVisualSearch };

@@ -68,6 +68,27 @@ def test_window_boundary_and_internal_flags():
         win.window(rows, history, proxy[:-1], 1, 3)
 
 
+def test_interface_available_steps_are_not_bridged():
+    rows = [sample(0, 0)]
+    for i, x in enumerate([1, 3, 20, 42, 40, 39], 1):
+        rows.append(replace(sample(i, x+1), rect0=(x, 0, 3, 1), host_available=i not in (3, 4)))
+    proxy = [r.center for r in rows]
+    stats = win.interface_motion(rows, proxy, 2, 6)
+    assert stats["host_available"] == 3
+    assert stats["rect0_step_px"]["maximum"] == 22
+    assert stats["rect0_host_step_px"]["count"] == 2
+    assert stats["rect0_to_tracking_px"]["maximum"] == 0
+    assert stats["rect0_to_proxy_px"]["maximum"] == 0
+    assert stats["rect0_host_restore"] == [dict(frame=5, rect0_center=[41, 0], previous_projection_px=2,
+                                               last_available_frame=2, from_last_available_px=37)]
+    one = win.interface_motion(rows, proxy, 5, 5)
+    assert one["rect0_host_restore"] == stats["rect0_host_restore"]
+    assert one["rect0_host_step_px"] == {"count": 0}
+    rows[4] = sample(4, 43)
+    with pytest.raises(ValueError, match="complete rect0"):
+        win.interface_motion(rows, proxy, 5, 5)
+
+
 def test_paired_identity(tmp_path, monkeypatch):
     seq = win.seq
     monkeypatch.setattr(seq.ev, "bundle_identity", lambda _: (

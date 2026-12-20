@@ -533,6 +533,7 @@ class LongTermController {
   struct VehicleExtentHistory {
     std::array<BBox, 3> previous{};
     std::size_t count = 0;
+    int pending_border_strip = 0;  // -1 top, +1 bottom, 0 no evidence
     bool last_peak_drop = false;
     bool deferred_search = false;
   };

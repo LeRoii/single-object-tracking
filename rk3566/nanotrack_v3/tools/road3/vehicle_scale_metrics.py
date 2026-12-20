@@ -85,7 +85,8 @@ def host_run(root, profile, delay):
 
 
 def evaluate(a):
-    profiles = ("v82", "v83")
+    tight = getattr(a, "compare_tight", False)
+    profiles = ("v83", "v84") if tight else ("v82", "v83")
     video = seq.file_info(a.videos/"seq1.mov", seq.SEQUENCES[1].video)
     ref = a.artifacts/"seq1-nanotrackv3-20261211/bboxes.csv"
     reference = seq.file_info(ref, win.PROXY)
@@ -104,19 +105,31 @@ def evaluate(a):
             else:
                 samples, tracking, control, inputs[name] = host_run(a.run, profile, delay)
             windows = results[name] = {}
-            for first, last in win.WINDOWS + ((835, 835), (1435, 1490)):
+            intervals = win.WINDOWS + ((835, 835), (1435, 1490))
+            if tight:
+                intervals += ((835, 840),)
+            for first, last in intervals:
                 row = win.window(samples, history, proxy, first, last)
                 row.update(control_changes(samples, first, last))
+                if tight:
+                    row["tracking_width_px"] = seq.stats((b[2] for b in tracking[first:last+1]), 1)
+                    row["tracking_height_px"] = seq.stats((b[3] for b in tracking[first:last+1]), 1)
+                    if delay == "device":
+                        row.update(win.interface_motion(samples, proxy, first, last))
+                        row["rect0_size_pct"] = size_steps([s.rect0 for s in samples], first, last)
                 row.update(tracking_size_pct=size_steps(tracking, first, last),
                            control_size_pct=size_steps(control, first, last),
                            control_invalid=seq.spans([i for i in range(first, last+1) if control[i] is None]))
                 windows[f"{first}-{last}"] = row
-    return dict(video=video, reference=reference, history=source, device=sources, host_files=inputs,
-                results=results, promotion=False,
-                rules="Inclusive zero-based frames. Size step = larger absolute relative change of width "
-                      "and height in percent. Entry step included. Two valid controls required. "
-                      "Host delivery delays are fixed 1, 2 or alternate 1/2 per request. "
-                      "References are other trajectories, not labels or actuator measurements.")
+    report = dict(video=video, reference=reference, history=source, device=sources, host_files=inputs,
+                  results=results, promotion=False,
+                  rules="Inclusive zero-based frames. Size step = larger absolute relative change of width "
+                        "and height in percent. Entry step included. Two valid controls required. "
+                        "Host delivery delays are fixed 1, 2 or alternate 1/2 per request. "
+                        "References are other trajectories, not labels or actuator measurements.")
+    if tight:
+        report["rules"] += " Device only. " + win.INTERFACE_RULES
+    return report
 
 
 if __name__ == "__main__":
@@ -124,6 +137,7 @@ if __name__ == "__main__":
     for arg in ("run", "videos", "artifacts", "out"):
         parser.add_argument("--"+arg, type=Path, required=True)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--compare-tight", action="store_true", help="compare V8.3 with V8.4")
     args = parser.parse_args()
     report = evaluate(args)
     if args.check_only:

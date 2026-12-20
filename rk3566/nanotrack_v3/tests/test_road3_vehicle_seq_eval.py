@@ -84,9 +84,10 @@ def test_extent_veto_and_blended_coast(replay, profile):
 
 def test_exclusive_profiles():
     common = ["--run", ".", "--videos", ".", "--artifacts", ".", "--out", "report.json", "--check-only"]
-    for variant in ("", "v81", "v82", "v83"):
+    for variant in ("", "v81", "v82", "v83", "v84"):
         args = seq.parse_args(common + (["--" + variant] if variant else []))
         assert args.v83 == (variant == "v83")
+        assert args.v84 == (variant == "v84")
         assert (args.v81, args.v82, args.check_only) == (variant == "v81", variant == "v82", True)
     with pytest.raises(SystemExit) as exc:
         seq.parse_args(common + ["--v81", "--v82"])
@@ -96,11 +97,11 @@ def test_exclusive_profiles():
         seq.run(args)
 
 
-@pytest.mark.parametrize("profile", ["v81", "v82", "v83"])
+@pytest.mark.parametrize("profile", ["v81", "v82", "v83", "v84"])
 def test_separate_report_roundtrip(replay, monkeypatch, profile):
     """Exercise the real report keys and check-only path with a four-frame fixture."""
     samples, meta = seq.device(replay, 1, "v7", {"binary": "exe"})
-    config = {"v81": seq.vd.V81, "v82": seq.vd.V82, "v83": seq.vd.V83}[profile]
+    config = {"v81": seq.vd.V81, "v82": seq.vd.V82, "v83": seq.vd.V83, "v84": seq.vd.V84}[profile]
     meta["identity"]["controller"] = config
     monkeypatch.setitem(seq.SEQUENCES, 2, seq.SEQUENCES[1])
     monkeypatch.setattr(seq.ev, "bundle_identity", lambda _: (
@@ -128,6 +129,34 @@ def test_separate_report_roundtrip(replay, monkeypatch, profile):
     path.write_text(json.dumps(report))
     with pytest.raises(ValueError, match="changed comparison report"):
         seq.run(args)
+
+
+def test_tight_projection_matches_adapter_and_available_flag(replay):
+    log = replay/"logs"
+    path = log/"s1v84.stdout"
+    (log/"s1v84.stderr").write_bytes((log/"s1v7.stderr").read_bytes())
+    out = (log/"s1v7.stdout").read_text().replace(seq.vd.V7, seq.vd.V84)
+    fields = ("VEHICLE_DIAG coast_blended=0 tight_output=0 shrink_fit=0 control_eased=0 tracking_eased=0"
+              " host_available=0 rect0_eased=0 rect0_x=30 rect0_y=20 rect0_w=42 rect0_h=50 ")
+    out = (out.replace("VEHICLE_DIAG ", fields)
+           .replace("host_available=0", "host_available=1", 1)
+           .replace("control_eased=0", "control_eased=1", 1)
+           .replace("rect0_eased=0 rect0_x=30", "rect0_eased=1 rect0_x=45", 1)
+           .replace("control_x=30", "control_x=45", 1))
+    path.write_text(out)
+    samples, meta = seq.device(replay, 1, "v84", {"binary": "exe"})
+    assert samples[1].rect0 == (45, 20, 42, 50) and samples[1].host_available
+    assert samples[2].rect0 == (30, 20, 42, 50) and not samples[2].host_available
+    assert meta["events"]["rect0_eased"] == [1]
+    for before, after in [("rect0_eased=1", "rect0_eased=0"), ("host_available=0", "host_available=1"),
+                          ("tight_output=0", ""), ("rect0_y=20", "rect0_y=21"), ("rect0_w=42", "rect0_w=0"),
+                          ("rect0_x=45", "rect0_x=30"), ("shrink_fit=0", "shrink_fit=1")]:
+        path.write_text(out.replace(before, after, 1))
+        with pytest.raises(ValueError):
+            seq.device(replay, 1, "v84", {"binary": "exe"})
+    clipped = dict(rect0_eased="0", host_available="1", rect0_x="0", rect0_y="1", rect0_w="10", rect0_h="19")
+    frame = dict(x=-3, y=1, w=13, h=24, phase="SUSPECTED")
+    assert seq.vd.interface_rect(clipped, frame, 20, 20, tight=True) == (0, 1, 10, 19)
 
 
 def test_only_tracking_can_follow_confirmed_shrink(replay):

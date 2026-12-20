@@ -471,11 +471,14 @@ bool LongTermRuntime::blend_vehicle_coast(RuntimeFrameResult& result, std::optio
       plan.timestamp_ms - s.ms > cfg.motion_max_dt_ms || result.recovery_state_restored)
     s = {};
   float dx = 0, dy = 0;
-  if (candidate && s.candidate &&
-      bbox_iou(*candidate, *s.candidate) >= cfg.occlusion_confirmation_iou) {
+  const bool consistent = candidate && s.candidate &&
+      bbox_iou(*candidate, *s.candidate) >= cfg.occlusion_confirmation_iou;
+  bool opposing = false;
+  if (consistent) {
     dx = candidate->x - box.x + .5F * (candidate->width - box.width);
     dy = candidate->y - box.y + .5F * (candidate->height - box.height);
-    if (dx * s.dx + dy * s.dy < 0.F) dx = dy = 0.F;
+    opposing = dx * s.dx + dy * s.dy < 0.F;
+    if (opposing) dx = dy = 0.F;
   }
   s.frame = plan.frame_id;
   s.ms = plan.timestamp_ms;
@@ -485,7 +488,16 @@ bool LongTermRuntime::blend_vehicle_coast(RuntimeFrameResult& result, std::optio
   const float gain = distance < .5F ? 1.F : std::min(.55F, step / distance);
   s.dx += gain * (dx - s.dx);
   s.dy += gain * (dy - s.dy);
-  if (s.dx == 0.F && s.dy == 0.F) return false;
+  const bool shifted_center = s.dx != 0.F || s.dy != 0.F;
+  const bool resizing = cfg.road3_vehicle_tight_output && cfg.road3_vehicle_scale_transition &&
+      std::string_view(out.state_change_reason) == "VEHICLE_PREDICTION_TAKEOVER" &&
+      !cfg.detector_full_object_crop_enabled;
+  const bool fit = resizing && consistent && !opposing &&
+                   result.suspected_detector_crop_applied && plan.vehicle_shrink_supported;
+  // Decay a previous size correction even if the center never moved.
+  // Otherwise a later pair can inherit stale dimensions across a gap.
+  if (!shifted_center && !fit && !(resizing && s.width > 0.F && s.height > 0.F))
+    return false;
   const auto shifted = [&](BBox b) {
     b.x += s.dx;
     b.y += s.dy;
@@ -493,7 +505,27 @@ bool LongTermRuntime::blend_vehicle_coast(RuntimeFrameResult& result, std::optio
   };
   out.tracking_bbox = shifted(box);
   out.bbox = out.display_bbox = shifted(out.display_bbox);
-  return true;
+  // During a confirmed shrink the tracker and detector already agree on
+  // the outline. Follow it before the first accepted frame. Never replace
+  // the motion control box with a provisional observation.
+  if (resizing) {
+    const auto dim = [](float old, float value, float target) {
+      const float last = old > 0.F ? old : value;
+      return std::clamp(target, .90F*last, 1.10F*last);
+    };
+    s.width = dim(s.width, box.width, fit ? candidate->width : box.width);
+    s.height = dim(s.height, box.height, fit ? candidate->height : box.height);
+    if (s.width != box.width || s.height != box.height) {
+      const auto& b = out.tracking_bbox;
+      const BBox fitted{b.x + .5F*(b.width - s.width), b.y + .5F*(b.height - s.height),
+                        s.width, s.height};
+      out.tracking_bbox = out.display_bbox = out.bbox = clip_bbox(fitted, size.width, size.height);
+      result.vehicle_shrink_fit = true;
+    } else if (!fit) {
+      s.width = s.height = 0.F;
+    }
+  }
+  return shifted_center || result.vehicle_shrink_fit;
 }
 
 // Only supply a search region. The normal guard must still consume this
@@ -539,8 +571,69 @@ std::optional<BBox> LongTermRuntime::fresh_shrink_crop(
   return unique;
 }
 
+// A car entering cover can lose its leading edge while the decoder grows
+// sideways. Only correct a short, frozen response with a recent direction.
+// The corrected public extent never trains the model or updates motion.
+static int restore_vehicle_extent(RuntimeFrameResult& result, FrameSize size,
+                                 int previous_direction, const BBox& previous_box) {
+  auto& out = result.output;
+  const auto& plan = result.plan;
+  const std::string_view reason(out.motion_gate_reason);
+  if (!out.motion_input_frozen || out.motion_freeze_age_ms < 0 || out.motion_freeze_age_ms > 100 ||
+      (reason != "FREEZE_PERSISTENT_RESPONSE_AND_INNOVATION" &&
+       reason != "FROZEN_RESPONSE_DEGRADED") ||
+      out.selected_template != TemplateKind::kRecent || plan.camera_motion_applied ||
+      plan.motion_velocity_age_ms < 0 || plan.motion_velocity_age_ms > 300 ||
+      plan.detector_same_class_ambiguous || result.full_object_crop_applied ||
+      result.suspected_detector_crop_applied || result.adaptive_display.correction_applied)
+    return 0;
+  const auto it = std::find_if(result.observations.begin(), result.observations.end(),
+      [](const auto& v) { return v.template_kind == TemplateKind::kRecent; });
+  if (it == result.observations.end() || !it->decoded_bbox || it->edge_clip) return 0;
+  const BBox& measurement = *it->decoded_bbox;
+  const BBox& prior = plan.motion_predicted_bbox;
+  const auto inside = [&](const BBox& b) {
+    return b.x > 0 && b.y > 0 && b.width >= 12 && b.height >= 12 &&
+        b.x + b.width < size.width && b.y + b.height < size.height;
+  };
+  if (!inside(measurement) || !inside(prior) || !inside(out.tracking_bbox)) return 0;
+  const bool vertical = std::abs(plan.motion_velocity_y) > std::abs(plan.motion_velocity_x);
+  const float speed = vertical ? plan.motion_velocity_y : plan.motion_velocity_x;
+  const int direction = (vertical ? 2 : 1) * (speed > 0 ? 1 : -1);
+  // The freeze can restore an older clean velocity. Never start a correction
+  // from it. Only continue a live fit on the same track and direction.
+  if (plan.motion_velocity_age_ms > 150 &&
+      (previous_direction != direction || out.motion_freeze_age_ms <= 0 ||
+       bbox_iou(prior, previous_box) < .65F)) return 0;
+  const auto axes = [vertical](BBox b) {
+    if (vertical) {
+      std::swap(b.x, b.y);
+      std::swap(b.width, b.height);
+    }
+    return b;
+  };
+  const auto m = axes(measurement), p = axes(prior);
+  if (!std::isfinite(speed) || std::abs(speed) < .25F * p.width ||
+      m.width > .85F * p.width || m.width < .60F * p.width ||
+      m.height < 1.04F * p.height || m.height > 1.30F * p.height ||
+      std::abs(m.x - p.x + .5F*(m.width-p.width)) > .25F * p.width ||
+      std::abs(m.y - p.y + .5F*(m.height-p.height)) > .25F * p.height)
+    return 0;
+  // Recover length from the unoccluded motion estimate. Preserve the
+  // trailing edge and bound the transverse correction to ten percent.
+  BBox fit = p;
+  fit.x += speed > 0 ? std::clamp(m.x - p.x, 0.F, .20F * p.width) :
+                        std::clamp(m.x + m.width - p.x - p.width, -.20F * p.width, 0.F);
+  fit.height = p.height * std::max(.90F, p.height / m.height);
+  fit.y += .5F*(p.height-fit.height);
+  fit = axes(fit);
+  if (!inside(fit)) return 0;
+  out.tracking_bbox = out.display_bbox = out.bbox = fit;
+  return direction;
+}
+
 void VehicleScaleTransition::apply(RuntimeFrameResult& result, FrameSize size,
-                                   std::int64_t max_dt_ms) {
+                                   std::int64_t max_dt_ms, bool tight_output) {
   auto& out = result.output;
   const auto& plan = result.plan;
   const bool takeover = !out.accepted && out.control_source == ControlSource::kMotionSearch &&
@@ -563,6 +656,7 @@ void VehicleScaleTransition::apply(RuntimeFrameResult& result, FrameSize size,
   const bool shrink = takeover && (result.vehicle_shrink_blended ||
                                   result.suspected_detector_crop_applied);
   const auto now = plan.timestamp_ms;
+  int fit_direction = 0;
   if (!previous_ || plan.frame_id != previous_->frame + 1 ||
       now <= previous_->ms || now - previous_->ms > max_dt_ms) {
     *this = {};
@@ -570,11 +664,17 @@ void VehicleScaleTransition::apply(RuntimeFrameResult& result, FrameSize size,
     // Bound only the short transition after a crop change or a return from
     // an independently predicted coast. Discard residual lag at the deadline.
     const auto& prev = *previous_;
+    if (tight_output && !growth && !prev.shrink && !prev.growth) {
+      fit_direction = restore_vehicle_extent(result, size, prev.fit_direction, prev.tracking);
+      result.vehicle_tight_output = fit_direction != 0;
+    }
     if (growth != prev.growth) growth_until_ = now + 133;
     if (prev.shrink) return_until_ = now + 166;
     const bool resizing = now < growth_until_;
     const bool returning = now < return_until_;
-    if (resizing || returning) {
+    const bool release_display = tight_output && !resizing && growth_until_ > 0 &&
+                                 now - growth_until_ < 100;
+    if (resizing || returning || release_display) {
       const float dt = std::clamp((now - prev.ms) * .03F, .5F, 2.F);
       auto ease = [&](BBox& box, const BBox& last, bool center) {
         const float dx = box.x - last.x + .5F * (box.width - last.width);
@@ -583,7 +683,8 @@ void VehicleScaleTransition::apply(RuntimeFrameResult& result, FrameSize size,
         const float short_axis = std::min(box.width, box.height);
         // Repeated crop changes can renew the time window faster than a
         // moving vehicle settles. Never accumulate an unbounded offset.
-        const float step = std::max(.11F * short_axis * dt, distance - .40F * short_axis);
+        const float max_lag = tight_output ? (returning ? .20F : .30F) : .40F;
+        const float step = std::max(.11F * short_axis * dt, distance - max_lag * short_axis);
         const float gain = center && distance > step ? step / distance : 1.F;
         const auto extent = [&](float x, float prior) {
           return std::clamp(x, prior * (1.F - .14F * dt), prior * (1.F + .14F * dt));
@@ -596,14 +697,61 @@ void VehicleScaleTransition::apply(RuntimeFrameResult& result, FrameSize size,
         box = next;
         return true;
       };
-      result.vehicle_control_eased = ease(out.control_bbox, prev.control, true);
-      result.vehicle_tracking_eased = ease(out.tracking_bbox, prev.tracking, resizing);
+      // During a takeover A8 writes the published tracking rect, not the
+      // internal motion estimate. Resume from the same output coordinate.
+      if (resizing || returning) {
+        result.vehicle_control_eased = ease(out.control_bbox,
+            tight_output && prev.shrink ? prev.tracking : prev.control, true);
+        result.vehicle_tracking_eased = ease(out.tracking_bbox, prev.tracking, resizing);
+        // A8 uses this center only on verified, eased observations. Keep
+        // the same calibrated extent on entry and exit from smoothing.
+        if (tight_output && result.vehicle_control_eased) {
+          auto& c = out.control_bbox;
+          const auto& t = out.tracking_bbox;
+          const BBox aligned{c.x + .5F*(c.width - t.width), c.y + .5F*(c.height - t.height),
+                             t.width, t.height};
+          if (interior(aligned)) c = aligned;
+        }
+      }
+      if (tight_output && returning && !result.adaptive_display.correction_applied &&
+          !result.full_object_crop_applied && !result.camera_history_clipped) {
+        out.bbox = out.display_bbox = out.tracking_bbox;
+      }
+      // A switch of inference crop can displace the display transform
+      // independently of both control and tracking. Limit that transient,
+      // while retaining a detector-sized outline for a turning vehicle.
+      if (tight_output && resizing && interior(prev.display) && interior(out.display_bbox)) {
+        const auto& track = out.tracking_bbox;
+        const auto& display = out.display_bbox;
+        const float cx = track.x + .5F*track.width;
+        const float cy = track.y + .5F*track.height;
+        // Follow a stable detector outline even if the local tracker slips
+        // within the object. Constrain large changes of the display itself.
+        const float offset = std::hypot(display.x - prev.display.x +
+                                           .5F*(display.width - prev.display.width),
+                                       display.y - prev.display.y +
+                                           .5F*(display.height - prev.display.height));
+        const float axis = std::min(track.width, track.height);
+        const float radius = offset < .14F*axis ? .35F*axis : .12F*axis;
+        const float dx = display.x + .5F*display.width - cx;
+        const float dy = display.y + .5F*display.height - cy;
+        const float gain = radius / std::max(radius, std::hypot(dx, dy));
+        const float w = std::clamp(display.width, track.width, 1.25F*track.width);
+        const float h = std::clamp(display.height, track.height, 1.25F*track.height);
+        BBox fit{cx + gain*dx - .5F*w, cy + gain*dy - .5F*h, w, h};
+        ease(fit, prev.display, true);
+        if (interior(fit)) out.bbox = out.display_bbox = fit;
+      } else if (release_display && interior(prev.display) && interior(out.display_bbox)) {
+        ease(out.display_bbox, prev.display, true);
+        out.bbox = out.display_bbox;
+      }
     }
   } else {
     // Never shift, resize or extend an unaccepted prediction.
     growth_until_ = return_until_ = 0;
   }
-  previous_ = Sample{plan.frame_id, now, out.control_bbox, out.tracking_bbox, growth, shrink};
+  previous_ = Sample{plan.frame_id, now, out.control_bbox, out.tracking_bbox, growth, shrink,
+                     fit_direction, out.display_bbox};
 }
 
 // Keep crop verification and output authority separate. A suspect visual
@@ -3193,7 +3341,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   if (vehicle_scale && size_config.road3_vehicle_scale_transition &&
       !controller_.recent_probation_ && !controller_.recovery_probation_)
-    vehicle_transition_.apply(result, {image.width, image.height}, size_config.motion_max_dt_ms);
+    vehicle_transition_.apply(result, {image.width, image.height}, size_config.motion_max_dt_ms,
+                              size_config.road3_vehicle_tight_output);
   else
     vehicle_transition_ = {};
   return result;

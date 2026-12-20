@@ -5,6 +5,8 @@
 #include "nanotrack_v3.hpp"
 #include "sha256.hpp"
 #include "yolo_rknn_engine.hpp"
+#include "../adapters/a8/control_rect.hpp"
+#include "../adapters/a8/host_tracking_status.hpp"
 
 #include <opencv2/videoio.hpp>
 #include <sys/resource.h>
@@ -29,6 +31,7 @@ constexpr const char* vehicle_v8_sha = "e9e01ec914696b9c01e8e4fec134ae4c4b0ed8b9
 constexpr const char* vehicle_v81_sha = "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417";
 constexpr const char* vehicle_v82_sha = "8c69e54528dd0a7c236d61a488a2e41b4569219f7d240a3f61b9eef1961a5928";
 constexpr const char* vehicle_v83_sha = "8c4312291a8a090077e1e0352399af3223627671564a2efb6b201cef88adc1cb";
+constexpr const char* vehicle_v84_sha = "8fc4d65b8da3758bcdf4b749369faa9c8a876458998cda02fa6f3bc3c05ddb52";
 constexpr const char* seq_seeds = "c324e14a4f82cc7a6cf49f825a92a3ec9b945ce0ac0767d180b307be785aaee2";
 // The MOV headers include samples not delivered by the decoder. Require
 // the complete decoded sequence used by the historical fixed-ROI replays.
@@ -165,10 +168,16 @@ struct VehicleDiagnostic {
   bool guard, shrink_supported;
   bool suspected_crop, larger_crop, shrink_blended;
   bool control_eased, tracking_eased, refreshed;
+  bool tight, fit, host_available;
+  nanotrack_adapter::ControlRect rect;
+  BBox display;
+  std::optional<BBox> support;
+  float vx, vy;
+  std::int64_t velocity_age;
   std::optional<ResponseMetrics> recent;
   std::optional<BBox> decoded;
 
-  explicit VehicleDiagnostic(const RuntimeFrameResult& r)
+  VehicleDiagnostic(const RuntimeFrameResult& r, bool tight_config, int width, int height)
       : gate(r.output.motion_gate_reason), change(r.output.state_change_reason),
         recovery(r.output.recovery_reason), transition(r.output.template_transition_reason),
         action(r.output.template_action), result(r.output.template_transition_result),
@@ -182,7 +191,12 @@ struct VehicleDiagnostic {
         shrink_supported(r.plan.vehicle_shrink_supported),
         suspected_crop(r.suspected_detector_crop_applied), larger_crop(r.full_object_crop_applied),
         shrink_blended(r.vehicle_shrink_blended), control_eased(r.vehicle_control_eased),
-        tracking_eased(r.vehicle_tracking_eased), refreshed(r.suspected_crop_refreshed) {
+        tracking_eased(r.vehicle_tracking_eased), refreshed(r.suspected_crop_refreshed),
+        tight(r.vehicle_tight_output), fit(r.vehicle_shrink_fit),
+        host_available(nanotrack_adapter::host_tracking_available(r)),
+        rect(nanotrack_adapter::control_rect(r, tight_config, width, height)),
+        display(r.output.display_bbox), support(r.output.recovery_support_reference),
+        vx(r.plan.motion_velocity_x), vy(r.plan.motion_velocity_y), velocity_age(r.plan.motion_velocity_age_ms) {
     for (const auto& obs : r.observations) {
       if (obs.template_kind != TemplateKind::kRecent) continue;
       recent = obs.metrics;
@@ -208,10 +222,20 @@ struct VehicleDiagnostic {
               << " shrink_blended=" << shrink_blended
               << " control_eased=" << control_eased << " tracking_eased=" << tracking_eased
               << " crop_refreshed=" << refreshed
+              << " tight_output=" << tight << " shrink_fit=" << fit
+              << " host_available=" << host_available << " rect0_eased=" << rect.eased
+              << " rect0_x=" << rect.x << " rect0_y=" << rect.y
+              << " rect0_w=" << rect.width << " rect0_h=" << rect.height
+              << " display_x=" << display.x << " display_y=" << display.y
+              << " display_w=" << display.width << " display_h=" << display.height
+              << " velocity_x=" << vx << " velocity_y=" << vy << " velocity_age_ms=" << velocity_age
               << " control_x=" << control.x << " control_y=" << control.y
               << " control_w=" << control.width << " control_h=" << control.height
               << " prediction_x=" << prediction.x << " prediction_y=" << prediction.y
               << " prediction_w=" << prediction.width << " prediction_h=" << prediction.height;
+    if (support)
+      std::cout << " support_x=" << support->x << " support_y=" << support->y
+                << " support_w=" << support->width << " support_h=" << support->height;
     if (recent)
       std::cout << " recent_score=" << recent->raw_score << " recent_peak_margin=" << recent->peak_margin;
     if (decoded)
@@ -265,7 +289,7 @@ void episode(int index, const std::string& path, const BBox& seed, LongTermRunti
       if (o.frame_id != id || o.timestamp_ms != ts) throw std::runtime_error("wrong frame identity");
       samples.push_back({begin, micros(), to_string(o.tracking_phase), o.tracking_bbox,
                          o.accepted, o.observation_valid, o.reacquired});
-      if (vehicle) diagnostics.emplace_back(result);
+      if (vehicle) diagnostics.emplace_back(result, cfg.road3_vehicle_tight_output, image.cols, image.rows);
       auto& s = samples.back();
       s.control = o.control_valid;
       s.source = to_string(o.control_source);
@@ -326,7 +350,8 @@ int main(int argc, char** argv) {
                                    actual_controller_sha == vehicle_v8_sha ||
                                    actual_controller_sha == vehicle_v81_sha ||
                                    actual_controller_sha == vehicle_v82_sha ||
-                                   actual_controller_sha == vehicle_v83_sha);
+                                   actual_controller_sha == vehicle_v83_sha ||
+                                   actual_controller_sha == vehicle_v84_sha);
     const auto video = sha256_file(argv[1]), seed_hash = sha256_file(argv[2]);
     if (video != (seq ? seq->sha : video_sha) || seed_hash != (seq ? seq_seeds : seeds_sha) ||
         (!vehicle && (seq || actual_controller_sha != controller_sha)))

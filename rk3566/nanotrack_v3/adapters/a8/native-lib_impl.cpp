@@ -1,6 +1,7 @@
 #include "native-lib.h"
 
 #include "control_error_limiter.hpp"
+#include "control_rect.hpp"
 #include "host_tracking_status.hpp"
 #include "camera_input.hpp"
 #include "frame_preprocessor.hpp"
@@ -111,21 +112,8 @@ nanotrack::BBox sanitize_input_bbox(const RECT_SIZE& input, int frame_width,
 
 RECT_SIZE to_rect(const nanotrack::BBox& input, int frame_width,
                   int frame_height) {
-  const nanotrack::BBox clipped =
-      nanotrack::clip_bbox(input, frame_width, frame_height);
-  const int left = std::max(0, std::min(frame_width - 1,
-                                       static_cast<int>(std::lround(clipped.x))));
-  const int top = std::max(0, std::min(frame_height - 1,
-                                      static_cast<int>(std::lround(clipped.y))));
-  const int right = std::max(
-      left + 1,
-      std::min(frame_width,
-               static_cast<int>(std::lround(clipped.x + clipped.width))));
-  const int bottom = std::max(
-      top + 1,
-      std::min(frame_height,
-               static_cast<int>(std::lround(clipped.y + clipped.height))));
-  return RECT_SIZE{left, top, right - left, bottom - top};
+  const auto box = nanotrack_adapter::rounded_rect(input, frame_width, frame_height);
+  return RECT_SIZE{box.x, box.y, box.width, box.height};
 }
 
 nanotrack::BBox scaled_search_box(const nanotrack::BBox& bbox, float scale,
@@ -168,15 +156,17 @@ void set_frame_outputs(AlgorithmContext& context, AI_TRACK_INFO& info,
                        const nanotrack::RuntimeFrameResult& result) {
   const RECT_SIZE display_box = to_rect(
       result.output.display_bbox, context.frame_width, context.frame_height);
-  const RECT_SIZE tracking_box = to_rect(
-      result.output.tracking_bbox, context.frame_width, context.frame_height);
+  const bool tight_output = context.runtime &&
+      context.runtime->controller().config().road3_vehicle_tight_output;
+  const auto source = nanotrack_adapter::control_rect(
+      result, tight_output, context.frame_width, context.frame_height);
   const nanotrack::BBox raw_box = result.output.selected_observation_bbox
       .value_or(result.observations.empty() ? result.plan.predicted_bbox
                                             : result.observations.front().bbox);
   const RECT_SIZE raw_rect =
       to_rect(raw_box, context.frame_width, context.frame_height);
-  const int real_x = tracking_box.x + tracking_box.width / 2 - context.frame_width / 2;
-  const int real_y = tracking_box.y + tracking_box.height / 2 - context.frame_height / 2;
+  const int real_x = source.x + source.width / 2 - context.frame_width / 2;
+  const int real_y = source.y + source.height / 2 - context.frame_height / 2;
   const bool available = nanotrack_adapter::host_tracking_available(result);
   if (result.output.reacquired) context.control_limiter.reset();
   const auto limited = context.control_limit_enabled
@@ -184,24 +174,24 @@ void set_frame_outputs(AlgorithmContext& context, AI_TRACK_INFO& info,
                                      context.frame_height / 2, result.output.timestamp_ms,
                                      available)
       : ControlErrorLimiter::Output{real_x, real_y, false};
-  RECT_SIZE control_box = tracking_box;
+  RECT_SIZE control_box{source.x, source.y, source.width, source.height};
   if (context.control_limit_enabled) {
-    control_box.x = std::clamp(context.frame_width / 2 + limited.x - tracking_box.width / 2,
-                               0, context.frame_width - tracking_box.width);
-    control_box.y = std::clamp(context.frame_height / 2 + limited.y - tracking_box.height / 2,
-                               0, context.frame_height - tracking_box.height);
+    control_box.x = std::clamp(context.frame_width / 2 + limited.x - source.width / 2,
+                               0, context.frame_width - source.width);
+    control_box.y = std::clamp(context.frame_height / 2 + limited.y - source.height / 2,
+                               0, context.frame_height - source.height);
   }
   info.track_box_result.rect[0] = control_box;
   const RECT_SIZE& emitted_control_rect = info.track_box_result.rect[0];
   std::fprintf(stderr,
       "AI_CONTROL_LIMIT frame=%llu enabled=%d available=%d real_err=(%d,%d) "
-      "output_err=(%d,%d) limited=%d reacquired=%d phase=%s\n",
+      "output_err=(%d,%d) limited=%d reacquired=%d phase=%s rect0_eased=%d\n",
       static_cast<unsigned long long>(result.output.frame_id),
       context.control_limit_enabled ? 1 : 0, available ? 1 : 0, real_x, real_y,
       emitted_control_rect.x + emitted_control_rect.width / 2 - context.frame_width / 2,
       emitted_control_rect.y + emitted_control_rect.height / 2 - context.frame_height / 2,
       limited.limited ? 1 : 0, result.output.reacquired ? 1 : 0,
-      nanotrack::to_string(result.output.tracking_phase));
+      nanotrack::to_string(result.output.tracking_phase), source.eased ? 1 : 0);
   info.track_box_result.rect[1] = display_box;
   info.track_box_result.rect[2] = to_rect(
       result.plan.predicted_bbox, context.frame_width, context.frame_height);
@@ -409,8 +399,12 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
                   kAlgorithmVersion);
     info->ir_model_ver[0] = '\0';
     info->is_bad_vis_model = false;
-    std::fprintf(stderr, "AI_READY core_base=69edd22 adapter=a8-camera-seed-v1 config=%s csv=%s\n",
-                 kDeploymentConfig, kFrameLog);
+    std::fprintf(stderr, "AI_READY core_base=69edd22 adapter=a8-camera-seed-v1 config=%s csv=%s "
+                 "controller=%s manifest=%s road3_staged=%d road3_vehicle_tight_output=%d\n",
+                 kDeploymentConfig, kFrameLog, deployment_config.controller_config_path.c_str(),
+                 deployment_config.detector_manifest_path.c_str(),
+                 detector_profile.tiered_recovery() ? 1 : 0,
+                 controller_config.road3_vehicle_tight_output ? 1 : 0);
     return true;
   } catch (const std::exception& error) {
     g_context.reset();

@@ -132,6 +132,8 @@ struct RuntimeFrameResult {
   bool vehicle_shrink_blended = false;
   bool vehicle_control_eased = false;
   bool vehicle_tracking_eased = false;
+  bool vehicle_tight_output = false;
+  bool vehicle_shrink_fit = false;
   bool recovery_state_restored = false;
   bool recovery_rollback_camera_applied = false;
   bool camera_history_clipped = false;
@@ -185,7 +187,8 @@ struct RuntimeFrameResult {
 // motion updates or permission to control.
 class VehicleScaleTransition {
  public:
-  void apply(RuntimeFrameResult& result, FrameSize size, std::int64_t max_dt_ms);
+  void apply(RuntimeFrameResult& result, FrameSize size, std::int64_t max_dt_ms,
+             bool tight_output = false);
 
  private:
   struct Sample {
@@ -193,6 +196,8 @@ class VehicleScaleTransition {
     std::int64_t ms;
     BBox control, tracking;
     bool growth, shrink;
+    int fit_direction = 0;
+    BBox display;
   };
   std::optional<Sample> previous_;
   std::int64_t growth_until_ = 0, return_until_ = 0;
@@ -254,6 +259,7 @@ class LongTermRuntime {
     std::int64_t ms = 0;
     std::optional<BBox> candidate;
     float dx = 0, dy = 0;
+    float width = 0, height = 0;
   } vehicle_coast_blend_, vehicle_shrink_blend_;
   VehicleScaleTransition vehicle_transition_;
   bool blend_vehicle_coast(RuntimeFrameResult& result, std::optional<BBox> candidate,

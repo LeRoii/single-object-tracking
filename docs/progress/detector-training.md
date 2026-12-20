@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-20T17:21:00+08:00 · Road3 V8.4 车辆贴框与 A8 输出
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `ad48a0cb1f849340a87f74c3b03e2f960e91c0ec`。本节与代码和 [报告](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v84.md)、[418 项清单](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v84.sha256) 同提交，结果 ID 用 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v84.md` 查询。
+
+- 本机工件 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v84c`。`payload/track` 为 `34a3d5c224303c9000768136bcf52534679f6712f16893e8ec304326d78fca13`，原版 640 INT8 为 `37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0`，`payload/v84.conf` 为 `8fc4d65b8da3758bcdf4b749369faa9c8a876458998cda02fa6f3bc3c05ddb52`。报告列出其余身份、CMake、CTest、pytest、编译和复算命令。主机 CTest 34/34，A8 独立重复 5 次，pytest 401/401。ONNX 固定 1/2 帧十车严格门限分别 9/10、10/10，1 帧的 car_001 与旧版均超时。
+- RK3588 离线 15 次 36402 帧，30 份输出哈希已核对。`tests/test_a8_control_replay.py` 用 SDK 标头和实际输出函数复算 36351 个非初始化帧，一致。51 帧选用平滑控制，39 帧改变整数中心。搜索对宿主仍不可用。没有停止业务、操作伺服或对现行业务作部署验收。
+- seq1 连续可用接口步长最大值自然 19.24 → 14.42 px、迟到 21.54 → 17.46 px，但同轨迹只切适配器选框没有降低平均位移。自然 806–834 面积比中位数 1.634 → 0.925，参考为全图检测，该段未获宿主采纳。835 帧内部控制跳变 48.48 px，距上次宿主可用位置 54.20 px。seq2、4、5、6 接受集合与存档相同。seq3 仅记录，seq7 同程序搜索 753 → 779 帧。
+- 十车 A/B 两轮可见匹配 2441 → 2447 / 2481，car_003 第 142–145、216 帧与 car_005 第 169、170 帧恢复匹配。两轮低于 0.45 仍接受均 2 → 0，完全遮挡与出画均未误接受，重现 9/9 在 30 帧内匹配。car_003 的 146–148 框偏差、car_006 回滚与首条可用指令衔接仍待验证。复核入口为 `paired-review.html`、`delay-review.html`、`seq-review.html`、`vehicle-review.html`。
+
+### Handoff
+
+请协调者仅登记本次独立实验。保留默认关闭，不更新公共契约，不建议合并或生产移交。下一步分离首个有效控制与连续帧平滑，核对转向及遮挡后轮廓，并由人工验证实际 SDK、串口和伺服。
+
 ## 2026-12-20T16:07:49+08:00 · Road3 V8.3 车辆尺度切换与检测延迟对照
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `c8244944d64b76f67cd44b4a9645246dad38afa0`。本节与代码、测试、[实验结果与复算命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v83.md)、[工件路径与 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v83.sha256) 同提交，提交号可用 `git log -1 --diff-filter=A --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v83.md` 取得。

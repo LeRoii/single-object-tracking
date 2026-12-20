@@ -3178,11 +3178,11 @@ BBox LongTermController::stabilize_accepted_center(
   return stabilized;
 }
 
-// After an occlusion both the weak detector and the tracker can include
+// After an occlusion both a detector and the tracker can include
 // background behind the moving vehicle. Preserve their measured leading
 // edge only when both agree and growth is limited to the direction of
 // travel. A uniform scale change or stale direction is not such evidence.
-static bool trim_weak_recovery_trail(BBox& box, const BBox& support,
+static bool trim_recovery_trail(BBox& box, const BBox& support,
                                      const SearchPlan& plan) {
   const auto& prior = plan.motion_predicted_bbox;
   const bool vertical = std::fabs(plan.motion_velocity_y) > std::fabs(plan.motion_velocity_x);
@@ -3279,14 +3279,50 @@ void LongTermController::defer_recovery_acceptance(
       output.recovery_detector_center_fused = true;
       output.recovery_supported_center_fused = verified_support_reference;
     }
-    if (config_.road3_vehicle_weak_recovery_refine && weak_vehicle &&
+    // Detector confidence measures class evidence, not edge accuracy. A
+    // strong hit can have the same trailing smear as a weak one. Keep
+    // probation and the strength of the candidate unchanged.
+    const bool strong_vehicle = config_.road3_vehicle_tight_output &&
+        config_.staged_vehicle(target_class_.target_class_id) && candidate &&
+        candidate->has_detector_supported_hit() && candidate->supported_detector_tier == 2;
+    const auto strong_trail = [&]() {
+      if (!strong_vehicle || !selected.observation.decoded_bbox) return false;
+      const auto& raw = *selected.observation.decoded_bbox;
+      const auto& prior = plan.motion_predicted_bbox;
+      const bool vertical = std::abs(plan.motion_velocity_y) > std::abs(plan.motion_velocity_x);
+      const float length = vertical ? prior.height : prior.width;
+      const float breadth = vertical ? prior.width : prior.height;
+      const float cross = vertical ? raw.width : raw.height;
+      return (vertical ? raw.height : raw.width) >= 1.30F * length &&
+          cross >= .90F * breadth && cross <= 1.10F * breadth;
+    };
+    if (config_.road3_vehicle_weak_recovery_refine && (weak_vehicle || strong_trail()) &&
         verified_support_reference && plan.motion_prediction_confident &&
         plan.motion_velocity_age_ms >= 0 &&
         plan.motion_velocity_age_ms <= config_.motion_search_confidence_ms &&
         !plan.camera_motion_applied && !plan.detector_same_class_ambiguous &&
         !selected.observation.edge_clip && !touches_image_boundary(plan.motion_predicted_bbox, frame_size_) &&
         bbox.height == selected.observation.bbox.height &&
-        trim_weak_recovery_trail(bbox, *center_reference, plan)) {
+        trim_recovery_trail(bbox, *center_reference, plan)) {
+      // When fusion pulled the leading edge backwards, recover only the
+      // distance independently supported by the decoder and projected box.
+      if (config_.road3_vehicle_tight_output && selected.observation.decoded_bbox) {
+        const auto& raw = *selected.observation.decoded_bbox;
+        const bool vertical = std::abs(plan.motion_velocity_y) > std::abs(plan.motion_velocity_x);
+        const bool positive = (vertical ? plan.motion_velocity_y : plan.motion_velocity_x) > 0;
+        const float len = vertical ? bbox.height : bbox.width;
+        const auto edge = [vertical, positive](const BBox& b) {
+          const float start = vertical ? b.y : b.x;
+          return positive ? start + (vertical ? b.height : b.width) : -start;
+        };
+        const float advance = std::min(edge(raw), edge(*center_reference)) - edge(bbox);
+        if (advance > 0 && advance <= .10F*len &&
+            std::abs(edge(raw) - edge(*center_reference)) <= .20F*len) {
+          auto adjusted = bbox;
+          (vertical ? adjusted.y : adjusted.x) += positive ? advance : -advance;
+          if (!touches_image_boundary(adjusted, frame_size_)) bbox = adjusted;
+        }
+      }
       output.selected_observation_bbox = selected.observation.bbox;
       output.weak_recovery_trail_trimmed = true;
     }
@@ -4166,6 +4202,10 @@ ControllerOutput LongTermController::finish_frame(
       (!legacy_anchor_observations_ || recovery_probation_) && !loss_start_ms_ &&
       (plan.mode == TrackingMode::kTracking || plan.mode == TrackingMode::kSuspected);
   bool high_score_fragment = false;
+  const int previous_strip = plan.frame_id == last_frame_id_ + 1 &&
+          plan.timestamp_ms - last_timestamp_ms_ <= config_.motion_max_dt_ms
+      ? vehicle_extent_.pending_border_strip : 0;
+  vehicle_extent_.pending_border_strip = 0;
   if (config_.road3_vehicle_high_score_guard && config_.road3_vehicle_occlusion_guard &&
       config_.staged_vehicle(target_class_.target_class_id) && ordinary_recent &&
       recent && response.reference && !recent_probation_ && !recovery_probation_ &&
@@ -4182,21 +4222,35 @@ ControllerOutput LongTermController::finish_frame(
     if (!config_.road3_vehicle_fragment_entry_guard || !config_.road3_vehicle_high_score_guard ||
         !config_.road3_vehicle_occlusion_guard || !config_.staged_vehicle(target_class_.target_class_id) ||
         !ordinary_recent || !recent || !recent->observation.decoded_bbox ||
-        plan.visual_occlusion_search || recent_probation_ || recovery_probation_ ||
-        !motion_freeze_since_ms_ || !motion_frozen_response_reference_ ||
-        plan.timestamp_ms - *motion_freeze_since_ms_ < config_.uncertain_ms)
+        plan.visual_occlusion_search || recent_probation_ || recovery_probation_)
       return false;
     const auto& b = *recent->observation.decoded_bbox;
     const auto& p = plan.motion_predicted_bbox;
     const auto& m = recent->observation.metrics;
-    const bool shared_edge = (b.y <= 1 && p.y <= 1) ||
-        (b.y + b.height >= frame_size_.height - 1 && p.y + p.height >= frame_size_.height - 1);
+    const bool top = b.y <= 1 && p.y <= 1;
+    const bool bottom = b.y + b.height >= frame_size_.height - 1 &&
+                        p.y + p.height >= frame_size_.height - 1;
+    if (!top && !bottom) return false;
+    // A high raw score can keep the motion estimator live on a sliver
+    // of background. Require the same distorted edge on adjacent frames.
+    const bool guard = config_.road3_vehicle_tight_output && config_.road3_vehicle_border_strip_guard;
+    if (guard && top != bottom && m.peak_margin < .10F &&
+        b.height < .60F * p.height && b.width > 1.10F * p.width) {
+      vehicle_extent_.pending_border_strip = top ? -1 : 1;
+      if (previous_strip == vehicle_extent_.pending_border_strip) return true;
+    }
+    if (!motion_freeze_since_ms_ || !motion_frozen_response_reference_ ||
+        plan.timestamp_ms - *motion_freeze_since_ms_ < config_.uncertain_ms)
+      return false;
+    if (guard && m.raw_score < .98F && m.peak_margin < .18F &&
+        b.height < .50F * p.height && b.width >= .80F * p.width)
+      return true;
     // A detector correction can widen the reference before the target
     // disappears. If both the peak and the raw score have also decayed,
     // a flat strip as wide as the prediction is already unreliable.
     const bool fading_strip = config_.road3_vehicle_border_strip_guard &&
         m.raw_score < .99F && b.width >= p.width;
-    return shared_edge && m.peak_margin < .30F * motion_frozen_response_reference_->peak_margin &&
+    return m.peak_margin < .30F * motion_frozen_response_reference_->peak_margin &&
         (b.height < .35F * p.height ||
          (b.height < .60F * p.height && (b.width > 1.10F * p.width || fading_strip)));
   }();

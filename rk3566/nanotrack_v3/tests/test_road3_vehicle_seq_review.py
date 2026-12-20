@@ -1,7 +1,9 @@
 """Three-way Road3 reviews keep the evidence separate from visual reference points."""
 from argparse import Namespace
+from dataclasses import replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -22,15 +24,16 @@ def make_tracks(n):
     return tracks
 
 
-def prepare(tmp_path, monkeypatch, paired):
+def prepare(tmp_path, monkeypatch, paired, *, tight=False):
     base, candidate = tmp_path, tmp_path if paired else tmp_path/"next"
     candidate.mkdir(exist_ok=True)
-    report = base/("seq-paired-v82.json" if paired else "seq-comparison.json")
-    other = candidate/("seq-paired-v83.json" if paired else "seq-comparison.json")
+    old, new = ("v83", "v84") if tight else ("v82", "v83")
+    report = base/(f"seq-paired-{old}.json" if paired else "seq-comparison.json")
+    other = candidate/(f"seq-paired-{new}.json" if paired else "seq-comparison.json")
     reference = base/"proxy.csv"
     reference.write_text("100,100,20,20\n"*review.seq.SEQUENCES[1].frames)
     proxy = review.seq.file_info(reference)
-    for key, path in (("v82", report), ("v83", other)):
+    for key, path in ((old, report), (new, other)):
         sequences = {}
         for n in (1, 7):
             stats = dict(accepted=42, searching=1, takeover=2, search_spans=[],
@@ -39,7 +42,9 @@ def prepare(tmp_path, monkeypatch, paired):
                           runtime="1.6", driver="0.7", stdout=key,
                           events={"larger_crop": [385]} if n == 1 else {})
             if n == 7:
-                replay["reacquired"] = [2741, 2936 if key == "v82" else 3300]
+                replay["reacquired"] = [2741, 2936 if key == old else 3300]
+            if tight and key == new and n == 1:
+                replay["events"].update(shrink_fit=[820], rect0_eased=[835], tight_output=[840])
             entry = dict(video=dict(path=str(base/f"seq{n}.mov")), seed=[10, 10, 20, 20],
                          history=dict(stats, source="commit", csv="csv"))
             entry[key] = replay
@@ -50,10 +55,17 @@ def prepare(tmp_path, monkeypatch, paired):
         path.write_text(json.dumps(dict(sequences=sequences, files=dict(track="exe"))))
     calls = []
     monkeypatch.setattr(review.seq, "run", lambda a: calls.append(a))
-    monkeypatch.setattr(review, "load_tracks", lambda runs, artifacts, n, r: make_tracks(n))
+    def load(runs, artifacts, n, r):
+        tracks = make_tracks(n)
+        if tight:
+            for rows, _ in tracks[1:]:
+                rows[835] = replace(rows[835], rect0=(107, 100, 21, 23), host_available=True,
+                                    display=(101, 103, 28, 27))
+        return tracks
+    monkeypatch.setattr(review, "load_tracks", load)
     monkeypatch.setattr(review, "pictures", lambda path, spec, indices: ((i, "img") for i in indices))
     args = Namespace(run=base, next_run=candidate, extra_run=None, seq=[1, 7] if paired else None,
-                     compare_scale=True, report=report, videos=base, artifacts=base)
+                     compare_scale=not tight, compare_tight=tight, report=report, videos=base, artifacts=base)
     return args, other, calls
 
 
@@ -84,6 +96,53 @@ def test_three_way_review(tmp_path, monkeypatch, paired):
     events = {f["index"] for f in seven["frames"]}
     for peak in (2741, 2936, 3300):
         assert {peak-1, peak, peak+1} <= events
+
+
+@pytest.mark.parametrize("paired", [True, False])
+def test_tight_review_compares_adapter_center(tmp_path, monkeypatch, paired):
+    args, other, calls = prepare(tmp_path, monkeypatch, paired, tight=True)
+    page = review.generate(args).decode()
+    assert [(a.out, a.v83, a.v84) for a in calls] == [(args.report, True, False), (other, False, True)]
+    assert '["历史","V8.3","V8.4"]' in page and "相对 V8.3" in page and "V8.2" not in page
+    assert "同一程序的两次回放" in page if paired else "V8.3 存档与 V8.4 回放" in page
+    assert "@@" not in page and "接口中心" in page
+    data = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
+    assert data["v84"]["report_sha256"] == hashlib.sha256(other.read_bytes()).hexdigest()
+    one, seven = data["videos"]
+    assert one["logs"] == ["v83", "v84"]
+    frames = {f["index"]: f for f in one["frames"]}
+    assert "V8.4 接口框平滑" in frames[835]["labels"]
+    assert frames[835]["runs"][2]["rect0"] == [117, 111]
+    assert frames[835]["runs"][2]["display"] == [101, 103, 28, 27]
+    assert frames[835]["runs"][2]["host_available"]
+    assert "rect0" not in frames[835]["runs"][0]
+    events = {f["index"] for f in seven["frames"]}
+    assert {2936, 3300} <= events
+
+
+@pytest.mark.skipif(not os.getenv("ROAD3_BROWSER_TEST"), reason="requires local browser")
+def test_browser_interface_center_independent_of_control(tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+    args, _, _ = prepare(tmp_path, monkeypatch, True, tight=True)
+    page = review.generate(args).decode()
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        p = browser.new_page(offline=True)
+        p.set_default_timeout(5000)
+        errors = []
+        p.on("pageerror", lambda error: errors.append(str(error)))
+        p.set_content(page)
+        p.evaluate("jump(video.frames.findIndex(f=>f.index===835))")
+        assert p.inner_text("#val28") == "117.0，111.0"
+        assert p.inner_text("#val210") == "可用"
+        p.uncheck("#control")
+        assert p.locator("#focus2 circle.rect0").count() == 2
+        assert p.locator("#focus2 rect.outline").count() == 2
+        p.uncheck("#outline")
+        assert not p.locator("#focus2 rect.outline").count()
+        p.uncheck("#rect0")
+        assert not p.locator("#focus2 circle.rect0").count()
+        assert p.locator("#focus2 path.reference").count() == 2
+        assert not errors
 
 
 def test_delayed_page_is_explicit_and_seq1_only(tmp_path, monkeypatch):

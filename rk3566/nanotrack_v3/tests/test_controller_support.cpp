@@ -352,7 +352,8 @@ int main() {
                             "road3_vehicle_coast_blend=true",
                             "road3_vehicle_border_strip_guard=true",
                             "road3_vehicle_shrink_continuity=true",
-                            "road3_vehicle_scale_transition=true"}) {
+                            "road3_vehicle_scale_transition=true",
+                            "road3_vehicle_tight_output=true"}) {
     write_file(config_path, std::string(entry) + "\n");
     const auto enabled = load_controller_config(config_path);
     expect_true(controller_config_identity(enabled) != controller_config_identity(current_texture_config),

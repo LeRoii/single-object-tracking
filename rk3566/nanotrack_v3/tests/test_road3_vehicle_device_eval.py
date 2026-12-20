@@ -72,6 +72,54 @@ def test_transition_does_not_authorize_control():
         list(vd.transitions({}, frame, True))
 
 
+TIGHT_FLAGS = (" tight_output=0 shrink_fit=0 rect0_eased=0 rect0_x=0 rect0_y=0 rect0_w=10 rect0_h=10"
+               " host_available=1 control_eased=0 tracking_eased=0")
+
+
+@pytest.mark.parametrize("controller", [vd.V83, vd.V84])
+def test_visible_extent_excludes_init_and_nonvisible(synthetic, controller):
+    out, err, identity, targets = synthetic
+    out = (out.replace(vd.ac.CONTROLLER, controller)
+           .replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0"+TIGHT_FLAGS+" "))
+    detail = vd.score(out, err, identity, controller, targets)["diagnostics"]
+    assert detail["counts"]["tight_output"] == 0
+    assert detail["extent"]["visible"]["area_ratio"]["count"] == 2700
+    assert detail["extent"]["tracks"]["car_005"]["accepted"]["occupancy"]["mean"] == 1
+    rows = [None, dict(x=0, y=0, w=20, h=10, accepted="1", observed="1"),
+            dict(x=0, y=1, w=5, h=10, accepted="0", observed="0"), {}, {}]
+    truth = dict(state="visible", truth=[0, 0, 10, 10])
+    refs = [None, truth, truth, dict(state="partial_occlusion"), dict(state="visible", truth=None)]
+    stats = vd.extent_summary(list(vd.extent_metrics(rows, refs)))
+    assert stats["visible"]["area_ratio"]["count"] == 2
+    assert stats["visible"]["coverage"]["mean"] == pytest.approx(.725)
+    assert stats["accepted"]["occupancy"]["mean"] == .5
+    assert stats["accepted"]["area_ratio"]["mean"] == 2
+    assert stats["accepted"]["coverage"]["mean"] == 1
+
+
+def test_v84_tight_fit_does_not_bypass_observation_or_motion_gates():
+    observed = dict(accepted="1", observed="1", reacquired="0", control="1",
+                    phase="TRACKING", source="OBSERVATION")
+    row = dict(tight_output="1", shrink_fit="0", rect0_eased="0", control_eased="0", tracking_eased="0",
+               template_action="NONE", observation_present="1", state_change_reason="NONE")
+    assert list(vd.transitions(row, observed, True, tight=True)) == ["tight_output"]
+    for change in (dict(reacquired="1"), dict(control="0"), dict(phase="SUSPECTED")):
+        with pytest.raises(ValueError, match="accepted observation"):
+            list(vd.transitions(row, dict(observed, **change), True, tight=True))
+    with pytest.raises(ValueError, match="accepted observation"):
+        list(vd.transitions(dict(row, template_action="STAGE_RECENT"), observed, True, tight=True))
+    with pytest.raises(ValueError, match="tight_output"):
+        list(vd.transitions(row, observed, True))
+    with pytest.raises(ValueError, match="accepted observation"):
+        list(vd.transitions(row, dict(observed, accepted="0"), True, tight=True))
+    fitted = dict(row, tight_output="0", shrink_fit="1", shrink_blended="1", observation_present="0",
+                  template_action="NONE", state_change_reason="VEHICLE_PREDICTION_TAKEOVER")
+    motion = dict(accepted="0", observed="0", source="MOTION_SEARCH")
+    assert list(vd.transitions(fitted, motion, True, tight=True)) == ["shrink_fit"]
+    with pytest.raises(ValueError, match="shrink_fit"):
+        list(vd.transitions(dict(fitted, shrink_blended="0"), motion, True, tight=True))
+
+
 def test_v82_keeps_v81_diagnostics_but_binds_new_controller(synthetic):
     out, err, identity, targets = synthetic
     out = out.replace(vd.ac.CONTROLLER, vd.V82)
