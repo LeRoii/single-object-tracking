@@ -3886,6 +3886,66 @@ void test_vehicle_shrink_detector_evidence(const nanotrack::ImageView& image) {
   }
 }
 
+void test_vehicle_trial_discard(const nanotrack::ImageView& image) {
+  using namespace nanotrack;
+  enum class Case { Keep, AbortFailed, Ambiguous, DetectorError };
+  for (auto test : {Case::Keep, Case::AbortFailed, Case::Ambiguous, Case::DetectorError}) {
+    ControllerConfig cfg;
+    cfg.detector_target_mode = DetectorTargetMode::kFullObject;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    cfg.road3_vehicle_weak_template_guard = cfg.road3_vehicle_resume_fit = true;
+    cfg.motion_search_enabled = cfg.recovery_requires_detector_support = true;
+    cfg.suspected_detector_guard_enabled = true;
+    cfg.recent_probation_frames = 3;
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = detector.complete_immediately = true;
+    const BBox box{40,30,20,20};
+    detector.automatic_candidates = {{box,.45F,2}};
+    tracker.emit_recent_safe_roles = true;
+    tracker.reliable_bbox = box;
+    tracker.emit_reliable = false;
+    LongTermRuntime runtime(cfg,tracker,detector,{2,3,{}});
+    runtime.initialize(image,box,0,0);
+    const auto step = [&](int i) { return runtime.process_frame(image,i,i*40); };
+    step(1);
+    step(2);
+    tracker.emit_reliable = true;
+    step(3);
+    auto stage = step(4);
+    expect_true(stage.output.reacquired && stage.output.template_probation_active,
+                "a supported vehicle starts a physical trial slot");
+    tracker.reject_abort = test == Case::AbortFailed;
+    RuntimeFrameResult last;
+    for (int i=5; i<=7; ++i) {
+      const ResponseMetrics scores{.96F,.9F,10.F,12.F,.2F};
+      const auto id = static_cast<std::uint64_t>(i);
+      tracker.observation_override = std::vector<TrackerObservation>{
+          {id,i*40,box,scores,TemplateKind::kRecent,id},
+          {id,i*40,{40,26,20,20},scores,TemplateKind::kStaged,id}};
+      if (i == 6 && test == Case::Ambiguous) {
+        DetectorBatch batch{5,200,{{box,.90F,2},{box,.85F,2}}};
+        batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+        detector.next_batch = batch;
+      }
+      if (i == 6 && test == Case::DetectorError) detector.fail_next_poll = true;
+      last = step(i);
+      if (i == 6)
+        expect_true(last.plan.vehicle_trial_veto ==
+                        (test == Case::Ambiguous || test == Case::DetectorError),
+                    "actual guard ambiguity or detector failure vetoes position retention");
+    }
+    const bool keep = test == Case::Keep;
+    expect_true(last.recovery_state_restored == !keep && last.output.accepted == keep &&
+                last.output.template_action == TemplateAction::kRollbackRecent &&
+                !last.output.template_probation_active && !tracker.pending_template_id &&
+                tracker.last_abort_id == tracker.last_prepare_id && tracker.rollback_calls == 1 &&
+                tracker.recent_commit_calls == 0 && tracker.recent_template_generation == 0,
+                "only successful discard with clean Recent evidence can retain tracking");
+  }
+}
+
 void test_vehicle_scale_transition() {
   using namespace nanotrack;
   const BBox coast{100, 100, 200, 100};
@@ -3906,6 +3966,74 @@ void test_vehicle_scale_transition() {
     return r;
   };
   VehicleScaleTransition transition;
+  // Same observed/predicted/observed ordering as a long takeover. The
+  // previous provisional rectangle can be close to the measured car even
+  // when the actual last host-available command was far away.
+  for (int variant = 0; variant < 7; ++variant) {
+    VehicleResumeFit resume;
+    ControllerConfig cfg;
+    cfg.motion_search_confidence_ms = variant == 1 ? 100 : 2500;
+    const auto publish = [&](RuntimeFrameResult& r) { resume.apply(r, {640,480}, cfg); };
+    auto initial = frame(1, true, coast);
+    publish(initial);
+    for (int id=2; id<=67; ++id) {
+      auto r = frame(id, false, coast);
+      r.output.tracking_bbox.x += 50;
+      if (id == 65) {
+        if (variant == 2) r.output.state_change_reason = "OBSERVATION_LOST";
+        if (variant == 3) r.output.control_valid = false;
+        if (variant == 4) continue;
+      }
+      publish(r);
+      expect_true(!r.vehicle_resume_eased && !r.vehicle_control_eased && !r.output.accepted &&
+                  same_bbox(r.output.control_bbox, coast), "coast must not move or authorize control");
+    }
+    auto first = frame(68, true, {154,100,200,100});
+    if (variant == 5) first.output.reacquired = true;
+    if (variant == 6) first.output.template_transition = TemplateTransitionRequest{};
+    publish(first);
+    expect_true(first.vehicle_resume_eased == (variant == 0) &&
+                first.output.tracking_bbox.x == 154 && first.output.display_bbox.x == 154,
+                "only a continuous takeover may ease a verified return");
+    if (variant != 0) continue;
+    expect_true(first.output.control_bbox.x > 100 && first.output.control_bbox.x <= 123 &&
+                first.vehicle_control_eased, "retain the last available center with bounded lag");
+    float last = first.output.control_bbox.x;
+    for (int id=69; id<=76; ++id) {
+      auto r = frame(id, true, {154,100,200,100});
+      publish(r);
+      expect_true(r.output.control_bbox.x >= last && r.output.control_bbox.x <= last + 10,
+                  "bounded monotone recovery without a release spike");
+      last = r.output.control_bbox.x;
+    }
+    expect_true(last == 154, "resumed center reaches the target");
+  }
+  for (int variant = 0; variant < 6; ++variant) {
+    VehicleResumeFit resume;
+    ControllerConfig cfg;
+    auto initial = frame(1, true, seen);
+    resume.apply(initial,{640,480},cfg);
+    auto r = frame(2, true, seen);
+    r.output.quality = QualityLevel::kReliable;
+    r.output.selected_template = TemplateKind::kRecent;
+    const BBox measured{79,90,149,100};
+    TrackerObservation obs;
+    obs.template_kind = TemplateKind::kRecent;
+    obs.decoded_bbox = measured;
+    obs.appearance_unconfirmed = variant == 1;
+    r.observations.push_back(obs);
+    r.full_object_crop_applied = true;
+    r.full_object_crop_inference = variant == 2 ? BBox{10,10,100,100} : measured;
+    if (variant == 3) r.plan.detector_same_class_ambiguous = true;
+    if (variant == 4) r.detector.error = "failed";
+    if (variant == 5) r.guard_matching_candidates = 2;
+    resume.apply(r,{640,480},cfg);
+    expect_true(r.vehicle_outline_fitted == (variant == 0) &&
+                (variant || (r.output.tracking_bbox.width > seen.width &&
+                    r.output.display_bbox.width > seen.width)) &&
+                std::abs(r.output.control_bbox.x + .5F*r.output.control_bbox.width - 160.F) < .001F,
+                "only confirmed extent may expand a patch without steering the center");
+  }
   const auto apply = [&](RuntimeFrameResult& result) { transition.apply(result, {640, 480}, 200); };
   auto prediction = frame(1, false, coast);
   prediction.output.tracking_bbox = seen;
@@ -5762,6 +5890,7 @@ int main() {
   test_guard_confirmation_waits_one_frame_for_reliable_tracker(image);
   test_vehicle_shrink_detector_evidence(image);
   test_vehicle_scale_transition();
+  test_vehicle_trial_discard(image);
   test_vehicle_scale_inference_crops(image);
   test_suspected_detector_guard(image);
   test_suspected_guard_short_gap_bridge(image);

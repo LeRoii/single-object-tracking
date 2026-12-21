@@ -6,6 +6,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from road3 import vehicle_device_eval as vd
+from road3.benchmark import fields
 from test_road3_tracking_eval import replay
 
 
@@ -36,7 +37,7 @@ def test_vehicle_identity_and_no_trigger(synthetic, controller):
         out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG control_eased=0 tracking_eased=0 ")
     if controller in (vd.V81, vd.V82, vd.V83):
         out = out.replace("VEHICLE_DIAG ", "VEHICLE_DIAG coast_blended=0 ")
-    with pytest.raises(ValueError, match="expected V6 or V7"):
+    with pytest.raises(ValueError, match="expected a registered vehicle profile"):
         vd.score(out, err, identity, vd.ac.CONTROLLER, targets)
     out = out.replace(vd.ac.CONTROLLER, controller)
     report = vd.score(out, err, identity, controller, targets)
@@ -49,8 +50,22 @@ def test_vehicle_identity_and_no_trigger(synthetic, controller):
         vd.ev.parse(out, err, identity, targets)  # V5 parser still requires its original hash.
     with pytest.raises(ValueError, match="wrong replay identity"):
         vd.score(out, err, dict(identity, binary="changed"), controller, targets)
-    with pytest.raises(ValueError, match="expected V6 or V7"):
+    with pytest.raises(ValueError, match="expected a registered vehicle profile"):
         vd.score(out, err, dict(identity, manifest=vd.ev.FLAT), controller, targets)
+
+
+def test_trial_discard_requires_verified_recent(synthetic):
+    row = fields(next(s for s in synthetic[0].splitlines() if s.startswith("VEHICLE_DIAG ")))
+    row.update(template_action="ROLLBACK_RECENT", template_transition_reason="DISCARD_OFFSET_TRIAL",
+               recovery_reason="RECOVERY_RETAINED_RECENT", template_transition_result="APPLIED",
+               template_transaction="1")
+    frame = dict(target=row["target"], accepted="1", observed="1", reacquired="0",
+                 source="OBSERVATION", control="1", phase="TRACKING")
+    vd.verify_diagnostic(row, frame, 1, v85=True)
+    with pytest.raises(ValueError, match="profile"):
+        vd.verify_diagnostic(row, frame, 1)
+    with pytest.raises(ValueError, match="invalid retained"):
+        vd.verify_diagnostic(row, dict(frame, accepted="0"), 1, v85=True)
 
 
 def test_transition_does_not_authorize_control():

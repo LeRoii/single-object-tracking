@@ -1,6 +1,7 @@
 // No board, host camera commands or control I/O. NanoTrack runs in ONNX Runtime.
 // The controller receives detections after a fixed number of video frames.
 #include "controller_config.hpp"
+#include "../road3_sequences.hpp"
 #include "detector_manifest.hpp"
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -86,7 +88,8 @@ class FixedDelay final : public DetectorAdapter {
   std::optional<DetectorBatch> pending_;
 };
 
-void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, bool fixed_car, bool seq1) {
+void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, bool fixed_car,
+            const road3_sequences::Sequence* seq) {
   const std::string model_dir = argv[1];
   auto controller = load_controller_config(argv[2]);
   YoloRknnEngineConfig cfg;
@@ -96,10 +99,14 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   const BBox seed{std::stof(argv[7]), std::stof(argv[8]), std::stof(argv[9]), std::stof(argv[10])};
   const std::string schedule = argv[11];
   const int delay = schedule == "1" ? 1 : schedule == "2" ? 2 : 0;
-  if (seq1 && (seed.x != 590 || seed.y != 440 || seed.width != 78 || seed.height != 86 ||
-               sha256_file(argv[6]) != "1b9c01cf41397ea8ae59c46d7ebb54e6b4449b47e36cc70f349285d7fc242c51"))
-    throw std::invalid_argument("seq1 video or historical seed mismatch");
-  const int expected_frames = seq1 ? 2877 : 271;
+  if (seq) {
+    const auto& expected = road3_sequences::seeds[seq->number - 1];
+    if (seed.x != expected[0] || seed.y != expected[1] || seed.width != expected[2] ||
+        seed.height != expected[3] || sha256_file(argv[6]) != seq->sha)
+      throw std::invalid_argument("sequence video or historical seed mismatch");
+  }
+  const bool seq1 = seq && seq->number == 1;
+  const int expected_frames = seq ? seq->count : 271;
   const auto manifest = detector_manifest::load_manifest(cfg);
   if ((!delay && !(seq1 && schedule == "alternate")) || fs::exists(argv[12]) ||
       fs::path(cfg.model_path).extension() != (simulate ? ".rknn" : ".onnx") ||
@@ -147,9 +154,10 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   int i = 0;
   while (capture.read(frame)) {
     if (i >= expected_frames || frame.type() != CV_8UC3 ||
-        (seq1 && (frame.cols != 1280 || frame.rows != 720)))
+        (seq && (frame.cols != seq->width || frame.rows != seq->height)))
       throw std::runtime_error("unexpected video frame");
-    const auto ts = seq1 ? i * 33333LL / 1000 : clock.next(capture.get(cv::CAP_PROP_POS_MSEC));
+    const auto ts = seq ? std::int64_t(i) * seq->period_us / 1000 :
+                          clock.next(capture.get(cv::CAP_PROP_POS_MSEC));
     const ImageView image{frame.data, frame.cols, frame.rows, frame.step[0], 3};
     detector.begin_frame(i);
     if (i == 0) {
@@ -180,6 +188,20 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       if (!motion.error.empty()) throw std::runtime_error(motion.error);
       // The current runtime computes its own lower-band evidence.
       const auto result = runtime.process_frame(image, i, ts, false, camera);
+      // Preserve float round trips and pass the actual publication flags to
+      // test_a8_adapter --replay-outputs. CSV alone cannot reconstruct these.
+      const auto& o = result.output;
+      if (result.vehicle_resume_eased || result.vehicle_outline_fitted)
+        std::cout << "HOST_FIT frame=" << i << " resume=" << result.vehicle_resume_eased
+                  << " outline=" << result.vehicle_outline_fitted << '\n';
+      std::cout << "HOST_A8 " << i << ' ' << result.target_class.target_class_id.value_or(-1)
+                << ' ' << to_string(o.tracking_phase) << ' ' << to_string(o.control_source)
+                << ' ' << o.accepted << ' ' << o.control_valid << ' ' << o.reacquired << ' '
+                << o.observation_present << ' ' << o.observation_valid << ' '
+                << result.vehicle_control_eased << std::setprecision(9);
+      for (auto b : {o.tracking_bbox, o.control_bbox, o.display_bbox})
+        std::cout << ' ' << b.x << ' ' << b.y << ' ' << b.width << ' ' << b.height;
+      std::cout << '\n';
       if (seq1 && (result.full_object_crop_hits || result.full_object_crop_applied ||
                    result.suspected_detector_crop_applied || result.vehicle_shrink_blended ||
                    result.vehicle_control_eased || result.vehicle_tracking_eased)) {
@@ -220,15 +242,18 @@ int main(int argc, char** argv) {
   try {
     const bool toolkit = argc == 15 && std::string(argv[14]) == "--toolkit";
     const bool keep_seed = argc == 15 && std::string(argv[14]) == "--keep-seed";
-    const bool seq1 = argc == 15 && std::string(argv[14]) == "--seq1";
-    const bool fixed_car = seq1 || (argc == 15 && std::string(argv[14]) == "--fixed-car");
+    const road3_sequences::Sequence* seq = nullptr;
+    if (argc == 15)
+      for (const auto& item : road3_sequences::sequences)
+        if ("--seq" + std::to_string(item.number) == argv[14]) seq = &item;
+    const bool fixed_car = seq || (argc == 15 && std::string(argv[14]) == "--fixed-car");
     if (argc != 13 && !((argc == 14 || toolkit || keep_seed || fixed_car) &&
                         std::string(argv[13]) == "--camera-off"))
       throw std::invalid_argument(
           "expected tracker-dir controller.conf model manifest labels video x y w h "
           "delay(1|2|alternate for seq1) csv "
-          "[--camera-off [--toolkit|--keep-seed|--fixed-car|--seq1]]");
-    replay(argv, argc == 13, toolkit, keep_seed, fixed_car, seq1);
+          "[--camera-off [--toolkit|--keep-seed|--fixed-car|--seq1..--seq7]]");
+    replay(argv, argc == 13, toolkit, keep_seed, fixed_car, seq);
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "host replay failed: " << e.what() << '\n';

@@ -18,7 +18,8 @@ V81 = "f72bbb7af846aa78fa82f247d1aadee5f9ade0a6609af3070408211e3a20e417"
 V82 = "8c69e54528dd0a7c236d61a488a2e41b4569219f7d240a3f61b9eef1961a5928"
 V83 = "8c4312291a8a090077e1e0352399af3223627671564a2efb6b201cef88adc1cb"
 V84 = "8fc4d65b8da3758bcdf4b749369faa9c8a876458998cda02fa6f3bc3c05ddb52"
-PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81", V82: "v82", V83: "v83", V84: "v84"}
+V85 = "4724a084522994685844911498bf924242a4022c27ec9bf46c809d3d7ae9d8c5"
+PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81", V82: "v82", V83: "v83", V84: "v84", V85: "v85"}
 REASONS = ("motion_gate_reason", "state_change_reason", "recovery_reason",
            "template_action", "template_transition_result", "template_transition_reason",
            "selected_template")
@@ -29,6 +30,8 @@ EVENTS = {"VEHICLE_PREDICTION_TAKEOVER": "state_change_reason",
           "VEHICLE_EXTENT_RESPONSE_DROP": "motion_gate_reason",
           "WEAK_RECOVERY_TEMPLATE_OFFSET": "recovery_reason",
           "RECOVERY_PROBATION_REJECTED": "recovery_reason"}
+RESUME_EVENTS = {"TRIMMED_RECOVERY_TEMPLATE_OFFSET": "recovery_reason",
+                 "RECOVERY_RETAINED_RECENT": "recovery_reason"}
 EXTRA_EVENTS = {"VEHICLE_BORDER_FRAGMENT": "motion_gate_reason",
                 "VEHICLE_RECOVERY_EXTENT_CONFLICT": "recovery_reason"}
 
@@ -132,7 +135,7 @@ def extra_events(row, frame, *, v82=False):
         yield "coast_blended"
 
 
-def verify_diagnostic(row, frame, j, *, v82=False):
+def verify_diagnostic(row, frame, j, *, v82=False, v85=False):
     if (row["frame"] != str(j) or row["target"] != frame["target"]
             or row["observation_valid"] != frame["observed"]
             or any(row[k] not in ("0", "1") for k in FLAGS)
@@ -142,6 +145,18 @@ def verify_diagnostic(row, frame, j, *, v82=False):
             or row["template_transition_result"] not in
                 ("NONE", "PENDING", "APPLIED", "PREPARE_FAILED", "TRACKER_REJECTED")):
         raise ValueError("invalid vehicle diagnostic or frame binding")
+    retained = row["recovery_reason"] == "RECOVERY_RETAINED_RECENT"
+    if (not v85 and row["recovery_reason"] in RESUME_EVENTS or
+            retained != (row["template_transition_reason"] == "DISCARD_OFFSET_TRIAL")):
+        raise ValueError("unexpected trial discard or recovery profile")
+    if retained and (
+            row["template_action"] != "ROLLBACK_RECENT" or
+            row["template_transition_result"] != "APPLIED" or
+            frame["control"] != "1" or
+            row["selected_template"] != "RECENT" or frame["reacquired"] != "0" or
+            frame["accepted"] != "1" or frame["source"] != "OBSERVATION" or
+            frame["phase"] != "TRACKING" or frame["observed"] != "1"):
+        raise ValueError("invalid retained Recent after trial discard")
     numeric = list(PREDICTION)
     for pair in (("recent_width", "recent_height"), ("recent_score", "recent_peak_margin")):
         if any(k in row for k in pair):
@@ -190,7 +205,8 @@ def extent_summary(rows):
                 accepted=summarize([box for accepted, box in rows if accepted]))
 
 
-def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False, v83=False, v84=False):
+def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False, v83=False, v84=False, v85=False):
+    reasons = {**EVENTS, **RESUME_EVENTS} if v85 else EVENTS
     rows = keyed(stdout.splitlines(), "VEHICLE_DIAG", "id")
     # Existing V8.3 archives have no tight_output flag. Preserve their exact JSON.
     has_extent = v84 or (v83 and any("tight_output" in row for row in rows.values()))
@@ -205,7 +221,7 @@ def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False, v83=
             row = rows.pop(int(frame["id"]), None)
             if row is None:
                 raise ValueError("missing vehicle diagnostic")
-            verify_diagnostic(row, frame, j, v82=v82)
+            verify_diagnostic(row, frame, j, v82=v82, v85=v85)
             if has_extent and "tight_output" not in row:
                 raise ValueError("missing tight output diagnostic")
             counts.update(transitions(row, frame, v83, tight=v84))
@@ -227,7 +243,7 @@ def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False, v83=
             state = "unlabeled" if ref["state"] == "visible" and ref["truth"] is None else ref["state"]
             if frame["source"] == "OBSERVATION" and frame["accepted"] == "0":
                 unaccepted[state] += 1
-            for reason, key in EVENTS.items():
+            for reason, key in reasons.items():
                 if row[key] == reason:
                     counts[reason] += 1
                     events.append(dict(target=name, frame=j, state=state, reason=reason,
@@ -237,7 +253,7 @@ def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False, v83=
                                        recent={k: float(v) for k, v in row.items() if k.startswith("recent_")}))
     if rows:
         raise ValueError("unexpected vehicle diagnostic")
-    names = (*EVENTS, *EXTRA_EVENTS, "coast_blended") if v81 else EVENTS
+    names = (*reasons, *EXTRA_EVENTS, "coast_blended") if v81 else reasons
     if v82:
         names = (*names, *SCALE_EVENTS)
     if v83:
@@ -261,14 +277,14 @@ def diagnostics(stdout, episodes, targets, report, *, v81=False, v82=False, v83=
 
 def score(stdout, stderr, identity, controller, targets):
     if controller not in PROFILES or identity["manifest"] != ev.STAGED:
-        raise ValueError("expected V6 or V7 or V8 or V8.1 or V8.2 or V8.3 or V8.4 with the original staged detector")
+        raise ValueError("expected a registered vehicle profile with the original staged detector")
     episodes, meta = ev.parse(stdout, stderr, identity, targets, controller_sha256=controller)
     report = ev.evaluate(episodes, targets)
     if report["flag_inconsistencies"]:
         raise ValueError("inconsistent observation or control flags")
-    detail = diagnostics(stdout, episodes, targets, report, v81=controller in (V81, V82, V83, V84),
-                         v82=controller in (V82, V83, V84), v83=controller in (V83, V84),
-                         v84=controller == V84)
+    detail = diagnostics(stdout, episodes, targets, report, v81=controller in (V81, V82, V83, V84, V85),
+                         v82=controller in (V82, V83, V84, V85), v83=controller in (V83, V84, V85),
+                         v84=controller in (V84, V85), v85=controller == V85)
     return dict(**meta, **report, profile=PROFILES[controller], diagnostics=detail)
 
 

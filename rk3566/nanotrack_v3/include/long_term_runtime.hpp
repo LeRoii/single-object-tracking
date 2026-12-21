@@ -134,6 +134,10 @@ struct RuntimeFrameResult {
   bool vehicle_tracking_eased = false;
   bool vehicle_tight_output = false;
   bool vehicle_shrink_fit = false;
+  bool vehicle_resume_eased = false;
+  bool vehicle_outline_fitted = false;
+  std::optional<BBox> vehicle_shrink_outline;
+  std::optional<BBox> vehicle_growth_outline;
   bool recovery_state_restored = false;
   bool recovery_rollback_camera_applied = false;
   bool camera_history_clipped = false;
@@ -203,6 +207,20 @@ class VehicleScaleTransition {
   std::int64_t growth_until_ = 0, return_until_ = 0;
 };
 
+// A8 ignores the intermediate takeover frames. Track its last eligible
+// center separately from the per-frame motion path and the visible extent.
+class VehicleResumeFit {
+ public:
+  void apply(RuntimeFrameResult& result, FrameSize size, const ControllerConfig& config);
+
+ private:
+  std::optional<std::uint64_t> frame_;
+  std::int64_t ms_ = 0, command_ms_ = 0, resume_until_ = 0, shrink_until_ = 0;
+  std::int64_t growth_until_ = 0;
+  bool takeover_ = false;
+  std::optional<BBox> command_, display_, tracking_, published_;
+};
+
 class LongTermRuntime {
  public:
   LongTermRuntime(const ControllerConfig& config,
@@ -262,6 +280,7 @@ class LongTermRuntime {
     float width = 0, height = 0;
   } vehicle_coast_blend_, vehicle_shrink_blend_;
   VehicleScaleTransition vehicle_transition_;
+  VehicleResumeFit vehicle_resume_fit_;
   bool blend_vehicle_coast(RuntimeFrameResult& result, std::optional<BBox> candidate,
                            FrameSize size, VehicleCoastBlend& state);
   bool frame_open_ = false;

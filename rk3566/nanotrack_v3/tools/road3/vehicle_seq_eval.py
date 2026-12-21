@@ -174,11 +174,12 @@ def trajectory(frames, diagnostics, n, profile, pace):
             samples.append(Sample(begin/1000, "INIT", False, "NONE", False, center(b), None))
             continue
         d = diagnostics[j+1]
-        scale = profile in ("v82", "v83", "v84")
-        vd.verify_diagnostic(d, r, j, v82=scale)
-        for event in vd.transitions(d, r, profile in ("v83", "v84"), tight=profile == "v84"):
+        tight = profile in ("v84", "v85")
+        scale = tight or profile in ("v82", "v83")
+        vd.verify_diagnostic(d, r, j, v82=scale, v85=profile == "v85")
+        for event in vd.transitions(d, r, tight or profile == "v83", tight=tight):
             events.setdefault(event, []).append(j)
-        rect0 = vd.interface_rect(d, r, spec.width, spec.height, tight=profile == "v84")
+        rect0 = vd.interface_rect(d, r, spec.width, spec.height, tight=tight)
         if profile == "v81" or scale:
             for event in vd.extra_events(d, r, v82=scale):
                 events.setdefault(event, []).append(j)
@@ -203,7 +204,8 @@ def trajectory(frames, diagnostics, n, profile, pace):
             raise ValueError("failed or repeated template transaction")
         else:
             last_tx = tx
-        for event, field in vd.EVENTS.items():
+        reasons = {**vd.EVENTS, **vd.RESUME_EVENTS} if profile == "v85" else vd.EVENTS
+        for event, field in reasons.items():
             if d[field] == event:
                 events.setdefault(event, []).append(j)
         times.append((end-begin)/1000)
@@ -223,6 +225,8 @@ def controller_hash(profile):
         return vd.V83
     if profile == "v84":
         return vd.V84
+    if profile == "v85":
+        return vd.V85
     return PROFILES[profile]
 
 
@@ -335,9 +339,9 @@ def compare(before, after):
 
 
 def run(a):
-    selected = [key for key in ("v81", "v82", "v83", "v84") if getattr(a, key, False)]
+    selected = [key for key in ("v81", "v82", "v83", "v84", "v85") if getattr(a, key, False)]
     delay = getattr(a, "delay_frame", None)
-    if delay is not None and (a.seq != [1] or selected not in (["v82"], ["v83"], ["v84"]) or
+    if delay is not None and (a.seq != [1] or selected not in (["v82"], ["v83"], ["v84"], ["v85"]) or
                               not 1 <= delay < SEQUENCES[1].frames-2):
         raise ValueError("delay injection requires a single seq1 scale profile")
     if len(selected) > 1:
@@ -424,6 +428,7 @@ def parse_args(argv=None):
     variants.add_argument("--v82", action="store_true", help="Verify the separate V8.2 replay against history")
     variants.add_argument("--v83", action="store_true", help="Verify the separate V8.3 replay against history")
     variants.add_argument("--v84", action="store_true", help="Verify the separate V8.4 replay against history")
+    variants.add_argument("--v85", action="store_true", help="Verify the separate V8.5 replay against history")
     parser.add_argument("--delay-frame", type=int, help="verify one delayed request in an isolated seq1 run")
     return parser.parse_args(argv)
 

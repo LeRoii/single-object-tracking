@@ -43,6 +43,7 @@ struct SearchPlan {
   std::optional<float> detector_candidate_center_ratio;
   std::size_t detector_same_class_candidates = 0;
   bool detector_same_class_ambiguous = false;
+  bool vehicle_trial_veto = false;
   bool detector_candidate_locked = false;
   std::size_t detector_probe_index = 0;
   bool request_detector = false;
@@ -135,6 +136,9 @@ struct TemplateTransitionRequest {
   BBox bbox{};
   bool recovery = false;
   std::uint64_t template_slot_id = 0;
+  // Discard the staged slot, but retain a separately verified Recent track
+  // only after the tracker acknowledges the exact discard transaction.
+  bool retain_recent = false;
 };
 
 const char* to_string(TemplateTransitionResult result);
@@ -439,7 +443,7 @@ class LongTermController {
   void clear_suspicion() noexcept;
   void promote_shadow_prediction() noexcept;
   void restore_prediction_checkpoint() noexcept;
-  void complete_frame(const SearchPlan& plan, ControllerOutput& output);
+  void complete_frame(const SearchPlan& plan, ControllerOutput& output, bool retain_recent = false);
   BBox constrain_tentative_control(const BBox& observation,
                                   std::int64_t timestamp_ms) const;
   float trusted_elapsed_seconds(std::int64_t timestamp_ms) const;
@@ -534,6 +538,7 @@ class LongTermController {
     std::array<BBox, 3> previous{};
     std::size_t count = 0;
     int pending_border_strip = 0;  // -1 top, +1 bottom, 0 no evidence
+    unsigned border_grace_frames = 0;
     bool last_peak_drop = false;
     bool deferred_search = false;
   };
@@ -602,6 +607,7 @@ class LongTermController {
     explicit RecoveryAcceptance(const ControllerConfig& config)
         : motion(config), occlusion_evidence(config) {}
     bool weak_vehicle = false;
+    int trim_direction = 0;
     BBox bbox{};
     BBox display_bbox{};
     MotionEstimator motion;
@@ -693,6 +699,9 @@ class LongTermController {
   bool recovery_probation_ = false;
   bool weak_vehicle_probation_ = false;
   int weak_vehicle_split_frames_ = 0;
+  int trial_trim_direction_ = 0;
+  int trial_consistent_frames_ = 0;
+  int trial_offset_axis_ = 0;
   bool rollback_pending_ = false;
   bool resume_search_after_rollback_ = false;
   std::optional<BBox> rollback_recent_crop_;

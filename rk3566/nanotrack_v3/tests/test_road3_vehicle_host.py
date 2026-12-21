@@ -7,6 +7,43 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from road3 import tracking_int8_host, vehicle_comparison, vehicle_replay, vehicle_size_calibration
+from road3 import vehicle_host_resume as resume
+
+
+def test_a8_resume_does_not_count_suspected_or_search_as_verified():
+    observed = dict(tracking_phase="TRACKING", state_change_reason="NONE", accepted="1",
+                    observation_valid="1", control_valid="1", reacquired="0", control_source="OBSERVATION")
+    coast = dict(observed, tracking_phase="SEARCHING", accepted="0", state_change_reason=resume.seq.TAKEOVER)
+    lost = dict(coast, state_change_reason="SEARCH")
+    suspect = dict(observed, tracking_phase="SUSPECTED", observation_valid="0", accepted="0", control_valid="0")
+    rows = [observed, observed, coast, observed, coast, suspect, observed, lost, observed]
+    active = {1: (0, 0), 3: (3, 4), 5: (3, 14), 6: (3, 15), 8: (3, 32)}
+    report = resume.continuity(rows, {}, active, active)
+    assert report["continuous"]["maximum"] == 1
+    assert report["verified_return"]["maximum"] == 5
+    assert report["unconfirmed_return"]["maximum"] == 10
+    assert len(report["gaps"]) == 3
+
+
+def test_a8_resume_checks_source_and_both_display_edges():
+    values = "3 2 TRACKING OBSERVATION 1 1 0 1 1"
+    row = dict(zip(resume.COLUMNS, values.split()))
+    boxes = (10, 15, 20, 25), (12, 14, 20, 25), (12, 17, 19, 23)
+    for prefix, b in zip(("tracking_", "control_", "display_"), boxes):
+        row.update({prefix+k: str(v) for k, v in zip(("x", "y", "width", "height"), b)})
+    sample = values + " 1 " + " ".join(map(str, sum(boxes, ())))
+    limit = dict(enabled="0", rect0_eased="1")
+    def check(c, d):
+        return resume.verify_frame(row, sample, (3, 1)+c+d+d, limit, 1280, 720)
+    assert check(boxes[1], boxes[2]) == boxes[1]
+    with pytest.raises(ValueError, match="clipped source"):
+        check(boxes[0], boxes[2])
+    with pytest.raises(ValueError, match="clipped source"):
+        check(boxes[1], (12, 17, 20, 23))
+    row["accepted"] = "0"
+    sample = sample.replace("OBSERVATION 1", "OBSERVATION 0")
+    with pytest.raises(ValueError, match="unverified"):
+        check(boxes[1], boxes[2])
 
 
 def test_calibration_keeps_center_and_click():
@@ -42,9 +79,10 @@ def test_profile_ablation_is_explicit():
     assert profile(base, "v81") == profile(base, "v8")+vehicle_replay.V81_OPTIONS
     assert profile(base, "v82") == profile(base, "v81")+b"road3_vehicle_shrink_continuity=true\n"
     assert all(b"road3_vehicle_shrink_continuity" not in profile(base, mode)
-               for mode in vehicle_replay.MODES if mode not in ("v82", "v83", "v84"))
+               for mode in vehicle_replay.MODES if mode not in ("v82", "v83", "v84", "v85"))
     assert profile(base, "v83") == profile(base, "v82")+b"road3_vehicle_scale_transition=true\n"
     assert profile(base, "v84") == profile(base, "v83")+b"road3_vehicle_tight_output=true\n"
+    assert profile(base, "v85") == profile(base, "v84")+b"road3_vehicle_resume_fit=true\n"
     for key, option in vehicle_replay.V8_OPTIONS.items():
         assert profile(base, key) == profile(base, "v7")+option
     with pytest.raises(ValueError):

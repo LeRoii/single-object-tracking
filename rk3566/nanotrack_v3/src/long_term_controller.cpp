@@ -254,6 +254,7 @@ void LongTermController::initialize(const BBox& initial_bbox,
   recovery_probation_ = false;
   weak_vehicle_probation_ = false;
   weak_vehicle_split_frames_ = 0;
+  trial_trim_direction_ = trial_consistent_frames_ = trial_offset_axis_ = 0;
   rollback_pending_ = false;
   resume_search_after_rollback_ = false;
   rollback_recent_crop_.reset();
@@ -1263,7 +1264,7 @@ void LongTermController::restore_prediction_checkpoint() noexcept {
 }
 
 void LongTermController::complete_frame(const SearchPlan& plan,
-                                        ControllerOutput& output) {
+                                        ControllerOutput& output, bool retain_recent) {
   // Advance the uncorrected original trajectory at each completed frame;
   // probation can outlast motion_max_dt_ms. Never train it on trial boxes.
   if (!recovery_rollback_.empty() && plan.timestamp_ms > recovery_rollback_.front().prediction_ms) {
@@ -1313,7 +1314,7 @@ void LongTermController::complete_frame(const SearchPlan& plan,
                                 : recovery_probation_ || resume_search_after_rollback_;
     const auto slot = stage ? id : staged_template_slot_id_.value();
     pending_template_transition_ = TemplateTransitionRequest{
-        id, output.template_action, output.tracking_bbox, recovery, slot};
+        id, output.template_action, output.tracking_bbox, recovery, slot, retain_recent};
     output.template_transition = pending_template_transition_;
     output.template_transition_result = TemplateTransitionResult::kPending;
     switch (output.template_action) {
@@ -1325,7 +1326,8 @@ void LongTermController::complete_frame(const SearchPlan& plan,
             ? "DETECTOR_CORROBORATED_PROBATION" : "PROBATION_PASSED";
         break;
       case TemplateAction::kRollbackRecent:
-        output.template_transition_reason = rollback_pending_ ? "FRAME_INVALIDATED" : "PROBATION_REJECTED";
+        output.template_transition_reason = retain_recent ? "DISCARD_OFFSET_TRIAL" :
+            rollback_pending_ ? "FRAME_INVALIDATED" : "PROBATION_REJECTED";
         break;
       case TemplateAction::kNone: break;
     }
@@ -1396,6 +1398,7 @@ void LongTermController::reset_template_probation() noexcept {
   recovery_probation_ = false;
   weak_vehicle_probation_ = false;
   weak_vehicle_split_frames_ = 0;
+  trial_trim_direction_ = trial_consistent_frames_ = trial_offset_axis_ = 0;
   rollback_pending_ = false;
   probation_reliable_frames_ = 0;
   recovery_probation_detector_hits_ = 0;
@@ -1431,7 +1434,7 @@ bool LongTermController::resolve_template_transition(
     stable_frames_ = 0;
   } else {
     reset_template_probation();
-    if (request.action == TemplateAction::kCommitRecent && applied) {
+    if ((request.action == TemplateAction::kCommitRecent || request.retain_recent) && applied) {
       recovery_rollback_.clear();
       last_recent_update_ms_ = last_timestamp_ms_;
     } else if (request.recovery) {
@@ -1455,6 +1458,7 @@ bool LongTermController::publish_template_transition(
   }
   const auto& request = *output.template_transition;
   if (request.action != pending_template_transition_->action ||
+      request.retain_recent != pending_template_transition_->retain_recent ||
       request.template_slot_id != pending_template_transition_->template_slot_id ||
       request.recovery != pending_template_transition_->recovery) return false;
   const bool applied = result == TemplateTransitionResult::kApplied;
@@ -1504,6 +1508,10 @@ bool LongTermController::publish_template_transition(
       last_output_phase_ = output.tracking_phase;
     }
   } else if (request.recovery) {
+    if (request.retain_recent && applied) {
+      output.recovery_reason = "RECOVERY_RETAINED_RECENT";
+      return true;
+    }
     if (request.action != TemplateAction::kCommitRecent || !applied) {
       // Standalone controller users also receive restored search semantics.
       // Runtime additionally republishes with its current camera registration.
@@ -2422,6 +2430,7 @@ void LongTermController::cancel_probation() noexcept {
   recovery_probation_ = false;
   weak_vehicle_probation_ = false;
   weak_vehicle_split_frames_ = 0;
+  trial_trim_direction_ = trial_consistent_frames_ = trial_offset_axis_ = 0;
   probation_reliable_frames_ = 0;
   stable_frames_ = 0;
 }
@@ -3325,6 +3334,11 @@ void LongTermController::defer_recovery_acceptance(
       }
       output.selected_observation_bbox = selected.observation.bbox;
       output.weak_recovery_trail_trimmed = true;
+      if (config_.road3_vehicle_resume_fit && config_.road3_vehicle_weak_template_guard) {
+        const bool vertical = std::abs(plan.motion_velocity_y) > std::abs(plan.motion_velocity_x);
+        const float speed = vertical ? plan.motion_velocity_y : plan.motion_velocity_x;
+        recovery->trim_direction = (vertical ? 2 : 1) * (speed > 0.F ? 1 : -1);
+      }
     }
   }
   recovery->bbox = bbox;
@@ -3355,6 +3369,8 @@ void LongTermController::apply_recovery_acceptance() noexcept {
   auto& recovery = *pending_recovery_acceptance_;
   weak_vehicle_probation_ = recovery.weak_vehicle;
   weak_vehicle_split_frames_ = 0;
+  trial_trim_direction_ = recovery.trim_direction;
+  trial_consistent_frames_ = trial_offset_axis_ = 0;
   static_assert(std::is_nothrow_move_assignable_v<MotionEstimator>);
   static_assert(std::is_nothrow_move_assignable_v<OcclusionEvidenceTracker>);
   static_assert(std::is_nothrow_move_assignable_v<DimensionScaleState>);
@@ -4202,10 +4218,12 @@ ControllerOutput LongTermController::finish_frame(
       (!legacy_anchor_observations_ || recovery_probation_) && !loss_start_ms_ &&
       (plan.mode == TrackingMode::kTracking || plan.mode == TrackingMode::kSuspected);
   bool high_score_fragment = false;
-  const int previous_strip = plan.frame_id == last_frame_id_ + 1 &&
-          plan.timestamp_ms - last_timestamp_ms_ <= config_.motion_max_dt_ms
-      ? vehicle_extent_.pending_border_strip : 0;
+  const bool adjacent = plan.frame_id == last_frame_id_ + 1 &&
+      plan.timestamp_ms - last_timestamp_ms_ <= config_.motion_max_dt_ms;
+  const int previous_strip = adjacent ? vehicle_extent_.pending_border_strip : 0;
+  const auto previous_grace = adjacent ? vehicle_extent_.border_grace_frames : 0U;
   vehicle_extent_.pending_border_strip = 0;
+  vehicle_extent_.border_grace_frames = 0;
   if (config_.road3_vehicle_high_score_guard && config_.road3_vehicle_occlusion_guard &&
       config_.staged_vehicle(target_class_.target_class_id) && ordinary_recent &&
       recent && response.reference && !recent_probation_ && !recovery_probation_ &&
@@ -4250,9 +4268,28 @@ ControllerOutput LongTermController::finish_frame(
     // a flat strip as wide as the prediction is already unreliable.
     const bool fading_strip = config_.road3_vehicle_border_strip_guard &&
         m.raw_score < .99F && b.width >= p.width;
-    return m.peak_margin < .30F * motion_frozen_response_reference_->peak_margin &&
+    const bool relative_drop = m.peak_margin < .30F * motion_frozen_response_reference_->peak_margin &&
         (b.height < .35F * p.height ||
          (b.height < .60F * p.height && (b.width > 1.10F * p.width || fading_strip)));
+    // A tall frozen prediction can exaggerate the loss of height as a
+    // vehicle leaves the image. Defer only this relative-margin veto for
+    // up to two aligned observations. The hard strip guards above win.
+    const auto& clip = recent->observation.edge_clip;
+    if (relative_drop && guard && config_.road3_vehicle_resume_fit && adjacent &&
+        clip && clip->prior_truncated && clip->support != TrackerObservation::EdgeClip::Support::kWeak &&
+        previous_grace < 2 && top != bottom && last_output_phase_ == TrackingPhase::kTracking &&
+        plan.tracking_phase == TrackingPhase::kTracking && !plan.detector_same_class_ambiguous &&
+        !recent->observation.appearance_unconfirmed && recent->quality == QualityLevel::kReliable &&
+        m.raw_score >= .99F && m.peak_margin >= std::max(.08F, config_.reliable_peak_margin) &&
+        b.height >= .50F * p.height && b.width <= 1.20F * p.width &&
+        (top ? clip->prior_visible.y <= 1 :
+               clip->prior_visible.y + clip->prior_visible.height >= frame_size_.height - 1) &&
+        bbox_iou(clip->prior_visible, b) >= .75F &&
+        std::abs(b.x-clip->prior_visible.x + .5F*(b.width-clip->prior_visible.width)) <= .10F*p.width) {
+      vehicle_extent_.border_grace_frames = previous_grace + 1;
+      return false;
+    }
+    return relative_drop;
   }();
   const auto shrink_reanchor_bbox = plan.detector_pair_shrink_reanchor_bbox
       ? plan.detector_pair_shrink_reanchor_bbox
@@ -4323,6 +4360,8 @@ ControllerOutput LongTermController::finish_frame(
   bool response_continuity_reanchor = false;
   bool detector_paired_safe_reanchor = false;
   bool weak_vehicle_split = false;
+  int split_axis = 0;
+  bool retain_recent = false;
   if (ordinary_recent) {
     selected = recent;
     const auto& other = staged ? staged : safe;
@@ -4402,16 +4441,29 @@ ControllerOutput LongTermController::finish_frame(
         // wrong part of an oversized vehicle box. Even a large IoU may hide
         // an offset on one axis. Use the committed head only if BOTH heads
         // still pass the original agreement and geometry checks.
-        if (weak_vehicle_probation_ && probation_geometry_allows_acceptance &&
+        if ((weak_vehicle_probation_ || trial_trim_direction_) && probation_geometry_allows_acceptance &&
             recent && !recent->observation.appearance_unconfirmed &&
             !recent->observation.edge_clip && !staged->observation.edge_clip) {
           const auto& a = recent->observation.bbox;
           const auto& b = staged->observation.bbox;
-          const auto split = [](float x, float w, float u, float v) {
-            return std::fabs((x - u) + .5F * (w - v)) > .15F * std::min(w, v);
-          };
-          weak_vehicle_split = split(a.x, a.width, b.x, b.width) ||
-                               split(a.y, a.height, b.y, b.height);
+          const float dx = (a.x - b.x + .5F * (a.width - b.width)) / std::min(a.width, b.width);
+          const float dy = (a.y - b.y + .5F * (a.height - b.height)) / std::min(a.height, b.height);
+          const bool vertical = std::abs(dy) > std::abs(dx);
+          const float offset = vertical ? dy : dx;
+          split_axis = (vertical ? 2 : 1) * (offset > 0.F ? 1 : -1);
+          // After a measured trailing smear, compare leading and trailing
+          // edges separately. The center alone can hide lengthening behind
+          // the car. Do not extend this exception to ordinary strong hits.
+          const float length = vertical ? a.height : a.width;
+          const float excess = ((vertical ? b.height : b.width) - length) / length;
+          const bool trailing = split_axis == trial_trim_direction_ && excess >= 0.F &&
+              excess <= .30F && std::abs(offset) >= .075F &&
+              std::abs(offset) + .5F * excess >= .12F &&
+              std::abs(vertical ? dx : dy) < .10F;
+          const bool displaced =
+              std::abs(a.x - b.x + .5F*(a.width - b.width)) > .15F * std::min(a.width,b.width) ||
+              std::abs(a.y - b.y + .5F*(a.height - b.height)) > .15F * std::min(a.height,b.height);
+          weak_vehicle_split = (weak_vehicle_probation_ && displaced) || trailing;
           if (weak_vehicle_split) {
             selected = recent;
             // Neither a prior good trial frame nor earlier detector support
@@ -4422,8 +4474,10 @@ ControllerOutput LongTermController::finish_frame(
           }
         }
         disposition = assess_recent(plan, *selected, response, output);
-        if (!weak_vehicle_split || disposition != RecentDisposition::kDirect)
+        if (!weak_vehicle_split || disposition != RecentDisposition::kDirect) {
           weak_vehicle_split_frames_ = 0;
+          trial_consistent_frames_ = trial_offset_axis_ = 0;
+        }
       }
     } else if (recent && (probation_geometry_allows_acceptance ||
                           ordinary_trial_quality_failure ||
@@ -5425,9 +5479,33 @@ ControllerOutput LongTermController::finish_frame(
     }
     output.recovery_probation_detector_hits = recovery_probation_detector_hits_;
     if (weak_vehicle_split && accepted) {
-      output.recovery_reason = "WEAK_RECOVERY_TEMPLATE_OFFSET";
-      if (++weak_vehicle_split_frames_ >= config_.recent_probation_frames)
+      output.recovery_reason = weak_vehicle_probation_ ? "WEAK_RECOVERY_TEMPLATE_OFFSET" :
+                                                         "TRIMMED_RECOVERY_TEMPLATE_OFFSET";
+      const float overlap = bbox_iou(recent->observation.bbox, plan.motion_predicted_bbox);
+      const bool corroborated = config_.road3_vehicle_resume_fit && !clipped_learning_sample &&
+          !plan.vehicle_trial_veto && !touches_image_boundary(plan.motion_predicted_bbox, frame_size_) &&
+          !touches_image_boundary(staged->observation.bbox, frame_size_) &&
+          !touches_image_boundary(staged->observation.decoded_bbox.value_or(staged->observation.bbox),
+                                  frame_size_) &&
+          !force_confirmation && !plan.detector_same_class_ambiguous && !plan.camera_motion_applied &&
+          !plan.visual_occlusion_search && !output.recovery_probation_geometry_conflict &&
+          !staged->observation.appearance_unconfirmed && !motion_freeze_since_ms_ &&
+          output.motion_update_valid && output.selected_template == TemplateKind::kRecent &&
+          acceptance_path == AcceptedObservationPath::kDirect &&
+          plan.frame_id == last_frame_id_ + 1 &&
+          plan.timestamp_ms - last_timestamp_ms_ <= config_.motion_max_dt_ms &&
+          overlap >= .60F && output.template_iou >= .45F &&
+          recent->observation.metrics.peak_margin >= std::max(.08F, config_.reliable_peak_margin);
+      if (!corroborated || split_axis != trial_offset_axis_) trial_consistent_frames_ = 0;
+      if (corroborated) ++trial_consistent_frames_;
+      trial_offset_axis_ = split_axis;
+      if (++weak_vehicle_split_frames_ >= config_.recent_probation_frames) {
         output.template_action = TemplateAction::kRollbackRecent;
+        // Keep the existing committed head only after an uninterrupted
+        // window of reliable, converged observations. Never promote Staged.
+        retain_recent = trial_consistent_frames_ >= std::max(3, config_.recent_probation_frames) &&
+                        overlap >= .80F;
+      }
     } else if (accepted && probation_templates_agree &&
         output.quality == QualityLevel::kReliable && !output.reacquired &&
         !force_confirmation) {
@@ -5470,7 +5548,7 @@ ControllerOutput LongTermController::finish_frame(
   }
   output.detector_candidates_queued = uses_unified_recovery()
       ? recovery_candidates_.detector_count() : detector_candidates_.size();
-  complete_frame(plan, output);
+  complete_frame(plan, output, retain_recent);
   return output;
 } catch (...) {
   // Keep the frame open until it has a complete result so malformed probe

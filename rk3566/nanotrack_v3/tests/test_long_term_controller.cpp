@@ -2135,12 +2135,16 @@ void test_road3_weak_recovery_refinement() {
 void test_road3_weak_recovery_trial_offset() {
   using namespace nanotrack;
   const BBox target{100, 100, 40, 40};
-  const auto run = [&](bool guard, int id, float confidence, int offset_frames) {
+  enum class Trial { Legacy, Converged, Reversed, Ambiguous, FailedAbort, WeakMargin, Unsettled, Clipped };
+  const auto run = [&](bool guard, int id, float confidence, int offset_frames,
+                       Trial trial_type = Trial::Legacy) {
     ControllerConfig config;
     config.detector_target_mode = DetectorTargetMode::kFullObject;
     config.detector_profile.vocabulary = config.detector_vocabulary = DetectorVocabulary::kRoad3;
     config.detector_profile.staged = true;
     config.road3_vehicle_weak_template_guard = guard;
+    config.road3_vehicle_resume_fit = trial_type != Trial::Legacy;
+    if (trial_type == Trial::WeakMargin) config.reliable_peak_margin = .04F;
     config.motion_search_enabled = true;
     config.recovery_requires_detector_support = true;
     config.recent_probation_frames = 3;
@@ -2171,17 +2175,42 @@ void test_road3_weak_recovery_trial_offset() {
       plan = controller.begin_frame(5 + i, (5 + i) * 40, false);
       BBox staged = target;
       staged.y -= i < offset_frames ? 7.F : 0.F;
+      if (trial_type == Trial::Reversed && i == 1) staged.y = target.y + 7.F;
+      if (trial_type == Trial::Ambiguous && i == 1) plan.detector_same_class_ambiguous = true;
+      if (trial_type == Trial::Unsettled && i == 2) plan.motion_predicted_bbox.y += 6.F;
       auto trial = reliable_observation(plan, TemplateKind::kStaged, staged, i + 5);
       trial.metrics.raw_score = .9999F;
-      const auto out = controller.finish_frame(plan, {
-          reliable_observation(plan, TemplateKind::kRecent, target, i + 5), trial}, std::nullopt);
+      auto recent = reliable_observation(plan, TemplateKind::kRecent, target, i + 5);
+      if (trial_type == Trial::WeakMargin && i == 1) recent.metrics.peak_margin = .075F;
+      if (trial_type == Trial::Clipped && i == 1) trial.decoded_bbox = BBox{0,93,40,40};
+      auto out = controller.LongTermController::finish_frame(plan, {recent, trial}, std::nullopt);
+      if (out.template_transition) {
+        const bool failed = trial_type == Trial::FailedAbort;
+        if (failed) {
+          auto forged = out;
+          forged.template_transition->retain_recent = false;
+          expect_true(out.template_transition->retain_recent &&
+              !controller.publish_template_transition(forged, TemplateTransitionResult::kApplied),
+              "a mismatched discard acknowledgement cannot retain a track");
+        }
+        expect_true(controller.publish_template_transition(out, failed ?
+            TemplateTransitionResult::kTrackerRejected : TemplateTransitionResult::kApplied),
+            "acknowledge the exact staged slot once");
+      }
       if (guarded && i < offset_frames) {
         expect_true(out.selected_template == TemplateKind::kRecent &&
                         out.template_action != TemplateAction::kCommitRecent &&
                         controller.probation_reliable_frames_ == 0 &&
                         controller.recovery_probation_detector_hits_ == 0,
                     "strong but displaced trial cannot teach committed Recent");
-        if (i == 2) {
+        if (i == 2 && trial_type == Trial::Converged) {
+          expect_true(out.template_action == TemplateAction::kRollbackRecent &&
+              out.template_transition->retain_recent && out.accepted && !out.reacquired &&
+              out.observation_valid && out.control_source == ControlSource::kObservation &&
+              std::string(out.recovery_reason) == "RECOVERY_RETAINED_RECENT" &&
+              controller.recovery_rollback_.empty() && !controller.resume_search_after_rollback_,
+              "discard only the displaced trial after three converged Recent observations");
+        } else if (i == 2) {
           expect_true(out.template_action == TemplateAction::kRollbackRecent &&
                           !out.accepted && out.tracking_phase == TrackingPhase::kSearching &&
                           out.control_source != ControlSource::kObservation,
@@ -2203,6 +2232,9 @@ void test_road3_weak_recovery_trial_offset() {
                 "commit and rollback retire weak slot metadata");
   };
   run(true, 2, .45F, 3);
+  for (auto trial : {Trial::Converged, Trial::Reversed, Trial::Ambiguous, Trial::FailedAbort,
+                     Trial::WeakMargin, Trial::Unsettled, Trial::Clipped})
+    run(true, 2, .45F, 3, trial);
   run(true, 2, .45F, 1);
   run(true, 2, .60F, 3);
   run(false, 2, .45F, 3);
@@ -6832,6 +6864,7 @@ void test_road3_vehicle_fragment_history() {
     config.road3_vehicle_fragment_entry_guard = true;
     config.road3_vehicle_border_strip_guard = test != 2;
     config.road3_vehicle_tight_output = test >= 10 && test != 12;
+    config.road3_vehicle_resume_fit = test >= 13;
     ResolvedControllerFixture c(config);
     // At the edge the public box is clipped, but the frozen predictor
     // retains the pre-occlusion height.
@@ -6869,6 +6902,28 @@ void test_road3_vehicle_fragment_history() {
                     "an unconfirmed strip retains the original tentative response path");
       }
       return;
+    }
+    if (test >= 13) {
+      c.motion_freeze_since_ms_ = ts - config.uncertain_ms;
+      c.motion_frozen_response_reference_ = ResponseReference{10, 20, .50F};
+      for (int j = 0; j < 3; ++j) {
+        auto p = j ? c.begin_frame(id+j, ts+j*40, false) : plan;
+        p.motion_predicted_bbox = {100, 430, 60, 50};
+        auto sample = reliable_observation(p, TemplateKind::kRecent, seed, p.frame_id);
+        sample.metrics = clean;
+        sample.metrics.peak_margin = test == 14 ? .06F : .11F;
+        sample.decoded_bbox = BBox{test == 15 ? 110.F : 96.F, 453, 68, 27};
+        if (test != 16)
+          sample.edge_clip = TrackerObservation::EdgeClip{BBox{sample.decoded_bbox->x,453,68,44}, seed, true};
+        const auto out = c.finish_frame(p, {sample}, std::nullopt);
+        if (test != 13 || j == 2) {
+          expect_true(!out.accepted && std::string(out.motion_gate_reason) == "VEHICLE_BORDER_FRAGMENT",
+                      "weak, shifted or persistent edge evidence still enters search");
+          return;
+        }
+        expect_true(out.accepted && !out.template_transition && !out.motion_update_valid,
+                    "short aligned edge clipping preserves the observation without learning");
+      }
     }
     if (test >= 10) {
       const auto strip = [&](SearchPlan p) {
@@ -6909,7 +6964,7 @@ void test_road3_vehicle_fragment_history() {
                                : out.tracking_phase == TrackingPhase::kSearching),
                 "defer a tentative local probe at most once with fresh motion " + std::to_string(test));
   };
-  for (int test = 0; test < 13; ++test) boundary(test);
+  for (int test = 0; test < 17; ++test) boundary(test);
   enum class Case { kFragment, kTentative, kOff, kStable, kWider, kOnePeak,
                     kLowerApce, kFrameGap, kTimeGap, kMissing, kEdge,
                     kTrial, kGeometrySearch, kVisualSearch };

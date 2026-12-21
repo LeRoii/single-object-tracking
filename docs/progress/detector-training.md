@@ -1,5 +1,14 @@
 # Detector 训练任务进度
 
+## 2026-12-21T20:39:55+08:00 · Road3 V8.5 车辆控制恢复与轮廓主机对照
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `5522ccc3b03a19e981e70d7917c15284a44905dd`。与实现、测试、[复现实验报告](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v85.md) 和 [418 项 SHA-256 清单](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v85.sha256) 同提交，用 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v85.md` 取结果 ID。
+
+- 工件 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v85d`。主机 `host/road3_host_replay` 为 `2ce290684dd87aaaa8f2d60d7b8963e4ab2c865250b9a40fa17e11c57ed7b795`，`v85.conf` 为 `4724a084522994685844911498bf924242a4022c27ec9bf46c809d3d7ae9d8c5`。模型与阈值不变。报告附 CMake、CTest、pytest、`road3.vehicle_replay`、`road3.vehicle_comparison`、`road3.vehicle_host_resume`、A8 和归档复算命令。`reproduce.sh` 汇总完整步骤，`review.html` 为离线可视化。
+- CTest 34/34，适配器额外 5 次，pytest 404/404。主对照 49482 帧，核验非初始化 A8 输出 49424 次。seq1 晚 1、2、交替 1/2 帧的已确认恢复最大步长分别为 30.61 → 9.22、21.93 → 10.20、18.44 → 10.20 px。432 帧未确认接口返回仍跳 38.42 px。历史 66 帧接管仅控制阶段复算 54.20 → 24.21 px。835–839 跟踪框与 1440–1451 车头覆盖改善，参考为同源检测。晚 1 帧时 835–839 控制框中心距参考均值反而从 8.05 增到 19.73 px。seq2–7 非耗时逐帧 CSV 字段相同。
+- `occ_video_1` 十车晚 1/2 帧匹配 2435 → 2440、2437 → 2437，旧版已匹配帧无丢失，全遮挡及出画均无接受，内部预测仍有效。严格结果 9/10、10/10，两版晚 1 帧 `car_001` 都超时。`car_003` 145–149 保留，216 仍未接受。`car_006` 标准配置和历史节拍注入均未复现回滚。独立旧配置压力实验中 220–222 保留跟踪，253 帧有局部回退。
+- Handoff 仅请协调对话记录默认关闭的实验候选，不更新公共契约。未连硬件，也未做生产交叉编译。下一步在具备原生环境的 RK3588 上做 Debug 对照，重点复测未确认接口、转向前沿与实际试用模板分离。吊舱部署、串口及伺服验收仍待人工。
+
 ## 2026-12-20T17:21:00+08:00 · Road3 V8.4 车辆贴框与 A8 输出
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `ad48a0cb1f849340a87f74c3b03e2f960e91c0ec`。本节与代码和 [报告](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v84.md)、[418 项清单](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v84.sha256) 同提交，结果 ID 用 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v84.md` 查询。
