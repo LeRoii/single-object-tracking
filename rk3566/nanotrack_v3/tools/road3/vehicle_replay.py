@@ -11,7 +11,7 @@ from .io_utils import digest, dump
 MANIFEST = "b5aafb057237db6a1cb622882f4af0e2b2e5dffc6bf1bba634051b414a0cbd16"
 MODES = ("base", "two", "scale", "size", "guard", "guard-symmetric", "candidate",
          "output-only", "output", "motion", "fragment", "weak-template", "v7",
-         "continuity", "refine", "entry", "v8", "v81", "v82", "v83", "v84", "v85")
+         "continuity", "refine", "entry", "v8", "v81", "v82", "v83", "v84", "v85", "v86")
 V82_OPTIONS = b"road3_vehicle_shrink_continuity=true\n"
 V81_OPTIONS = (b"road3_vehicle_recovery_extent_guard=true\n"
                b"road3_vehicle_coast_blend=true\n"
@@ -28,6 +28,8 @@ V8_OPTIONS = {"continuity": b"road3_vehicle_coast_continuity=true\n",
 def profile(base, mode):
     if mode not in MODES or not base.endswith(b"\n"):
         raise ValueError("unknown vehicle experiment or incomplete controller")
+    if mode == "v86":
+        return profile(base, "v85") + b"road3_vehicle_follow=true\n"
     if mode == "v85":
         return profile(base, "v84") + b"road3_vehicle_resume_fit=true\n"
     if mode == "v84":

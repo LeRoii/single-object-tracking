@@ -2515,9 +2515,10 @@ void test_vehicle_prediction_takeover() {
   using namespace nanotrack;
   std::vector<std::uint8_t> pixels(200 * 120 * 3, 200);
   const ImageView image{pixels.data(), 200, 120, 200 * 3, 3};
-  enum class Case { Normal, Disabled, Unverified, Gap, Rider, Edge, Expired };
+  enum class Case { Normal, Disabled, Unverified, Gap, Rider, Edge, Expired,
+                    Wait, Legacy };
   for (auto test : {Case::Normal, Case::Disabled, Case::Unverified, Case::Gap,
-                    Case::Rider, Case::Edge, Case::Expired}) {
+                    Case::Rider, Case::Edge, Case::Expired, Case::Wait, Case::Legacy}) {
     ControllerConfig cfg;
     cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
     cfg.detector_profile.staged = true;
@@ -2529,6 +2530,14 @@ void test_vehicle_prediction_takeover() {
     cfg.recognized_suspect_min_failed_metrics = 1;
     cfg.suspicion_enter_ms = 1;
     if (test == Case::Expired) cfg.motion_search_confidence_ms = 30;
+    const bool expire_after_coast = test == Case::Wait || test == Case::Legacy;
+    if (expire_after_coast) {
+      cfg.road3_vehicle_shrink_continuity = true;
+      cfg.road3_vehicle_follow = test == Case::Wait;
+      cfg.motion_search_confidence_ms = 40;
+      cfg.suspicion_clear_ms = 40;
+      cfg.uncertain_ms = 500;
+    }
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
     FakeDetector detector;
@@ -2550,10 +2559,10 @@ void test_vehicle_prediction_takeover() {
     const auto frame = runtime.process_frame(image, id, id * 40);
     const auto& out = frame.output;
     const bool takeover = std::string(out.state_change_reason) == "VEHICLE_PREDICTION_TAKEOVER";
-    expect_true(takeover == (test == Case::Normal),
+    expect_true(takeover == (test == Case::Normal || expire_after_coast),
                 "vehicle coast requires fresh, continuous trusted motion and interior vehicle, case " +
                 std::to_string(static_cast<int>(test)));
-    if (test != Case::Normal) continue;
+    if (test != Case::Normal && !expire_after_coast) continue;
     expect_true(!out.accepted && !out.observation_present && !out.observation_valid &&
                     !out.trusted_for_state_update && !out.motion_update_valid &&
                     out.control_valid && out.motion_control_authorized &&
@@ -2566,6 +2575,29 @@ void test_vehicle_prediction_takeover() {
     const auto next = runtime.process_frame(image, id + 1, (id + 1) * 40);
     expect_true(next.plan.tracking_phase == TrackingPhase::kSuspected,
                 "published motion does not advance internal recovery or clear verification");
+    if (!expire_after_coast) continue;
+    const auto third = runtime.process_frame(image, id + 2, (id + 2) * 40);
+    for (const auto* pending : {&next, &third}) {
+      const auto& o = pending->output;
+      const bool wait = test == Case::Wait;
+      expect_true(pending->plan.tracking_phase == TrackingPhase::kSuspected &&
+                  o.tracking_phase == (wait ? TrackingPhase::kSearching : TrackingPhase::kSuspected) &&
+                  (std::string(o.state_change_reason) == "VEHICLE_AWAITING_OBSERVATION") == wait &&
+                  o.observation_present == !wait && (!wait || !o.selected_observation_bbox) &&
+                  !o.accepted && !o.observation_valid && !o.control_valid &&
+                  !o.motion_control_authorized && o.control_source == ControlSource::kNone,
+                  "expired prediction cannot reopen the public phase before confirmation");
+    }
+    tracker.on_infer = {};
+    tracker.observation_override.reset();
+    const auto clean = runtime.process_frame(image, id + 3, (id + 3) * 40);
+    const auto clear = runtime.process_frame(image, id + 4, (id + 4) * 40);
+    expect_true(!clean.output.accepted && !clean.output.control_valid &&
+                clear.output.tracking_phase == TrackingPhase::kTracking &&
+                clear.output.accepted && clear.output.control_valid &&
+                clear.output.observation_valid && !clear.output.reacquired &&
+                clear.output.control_source == ControlSource::kObservation,
+                "tracker verification reopens the phase on the same confirmation frame");
   }
 }
 
@@ -3946,25 +3978,165 @@ void test_vehicle_trial_discard(const nanotrack::ImageView& image) {
   }
 }
 
+nanotrack::RuntimeFrameResult vehicle_frame(int id, bool observed, nanotrack::BBox box) {
+  using namespace nanotrack;
+  RuntimeFrameResult r;
+  r.plan.frame_id = id;
+  r.plan.timestamp_ms = id * 33;
+  auto& out = r.output;
+  out.tracking_bbox = out.display_bbox = out.control_bbox = out.bbox = box;
+  out.control_valid = true;
+  out.observation_present = out.observation_valid = out.accepted = observed;
+  out.motion_control_authorized = out.motion_prediction_confident = !observed;
+  out.control_source = observed ? ControlSource::kObservation : ControlSource::kMotionSearch;
+  out.tracking_phase = observed ? TrackingPhase::kTracking : TrackingPhase::kSearching;
+  out.state_change_reason = observed ? "NONE" : "VEHICLE_PREDICTION_TAKEOVER";
+  r.vehicle_shrink_blended = !observed;
+  return r;
+}
+
+void test_vehicle_follow_return() {
+  using namespace nanotrack;
+  const BBox initial{100,100,200,100}, observed{130,100,200,100};
+  const auto recover = [&](bool enabled, int wait, bool weak, bool ambiguous) {
+    ControllerConfig cfg;
+    cfg.road3_vehicle_follow = enabled;
+    VehicleResumeFit resume;
+    const auto publish = [&](RuntimeFrameResult& r) { resume.apply(r, {1280,720}, cfg); };
+    auto last = vehicle_frame(1, true, initial);
+    auto coast = vehicle_frame(2, false, {70,100,200,100});
+    publish(last);
+    publish(coast);
+    for (int id=3; id<3+wait; ++id) {
+      auto r = vehicle_frame(id, false, observed);
+      auto& o = r.output;
+      o.control_valid = o.motion_control_authorized = o.motion_prediction_confident = false;
+      o.control_source = ControlSource::kNone;
+      o.state_change_reason = "VEHICLE_AWAITING_OBSERVATION";
+      r.plan.detector_same_class_ambiguous = ambiguous && id == 4;
+      publish(r);
+      expect_true(!o.accepted && !o.control_valid && !r.vehicle_control_eased &&
+                  same_bbox(o.control_bbox, observed), "waiting never grants or fabricates control");
+    }
+    float first = 0, previous = initial.x;
+    for (int i=0; i<=7; ++i) {
+      auto r = vehicle_frame(3+wait+i, true, observed);
+      r.output.quality = weak ? QualityLevel::kWeak : QualityLevel::kReliable;
+      publish(r);
+      const float x = r.output.control_bbox.x;
+      if (i == 0) first = x;
+      expect_true(same_bbox(r.output.tracking_bbox, observed) && x >= previous && x <= observed.x &&
+                  (i == 0 || x-previous <= 15), "control catches up without overshooting the measurement");
+      previous = x;
+    }
+    expect_true(previous == observed.x, "control converges by the end of the transition");
+    return first;
+  };
+  const float old = recover(false, 0, false, false);
+  const float fast = recover(true, 0, false, false);
+  expect_true(fast > old && fast < initial.x + 15 && recover(true, 0, true, false) == old,
+              "only reliable returns reduce lag, keeping the first step bounded");
+  expect_true(recover(true, 9, false, false) == fast,
+              "short wait preserves the last authorized command, not the tentative center");
+  expect_true(recover(true, 11, false, false) == observed.x &&
+              recover(true, 9, false, true) == observed.x,
+              "a stale wait or identity ambiguity invalidates the transition history");
+}
+
+void test_vehicle_turn_outline() {
+  using namespace nanotrack;
+  const BBox patch{100,110,120,80}, whole{85,100,150,100};
+  const auto frame = [&](int id) {
+    auto r = vehicle_frame(id, true, patch);
+    r.output.quality = QualityLevel::kReliable;
+    r.output.selected_template = TemplateKind::kRecent;
+    TrackerObservation obs{};
+    obs.template_kind = TemplateKind::kRecent;
+    obs.decoded_bbox = patch;
+    r.observations.push_back(obs);
+    return r;
+  };
+  enum class Case { Fresh, Disabled, NoGrowth, Duplicate, Future, Unrelated,
+                    Ambiguous, Weak, Missing, Error, Clipped };
+  for (auto test : {Case::Fresh, Case::Disabled, Case::NoGrowth, Case::Duplicate,
+                    Case::Future, Case::Unrelated, Case::Ambiguous, Case::Weak,
+                    Case::Missing, Case::Error, Case::Clipped}) {
+    const auto label = " case=" + std::to_string(static_cast<int>(test));
+    ControllerConfig cfg;
+    cfg.road3_vehicle_follow = test != Case::Disabled;
+    cfg.detector_stale_ms = 66;
+    VehicleResumeFit resume;
+    const auto publish = [&](RuntimeFrameResult& r) { resume.apply(r, {640,480}, cfg); };
+    auto warm = frame(1);
+    publish(warm);
+    auto a = frame(2);
+    a.full_object_crop_applied = test != Case::NoGrowth;
+    a.full_object_crop_inference = a.observations.front().decoded_bbox = whole;
+    a.guard_batch_received = true;
+    a.vehicle_refresh = RuntimeFrameResult::OutlineSample{whole,33};
+    publish(a);
+    expect_true(!a.vehicle_turn_fitted, "one refresh cannot establish a turn" + label);
+    auto b = frame(3);
+    b.guard_batch_received = true;
+    b.vehicle_refresh = RuntimeFrameResult::OutlineSample{{82,100,150,100},66};
+    if (test == Case::Duplicate) b.vehicle_refresh->source_ms = 33;
+    if (test == Case::Future) b.vehicle_refresh->source_ms = 100;
+    if (test == Case::Unrelated) b.vehicle_refresh->box.x = 255;
+    if (test == Case::Ambiguous) b.guard_matching_candidates = 2;
+    if (test == Case::Weak) b.output.quality = QualityLevel::kWeak;
+    if (test == Case::Missing) b.vehicle_refresh.reset();
+    if (test == Case::Error) b.detector.error = "failed";
+    if (test == Case::Clipped) b.vehicle_refresh->box.y = 0;
+    publish(b);
+    expect_true(b.vehicle_turn_fitted == (test == Case::Fresh),
+                "turn projection requires two fresh, consistent, independent envelopes" + label);
+    if (test != Case::Fresh) continue;
+    const auto cx = [](const BBox& box) { return box.x + box.width * .5F; };
+    expect_true(b.vehicle_outline_fitted && b.vehicle_control_eased &&
+                cx(b.output.display_bbox) < cx(b.vehicle_refresh->box) &&
+                cx(b.output.tracking_bbox) < cx(patch) && cx(b.output.control_bbox) == cx(patch) &&
+                b.output.accepted && b.output.control_valid && !b.output.motion_control_authorized,
+                "source-time projection moves the vehicle silhouette without steering control");
+    auto snapshot = resume;
+    auto fresh = frame(4);
+    auto stale = frame(5);
+    publish(fresh);
+    publish(stale);
+    expect_true(fresh.vehicle_turn_fitted && !stale.vehicle_turn_fitted,
+                "a turn estimate expires from detection time, not delivery or reuse time");
+    expect_true(!b.vehicle_center_adjusted && fresh.vehicle_center_adjusted &&
+                fresh.output.control_valid && fresh.output.control_source == ControlSource::kObservation &&
+                cx(fresh.output.control_bbox) < cx(patch) &&
+                cx(fresh.output.control_bbox) > cx(fresh.output.tracking_bbox) &&
+                !stale.vehicle_center_adjusted && cx(stale.output.control_bbox) == cx(patch),
+                "only sustained, verified turns correct the patch center and stale input releases it");
+    auto interrupted = snapshot;
+    auto weak = frame(4);
+    weak.output.quality = QualityLevel::kWeak;
+    interrupted.apply(weak, {640,480}, cfg);
+    expect_true(!weak.vehicle_center_adjusted && !weak.vehicle_turn_fitted,
+                "a weak observation cannot start a center correction");
+    auto lost = vehicle_frame(6, false, patch);
+    resume.apply(lost, {640,480}, cfg);
+    expect_true(!lost.vehicle_center_adjusted && same_bbox(lost.output.control_bbox, patch),
+                "a new prediction must not inherit outline steering");
+    auto miss = frame(4);
+    miss.guard_batch_received = true;
+    auto retry = frame(5);
+    retry.guard_batch_received = true;
+    retry.vehicle_refresh = RuntimeFrameResult::OutlineSample{whole,132};
+    snapshot.apply(miss, {640,480}, cfg);
+    snapshot.apply(retry, {640,480}, cfg);
+    expect_true(!miss.vehicle_turn_fitted && !retry.vehicle_turn_fitted,
+                "an empty batch invalidates history until two new updates agree");
+  }
+}
+
 void test_vehicle_scale_transition() {
   using namespace nanotrack;
   const BBox coast{100, 100, 200, 100};
   const BBox seen{100, 110, 120, 80};
-  const auto frame = [&](int id, bool observed, BBox box) {
-    RuntimeFrameResult r;
-    r.plan.frame_id = id;
-    r.plan.timestamp_ms = id * 33;
-    auto& out = r.output;
-    out.tracking_bbox = out.display_bbox = out.control_bbox = out.bbox = box;
-    out.control_valid = true;
-    out.observation_present = out.observation_valid = out.accepted = observed;
-    out.motion_control_authorized = out.motion_prediction_confident = !observed;
-    out.control_source = observed ? ControlSource::kObservation : ControlSource::kMotionSearch;
-    out.tracking_phase = observed ? TrackingPhase::kTracking : TrackingPhase::kSearching;
-    out.state_change_reason = observed ? "NONE" : "VEHICLE_PREDICTION_TAKEOVER";
-    r.vehicle_shrink_blended = !observed;
-    return r;
-  };
+  const auto frame = vehicle_frame;
   VehicleScaleTransition transition;
   // Same observed/predicted/observed ordering as a long takeover. The
   // previous provisional rectangle can be close to the measured car even
@@ -4190,6 +4362,8 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
     cfg.detector_profile.staged = true;
     cfg.road3_vehicle_occlusion_guard = cfg.road3_vehicle_high_score_guard = true;
     cfg.road3_vehicle_shrink_continuity = true;
+    cfg.road3_vehicle_follow = test == Case::kFresh || test == Case::kWeakSecond ||
+                               test == Case::kAmbiguous || test == Case::kDelayed;
     cfg.motion_search_enabled = cfg.suspected_detector_guard_enabled = true;
     cfg.suspected_detector_guard_required_hits = 2;
     cfg.recognized_suspect_min_failed_metrics = 1;
@@ -4285,6 +4459,14 @@ void test_vehicle_scale_inference_crops(const nanotrack::ImageView& image) {
     };
     const auto first = frame(1);
     const auto second = frame(2);
+    const bool turn_source = !smaller && cfg.road3_vehicle_follow;
+    const bool turn_pair = turn_source && test != Case::kWeakSecond && test != Case::kAmbiguous;
+    expect_true(first.vehicle_refresh.has_value() == turn_source &&
+                second.vehicle_refresh.has_value() == turn_pair &&
+                (!turn_pair || (same_bbox(second.vehicle_refresh->box, crop) &&
+                                second.vehicle_refresh->source_ms ==
+                                    (warm + 2 - (test == Case::kDelayed)) * 40)),
+                "only a strong unique growth refresh supplies the original source time" + label);
     if (cadence) {
       expect_true(first.full_object_crop_hits == 1 && second.full_object_crop_hits == 2 &&
                       second.detector.request_submitted == (test == Case::kFaster) &&
@@ -5890,6 +6072,8 @@ int main() {
   test_guard_confirmation_waits_one_frame_for_reliable_tracker(image);
   test_vehicle_shrink_detector_evidence(image);
   test_vehicle_scale_transition();
+  test_vehicle_follow_return();
+  test_vehicle_turn_outline();
   test_vehicle_trial_discard(image);
   test_vehicle_scale_inference_crops(image);
   test_suspected_detector_guard(image);

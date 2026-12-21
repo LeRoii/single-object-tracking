@@ -138,6 +138,13 @@ struct RuntimeFrameResult {
   bool vehicle_outline_fitted = false;
   std::optional<BBox> vehicle_shrink_outline;
   std::optional<BBox> vehicle_growth_outline;
+  struct OutlineSample {
+    BBox box;
+    std::int64_t source_ms;
+  };
+  std::optional<OutlineSample> vehicle_refresh;
+  bool vehicle_turn_fitted = false;
+  bool vehicle_center_adjusted = false;
   bool recovery_state_restored = false;
   bool recovery_rollback_camera_applied = false;
   bool camera_history_clipped = false;
@@ -214,6 +221,15 @@ class VehicleResumeFit {
   void apply(RuntimeFrameResult& result, FrameSize size, const ControllerConfig& config);
 
  private:
+  std::optional<BBox> turn_outline(const RuntimeFrameResult& result, FrameSize size,
+                                   const ControllerConfig& config);
+  std::optional<RuntimeFrameResult::OutlineSample> refresh_;
+  float turn_vx_ = 0, turn_vy_ = 0;
+  bool contracting_ = false;
+  bool paired_ = false;
+  bool previous_turn_ = false;
+  std::int64_t center_until_ = 0;
+  std::int64_t last_coast_ms_ = 0;
   std::optional<std::uint64_t> frame_;
   std::int64_t ms_ = 0, command_ms_ = 0, resume_until_ = 0, shrink_until_ = 0;
   std::int64_t growth_until_ = 0;
@@ -281,6 +297,7 @@ class LongTermRuntime {
   } vehicle_coast_blend_, vehicle_shrink_blend_;
   VehicleScaleTransition vehicle_transition_;
   VehicleResumeFit vehicle_resume_fit_;
+  bool vehicle_waiting_for_observation_ = false;
   bool blend_vehicle_coast(RuntimeFrameResult& result, std::optional<BBox> candidate,
                            FrameSize size, VehicleCoastBlend& state);
   bool frame_open_ = false;

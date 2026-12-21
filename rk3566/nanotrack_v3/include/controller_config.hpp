@@ -155,6 +155,7 @@ struct ControllerConfig {
   bool road3_vehicle_scale_transition = false;
   bool road3_vehicle_tight_output = false;
   bool road3_vehicle_resume_fit = false;
+  bool road3_vehicle_follow = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
   std::int64_t tracking_instance_guide_max_age_ms = 300;

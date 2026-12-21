@@ -191,6 +191,10 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       // Preserve float round trips and pass the actual publication flags to
       // test_a8_adapter --replay-outputs. CSV alone cannot reconstruct these.
       const auto& o = result.output;
+      if (result.vehicle_turn_fitted)
+        std::cout << "HOST_TURN frame=" << i << '\n';
+      if (result.vehicle_center_adjusted)
+        std::cout << "HOST_CENTER frame=" << i << '\n';
       if (result.vehicle_resume_eased || result.vehicle_outline_fitted)
         std::cout << "HOST_FIT frame=" << i << " resume=" << result.vehicle_resume_eased
                   << " outline=" << result.vehicle_outline_fitted << '\n';

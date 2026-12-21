@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-21T21:45:22+08:00 · Road3 V8.6 转向覆盖、恢复跟随与未确认输出
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `e8d0bce1c49be052507861c4ad43f2dd145c4ec3`。代码、测试、[主机对照与完整复现命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v86.md) 和 [435 项绝对路径及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v86.sha256) 同一提交。仓库根目录执行 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v86.md` 获取提交 ID。
+
+- 工件根目录 `/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-v86c`。主机 `host/road3_host_replay` 为 `2ace1cd6b462b43b2ba6c7c9bc982b5233aebd269d95e480e0cbee868a5a4f0f`，`debug/test_a8_adapter` 为 `c86dccd999ba0ff860c5a6fc70d7c2e35afae651d98ed6761bb1455f6d742cea`，`v86.conf` 为 `1b7c7512bd98cca3a11a9a25029df3e896352e87668543c7e4d21f4ef8712986`。模型身份与路径见报告。沿用 NanoTrack 和 YOLOv8n 640 ONNX，CPU 关闭相机运动与算法限幅，未改模型或生产配置。
+- 原生主机 Debug CTest 34/34，A8 额外连续 5 次，pytest 405/405。执行 `road3_host_replay`、`road3.vehicle_replay`、`road3.vehicle_comparison`、`road3.vehicle_host_resume --follow` 和只读复算。58 次回放 49482 帧，实际 A8 输出逻辑核验 49424 个非初始化帧。29 组复跑基线的非耗时字段与 V8.5 归档一致。另核验历史日志 15 份 36351 个输出，主机离线复核页 `review.html` 通过 23 组时序检查。
+- 晚 1 帧时 seq1 第 432–440 帧因预测超时退出且仍未确认，seq3 的 2259 帧因触边退出。候选在等待期间保持公开搜索，无观测、无控制，未确认却返回可用 10 → 0。第 374→441 帧确认中心位移 40.80 → 11.40 px，441–445 平均误差 7.28 → 14.77 px。835–839 跟随误差 19.38 → 12.15 px。转向初期 1440–1446 整车检测参考覆盖率 0.645 → 0.902，连续可用最大步长 20.00 → 14.21 px。交替晚到时转向左侧漏距仍增加，初期加减速和部分恢复首步变大。seq1 参考为同源检测，缺逐帧人工真值。
+- seq2、4、5、6、7 非耗时字段无变化，seq7 仍有 1596 帧搜索。十车晚 1/2 帧可见匹配两版均为 2440、2437，完全遮挡和出画各 0 接受，严格通过 9/10、10/10。晚 1 帧的 car_001 仍超时。
+
+### Handoff
+
+请协调对话仅记录默认关闭的实验候选，不更新公共契约或模型锁定。下一步核对检测过期空档的车头前沿、恢复首帧偏差与局部加减速。待具备原生环境的 RK3588 可用后进行 Debug 与异步 INT8 对照。未连接硬件、未交叉编译，真实吊舱部署测试与验收由人工完成。
+
 ## 2026-12-21T20:39:55+08:00 · Road3 V8.5 车辆控制恢复与轮廓主机对照
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `5522ccc3b03a19e981e70d7917c15284a44905dd`。与实现、测试、[复现实验报告](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v85.md) 和 [418 项 SHA-256 清单](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v85.sha256) 同提交，用 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v85.md` 取结果 ID。

@@ -456,6 +456,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   vehicle_shrink_blend_ = {};
   vehicle_transition_ = {};
   vehicle_resume_fit_ = {};
+  vehicle_waiting_for_observation_ = false;
   initialized_ = true;
   return result;
 }
@@ -755,6 +756,57 @@ void VehicleScaleTransition::apply(RuntimeFrameResult& result, FrameSize size,
                      fit_direction, out.display_bbox};
 }
 
+// Track the outline in source time. A local head can switch between the
+// whole car and its rear on consecutive frames, so do not use that jump to
+// project a delayed full-object detection. This never authorizes control.
+std::optional<BBox> VehicleResumeFit::turn_outline(const RuntimeFrameResult& r,
+                                                 FrameSize size,
+                                                 const ControllerConfig& cfg) {
+  const auto now = r.plan.timestamp_ms;
+  const auto inside = [&](const BBox& b) {
+    return b.x > 0 && b.y > 0 && b.width >= 12 && b.height >= 12 &&
+           b.x + b.width < size.width && b.y + b.height < size.height;
+  };
+  if (r.guard_batch_received) {
+    const auto& sample = r.vehicle_refresh;
+    paired_ = false;
+    if (!sample || !inside(sample->box) || sample->source_ms > now ||
+        now - sample->source_ms > cfg.detector_stale_ms ||
+        (refresh_ && sample->source_ms <= refresh_->source_ms)) {
+      refresh_.reset();
+      return {};
+    }
+    if (refresh_) {
+      const auto elapsed = sample->source_ms - refresh_->source_ms;
+      const auto& a = refresh_->box;
+      const auto& b = sample->box;
+      if (elapsed <= cfg.motion_max_dt_ms && bbox_iou(a,b) >= .50F) {
+        turn_vx_ = (b.x-a.x + .5F*(b.width-a.width)) / elapsed;
+        turn_vy_ = (b.y-a.y + .5F*(b.height-a.height)) / elapsed;
+        contracting_ = b.width < .96F*a.width || b.height < .96F*a.height;
+        paired_ = true;
+      }
+    }
+    refresh_ = sample;
+  }
+  if (!paired_ || !refresh_ || now >= growth_until_ || !display_ ||
+      r.output.quality != QualityLevel::kReliable) return {};
+  const auto age = now - refresh_->source_ms;
+  if (age > cfg.detector_stale_ms) return {};
+  auto b = refresh_->box;
+  const float axis = std::min(b.width,b.height);
+  const float speed = std::hypot(turn_vx_,turn_vy_);
+  // When one side contracts, the apparent center can move just because
+  // the outline changed. Avoid extrapolating that shift at full speed.
+  const float horizon = std::min<float>(age, (contracting_ ? .035F : .14F)*axis /
+                                             std::max(.001F,speed));
+  b.x += horizon * turn_vx_;
+  b.y += horizon * turn_vy_;
+  if (!inside(b) || bbox_iou(b,*display_) < .50F ||
+      bbox_iou(b,r.output.tracking_bbox) < .24F) return {};
+  return b;
+}
+
 void VehicleResumeFit::apply(RuntimeFrameResult& result, FrameSize size,
                              const ControllerConfig& config) {
   auto& out = result.output;
@@ -770,7 +822,14 @@ void VehicleResumeFit::apply(RuntimeFrameResult& result, FrameSize size,
     return b.width >= 12 && b.height >= 12 && b.x > 0 && b.y > 0 &&
            b.x + b.width < size.width && b.y + b.height < size.height;
   };
-  if (!out.control_valid || !(coast || observed) || out.reacquired || out.template_transition ||
+  // A short, contiguous wait can preserve the last command, never a
+  // provisional position. The prediction itself remains unauthorized.
+  const bool waiting = config.road3_vehicle_follow && takeover_ && !out.control_valid &&
+      !out.accepted && out.tracking_phase == TrackingPhase::kSearching &&
+      out.control_source == ControlSource::kNone && now - last_coast_ms_ <= 333 &&
+      std::string_view(out.state_change_reason) == "VEHICLE_AWAITING_OBSERVATION";
+  if ((!waiting && (!out.control_valid || !(coast || observed))) ||
+      out.reacquired || out.template_transition ||
       result.recovery_state_restored || result.camera_prediction_outside_view ||
       result.camera_visible_extent_applied || result.camera_history_clipped ||
       plan.detector_same_class_ambiguous || result.guard_matching_candidates > 1 ||
@@ -784,7 +843,13 @@ void VehicleResumeFit::apply(RuntimeFrameResult& result, FrameSize size,
   const float dt = frame_ ? std::clamp((now - ms_) * .03F, .5F, 2.F) : 1.F;
   frame_ = plan.frame_id;
   ms_ = now;
+  if (waiting) return;
   if (coast) {
+    last_coast_ms_ = now;
+    previous_turn_ = false;
+    center_until_ = 0;
+    paired_ = false;
+    refresh_.reset();
     takeover_ = true;
     growth_until_ = resume_until_ = 0;
     display_ = out.display_bbox;
@@ -814,13 +879,24 @@ void VehicleResumeFit::apply(RuntimeFrameResult& result, FrameSize size,
          tracker.width < .94F * command_->width))
       shrink_until_ = now + 267;
   }
+  const bool returning = takeover_;
   takeover_ = false;
   if (command_ && now < resume_until_) {
     const float dx = cx(control) - cx(*command_), dy = cy(control) - cy(*command_);
     const float distance = std::hypot(dx, dy);
     const float axis = std::min(tracker.width, tracker.height);
-    const float lag = std::min(.32F, (resume_until_ - now) * .002F) * axis;
-    const float step = std::max(.085F * dt * axis, distance - lag);
+    float rate = .085F;
+    float residual = .32F;
+    if (config.road3_vehicle_follow && out.quality == QualityLevel::kReliable) {
+      // Let small corrections settle gently. Recover a large remaining
+      // offset faster, without spending the entire correction on step one.
+      const float urgency = std::clamp((distance/axis - .11F) / .13F, 0.F, 1.F);
+      const float cap = (returning ? .017F : .020F) * size.height;
+      rate += urgency * std::clamp(cap/axis - rate, 0.F, .06F);
+      if (returning) residual = .38F;
+    }
+    const float lag = std::min(residual, (resume_until_ - now) * .002F) * axis;
+    const float step = std::max(rate * dt * axis, distance - lag);
     if (distance > step) {
       const auto candidate = centered(cx(*command_) + dx * step/distance,
                                       cy(*command_) + dy * step/distance,
@@ -895,6 +971,18 @@ void VehicleResumeFit::apply(RuntimeFrameResult& result, FrameSize size,
         fit = centered(cx(*fit), cy(*fit), w, h);
       }
     }
+    bool turn = false;
+    if (config.road3_vehicle_follow) {
+      if (const auto outline = turn_outline(result, size, config)) {
+        fit = outline;
+        turn = true;
+        // On a narrowing silhouette ease back toward a consistent
+        // NanoTrack measurement, particularly on a delayed batch.
+        if (contracting_ && !result.full_object_crop_applied &&
+            raw.width < .92F*fit->width && bbox_iou(*fit,raw) >= .37F)
+          fit = mix(*fit, raw, .32F);
+      }
+    }
     if (fit) {
       const auto& prev = *display_;
       const float dx = cx(*fit)-cx(prev), dy = cy(*fit)-cy(prev);
@@ -908,8 +996,12 @@ void VehicleResumeFit::apply(RuntimeFrameResult& result, FrameSize size,
       if (inside(next) && bbox_iou(next, tracker) >= .22F) {
         out.bbox = out.display_bbox = next;
         result.vehicle_outline_fitted = true;
+        result.vehicle_turn_fitted = turn;
       }
     }
+  } else {
+    paired_ = false;
+    refresh_.reset();
   }
   // Bound entry AND release against the previous published tracking box.
   // Its extent can differ substantially from the adaptive display history.
@@ -933,9 +1025,39 @@ void VehicleResumeFit::apply(RuntimeFrameResult& result, FrameSize size,
       result.vehicle_outline_fitted = true;
     }
   }
-  if (result.vehicle_resume_eased || result.vehicle_outline_fitted) {
-    // The center still comes from the original verified control path.
-    // Extent changes alone cannot steer the host to a detector candidate.
+  // A confirmed turn can leave the verified local patch behind the body.
+  // Require sustained outline support AND a reliable NanoTrack measurement.
+  // Limit the offset from the verified center as well as the command step.
+  if (config.road3_vehicle_follow && command_ && valid && now >= resume_until_) {
+    const auto& body = out.tracking_bbox;
+    const float axis = std::min(body.width,body.height);
+    const bool supported = result.vehicle_turn_fitted && previous_turn_ &&
+        out.quality == QualityLevel::kReliable && bbox_iou(body, *recent->decoded_bbox) >= .28F &&
+        published_ && bbox_iou(*published_, body) >= .62F;
+    if (supported) center_until_ = now + 133;
+    if (now < center_until_) {
+      const float dx = cx(body)-cx(control), dy = cy(body)-cy(control);
+      const float weight = supported ? std::min(.72F, .17F*axis/std::max(1.F,std::hypot(dx,dy))) : 0.F;
+      const float sx = cx(control)+weight*dx-cx(*command_);
+      const float sy = cy(control)+weight*dy-cy(*command_);
+      const float step = .07F*dt*axis;
+      const float gain = std::min(1.F, step/std::max(1.F,std::hypot(sx,sy)));
+      const float x = cx(*command_)+gain*sx, y = cy(*command_)+gain*sy;
+      const float offset = std::hypot(x-cx(control), y-cy(control));
+      const float limit = std::min(.20F, (center_until_-now)*.002F)*axis;
+      const float scale = std::min(1.F, limit/std::max(.01F, offset));
+      const auto corrected = centered(cx(control)+scale*(x-cx(control)),
+                                      cy(control)+scale*(y-cy(control)),body.width,body.height);
+      if (offset > .01F && inside(corrected)) {
+        control = corrected;
+        result.vehicle_center_adjusted = true;
+      }
+    }
+  } else {
+    center_until_ = 0;
+  }
+  previous_turn_ = result.vehicle_turn_fitted;
+  if (result.vehicle_resume_eased || result.vehicle_outline_fitted || result.vehicle_center_adjusted) {
     const auto aligned = centered(cx(control), cy(control),
                                    out.tracking_bbox.width, out.tracking_bbox.height);
     out.control_bbox = inside(aligned) ? aligned : control;
@@ -2220,6 +2342,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     next_guard_batch_frame_id = guard_batch->source_frame_id;
     result.guard_matching_candidates = matches;
     if (matches == 1) {
+      if (guard_config.road3_vehicle_follow && growth_probe && result.guard_reused_display &&
+          result.guard_trace_continuous && match->confidence >= .75F)
+        result.vehicle_refresh = RuntimeFrameResult::OutlineSample{
+            match->bbox, guard_batch->source_timestamp_ms};
       next_guard_hits = std::min(next_guard_hits + 1,
           guard_config.suspected_detector_guard_required_hits);
       next_guard_source_ms = guard_batch->source_timestamp_ms;
@@ -3535,6 +3661,27 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
   }
   publish_vehicle_prediction(result, FrameSize{image.width, image.height});
+  // Keep the A8 phase contract. Once a prediction was hidden from the
+  // host, expiry or clipping must not re-open it as an unverified track.
+  // The controller and its detector cadence still see the original phase.
+  if (vehicle_scale && size_config.road3_vehicle_follow) {
+    auto& out = result.output;
+    if (vehicle_waiting_for_observation_ && !out.accepted && !out.control_valid &&
+        out.control_source == ControlSource::kNone &&
+        out.tracking_phase == TrackingPhase::kSuspected) {
+      // Keep the provisional rectangle for diagnostics. Do not advertise
+      // either an observation or an authorized prediction to the caller.
+      out.observation_present = false;
+      out.selected_observation_bbox.reset();
+      LongTermController::finalize_output_semantics(out);
+      out.state_change_reason = "VEHICLE_AWAITING_OBSERVATION";
+    } else {
+      vehicle_waiting_for_observation_ =
+          std::string_view(out.state_change_reason) == "VEHICLE_PREDICTION_TAKEOVER";
+    }
+  } else {
+    vehicle_waiting_for_observation_ = false;
+  }
   if (calibrate_output) {
     result.output.tracking_bbox = calibrated_vehicle_box(
         result.output.tracking_bbox, FrameSize{image.width, image.height},

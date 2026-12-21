@@ -23,7 +23,7 @@ def verify(path, adapter, run):
     lines = path.read_text().splitlines()
     tags = fields("ID " + single(lines, "ASYNC_ID"))
     config = run/"payload"/(vd.PROFILES[tags["controller"]] + ".conf")
-    if tags["controller"] not in (vd.V83, vd.V84, vd.V85) or tags["controller"] != digest(config):
+    if tags["controller"] not in (vd.V83, vd.V84, vd.V85, vd.V86) or tags["controller"] != digest(config):
         raise ValueError(f"wrong controller for {path}")
     if tags["binary"] != digest(run/"payload/track") or tags["pod"] != "1":
         raise ValueError(f"wrong replay binary for {path}")
@@ -41,7 +41,7 @@ def verify(path, adapter, run):
     rows, expected = [], {}
     for i, d in diag.items():
         r = frames[i]
-        expected[i] = vd.interface_rect(d, r, width, height, tight=tags["controller"] in (vd.V84, vd.V85))
+        expected[i] = vd.interface_rect(d, r, width, height, tight=tags["controller"] in (vd.V84, vd.V85, vd.V86))
         values = [str(i), r["class"], r["phase"], r["source"], r["accepted"], r["control"],
                   r["reacquired"], d["observation_present"], d["observation_valid"], d["control_eased"]]
         values.extend(r[k] for k in "xywh")

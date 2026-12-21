@@ -910,6 +910,8 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   row.unknown_grace_peak_clean_frames = output.unknown_grace_peak_clean_frames;
   row.unknown_grace_exit_reason = output.unknown_grace_exit_reason;
   row.rect0_source = output.accepted ? "ACCEPTED_OBSERVATION" :
+      std::string_view(output.state_change_reason) == "VEHICLE_AWAITING_OBSERVATION" ?
+          "UNCONFIRMED_TRACKING" :
       output.observation_present ? "RECENT_OBSERVATION" : "MOTION_PREDICTION";
   row.control_source = output.control_source;
   row.accepted_observation_path = output.accepted_observation_path;

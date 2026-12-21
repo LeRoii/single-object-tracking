@@ -25,6 +25,32 @@ def test_a8_resume_does_not_count_suspected_or_search_as_verified():
     assert len(report["gaps"]) == 3
 
 
+def test_follow_counts_confirmed_endpoints_and_rejects_authorized_wait():
+    observed = dict(tracking_phase="TRACKING", state_change_reason="NONE", accepted="1",
+                    observation_valid="1", control_valid="1", reacquired="0", control_source="OBSERVATION")
+    coast = dict(observed, tracking_phase="SEARCHING", accepted="0", state_change_reason=resume.seq.TAKEOVER)
+    wait = dict(coast, control_valid="0", observation_valid="0", motion_control_authorized="0",
+                observation_present="0", rect0_source="UNCONFIRMED_TRACKING",
+                control_source="NONE", state_change_reason=resume.WAITING)
+    rows = [observed, observed, coast, wait, observed, dict(coast, state_change_reason="SEARCH"), observed]
+    active = {1: (0, 0), 4: (3, 4), 6: (3, 18)}
+    report = resume.continuity(rows, {}, active, active, follow=True)
+    assert report["return_px"] == {"4": 5}
+    assert report["waiting"] == [3] and not report["unverified"]
+    wait["motion_control_authorized"] = "1"
+    with pytest.raises(ValueError, match="invalid post-takeover"):
+        resume.continuity(rows, {}, active, active, follow=True)
+    wait.update(motion_control_authorized="0", observation_present="1")
+    with pytest.raises(ValueError, match="invalid post-takeover"):
+        resume.continuity(rows, {}, active, active, follow=True)
+    rows[3] = dict(wait, tracking_phase="SUSPECTED", state_change_reason="SUSPICION_CONTINUES")
+    legacy = {1: (0, 0), 3: (8, 6), 4: (3, 4), 6: (3, 18)}
+    old = resume.continuity(rows, {}, legacy, legacy, follow=True)
+    assert old["unverified"] == [3] and old["return_px"] == report["return_px"]
+    with pytest.raises(ValueError, match="unconfirmed callback"):
+        resume.continuity(rows, {}, legacy, legacy, follow=True, strict=True)
+
+
 def test_a8_resume_checks_source_and_both_display_edges():
     values = "3 2 TRACKING OBSERVATION 1 1 0 1 1"
     row = dict(zip(resume.COLUMNS, values.split()))
@@ -32,10 +58,13 @@ def test_a8_resume_checks_source_and_both_display_edges():
     for prefix, b in zip(("tracking_", "control_", "display_"), boxes):
         row.update({prefix+k: str(v) for k, v in zip(("x", "y", "width", "height"), b)})
     sample = values + " 1 " + " ".join(map(str, sum(boxes, ())))
-    limit = dict(enabled="0", rect0_eased="1")
+    limit = dict(enabled="0", rect0_eased="1", available="1")
     def check(c, d):
         return resume.verify_frame(row, sample, (3, 1)+c+d+d, limit, 1280, 720)
     assert check(boxes[1], boxes[2]) == boxes[1]
+    with pytest.raises(ValueError, match="binding"):
+        resume.verify_frame(row, sample, (3, 1)+boxes[1]+boxes[2]*2,
+                            dict(limit, available="0"), 1280, 720)
     with pytest.raises(ValueError, match="clipped source"):
         check(boxes[0], boxes[2])
     with pytest.raises(ValueError, match="clipped source"):
@@ -79,10 +108,11 @@ def test_profile_ablation_is_explicit():
     assert profile(base, "v81") == profile(base, "v8")+vehicle_replay.V81_OPTIONS
     assert profile(base, "v82") == profile(base, "v81")+b"road3_vehicle_shrink_continuity=true\n"
     assert all(b"road3_vehicle_shrink_continuity" not in profile(base, mode)
-               for mode in vehicle_replay.MODES if mode not in ("v82", "v83", "v84", "v85"))
+               for mode in vehicle_replay.MODES if mode not in ("v82", "v83", "v84", "v85", "v86"))
     assert profile(base, "v83") == profile(base, "v82")+b"road3_vehicle_scale_transition=true\n"
     assert profile(base, "v84") == profile(base, "v83")+b"road3_vehicle_tight_output=true\n"
     assert profile(base, "v85") == profile(base, "v84")+b"road3_vehicle_resume_fit=true\n"
+    assert profile(base, "v86") == profile(base, "v85")+b"road3_vehicle_follow=true\n"
     for key, option in vehicle_replay.V8_OPTIONS.items():
         assert profile(base, key) == profile(base, "v7")+option
     with pytest.raises(ValueError):

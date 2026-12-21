@@ -19,7 +19,9 @@ V82 = "8c69e54528dd0a7c236d61a488a2e41b4569219f7d240a3f61b9eef1961a5928"
 V83 = "8c4312291a8a090077e1e0352399af3223627671564a2efb6b201cef88adc1cb"
 V84 = "8fc4d65b8da3758bcdf4b749369faa9c8a876458998cda02fa6f3bc3c05ddb52"
 V85 = "4724a084522994685844911498bf924242a4022c27ec9bf46c809d3d7ae9d8c5"
-PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81", V82: "v82", V83: "v83", V84: "v84", V85: "v85"}
+V86 = "1b7c7512bd98cca3a11a9a25029df3e896352e87668543c7e4d21f4ef8712986"
+PROFILES = {V6: "v6", V7: "v7", V8: "v8", V81: "v81", V82: "v82", V83: "v83",
+            V84: "v84", V85: "v85", V86: "v86"}
 REASONS = ("motion_gate_reason", "state_change_reason", "recovery_reason",
            "template_action", "template_transition_result", "template_transition_reason",
            "selected_template")
@@ -170,6 +172,11 @@ def verify_diagnostic(row, frame, j, *, v82=False, v85=False):
              or frame["phase"] != "SEARCHING" or frame["accepted"] != "0")):
         raise ValueError("invalid motion search control")
     shifted = row.get("shrink_blended") == "1"
+    if row["state_change_reason"] == "VEHICLE_AWAITING_OBSERVATION" and (
+            frame["phase"] != "SEARCHING" or frame["source"] != "NONE"
+            or any(frame[k] != "0" for k in ("control", "accepted", "observed", "reacquired"))
+            or row["motion_control_authorized"] != "0" or row["observation_present"] != "0"):
+        raise ValueError("invalid post-takeover wait")
     takeover = row["state_change_reason"] == "VEHICLE_PREDICTION_TAKEOVER"
     if shifted and not (v82 and takeover):
         raise ValueError("unexpected shrink blend outside V8.2 takeover")
@@ -282,9 +289,9 @@ def score(stdout, stderr, identity, controller, targets):
     report = ev.evaluate(episodes, targets)
     if report["flag_inconsistencies"]:
         raise ValueError("inconsistent observation or control flags")
-    detail = diagnostics(stdout, episodes, targets, report, v81=controller in (V81, V82, V83, V84, V85),
-                         v82=controller in (V82, V83, V84, V85), v83=controller in (V83, V84, V85),
-                         v84=controller in (V84, V85), v85=controller == V85)
+    detail = diagnostics(stdout, episodes, targets, report, v81=controller in (V81, V82, V83, V84, V85, V86),
+                         v82=controller in (V82, V83, V84, V85, V86), v83=controller in (V83, V84, V85, V86),
+                         v84=controller in (V84, V85, V86), v85=controller in (V85, V86))
     return dict(**meta, **report, profile=PROFILES[controller], diagnostics=detail)
 
 
