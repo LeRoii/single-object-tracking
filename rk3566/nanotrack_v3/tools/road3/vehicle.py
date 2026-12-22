@@ -15,16 +15,12 @@ from .inference import Onnx
 from .io_utils import digest, dump, read_image, rows, write_rows
 from .metrics import proposals
 from .predict import save
+from .tracking_boxes import corners
 
 TARGETS = tuple(f"car_{i:03d}" for i in range(1, 11))
 VERSION = "full_object_estimates_v1"
 OVERLAY = "f6532aecdbcf15ade8b0c3a7fb3a3f8f27b4c77802f0d35830b02bfa8b0b3211"
 EVALUATOR = Path(__file__).resolve().parents[4]/"scripts/evaluate_occ_video_1.py"
-
-
-def corners(box):
-    x, y, w, h = box
-    return [x, y, x+w, y+h]
 
 
 def trajectory(target, records):

@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-22T17:13:41+08:00 · seq8–12 遮挡候选标注与可复用评分
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `fca460bd4016e76a6fc45bfba27b739e2384ffd7`，跟踪算法为 V8.9。参见 [计分规则、复算命令和结果](../../rk3566/nanotrack_v3/docs/road3-occlusion-scoring.md) 及 [99 项输入与输出哈希](../../rk3566/nanotrack_v3/docs/road3-occlusion-scoring.sha256)。提交号用 `git log -1 --diff-filter=A --format=%H -- rk3566/nanotrack_v3/docs/road3-occlusion-scoring.md` 取得。
+
+- `R=/home/u20/single-object-tracking`，`E=$R/artifacts/detector-road3-rk3588-20261218/road3-complex-unseen`，`X=$R/artifacts/road3-complex-20261222`。三套候选标注共 59 个片段、12192 个目标帧，去重 5991 个原片帧，0 个人工确认。新增 `$R/data/seq8_12_occlusion_extra_v1` 5 段和原 54 段没有共同帧。回放前已固定 715 帧参考、初始框和配置，`$E/pre.sha256` 的 SHA-256 为 `596b74f8edb2f15a897a43b47e25e42450d24c2146f7c395ef621af9b3eb39ec`。同源原片与开发选样限制保留。
+- 主机 V8.6/V8.9 在新时段 20 次回放，完全可见 92 帧均达标。延迟 1/2 帧部分遮挡观测从 441/448 增至 497/494，分母均为 615。两版共同观测 436 帧时，中心误差 7.95 → 8.99、9.13 → 7.84 像素。12scarlet 新增观测 59/55 帧。9cobalt 延迟 2 帧少了 8 帧远处误跟，仍有 76 帧未重捕。`$E/comparison/temporal-eval.json` SHA-256 `2d3fe7dd978436c41a47bb91d440f3b69125adbbf61d9cecbe585d5594498083`。
+- 完成 `road3.score_occlusion` 标准库工具。能导出仅含输入的计划，验证第三方 CSV、确认状态和原片，分开统计观测、预测、控制、A8 与事件，重算两版共同、新增和丢失帧。主机 pytest 463/463。596 份 CSV 与原报告对照通过，不含 A8 的字段保持 null。另由配套主机适配器重放 236 份记录生成带 A8 的精简示例。`$X/score.tar.gz` SHA-256 `1164505d260a9b391f43af037aac03a84dd0f964e29ce2be7cd2b4a20aa7ceb8`，独立解压后 `python3 -B -S example.py` 六组对照一致。`$X/index.html` 已测 5 个合集 28 个章节的帧号、暂停、定位和同帧复核。`$X/temporal` 新增 12 个视频共 2860 帧，严格解码与拼接检查通过。
+
+### Handoff
+
+仅登记主机开发证据，不修改公共契约和部署输入。建议先由人工检查五个完全遮挡窗口及 9flat、9cobalt、12scarlet 等重现身份，纠正后另存版本。下一步区分长车重现前的速度低估和同类误跟，保留本次固定结果。仍未完成 RK3588 原生 Debug、生产交付或人工吊舱验收。
+
 ## 2026-12-22T16:48:38+08:00 · Road3 V8.9 静止车辆遮挡保护与车队参考集
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `641625a09a3bace63072e418f0464f12ef77e910`。同提交有 [算法、边界和命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v89.md) 和 [模型、程序及数据的 SHA-256 和路径](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v89.sha256)。提交号用 `git log -1 --diff-filter=A --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v89.md` 取得。

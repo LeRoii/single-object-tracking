@@ -3,9 +3,6 @@ import hashlib
 import json
 from pathlib import Path
 
-import cv2
-import numpy as np
-
 
 def digest(path):
     h = hashlib.sha256()
@@ -34,6 +31,8 @@ def rows(path):
 
 
 def read_image(path):
+    import cv2
+
     image = cv2.imread(str(path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
     if image is None:
         raise ValueError(f"unreadable image {path}")
@@ -42,6 +41,8 @@ def read_image(path):
 
 def mask_uncertain(image, boxes, masks):
     """Neutralize ambiguous pixels. Never paint over a retained annotation."""
+    import numpy as np
+
     mask = np.zeros(image.shape[:2], dtype=np.uint8)
     for x1, y1, x2, y2 in masks:
         mask[y1:y2, x1:x2] = 1
@@ -52,6 +53,8 @@ def mask_uncertain(image, boxes, masks):
 
 
 def save_image(path, image):
+    import cv2
+
     if not cv2.imwrite(str(path), image, [cv2.IMWRITE_JPEG_QUALITY, 96]):
         raise OSError(path)
 

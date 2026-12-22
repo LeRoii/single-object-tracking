@@ -19,16 +19,11 @@ import sqlite3
 from statistics import mean, median
 from types import SimpleNamespace
 
-from . import vehicle_passages as vp
+from . import tracking_boxes as boxes
+from .geometry import iou
 from .io_utils import digest, dump, rows
+from .passage_data import DATA, HEIGHT, QUEUE, TEMPORAL, WIDTH
 
-DATA = {
-    "dataset-manifest.json": "ed262eea9943c9334211f6cb2ac9e9687021ba2981071f2235e9c62fb4ba11ee",
-    "annotations/episodes.json": "1a1598447c6e5d07a49eb2050111dc5cd7b4139e9e341185e9cf48d1e2ad2b42",
-    "annotations/events.json": "7d1c8e1ccd258dad33e6754d5762820edd97834c0c5d8bf29b39ff47b0ae89d9",
-    "provenance/extras6.json": "0c358af5a414cca6803a851eb545810423e42afc9952e0b9bb29ce09d8af4f88",
-    "provenance/passages.json": vp.PLAN_SHA,
-}
 VISIBLE, PARTIAL, HIDDEN, OUT, UNKNOWN = STATES = (
     "visible", "partial_occlusion", "full_occlusion", "out_of_view", "ambiguous")
 CONFIRMED = {VISIBLE: "manual_confirmed_visible", PARTIAL: "manual_confirmed_partial_visible"}
@@ -51,7 +46,7 @@ def valid_box(box):
     if any(type(v) not in (int, float) or not math.isfinite(v) for v in box):
         return False
     x, y, w, h = box
-    return 0 <= x < x+w <= vp.WIDTH+1e-6 and 0 <= y < y+h <= vp.HEIGHT+1e-6
+    return 0 <= x < x+w <= WIDTH+1e-6 and 0 <= y < y+h <= HEIGHT+1e-6
 
 
 def reference(row, draft):
@@ -142,9 +137,17 @@ def index(data, video):
     return times
 
 
-def dataset(data, names, draft, projects):
+def package_for(data):
+    sha = digest(data/"dataset-manifest.json")
+    for package in (DATA, QUEUE, TEMPORAL):
+        if sha == package["dataset-manifest.json"]:
+            return package
+    raise ValueError(f"unknown dataset {data}")
+
+
+def dataset(data, names, draft, projects, *, package=DATA):
     require(draft != bool(projects), "choose --allow-draft or --projects for fully reviewed episodes")
-    for name, sha in DATA.items():
+    for name, sha in package.items():
         verified(data/name, sha)
     manifest = json.loads((data/"dataset-manifest.json").read_text())
     episodes = json.loads((data/"annotations/episodes.json").read_text())
@@ -175,21 +178,21 @@ def dataset(data, names, draft, projects):
 def measurement(row, ref, enabled, draft):
     state = ref["target_state"]
     box = reference(ref, draft)
-    observed = vp.observed(row)
+    observed = boxes.observed(row)
     point = dict(frame=ref["frame_id"], state=state, accepted=observed, a8=enabled,
                  control=row["control_valid"] == "1", predicted=row["control_source"] == "MOTION_SEARCH",
                  reacquired=row["reacquired"] == "1", iou=None, error_px=None, nearer_neighbor=None,
                  keypoint=ref.get("candidate_source") == "raw_image_keypoint" if draft else None)
     if not observed or state == UNKNOWN:
         return point
-    output = vp.seq.box(row, "tracking_", True)
-    center = vp.seq.center(output)
+    output = boxes.box(row, "tracking_", True)
+    center = boxes.center(output)
     if state == VISIBLE:
-        point["iou"] = vp.iou(vp.corners(output), vp.corners(box))
+        point["iou"] = iou(boxes.corners(output), boxes.corners(box))
     elif state == PARTIAL:
-        point["error_px"] = math.dist(center, vp.seq.center(box))
+        point["error_px"] = math.dist(center, boxes.center(box))
     # A proximity flag for manual inspection only. Do not infer identity.
-    limit = math.dist(center, vp.seq.center(box)) if box else math.inf
+    limit = math.dist(center, boxes.center(box)) if box else math.inf
     for alt in ref["candidate_distractors"] if draft else ref["distractors"]:
         x, y, w, h = alt["bbox_xywh"]
         dist = math.dist(center, (x+w/2, y+h/2))
@@ -251,6 +254,8 @@ def identity(obj):
 
 
 def read_run(a, name, case, mode, d):
+    from . import vehicle_passages as vp
+
     run, argv = vp.command(a, mode, name, case, d)
     hashes = vp.run_hashes(run)
     cfg = verified(Path(argv[2]), a.configs[mode])
@@ -262,6 +267,8 @@ def read_run(a, name, case, mode, d):
 
 def extend(a, cases, origin):
     """Launch only supplementary clips after the original suite is prepared."""
+    from . import vehicle_passages as vp
+
     for name, (folder, case) in cases.items():
         if folder == "passages":
             continue
@@ -305,13 +312,21 @@ def evaluate(a, labels, cases, origin):
                 label_source="candidate" if a.allow_draft else "reviewed",
                 formal_evaluation_authorized=False, identity_accuracy=None, split="development_only",
                 exclude_initialization=True, output="accepted tracking_bbox", sources=origin,
-                dataset=DATA, reference_sha256={k: identity(v) for k, v in labels.items()})
+                dataset=getattr(a, "package", DATA),
+                reference_sha256={k: identity(v) for k, v in labels.items()})
 
 
 def main():
+    from . import vehicle_passages as vp
+
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("data", "runs", "videos", "tracker", "artifacts"):
         p.add_argument("--"+key, type=lambda x: Path(x).resolve(), required=True)
+    extra_data = p.add_mutually_exclusive_group()
+    extra_data.add_argument("--queue", type=lambda x: Path(x).resolve(),
+                            help="score only the queue clips with --data as the base replay plan")
+    extra_data.add_argument("--temporal", type=lambda x: Path(x).resolve(),
+                            help="score only the additional time intervals on the same videos")
     ref = p.add_mutually_exclusive_group(required=True)
     ref.add_argument("--allow-draft", action="store_true")
     ref.add_argument("--projects", type=lambda x: Path(x).resolve())
@@ -322,12 +337,19 @@ def main():
     action.add_argument("--report", type=Path)
     action.add_argument("--check", type=Path)
     args = p.parse_args()
-    labels, cases = dataset(args.data, args.case, args.allow_draft, args.projects)
+    supplement = args.queue or args.temporal
+    args.package = QUEUE if args.queue else TEMPORAL if args.temporal else DATA
+    labels, cases = dataset(supplement or args.data, args.case, args.allow_draft, args.projects,
+                            package=args.package)
     a = SimpleNamespace(**vars(args), out=args.runs/"passages", batch=None, check_only=True,
                         plan=args.data/"provenance/passages.json",
                         binary=args.runs/"host/road3_host_replay",
                         adapter=args.runs/"debug/test_a8_adapter")
     plan, _, origin = vp.setup(a)
+    if supplement:
+        extra = json.loads((supplement/"provenance/passages.json").read_text())
+        require(all(v == plan["videos"].get(n) for n, v in extra["videos"].items()),
+                "different supplementary videos")
     if args.run_extra:
         extend(a, cases, origin)
         return

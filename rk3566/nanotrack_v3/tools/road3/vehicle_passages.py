@@ -20,7 +20,8 @@ from . import replay, vehicle_host_resume as host, vehicle_seq_eval as seq
 from .benchmark import fields, single
 from .geometry import iou
 from .io_utils import digest, dump
-from .vehicle import corners
+from .passage_data import DATA, HEIGHT, WIDTH
+from .tracking_boxes import corners, observed
 from .vehicle_replay import profile
 
 CONFIGS = {"v86": "1b7c7512bd98cca3a11a9a25029df3e896352e87668543c7e4d21f4ef8712986",
@@ -36,8 +37,7 @@ PAIRS = {
 GRAPH = "62fd35d9ad278ac8cc389b1c7ebb09627e5bc81891f2692c79faa9b4ad1a57ac"
 MANIFEST = "a744a56245123a4f631b14cb7f96e2b4ab3543a1a344c4f8b0f8d69f6970c68a"
 LABELS = "77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2"
-PLAN_SHA = "2c755a93829a872f662962a41974ceda86028d49acbad7080b4818c3c179a6fa"
-WIDTH, HEIGHT = 3840, 2160
+PLAN_SHA = DATA["provenance/passages.json"]
 BATCH = 12
 
 
@@ -183,10 +183,6 @@ def setup(a):
         with ThreadPoolExecutor(a.jobs) as pool:
             list(pool.map(lambda item: launch(a, item), todo))
     return plan, jobs, identity
-
-
-def observed(row):
-    return row["accepted"] == row["observation_valid"] == "1"
 
 
 def review(row, target, rect, active):

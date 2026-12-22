@@ -11,6 +11,7 @@ from pathlib import Path
 from . import concurrent as ac, tracking_eval as ev, vehicle_device_eval as vd
 from .benchmark import fields, keyed, single, stats
 from .io_utils import digest, dump
+from .tracking_boxes import box, center
 
 
 @dataclass(frozen=True)
@@ -77,19 +78,6 @@ def file_info(path, expected=None):
     if expected is not None and sha != expected:
         raise ValueError(f"changed artifact: {path}")
     return dict(path=str(path.resolve()), sha256=sha)
-
-
-def box(row, prefix="", legacy=False):
-    names = ("x", "y", "width", "height") if legacy else ("x", "y", "w", "h")
-    b = tuple(float(row[prefix+k]) for k in names)
-    if not all(map(math.isfinite, b)) or min(b[2:]) <= 0:
-        raise ValueError("invalid box")
-    return b
-
-
-def center(b):
-    x, y, w, h = b
-    return x + w/2, y + h/2
 
 
 def history(artifacts, n):
