@@ -20,6 +20,30 @@ bool sampleable(const ImageView& image, const BBox& box, int width, int height) 
 }
 }  // namespace
 
+std::optional<BBox> fit_vehicle_return(const BBox& tracker, const BBox& prior,
+                                      const BBox& support, bool center_fused) {
+  // The tracker sometimes includes a sign or the next lane in the first
+  // accepted crop. Require agreement on scale between two other sources
+  // and evidence of excess in both axes. Keep genuine changes of scale.
+  if (!positive_box(tracker) || !positive_box(prior) || !positive_box(support) ||
+      support.height < .85F * prior.height || support.height > 1.20F * prior.height ||
+      support.width < .75F * prior.width || support.width > 1.25F * prior.width ||
+      tracker.height < 1.20F * prior.height || tracker.height < 1.15F * support.height ||
+      tracker.width < 1.05F * support.width || bbox_iou(tracker, support) < .50F)
+    return std::nullopt;
+
+  const float height = std::min(prior.height, support.height);
+  if (height < .60F * tracker.height || support.width < .60F * tracker.width)
+    return std::nullopt;
+  // Horizontal detector lag is significant here. Retain the verified
+  // horizontal center and never apply the vertical blend twice.
+  const float cx = tracker.x + .5F * tracker.width;
+  const float cy = tracker.y + .5F * tracker.height;
+  const float sy = support.y + .5F * support.height;
+  const float y = center_fused ? cy : .5F * (cy + sy);
+  return BBox{cx - .5F * support.width, y - .5F * height, support.width, height};
+}
+
 void VehicleMotionHistory::observe(std::int64_t ms, const BBox& box) noexcept {
   if (!positive_box(box) || ms < 0 || (count_ && ms <= samples_[count_ - 1].ms)) {
     clear();

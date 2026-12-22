@@ -6848,6 +6848,67 @@ void test_road3_vehicle_occlusion_guard() {
   }
 }
 
+void test_passage_fit_after_confirmation() {
+  using namespace nanotrack;
+  enum Case { Fit, Weak, Disabled, NoPassage, Ordinary, Stale, Disrupted, Camera, Ambiguous, Rider,
+              Conflict };
+  for (int scenario = Fit; scenario <= Conflict; ++scenario) {
+    ControllerConfig cfg;
+    cfg.detector_target_mode = DetectorTargetMode::kFullObject;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    cfg.road3_vehicle_passage = scenario != NoPassage;
+    cfg.road3_vehicle_occlusion_guard = cfg.recovery_requires_detector_support = true;
+    cfg.motion_search_enabled = true;
+    expect_true(!cfg.road3_vehicle_passage_fit, "passage fitting is opt-in");
+    cfg.road3_vehicle_passage_fit = scenario != Disabled;
+    const BBox prior{110, 100, 80, 40};
+    // The larger pair exceeds the normal area log-change limit (0.50).
+    const BBox measured = scenario == Conflict ? BBox{102, 92, 96, 56} : BBox{102, 93, 96, 54};
+    const int id = scenario == Rider ? 1 : 2;
+    const auto tag = " passage fit " + std::to_string(scenario);
+    ResolvedControllerFixture c(cfg);
+    c.initialize(prior, 0, 0, {400, 300}, make_fixed_target_class(id, true));
+    reject_frame(c, 1, 40);
+    auto plan = c.begin_frame(2, 80, true);
+    DetectorBatch batch{2, 80, {{prior, scenario == Weak ? .45F : .80F, id}}};
+    if (plan.detector_request) batch.generation = plan.detector_request->generation;
+    expect_true(!c.finish_frame(plan, {}, batch).accepted, "detector alone cannot fit" + tag);
+    if (scenario != Ordinary) c.vehicle_passage_start_ = c.loss_start_ms_;
+    for (int i = 3; i <= 4; ++i) {
+      plan = c.begin_frame(i, i * 40, false);
+      plan.motion_prediction_confident = true;
+      plan.motion_predicted_bbox = prior;
+      plan.motion_search_age_ms = scenario == Stale ? 1201 : 80;
+      plan.vehicle_history_interrupted = scenario == Disrupted;
+      plan.camera_motion_applied = scenario == Camera;
+      plan.detector_same_class_ambiguous = scenario == Ambiguous;
+      auto pair = reliable_pair(plan, measured, i);
+      const auto out = c.finish_frame(plan, pair, std::nullopt);
+      if (i == 3) {
+        expect_true(!out.accepted && !out.recovery_passage_fitted && !out.template_transition,
+                    "first tracker hit cannot change the crop" + tag);
+        continue;
+      }
+      if (scenario == Conflict) {
+        expect_true(!out.accepted && !out.reacquired && !out.recovery_passage_fitted &&
+                        !out.template_transition && std::string(out.recovery_reason) == "IDENTITY_CONFLICT",
+                    "never repair a rejected identity into a recovery");
+        continue;
+      }
+      const bool fit = scenario == Fit || scenario == Weak;
+      const BBox expected = fit ? prior : measured;
+      expect_true(out.accepted && out.reacquired && out.recovery_confirmation_hits == 2 &&
+                      out.recovery_passage_fitted == fit && out.template_transition &&
+                      bbox_iou(out.template_transition->bbox, expected) > .999F &&
+                      bbox_iou(c.current_bbox(), expected) > .999F &&
+                      bbox_iou(out.control_bbox, expected) > .999F &&
+                      bbox_iou(out.tracking_bbox, expected) > .999F,
+                  "fit only a supported passage and share the staged crop" + tag);
+    }
+  }
+}
+
 void test_passage_recovery_gates() {
   using namespace nanotrack;
   ControllerConfig cfg;
@@ -8320,6 +8381,7 @@ int main() {
   test_camera_search_hint_is_provisional_and_consistent();
   test_road3_vehicle_occlusion_guard();
   test_road3_vehicle_passage();
+  test_passage_fit_after_confirmation();
   test_passage_recovery_gates();
   test_road3_vehicle_fragment_history();
   test_road3_vehicle_shrink_continuity();

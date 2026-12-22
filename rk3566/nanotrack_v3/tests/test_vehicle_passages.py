@@ -9,6 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from road3 import vehicle_passages as vp
 
 
+def test_passage_pairs_are_pinned():
+    assert vp.PAIRS["v86-v87"] == vp.CONFIGS
+    newer = vp.PAIRS["v87-v88"]
+    assert tuple(newer) == ("v87", "v88") and newer["v87"] == vp.CONFIGS["v87"]
+    assert len({*newer.values(), *vp.CONFIGS.values()}) == 3
+
+
 def sample_plan():
     return {"videos": {str(i): {"name": f"seq{i}.mov", "frames": 120} for i in range(8, 13)},
             "cases": {"8test": dict(seq=8, start=3, end=100, xywh=[12, 8, 24, 18], group="dev",

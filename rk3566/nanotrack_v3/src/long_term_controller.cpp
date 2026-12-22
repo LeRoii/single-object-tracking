@@ -3411,6 +3411,7 @@ void LongTermController::defer_recovery_acceptance(
                           BBox{0.0F, 0.0F, bbox.width, restored_height}, frame_size_);
     }
   }
+  bool verified_support_reference = false;
   // Recovery has already passed all tracker, identity and support gates.
   // The bounded support reference remains attached to a live verified hit
   // after raw detector metadata expires. Its center is translated by the
@@ -3424,7 +3425,6 @@ void LongTermController::defer_recovery_acceptance(
         candidate->has_detector_supported_hit() && candidate->supported_detector_tier == 1;
     recovery->weak_vehicle = config_.road3_vehicle_weak_template_guard && weak_vehicle;
     std::optional<BBox> center_reference;
-    bool verified_support_reference = false;
     if (target_class_.status != TargetClassStatus::kUnknown && candidate &&
         candidate->has_detector_supported_hit() && output.recovery_support_reference &&
         !touches_image_boundary(*output.recovery_support_reference, frame_size_) &&
@@ -3524,6 +3524,23 @@ void LongTermController::defer_recovery_acceptance(
         bbox.height >= 1.05F * prior.height) {
       const BBox extent{0, 0, std::min(bbox.width, 1.2F * prior.width), prior.height};
       bbox = centered_box(bbox.x + .5F * bbox.width, sy, extent, frame_size_);
+      output.recovery_detector_center_fused = output.recovery_supported_center_fused = true;
+    }
+  }
+  // Preserve the precedence of the existing edge, trail and lane rules.
+  // Fit the first confirmed crop before it seeds motion, scale and STAGED.
+  if (config_.road3_vehicle_passage_fit &&
+      config_.vehicle_passage_enabled(target_class_.target_class_id) &&
+      verified_support_reference && following_passage(plan, 1200) &&
+      !output.weak_recovery_trail_trimmed && !plan.detector_same_class_ambiguous &&
+      !selected.observation.edge_clip && !touches_image_boundary(bbox, frame_size_) &&
+      !touches_image_boundary(plan.motion_predicted_bbox, frame_size_)) {
+    const auto fitted = fit_vehicle_return(bbox, plan.motion_predicted_bbox,
+                                           *output.recovery_support_reference,
+                                           output.recovery_detector_center_fused);
+    if (fitted) {
+      bbox = *fitted;
+      output.recovery_passage_fitted = true;
       output.recovery_detector_center_fused = output.recovery_supported_center_fused = true;
     }
   }

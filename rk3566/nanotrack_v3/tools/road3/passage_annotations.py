@@ -253,7 +253,7 @@ def identity(obj):
 def read_run(a, name, case, mode, d):
     run, argv = vp.command(a, mode, name, case, d)
     hashes = vp.run_hashes(run)
-    cfg = verified(Path(argv[2]), vp.CONFIGS[mode])
+    cfg = verified(Path(argv[2]), a.configs[mode])
     require(json.loads(run.with_suffix(".sha256.json").read_text()) == hashes and
             shlex.split(run.with_suffix(".command").read_text()) == argv, f"changed replay {run}")
     init, trace, _, active = vp.read_trace(a.adapter, cfg, run, case, d)
@@ -266,7 +266,7 @@ def extend(a, cases, origin):
         if folder == "passages":
             continue
         a.out = a.runs/folder
-        for mode, sha in vp.CONFIGS.items():
+        for mode, sha in a.configs.items():
             cfg = a.out/mode/"controller.conf"
             if not cfg.exists():
                 cfg.parent.mkdir(exist_ok=True, parents=True)
@@ -287,7 +287,7 @@ def evaluate(a, labels, cases, origin):
     for name, (folder, case) in cases.items():
         a.out = a.runs/folder
         for d in (1, 2):
-            for mode in vp.CONFIGS:
+            for mode in a.configs:
                 hashes, init, trace, active = read_run(a, name, case, mode, d)
                 require(paired.setdefault(name, init) == init, f"unpaired initialization {name}")
                 points = [measurement(r, ref, i in active, a.allow_draft)
@@ -315,6 +315,7 @@ def main():
     ref = p.add_mutually_exclusive_group(required=True)
     ref.add_argument("--allow-draft", action="store_true")
     ref.add_argument("--projects", type=lambda x: Path(x).resolve())
+    p.add_argument("--pair", choices=vp.PAIRS, default="v86-v87")
     p.add_argument("--case", action="append", default=[])
     action = p.add_mutually_exclusive_group(required=True)
     action.add_argument("--run-extra", action="store_true")

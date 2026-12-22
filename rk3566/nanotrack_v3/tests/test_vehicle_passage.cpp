@@ -62,6 +62,25 @@ using Pixels = std::array<std::uint8_t, stride * 96>;
 ImageView image(const Pixels& data) { return {data.data(), 320, 96, stride, 3}; }
 const BBox seed{60, 20, 96, 48};
 
+void fit_tests() {
+  const BBox tracker{90, 90, 120, 70}, prior{100, 94, 100, 46}, support{90, 96, 100, 48};
+  const auto box = fit_vehicle_return(tracker, prior, support, false);
+  check(box && box->width == 100 && box->height == 46 && box->x == 100 && box->y == 99.5F,
+        "use supported width and conservative height without lagging behind the tracker");
+  const auto once = fit_vehicle_return(tracker, prior, support, true);
+  check(once && once->x == 100 && once->y == 102,
+        "never repeat a vertical detector blend");
+  for (auto b : {BBox{100, 90, 100, 70}, BBox{90, 90, 120, 53}, BBox{50, 90, 120, 70},
+                 BBox{90, 82, 107, 80}, BBox{90, 82, 107, 0},
+                 BBox{90, std::numeric_limits<float>::quiet_NaN(), 120, 70}})
+    check(!fit_vehicle_return(b, prior, support, false),
+          "reject one-axis changes, poor overlap, excess correction and invalid boxes");
+  for (auto b : {BBox{90, 90, 100, 37}, BBox{90, 90, 100, 56}, BBox{90, 96, 73, 48},
+                 BBox{90, 96, 126, 48}, BBox{90, 96, 100, 0}})
+    check(!fit_vehicle_return(tracker, prior, b, false), "reject conflicting support scales");
+  check(!fit_vehicle_return(tracker, {}, support, false), "require a valid motion scale");
+}
+
 void exit_tests() {
   for (bool right : {false, true}) {
     const auto box = [&](float margin, float width = 100, float y = 90) {
@@ -235,6 +254,7 @@ void patch_tests() {
 
 int main() {
   motion_tests();
+  fit_tests();
   exit_tests();
   color_tests();
   patch_tests();

@@ -1,5 +1,16 @@
 # Detector 训练任务进度
 
+## 2026-12-22T15:48:04+08:00 · Road3 V8.8 遮挡恢复首帧贴合
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `444ee00659354b3ded30f4cee3d54859cbfbf1c9`。同提交附 [算法和复算说明](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v88.md) 与 [工件路径和 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v88.sha256)。提交号用 `git log -1 --diff-filter=A --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v88.md` 取得。
+
+- `L=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-complex-v88`，`Z=$L/final88`。主机 `$Z/host/road3_host_replay` 为 `fcd7b8878aa83ead5694aa683718fd75790c4dd972442d2593bc6a20546a03b1`，`$Z/debug/test_a8_adapter` 为 `ec5cbff301c23adb267eadab4853c2304b2f6f605c34c257afc822715b387565`。原 NanoTrack 与 Road3 YOLOv8n 640 ONNX。只追加默认关闭的 `road3_vehicle_passage_fit`，通过现有验证后才修正过大框。
+- `bash "$L/reproduce.sh" --check` 复算通过。208 次主机回放，原 45 段候选标注去重计分。延迟 1/2 帧时完整可见 IoU 达标各增加 10/12 帧，无达标帧损失。12queue 全遮挡误接受仍为 9/7 帧，出画 0/0。8yellow 复跑中仅显示刷新节奏和计时不同。seq1–7 和旧遮挡 10 目标 29 组除计时逐帧一致，car_001 延迟 1 帧仍超时。CTest 35/35，A8 连过 5 次，pytest 433/433。报告 `$Z/draft-eval.json` 为 `af10d1a9f4cf3d99b4d4e8d50b2e982fecfb4b8c5bd648a38e1637819fe2ef80`。左右对照在 `/home/u20/single-object-tracking/artifacts/road3-complex-20261222/fit/fit-compare.mp4`。
+
+### Handoff
+
+请协调对话只登记可选主机实验。下一步验证静止车被大车遮挡与缓行误停，另存队列补充标注并补通用评测入口。候选标注未人工确认。没有 RK3588 原生 Debug、异步 INT8 或真实吊舱新结果，不修改公共契约和生产锁定。
+
 ## 2026-12-22T14:31:24+08:00 · Road3 V8.7 车辆遮挡主机回放与逐帧真值草稿
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `37ec2df556e7546eb423a663d7b4b6d63fad9f5f`。算法、测试、[实验记录和命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v87.md) 与 [87 项工件清单](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v87.sha256) 同一提交。仓库根目录用 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v87.md` 取结果 ID。

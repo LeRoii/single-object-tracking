@@ -32,6 +32,11 @@ class VehicleMotionHistory {
       const std::optional<MotionSnapshot>& recent) const;
 };
 
+// Use only after identity verification and the existing edge/trim decisions.
+// Neither a motion prior nor detector support can authorize a recovery.
+std::optional<BBox> fit_vehicle_return(const BBox& tracker, const BBox& prior,
+                                      const BBox& support, bool center_fused);
+
 // A clipped tracker can reverse its velocity and jump to a neighbour.
 // This veto uses the last untruncated approach, never a predicted target.
 class VehicleLateralExit {

@@ -25,6 +25,11 @@ from .vehicle_replay import profile
 
 CONFIGS = {"v86": "1b7c7512bd98cca3a11a9a25029df3e896352e87668543c7e4d21f4ef8712986",
            "v87": "dc6cf112fe9348a91ec27e1ff1d013818cb3a4fc2de4ff5bbdd4d370237a4c35"}
+PAIRS = {
+    "v86-v87": CONFIGS,
+    "v87-v88": {"v87": CONFIGS["v87"],
+                "v88": "74a630d88b2986c408e51331a819d4c8c0d7d39f20baadfec723c3aa216c6de7"},
+}
 GRAPH = "62fd35d9ad278ac8cc389b1c7ebb09627e5bc81891f2692c79faa9b4ad1a57ac"
 MANIFEST = "a744a56245123a4f631b14cb7f96e2b4ab3543a1a344c4f8b0f8d69f6970c68a"
 LABELS = "77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2"
@@ -110,7 +115,7 @@ def inputs(a, plan):
         hashes[a.plan_key] = hashes.pop(a.plan)
     hashes.update({a.binary: digest(a.binary), a.adapter: digest(a.adapter)})
     return dict(backend="host ONNX Runtime CPU", version=ort.__version__,
-                sources={str(k): v for k, v in hashes.items()}, configs=CONFIGS)
+                sources={str(k): v for k, v in hashes.items()}, configs=a.configs)
 
 
 def command(a, mode, name, case, d):
@@ -140,6 +145,7 @@ def launch(a, item):
 
 
 def setup(a):
+    a.configs = PAIRS[getattr(a, "pair", "v86-v87")]
     plan = read_plan(a.plan)
     a.plan_key = plan_identity(a)
     a.graph = a.artifacts/"onnx/yolov8n_refine_r1-640/detector.onnx"
@@ -153,7 +159,7 @@ def setup(a):
         dump(a.out/"inputs.json", identity)
     if json.loads((a.out/"inputs.json").read_text()) != identity:
         raise ValueError("changed sources")
-    for mode, expected in CONFIGS.items():
+    for mode, expected in a.configs.items():
         cfg = a.out/mode/"controller.conf"
         if create:
             cfg.parent.mkdir()
@@ -161,7 +167,7 @@ def setup(a):
                 out.write(profile(a.base.read_bytes(), mode))
         if digest(cfg) != expected:
             raise ValueError(f"changed {mode} profile")
-    jobs = [(m, n, c, d) for n, c in plan["cases"].items() for d in (1, 2) for m in CONFIGS]
+    jobs = [(m, n, c, d) for n, c in plan["cases"].items() for d in (1, 2) for m in a.configs]
     if a.batch:
         if not 1 <= a.batch <= math.ceil(len(jobs)/BATCH):
             raise ValueError("batch out of range")
@@ -283,7 +289,7 @@ def evaluate(a, plan, jobs):
         data.append(dict(mode=mode, name=name, group=case["group"], delay=d, files=files, **result))
     summary = {f"{m}-{g}-d{d}": metrics([r for r in data if r["mode"] == m and
                r["delay"] == d and (g == "all" or g == r["group"])])
-               for m in CONFIGS for d in (1, 2) for g in ("dev", "hold", "all")}
+               for m in a.configs for d in (1, 2) for g in ("dev", "hold", "all")}
     return json.loads(json.dumps(dict(summary=summary, runs=data), allow_nan=False))
 
 
@@ -291,6 +297,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("binary", "adapter", "videos", "tracker", "artifacts", "out", "plan"):
         parser.add_argument("--"+key, type=lambda p: Path(p).resolve(), required=True)
+    parser.add_argument("--pair", choices=PAIRS, default="v86-v87")
     parser.add_argument("--jobs", type=int, default=2, choices=range(1, 9))
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--prepare-only", action="store_true")
