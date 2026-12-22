@@ -16,6 +16,10 @@ class VehicleMotionHistory {
   void clear() noexcept { count_ = 0; }
   void observe(std::int64_t ms, const BBox& box) noexcept;
   std::optional<MotionSnapshot> trend(std::int64_t now) const;
+  // The front may already be hidden while the rear still moves. Use
+  // earlier stable extents only after the recent centre starts lagging.
+  std::optional<MotionSnapshot> shortening(std::int64_t now, const BBox& raw,
+                                            float apce_delta) const;
   std::optional<MotionSnapshot> passage(std::int64_t now, const BBox& raw,
                                         float psr_delta, float apce_delta,
                                         bool appearance_conflict) const;
@@ -27,9 +31,25 @@ class VehicleMotionHistory {
   };
   std::array<Sample, 36> samples_{};
   std::size_t count_ = 0;
+  Sample mean(int start) const;
   std::optional<MotionSnapshot> longer_trend(
       std::int64_t now, const BBox& raw, float psr_delta, float apce_delta,
       const std::optional<MotionSnapshot>& recent) const;
+};
+
+// Independent detector sources must agree after compensating for travel.
+// The result can steer one local inference. It cannot confirm an observation.
+class VehicleWidthSupport {
+ public:
+  void observe(std::int64_t now, std::int64_t source, std::int64_t stale_ms,
+               const std::optional<BBox>& unique, float vx, float vy);
+  std::optional<BBox> crop(std::int64_t now, std::int64_t stale_ms, const BBox& seed,
+                           const BBox& predicted, const MotionSnapshot& trend) const;
+
+ private:
+  std::optional<std::int64_t> source_;
+  BBox detection_{};
+  bool paired_ = false;
 };
 
 // Use only after identity verification and the existing edge/trim decisions.

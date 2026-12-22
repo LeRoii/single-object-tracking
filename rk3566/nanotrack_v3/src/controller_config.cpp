@@ -194,6 +194,8 @@ void set_value(ControllerConfig& config,
   else if (key == "road3_vehicle_passage_fit") config.road3_vehicle_passage_fit = parse_bool(key, value);
   else if (key == "road3_vehicle_stationary_guard")
     config.road3_vehicle_stationary_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_extent_motion")
+    config.road3_vehicle_extent_motion = parse_bool(key, value);
   else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
   else if (key == "tracking_instance_guide_prefetch_enabled") config.tracking_instance_guide_prefetch_enabled = parse_bool(key, value);
   else if (key == "detector_full_object_crop_enabled") config.detector_full_object_crop_enabled = parse_bool(key, value);
@@ -841,6 +843,7 @@ std::string controller_config_identity(const ControllerConfig& config) {
   if (config.road3_vehicle_passage) stream << "|road3_vehicle_passage=1";
   if (config.road3_vehicle_passage_fit) stream << "|road3_vehicle_passage_fit=1";
   if (config.road3_vehicle_stationary_guard) stream << "|road3_vehicle_stationary_guard=1";
+  if (config.road3_vehicle_extent_motion) stream << "|road3_vehicle_extent_motion=1";
   return stream.str();
 }
 

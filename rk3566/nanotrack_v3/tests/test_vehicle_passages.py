@@ -17,6 +17,9 @@ def test_passage_pairs_are_pinned():
     stopped = vp.PAIRS["v88-v89"]
     assert tuple(stopped) == ("v88", "v89") and stopped["v88"] == newer["v88"]
     assert len({*stopped.values(), *newer.values(), *vp.CONFIGS.values()}) == 4
+    extent = vp.PAIRS["v89-v90"]
+    assert tuple(extent) == ("v89", "v90") and extent["v89"] == stopped["v89"]
+    assert len({*extent.values(), *stopped.values(), *newer.values(), *vp.CONFIGS.values()}) == 5
 
 
 def sample_plan():

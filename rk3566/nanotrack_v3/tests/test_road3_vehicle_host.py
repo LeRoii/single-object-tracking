@@ -108,20 +108,23 @@ def test_profile_ablation_is_explicit():
     assert profile(base, "v81") == profile(base, "v8")+vehicle_replay.V81_OPTIONS
     assert profile(base, "v82") == profile(base, "v81")+b"road3_vehicle_shrink_continuity=true\n"
     assert all(b"road3_vehicle_shrink_continuity" not in profile(base, mode)
-               for mode in vehicle_replay.MODES if mode not in ("v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89"))
+               for mode in vehicle_replay.MODES if mode not in ("v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90"))
     assert profile(base, "v83") == profile(base, "v82")+b"road3_vehicle_scale_transition=true\n"
     assert profile(base, "v84") == profile(base, "v83")+b"road3_vehicle_tight_output=true\n"
     assert profile(base, "v85") == profile(base, "v84")+b"road3_vehicle_resume_fit=true\n"
     assert profile(base, "v86") == profile(base, "v85")+b"road3_vehicle_follow=true\n"
     assert profile(base, "v87") == profile(base, "v86")+b"road3_vehicle_passage=true\n"
     assert all(b"road3_vehicle_passage" not in profile(base, m)
-               for m in vehicle_replay.MODES if m not in ("v87", "v88", "v89"))
+               for m in vehicle_replay.MODES if m not in ("v87", "v88", "v89", "v90"))
     assert profile(base, "v88") == profile(base, "v87")+b"road3_vehicle_passage_fit=true\n"
     assert all(b"road3_vehicle_passage_fit" not in profile(base, m)
-               for m in vehicle_replay.MODES if m not in ("v88", "v89"))
+               for m in vehicle_replay.MODES if m not in ("v88", "v89", "v90"))
     assert profile(base, "v89") == profile(base, "v88")+b"road3_vehicle_stationary_guard=true\n"
     assert all(b"road3_vehicle_stationary_guard" not in profile(base, m)
-               for m in vehicle_replay.MODES if m != "v89")
+               for m in vehicle_replay.MODES if m not in ("v89", "v90"))
+    assert profile(base, "v90") == profile(base, "v89")+b"road3_vehicle_extent_motion=true\n"
+    assert all(b"road3_vehicle_extent_motion" not in profile(base, m)
+               for m in vehicle_replay.MODES if m != "v90")
     for key, option in vehicle_replay.V8_OPTIONS.items():
         assert profile(base, key) == profile(base, "v7")+option
     with pytest.raises(ValueError):

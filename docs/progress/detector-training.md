@@ -1,5 +1,16 @@
 # Detector 训练任务进度
 
+## 2026-12-22T18:59:24+08:00 · Road3 V9.0 长车遮挡前运动估计
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `05557a74a0e28189a42139ffcece8e2f66693ce4`。见 [改动、运行步骤和回归](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v90.md) 与 [89 项路径及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v90.sha256)。提交以本条共同提交的 Git 记录为准。
+
+- `R=/home/u20/single-object-tracking`，`N=$R/artifacts/detector-road3-rk3588-20261218/road3-complex-vehicle-motion`。`$N/final90/SOURCES` 为 `0168dc4f08d61c88ea27778f427c8ca67c771c7532e317531411ea3708b76161`，主机程序为 `8bc726b6ec3af7ffad5b74faae13bbac86a42443c60d15fa3fe9110394f9598b`。固定 1、2 帧延迟，沿用 NanoTrack 与 YOLOv8n 640 ONNX。`ROAD3_SRC="$(git rev-parse --show-toplevel)" bash "$N/reproduce.sh" --check` 实跑通过。Debug CTest 35/35，A8 适配器另 5 次，浏览器可用环境 pytest 463/463。
+- 59 段 264 次主机配对回放。完全可见达标分别增加 17 帧，部分遮挡接受净增 93、94 帧。变化集中在 9flat、9cobalt 和 8bus。主集完全遮挡 76 帧和出画 961 帧均无观测且 A8 不可用，内部预测各仍有 3、4 帧。`seq1–7` 和 `occ_video_1` 共 29 组非耗时字段逐帧无变化，后者保留 `car_001` 延迟 1 帧重捕超窗。七例对比与轨迹在 `$R/artifacts/road3-complex-20261222/latest`。另冻结的五个时段发现初始化错车和长车收窄风险，单独保留，不计入上述 59 段。
+
+### Handoff
+
+保留默认关闭的 `road3_vehicle_extent_motion` 供后续实验，不建议切换公共契约。下一步核查长车搜索、偏心选框及 `11cream` 提前进入预测，补充新时段评分与复核入口。候选标注待人工复核，尚无该版本 RK3588 原生 Debug 或吊舱验收。
+
 ## 2026-12-22T17:13:41+08:00 · seq8–12 遮挡候选标注与可复用评分
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `fca460bd4016e76a6fc45bfba27b739e2384ffd7`，跟踪算法为 V8.9。参见 [计分规则、复算命令和结果](../../rk3566/nanotrack_v3/docs/road3-occlusion-scoring.md) 及 [99 项输入与输出哈希](../../rk3566/nanotrack_v3/docs/road3-occlusion-scoring.sha256)。提交号用 `git log -1 --diff-filter=A --format=%H -- rk3566/nanotrack_v3/docs/road3-occlusion-scoring.md` 取得。

@@ -6989,6 +6989,57 @@ void test_passage_recovery_gates() {
   }
 }
 
+void test_vehicle_shortening() {
+  using namespace nanotrack;
+  ControllerConfig config;
+  config.detector_profile.vocabulary = config.detector_vocabulary = DetectorVocabulary::kRoad3;
+  config.detector_profile.staged = true;
+  config.road3_vehicle_occlusion_guard = config.road3_vehicle_passage = true;
+  config.recovery_requires_detector_support = config.motion_search_enabled = true;
+  config.stable_frames_for_update = 100;
+  expect_true(!config.road3_vehicle_extent_motion, "rear-motion recovery must be opt-in");
+  for (int n = 0; n < 5; ++n) {
+    auto cfg = config;
+    cfg.road3_vehicle_extent_motion = n != 1;
+    if (n == 4) cfg.motion_search_confidence_ms = 250;
+    ResolvedControllerFixture c(cfg);
+    const BBox seed{280, 90, 100, 50};
+    c.initialize(seed, 0, 0, {800, 480}, make_fixed_target_class(2, true));
+    for (int id = 1; id <= 36; ++id) {
+      const auto plan = c.begin_frame(id, id * 40, false);
+      auto obs = reliable_observation(plan, TemplateKind::kRecent, seed, id);
+      obs.metrics = {.999F, .96F, 12.F, 20.F, .50F};
+      expect_true(c.finish_frame(plan, {obs}, std::nullopt).accepted, "warm vehicle baseline");
+    }
+    c.vehicle_history_.clear();
+    for (int i = 0; i < 36; ++i) {
+      const float width = 100 - 2.F * std::max(0, i - 28);
+      c.vehicle_history_.observe((i + 1) * 40, {64.F + 6 * i, 90, width, 50});
+    }
+    auto plan = c.begin_frame(37, 1480, false);
+    plan.vehicle_history_interrupted = n == 2;
+    plan.vehicle_camera_input = n == 3;
+    auto obs = reliable_observation(plan, TemplateKind::kRecent, seed, 37);
+    obs.metrics = {.999F, .96F, 12.F, 17.F, .50F};
+    obs.decoded_bbox = BBox{280, 90, 70, 50};
+    const auto out = c.finish_frame(plan, {obs}, std::nullopt);
+    if (n) {
+      expect_true(!c.vehicle_passage_start_ && !c.vehicle_rear_motion_,
+                  "disabled, interrupted, camera and stale histories do not start a passage");
+      continue;
+    }
+    expect_true(!out.accepted && !out.reacquired && !out.observation_valid &&
+                !out.motion_update_valid && !out.template_transition &&
+                out.tracking_phase == TrackingPhase::kSearching &&
+                std::string(out.motion_gate_reason) == "VEHICLE_REAR_MOTION" &&
+                c.vehicle_rear_motion_ && c.search_motion_reference_ &&
+                c.search_motion_reference_->velocity_evidence_timestamp_ms == 1120,
+                "trailing geometry only supplies a search, without refreshing evidence");
+    c.initialize(seed, 0, 0, {800, 480}, make_fixed_target_class(2, true));
+    expect_true(!c.vehicle_rear_motion_, "new target clears the previous motion hypothesis");
+  }
+}
+
 void test_road3_vehicle_passage() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -8381,6 +8432,7 @@ int main() {
   test_camera_search_hint_is_provisional_and_consistent();
   test_road3_vehicle_occlusion_guard();
   test_road3_vehicle_passage();
+  test_vehicle_shortening();
   test_passage_fit_after_confirmation();
   test_passage_recovery_gates();
   test_road3_vehicle_fragment_history();

@@ -230,6 +230,11 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       // test_a8_adapter --replay-outputs. CSV alone cannot reconstruct these.
       const auto& o = result.output;
       if (clip) {
+        if (result.vehicle_width_crop) {
+          const auto b = *result.vehicle_width_crop;
+          std::cout << "HOST_WIDTH_CROP " << i << ' ' << b.x << ' ' << b.y << ' '
+                    << b.width << ' ' << b.height << '\n';
+        }
         if (result.patch_crop) {
           const BBox b = *result.patch_crop;
           std::cout << "HOST_PATCH " << i << ' ' << result.patch_score << ' '

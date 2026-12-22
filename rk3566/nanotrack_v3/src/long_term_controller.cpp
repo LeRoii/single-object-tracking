@@ -221,6 +221,7 @@ void LongTermController::initialize(const BBox& initial_bbox,
   vehicle_exit_ = {};
   vehicle_passage_start_.reset();
   vehicle_clean_trend_.reset();
+  vehicle_rear_motion_ = false;
   response_baseline_.reset_after_recovery();
   clear_suspicion();
   clear_unknown_grace();
@@ -1409,7 +1410,10 @@ void LongTermController::complete_frame(const SearchPlan& plan,
       // Only a completed approach survives missing observations in search.
       vehicle_exit_ = {};
     }
-    if (interrupted) vehicle_passage_start_.reset();
+    if (interrupted) {
+      vehicle_passage_start_.reset();
+      vehicle_rear_motion_ = false;
+    }
     if (interrupted || !output.accepted || output.reacquired) vehicle_clean_trend_.reset();
     if (output.accepted && !output.reacquired && output.observation_valid &&
         output.tracking_phase == TrackingPhase::kTracking &&
@@ -2308,7 +2312,8 @@ bool LongTermController::following_passage(
 }
 
 std::optional<MotionSnapshot> LongTermController::vehicle_passage(
-    const SearchPlan& plan, const TrackerObservation& recent, const ControllerOutput& output) {
+    const SearchPlan& plan, const TrackerObservation& recent,
+    const ControllerOutput& output, bool& rear_motion) {
   if (!uses_unified_recovery() || motion_search_active_ || motion_freeze_since_ms_ ||
       shadow_motion_ || plan.camera_motion_applied || plan.vehicle_history_interrupted ||
       plan.visual_occlusion_search || recent_probation_ || recovery_probation_ ||
@@ -2336,6 +2341,11 @@ std::optional<MotionSnapshot> LongTermController::vehicle_passage(
     passage->bbox.x += passage->velocity_x * dt;
     passage->bbox.y += passage->velocity_y * dt;
     if (bbox_iou(passage->bbox, current_bbox_) < .25F) passage.reset();
+  }
+  if (!passage && config_.road3_vehicle_extent_motion && !plan.vehicle_camera_input &&
+      initial_bbox_.width > 1.45F * initial_bbox_.height) {
+    passage = vehicle_history_.shortening(plan.timestamp_ms, *recent.decoded_bbox, apce);
+    rear_motion = passage.has_value();
   }
   if (passage && (touches_image_boundary(passage->bbox, frame_size_) ||
                   !passage->velocity_evidence_timestamp_ms ||
@@ -4588,6 +4598,7 @@ ControllerOutput LongTermController::finish_frame(
     }
   }
   std::optional<MotionSnapshot> passage;
+  bool rear_motion = false;
   std::optional<BBox> unknown_grace_search_seed;
   const auto& probation_template =
       legacy_anchor_observations_ && !recovery_probation_ ? anchor : staged;
@@ -5022,7 +5033,7 @@ ControllerOutput LongTermController::finish_frame(
     }
     if (lateral_guard && !lateral_jump && !stationary_occlusion &&
         !plan.vehicle_history_interrupted && adjacent && recent) {
-      passage = vehicle_passage(plan, recent->observation, output);
+      passage = vehicle_passage(plan, recent->observation, output, rear_motion);
       const bool patch_conflict = plan.vehicle_patch && !recent_probation_ &&
           !recovery_probation_ && !plan.camera_motion_applied &&
           bbox_iou(*plan.vehicle_patch, recent->observation.bbox) < .45F;
@@ -5030,6 +5041,7 @@ ControllerOutput LongTermController::finish_frame(
         disposition = RecentDisposition::kSearch;
         response_continuity_reanchor = false;
         output.motion_gate_reason = patch_conflict ? "VEHICLE_PATCH_CONFLICT" :
+            rear_motion ? "VEHICLE_REAR_MOTION" :
             plan.vehicle_appearance_mismatch ? "VEHICLE_COLOR_PASSAGE" : "VEHICLE_PASSAGE";
       }
     }
@@ -5623,9 +5635,13 @@ ControllerOutput LongTermController::finish_frame(
           ? "SEARCH_REANCHORED_GRACE_TRACE"
           : "SEARCH_REANCHORED_LAST_TRUSTED";
     }
-    if (starting_search) vehicle_passage_start_.reset();
+    if (starting_search) {
+      vehicle_passage_start_.reset();
+      vehicle_rear_motion_ = false;
+    }
     if (passage) {
       vehicle_passage_start_ = plan.timestamp_ms;
+      vehicle_rear_motion_ = rear_motion;
       // Search only. No observation, template update or extra control time.
       motion_.reanchor_preserving_velocity(passage->bbox, *passage, plan.timestamp_ms);
       search_motion_reference_ = *passage;
@@ -5633,7 +5649,8 @@ ControllerOutput LongTermController::finish_frame(
     }
     const auto& search_size = vehicle_passage_start_ && search_motion_reference_held_ &&
         search_motion_reference_ && (passage || vehicle_passage_start_ == loss_start_ms_) &&
-        std::abs(search_motion_reference_->velocity_x) < search_motion_reference_->bbox.width
+        (vehicle_rear_motion_ ||
+         std::abs(search_motion_reference_->velocity_x) < search_motion_reference_->bbox.width)
         ? search_motion_reference_->bbox : current_bbox_;
     motion_.freeze_scale(search_size.width, search_size.height);
     output.tracking_bbox = plan.camera_motion_applied

@@ -112,7 +112,7 @@ float median_brightness(const std::deque<float>& history) {
       0.5F * (values[middle - 1] + values[middle]);
 }
 
-std::optional<BBox> select_tracking_size_candidate(
+std::optional<DetectorCandidate> select_tracking_size_candidate(
     const DetectorBatch& batch, const BBox& tracker_bbox,
     std::optional<int> target_class_id, const ControllerConfig& config) {
   if (config.detector_target_mode != DetectorTargetMode::kFullObject ||
@@ -122,7 +122,7 @@ std::optional<BBox> select_tracking_size_candidate(
   const float cx = tracker_bbox.x + 0.5F * tracker_bbox.width;
   const float cy = tracker_bbox.y + 0.5F * tracker_bbox.height;
   const float diagonal = std::hypot(tracker_bbox.width, tracker_bbox.height);
-  std::optional<BBox> unique;
+  std::optional<DetectorCandidate> unique;
   for (const auto& candidate : batch.candidates) {
     const auto& box = candidate.bbox;
     if (candidate.class_id != *target_class_id ||
@@ -168,7 +168,7 @@ std::optional<BBox> select_tracking_size_candidate(
       continue;
     }
     if (unique) return std::nullopt;
-    unique = box;
+    unique = candidate;
   }
   return unique;
 }
@@ -451,6 +451,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   unknown_history_count_ = unknown_history_next_ = 0;
   vehicle_colors_ = {};
   vehicle_patch_ = {};
+  vehicle_width_ = {};
   if (controller_.config().vehicle_passage_enabled(result.target_class.target_class_id))
     vehicle_patch_.initialize(image, seed, timestamp_ms,
                               controller_.config().road3_vehicle_stationary_guard);
@@ -1452,8 +1453,27 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           result.plan.tracking_phase == TrackingPhase::kSearching ? 1.F : 1.10F;
       inference_plan.tentative_visual_crop.reset();
     }
+    if (monitor_vehicle && guard_config.road3_vehicle_extent_motion && !discontinuity &&
+        result.detector.error.empty() && detector_.available() && !result.patch_crop &&
+        !result.instance_guide_applied && !result.full_object_crop_applied &&
+        !result.visual_local_crop_reused && !result.suspected_detector_crop_applied &&
+        !controller_.recovery_probation_ && !controller_.recent_probation_ &&
+        !result.plan.visual_occlusion_search && !result.plan.tentative_visual_crop &&
+        result.plan.tracking_phase == TrackingPhase::kTracking &&
+        result.plan.template_run_mode == TemplateRunMode::kRecentOnly) {
+      if (const auto trend = controller_.vehicle_history_.trend(timestamp_ms)) {
+        result.vehicle_width_crop = vehicle_width_.crop(
+            timestamp_ms, guard_config.detector_stale_ms, controller_.initial_bbox_,
+            result.plan.predicted_bbox, *trend);
+        // A local crop must also bypass the native tracker's previous
+        // precise extent. All acceptance gates keep the original plan.
+        if (result.vehicle_width_crop)
+          inference_plan.predicted_bbox = *result.vehicle_width_crop;
+      }
+    }
     inference_plan.primary_tracking_crop =
-        !result.patch_crop && !result.instance_guide_applied && !result.full_object_crop_applied &&
+        !result.vehicle_width_crop && !result.patch_crop && !result.instance_guide_applied &&
+        !result.full_object_crop_applied &&
         !result.visual_local_crop_reused && !result.suspected_detector_crop_applied &&
         !controller_.recovery_probation_ && !controller_.recent_probation_;
     result.observations = tracker_.infer(image, inference_plan, result.template_heads);
@@ -2878,6 +2898,21 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         result.output.display_bbox, *recent->edge_clip, FrameSize{image.width, image.height});
   }
   result.output.bbox = result.output.display_bbox;
+  // Only use the ordinary unique tracking-size candidate. A rejection,
+  // an interrupted track or an invalid source revokes this independent pair.
+  const bool width_support = monitor_vehicle && guard_config.road3_vehicle_extent_motion &&
+      !discontinuity && result.detector.error.empty() && detector_.available() &&
+      result.output.accepted && result.output.observation_valid && !result.output.reacquired &&
+      result.output.accepted_observation_path == AcceptedObservationPath::kDirect &&
+      result.output.tracking_phase == TrackingPhase::kTracking &&
+      result.output.quality == QualityLevel::kReliable &&
+      result.output.selected_template == TemplateKind::kRecent &&
+      !controller_.recovery_probation_ && !controller_.recent_probation_ &&
+      !result.plan.vehicle_appearance_mismatch;
+  if (!width_support || (display_batch && (display_batch->source_frame_id > frame_id ||
+      (last_tracking_size_batch_frame_id_ &&
+       display_batch->source_frame_id <= *last_tracking_size_batch_frame_id_))))
+    vehicle_width_ = {};
   // Reuse the periodic detector batch, but arbitrate tracking size separately
   // from the display envelope. Two unique, consistent full-object detections
   // can adjust the published size; NanoTrack still owns the center and crop.
@@ -2892,13 +2927,26 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
               display_batch->source_frame_id > *last_tracking_size_batch_frame_id_)) {
     last_tracking_size_batch_frame_id_ = display_batch->source_frame_id;
     const auto age_ms = timestamp_ms - display_batch->source_timestamp_ms;
-    const auto candidate =
+    const auto size_detection =
         result.output.selected_template == TemplateKind::kRecent &&
         result.output.quality == QualityLevel::kReliable && age_ms >= 0 &&
         age_ms <= controller_.config().detector_stale_ms
         ? select_tracking_size_candidate(*display_batch,
             result.output.tracking_bbox, result.target_class.target_class_id,
             controller_.config()) : std::nullopt;
+    const auto candidate = size_detection ? std::optional<BBox>(size_detection->bbox) : std::nullopt;
+    if (width_support && display_batch->source_frame_id <= frame_id) {
+      const auto time = display_batch->source_timestamp_ms;
+      const bool known = display_batch->source_frame_id == frame_id ? time == timestamp_ms :
+          std::any_of(guard_observations_.begin(), guard_observations_.end(), [&](const auto& p) {
+            return p.frame_id == display_batch->source_frame_id && p.timestamp_ms == time;
+          });
+      const bool strong = known && size_detection && size_detection->confidence >= .75F &&
+          size_detection->confidence <= 1.F;
+      vehicle_width_.observe(timestamp_ms, time, guard_config.detector_stale_ms,
+                             strong ? candidate : std::nullopt,
+                             result.plan.motion_velocity_x, result.plan.motion_velocity_y);
+    }
     if (candidate) {
       tracking_size_candidate_hits_ = pending_tracking_size_candidate_ &&
           bbox_iou(*pending_tracking_size_candidate_, *candidate) >=

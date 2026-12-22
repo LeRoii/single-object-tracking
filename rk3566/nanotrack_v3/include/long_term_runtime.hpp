@@ -96,6 +96,7 @@ struct RuntimeFrameResult {
   std::uint64_t instance_guide_source = 0;
   std::int64_t instance_guide_age_ms = -1;
   bool initialization_seed_unverified = false;
+  std::optional<BBox> vehicle_width_crop;
   std::optional<BBox> patch_crop;
   float patch_score = 0;
   std::size_t vehicle_color_excluded = 0;
@@ -399,6 +400,7 @@ class LongTermRuntime {
   std::size_t unknown_history_next_ = 0;
   std::int64_t unknown_history_ms_ = 0;
   VehiclePatch vehicle_patch_;
+  VehicleWidthSupport vehicle_width_;
   VehicleColorHistory vehicle_colors_;
   bool guard_protection_active_ = false;
   int guarded_visual_misses_ = 0;

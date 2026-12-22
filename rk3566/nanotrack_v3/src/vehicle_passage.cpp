@@ -93,6 +93,111 @@ std::optional<MotionSnapshot> VehicleMotionHistory::trend(std::int64_t now) cons
   return fit;
 }
 
+VehicleMotionHistory::Sample VehicleMotionHistory::mean(int start) const {
+  Sample p{};
+  for (int i = start; i < start + 7; ++i) {
+    p.x += samples_[i].x / 7;
+    p.y += samples_[i].y / 7;
+    p.w += samples_[i].w / 7;
+    p.h += samples_[i].h / 7;
+  }
+  p.ms = samples_[start + 3].ms;
+  return p;
+}
+
+std::optional<MotionSnapshot> VehicleMotionHistory::shortening(
+    std::int64_t now, const BBox& raw, float apce_delta) const {
+  if (count_ != samples_.size() || now <= samples_.back().ms || !positive_box(raw) ||
+      !std::isfinite(apce_delta) || apce_delta >= -.09F) return std::nullopt;
+
+  // Two almost equally sized, elongated views, then sustained one-axis
+  // contraction. Avoid rapid turns and the fast passages already covered
+  // by the short fit. Do not treat a zoom as a disappearing front.
+  const auto a = mean(0), b = mean(21);
+  const float dt = (b.ms - a.ms) * .001F, gap = (now - b.ms) * .001F;
+  if (dt <= .35F || dt >= 1.15F || gap <= 0 || gap >= .65F ||
+      a.w < 1.6F * a.h || b.w <= .91F * a.w || b.w >= 1.09F * a.w ||
+      b.h < .85F * a.h || b.h > 1.15F * a.h || raw.height <= .85F * a.h ||
+      raw.height >= 1.15F * a.h || raw.width >= .8F * a.w ||
+      samples_.back().w >= .9F * a.w) return std::nullopt;
+
+  const float sign = std::copysign(1.F, b.x - a.x);
+  const auto rear = [&](const Sample& p) { return p.x - sign * .5F * p.w; };
+  const float vx = (rear(b) - rear(a)) / dt, vy = (b.y - a.y) / dt;
+  if (sign * vx < .8F * a.w || sign * vx > 2.F * a.w ||
+      std::abs(vy) > .40F * std::abs(vx)) return std::nullopt;
+  for (int i = 0; i < 28; ++i) {
+    const auto& p = samples_[i];
+    const float elapsed = (p.ms - a.ms) * .001F;
+    if (std::abs(rear(a) + vx * elapsed - rear(p)) > .15F * a.w ||
+        std::abs(a.y + vy * elapsed - p.y) > .20F * a.h) return std::nullopt;
+  }
+  const float x = rear(b) + vx * gap + sign * .5F * a.w, y = b.y + vy * gap;
+  const float lag = sign * (x - raw.x - .5F * raw.width) / a.w;
+  if (lag < .10F || lag > .35F || std::abs(y - raw.y - .5F * raw.height) > .20F * a.h ||
+      std::abs(lag - .5F * (1.F - raw.width / a.w)) > .15F) return std::nullopt;
+  MotionSnapshot m;
+  m.velocity_x = vx;
+  m.velocity_y = vy;
+  m.bbox = {x - .5F * a.w, y - .5F * b.h, a.w, b.h};
+  m.velocity_evidence_timestamp_ms = samples_[27].ms;
+  return m;
+}
+
+void VehicleWidthSupport::observe(std::int64_t now, std::int64_t source,
+                                  std::int64_t stale_ms, const std::optional<BBox>& unique,
+                                  float vx, float vy) {
+  paired_ = false;
+  if (!unique || !positive_box(*unique) || !std::isfinite(vx) || !std::isfinite(vy) ||
+      source < 0 || source > now || now - source > stale_ms || (source_ && source <= *source_)) {
+    source_.reset();
+    return;
+  }
+  if (source_ && source - *source_ <= 250) {
+    const float dt = (source - *source_) * .001F;
+    BBox projected = detection_;
+    projected.x += vx * dt;
+    projected.y += vy * dt;
+    paired_ = positive_box(projected) && bbox_iou(projected, *unique) >= .70F;
+  }
+  source_ = source;
+  detection_ = *unique;
+}
+
+std::optional<BBox> VehicleWidthSupport::crop(
+    std::int64_t now, std::int64_t stale_ms, const BBox& seed,
+    const BBox& predicted, const MotionSnapshot& trend) const {
+  if (!paired_ || !source_ || now < *source_ || now - *source_ > stale_ms ||
+      !positive_box(seed) || !positive_box(predicted)) return std::nullopt;
+  const float vx = trend.velocity_x, vy = trend.velocity_y;
+  if (!std::isfinite(vx) || !std::isfinite(vy) || std::abs(vx) <= seed.width ||
+      std::abs(vy) >= .30F * std::abs(vx) || seed.width <= 1.45F * seed.height ||
+      predicted.width <= 1.32F * seed.width || predicted.height <= .82F * seed.height ||
+      predicted.height >= 1.35F * seed.height ||
+      predicted.width * seed.height <= 1.15F * seed.width * predicted.height ||
+      detection_.width < .80F * seed.width || detection_.width >= 1.25F * seed.width ||
+      detection_.width >= .86F * predicted.width || detection_.height < .80F * predicted.height ||
+      detection_.height >= 1.25F * predicted.height) return std::nullopt;
+
+  // The peak may have expanded backwards over the following car. Check
+  // direction and lane. Never move a crop towards a different lane.
+  const float dt = (now - *source_) * .001F;
+  const float dx = detection_.x + .5F * detection_.width + vx * dt -
+                   predicted.x - .5F * predicted.width;
+  const float dy = detection_.y + .5F * detection_.height + vy * dt -
+                   predicted.y - .5F * predicted.height;
+  if (dx * vx <= 0 || std::abs(dx) > .25F * predicted.width ||
+      std::abs(dy) > .15F * predicted.height) return std::nullopt;
+  const float h = std::min(predicted.height, 1.10F * seed.height);
+  const float w = h * seed.width / seed.height;
+  const float cx = predicted.x + .5F * predicted.width +
+      std::copysign(.5F * (predicted.width - w), vx);
+  const float cy = predicted.y + .5F * predicted.height;
+  const BBox crop{cx - .5F * w, cy - .5F * h, w, h};
+  if (!positive_box(crop)) return std::nullopt;
+  return crop;
+}
+
 std::optional<MotionSnapshot> VehicleMotionHistory::longer_trend(
     std::int64_t now, const BBox& raw, float psr_delta, float apce_delta,
     const std::optional<MotionSnapshot>& recent) const {
@@ -101,17 +206,6 @@ std::optional<MotionSnapshot> VehicleMotionHistory::longer_trend(
 
   // Longer baseline for gradual shortening or apparent deceleration.
   // Check both segments for lateral consistency before using their slope.
-  const auto mean = [&](int start) {
-    Sample p{};
-    for (int i = start; i < start + 7; ++i) {
-      p.x += samples_[i].x / 7;
-      p.y += samples_[i].y / 7;
-      p.w += samples_[i].w / 7;
-      p.h += samples_[i].h / 7;
-    }
-    p.ms = samples_[start + 3].ms;
-    return p;
-  };
   const auto a = mean(0), b = mean(21);
   const float dt = (b.ms - a.ms) * .001F;
   const float gap = (now - b.ms) * .001F;

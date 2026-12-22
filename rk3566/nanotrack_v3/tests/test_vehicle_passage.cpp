@@ -16,6 +16,75 @@ void check(bool value, const char* description) {
   }
 }
 
+void extent_tests() {
+  const BBox seed{130, 100, 100, 50};
+  for (const int direction : {-1, 1}) {
+    const float vx = direction * 150.F;
+    VehicleMotionHistory h;
+    const auto clipped = [&](int frame, float width) {
+      const float cx = 400 + direction * (frame * 6.F - .5F * (100.F - width));
+      return BBox{cx - .5F * width, 100, width, 50};
+    };
+    for (int i = 0; i < 36; ++i)
+      h.observe(i * 40, clipped(i, 100 - 2.F * std::max(0, i - 28)));
+    const auto raw = clipped(36, 70);
+    const auto m = h.shortening(1440, raw, -.15F);
+    check(m && std::abs(m->bbox.x - clipped(36, 100).x) < .01F &&
+              std::abs(m->velocity_x - vx) < .01F && m->velocity_evidence_timestamp_ms == 1080,
+          "preserve motion of the trailing edge, with original sample age");
+    auto shrink = raw;
+    shrink.height = 30;
+    auto other = raw;
+    other.y += 14;
+    check(!h.shortening(1440, raw, -.03F) && !h.shortening(1440, shrink, -.15F) &&
+          !h.shortening(1440, other, -.15F) && !h.shortening(1440, clipped(36, 100), -.15F) &&
+          !h.shortening(1440, {raw.x + direction * 35, 100, 70, 50}, -.15F) &&
+          !h.shortening(1440, raw, std::numeric_limits<float>::quiet_NaN()) &&
+          !h.shortening(1400, raw, -.15F) && !h.shortening(1800, raw, -.15F),
+          "require a response dip, stable lane, lag, contraction and fresh evidence");
+    h.clear();
+    check(!h.shortening(1440, raw, -.15F), "no use of a cleared track");
+
+    VehicleWidthSupport pair;
+    MotionSnapshot trend;
+    trend.velocity_x = vx;
+    const BBox wide{330, 100, 140, 50};
+    const BBox b{350 + direction * 5.F, 100, 100, 50};
+    BBox a = b;
+    a.x -= .2F * vx;
+    pair.observe(150, 100, 150, a, vx, 0);
+    check(!pair.crop(180, 150, seed, wide, trend), "one detection is insufficient");
+    pair.observe(350, 300, 150, b, vx, 0);
+    const auto crop = pair.crop(400, 150, seed, wide, trend);
+    check(crop && crop->width == 100 && crop->height == 50 &&
+          crop->x == 350 + direction * 20 && crop->y == 100,
+          "align independent detections, keep the tracking crop's leading edge");
+    check(!pair.crop(451, 150, seed, wide, trend) && !pair.crop(299, 150, seed, wide, trend) &&
+          !pair.crop(400, 150, seed, {330, 100, 140, 70}, trend) &&
+          !pair.crop(400, 150, seed, {330, 80, 140, 50}, trend) &&
+          !pair.crop(400, 150, seed, {330 + direction * 25.F, 100, 140, 50}, trend),
+          "stale, future, zoom, different lane or reversed offset cannot narrow a crop");
+    auto diagonal = trend;
+    diagonal.velocity_y = 80;
+    check(!pair.crop(400, 150, seed, wide, diagonal), "reject diagonal motion");
+    for (int i = 0; i < 5; ++i) {
+      auto invalid = pair;
+      auto bad = b;
+      bad.x += 3.F * direction;
+      if (i == 3) bad.y += 30;
+      invalid.observe(370, i == 0 ? 300 : i == 1 ? 380 : 320, 150,
+                      i == 2 ? std::nullopt : std::optional<BBox>(bad),
+                      i == 4 ? std::numeric_limits<float>::infinity() : vx, 0);
+      check(!invalid.crop(400, 150, seed, wide, trend),
+            "repeated, future, ambiguous, conflicting or invalid evidence revokes the pair");
+    }
+    VehicleWidthSupport old;
+    old.observe(20, 10, 150, a, vx, 0);
+    old.observe(350, 300, 150, b, vx, 0);
+    check(!old.crop(400, 150, seed, wide, trend), "a long gap cannot produce a pair");
+  }
+}
+
 void motion_tests() {
   for (int sign : {-1, 1}) {
     VehicleMotionHistory h;
@@ -307,6 +376,7 @@ void patch_tests() {
 
 int main() {
   motion_tests();
+  extent_tests();
   fit_tests();
   exit_tests();
   color_tests();
