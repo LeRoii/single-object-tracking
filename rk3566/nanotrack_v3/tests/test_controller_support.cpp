@@ -362,7 +362,10 @@ int main() {
                             "road3_vehicle_extent_motion=true",
                             "road3_vehicle_rect_seed=true",
                             "road3_vehicle_long_body=true",
-                            "road3_vehicle_return_probe=true"}) {
+                            "road3_vehicle_return_probe=true",
+                            "road3_vehicle_crossing_guard=true",
+                            "road3_vehicle_contrast=true",
+                            "road3_distinct_end_tracking=true"}) {
     write_file(config_path, std::string(entry) + "\n");
     const auto enabled = load_controller_config(config_path);
     expect_true(controller_config_identity(enabled) != controller_config_identity(current_texture_config),

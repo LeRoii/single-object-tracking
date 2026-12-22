@@ -618,7 +618,8 @@ int main(int argc, char** argv) {
         // Actual HighGUI paint timing is a board/backend observation boundary.
       }
       std::optional<nanotrack::CameraTranslation> initial_camera;
-      if (options.camera_motion && runtime.controller().config().tracking_instance_guide_enabled) {
+      if (options.camera_motion && (runtime.controller().config().tracking_instance_guide_enabled ||
+                                    runtime.controller().config().road3_distinct_end_tracking)) {
         camera_motion.reset(frame);
         initial_camera = camera_motion.reference();
       }
@@ -644,7 +645,7 @@ int main(int argc, char** argv) {
       initial_output.trusted_for_state_update = true;
       initial_output.control_source = nanotrack::ControlSource::kObservation;
       // Keep the command and selection log in original image coordinates.
-      // Record the actual template seed for the measured-ROI experiment.
+      // Record the whole-object seed. Local templates are logged separately.
       const bool measured_profile = initialization.measured_roi &&
           controller_config.passage_profile_enabled() &&
           (controller_config.road3_vehicle_rect_seed || controller_config.road3_vehicle_long_body);

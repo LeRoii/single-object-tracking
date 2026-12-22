@@ -1,3 +1,4 @@
+#include "vehicle_end.hpp"
 #include "vehicle_passage.hpp"
 
 #include <algorithm>
@@ -5,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <vector>
 
 namespace {
 using namespace nanotrack;
@@ -292,6 +294,115 @@ void exit_tests() {
   }
 }
 
+void crossing_and_contrast_tests() {
+  const BBox box{100, 100, 100, 50};
+  check(crosses_vehicle_path({60, 135, 100, 50}, box, -200, -50, .70F) &&
+            !crosses_vehicle_path({-60, 60, 100, 50}, box, -200, -50, .70F) &&
+            !crosses_vehicle_path({100, 150, 100, 50}, box, 0, -200, .70F) &&
+            !crosses_vehicle_path({100, 135, 100, 50}, box, 200, 0, .70F),
+        "cross-track error excludes forward displacement, vertical motion and equality");
+  Pixels dark{}, light{};
+  light.fill(198);
+  VehicleContrast a, b;
+  for (int ms : {0, 33, 100, 200, 250}) a.observe(image(dark), seed, ms);
+  check(!a.ready(260), "three frames without spacing cannot authorize a veto");
+  a.observe(image(dark), seed, 400);
+  check(a.ready(500) && !b.ready(500) && !a.ready(399) && !a.ready(2301),
+        "contrast is per instance, bounded and causal");
+  BBox shifted = seed;
+  shifted.x += 15;
+  check(a.contradicts(image(light), seed, seed, shifted, 500) &&
+            !a.contradicts(image(dark), seed, seed, shifted, 500) &&
+            !a.contradicts({}, seed, seed, shifted, 500) &&
+            !a.contradicts(image(light), {0, 10, 90, 48}, seed, shifted, 500),
+        "missing image or clipped source does not suppress detections");
+  DetectorProfile profile;
+  profile.vocabulary = DetectorVocabulary::kRoad3;
+  profile.staged = true;
+  DetectorBatch batch;
+  batch.source_timestamp_ms = 400;
+  batch.candidates = {{seed, .60F, 2}};
+  const auto consider = [&] {
+    a.consider(image(dark), batch, profile, seed, shifted, 500, 150);
+    return a.crop(image(dark), shifted, 500, 150);
+  };
+  const auto local = consider();
+  check(local && local->x == shifted.x && local->y == shifted.y &&
+            !a.crop(image(light), shifted, 501, 150) && !a.crop(image(dark), shifted, 551, 150) &&
+            a.crop(image(dark), shifted, 550, 150).has_value(),
+        "project a strong current match only through the original detector lifetime");
+  batch.candidates.push_back({{121, 20, 80, 52}, .32F, 2});
+  check(!consider(), "a weak plausible rival clears an earlier hint");
+  batch.candidates.resize(1);
+  batch.candidates[0].confidence = .59F;
+  check(!consider(), "weak match cannot lead local inference");
+  batch.candidates[0].confidence = .80F;
+  batch.candidates[0].class_id = 1;
+  check(!consider(), "other classes cannot supply a hint");
+  batch.candidates[0].class_id = 2;
+  batch.source_timestamp_ms = 501;
+  check(!consider(), "future batch cannot guide search");
+  batch.source_timestamp_ms = 349;
+  check(!consider(), "stale batch cannot guide search");
+  batch.source_timestamp_ms = 400;
+  batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+  check(!consider(), "display refresh cannot guide recovery");
+  a.observe(image(light), shifted, 620);
+  check(!a.ready(700), "inconsistent views invalidate dark reference");
+}
+
+void vehicle_end_tests() {
+  const int stride = 3 * 960 + 32;
+  std::vector<std::uint8_t> pixels(stride * 540, 100);
+  const ImageView view{pixels.data(), 960, 540, stride, 3};
+  const BBox body{180, 150, 480, 220};
+  const auto mark = [&](int x, int y, int channel) {
+    for (int v = y; v < y + 52; ++v)
+      for (int u = x; u < x + 52; ++u) pixels[v * stride + 3 * u + channel] = 185;
+  };
+  for (int c : {0, 1, 2}) {
+    for (bool right : {false, true}) {
+      VehicleEnd end;
+      std::fill(pixels.begin(), pixels.end(), 100);
+      mark(right ? 596 : 192, right ? 306 : 162, c);
+      check(end.initialize(view, body, 100), "locate a distinct saturated corner on either side");
+      if (!end.enabled()) continue;
+      const auto part = end.local_box(body);
+      check(part.width < .25F * body.width && part.height < .5F * body.height &&
+                (right ? part.x > 550 : part.x == body.x),
+            "template stays local");
+      const auto crop = end.search(view, body, 133, false);
+      check(crop.has_value(), "consistent appearance allows a local search");
+      if (!crop) continue;
+      TrackerObservation o;
+      o.bbox = *crop;
+      check(!end.restore_extent(o, *crop, body, {960, 540}), "require a real decoded response");
+      o.decoded_bbox = body;
+      check(!end.restore_extent(o, *crop, body, {960, 540}), "reject merged response");
+      o.decoded_bbox = *crop;
+      o.decoded_bbox->x += 65;
+      check(!end.restore_extent(o, *crop, body, {960, 540}), "reject off-centre response");
+      o.decoded_bbox = *crop;
+      o.metrics.raw_score = .89F;
+      // The scan samples alternate pixels. Its centroid can move by a pixel.
+      check(end.restore_extent(o, *crop, body, {960, 540}) &&
+                std::abs(o.bbox.width - body.width) < 1 && std::abs(o.bbox.x - body.x) <= 1 &&
+                std::abs(o.bbox.y - body.y) <= 1 && o.metrics.raw_score == .89F,
+            "restore whole geometry while preserving tracker evidence");
+      check(!end.search(view, body, 133, false) && !end.search({}, body, 166, false) &&
+                !end.search(view, body, 166, true) && !end.search(view, body, 400, false),
+            "clock, camera and unreadable images break position extrapolation");
+      std::fill(pixels.begin(), pixels.end(), 100);
+      check(!end.search(view, body, 166, false) && !end.initialize(view, body, 170) &&
+                !end.enabled() && end.local_box(body).width == body.width,
+            "no local response through occlusion or after reinitializing on a neutral target");
+      mark(192, 162, c);
+      mark(596, 306, (c + 1) % 3);
+      check(!end.initialize(view, body, 180), "abstain when both ends have strong colours");
+    }
+  }
+}
+
 void color_tests() {
   Pixels blue{}, red{}, grey{};
   for (int y = 0; y < 96; ++y) {
@@ -463,6 +574,8 @@ int main() {
   return_tests();
   fit_tests();
   exit_tests();
+  crossing_and_contrast_tests();
+  vehicle_end_tests();
   color_tests();
   patch_tests();
   return failures != 0;

@@ -46,6 +46,33 @@ std::optional<BBox> vehicle_return_crop(
     const DetectorBatch& batch, const DetectorProfile& profile, const BBox& request,
     const BBox& motion, FrameSize size);
 
+// Cross-track displacement relative to a stable lateral fit. A candidate
+// farther along the same sloping lane must not look like a lane change.
+bool crosses_vehicle_path(const BBox& box, const BBox& reference, float vx, float vy,
+                          float height_fraction);
+
+// A dark interior is useful only as a veto or a local search cue. Require
+// three spaced observations before using it. A crop never constitutes a hit.
+class VehicleContrast {
+ public:
+  void observe(const ImageView& image, const BBox& box, std::int64_t ms);
+  bool ready(std::int64_t now) const;
+  void clear_crop() { hint_.reset(); }
+  void consider(const ImageView& image, const DetectorBatch& batch,
+                const DetectorProfile& profile, const BBox& request, const BBox& motion,
+                std::int64_t now, std::int64_t stale_ms);
+  std::optional<BBox> crop(const ImageView& image, const BBox& motion,
+                           std::int64_t now, std::int64_t stale_ms) const;
+  bool contradicts(const ImageView& image, const BBox& candidate, const BBox& request,
+                   const BBox& motion, std::int64_t now) const;
+
+ private:
+  int samples_ = 0;
+  std::int64_t last_ = 0, source_ = 0;
+  std::optional<BBox> hint_;
+  BBox reference_{};
+};
+
 // Independent detector sources must agree after compensating for travel.
 // The result can steer one local inference. It cannot confirm an observation.
 class VehicleWidthSupport {

@@ -6920,22 +6920,33 @@ void test_passage_recovery_gates() {
   const BBox box{100, 90, 80, 40};
   // Inject a held passage into an isolated two-hit controller fixture.
   // Production class gating is checked separately by test_road3_vehicle_passage.
-  enum Scenario { Normal, Strip, Merged, Recover, Early, Split, Camera, Stationary };
-  for (int scenario = Normal; scenario <= Stationary; ++scenario) {
+  enum Scenario { Normal, Strip, Merged, Recover, Early, Split, Camera, Stationary, Transverse };
+  for (int scenario = Normal; scenario <= Transverse; ++scenario) {
     ResolvedControllerFixture c(cfg);
     c.initialize(box, 0, 0, {640, 480});
     reject_frame(c, 1, 40);
     c.vehicle_passage_start_ = c.loss_start_ms_;
+    c.vehicle_transverse_ = scenario == Transverse;
     for (int i = 2; i <= 3; ++i) {
       auto plan = c.begin_frame(i, 40 * i, false);
       plan.motion_prediction_confident = true;
       plan.motion_search_age_ms = (i - 1) * 40;
       auto obs = reliable_observation(plan, TemplateKind::kRecent, plan.predicted_bbox, i);
+      if (scenario == Transverse) {
+        plan.motion_velocity_x = 250.F;
+        plan.motion_velocity_y = 10.F;
+        obs.decoded_bbox = BBox{110, 123, 80, 40};
+      }
       if (scenario == Strip) obs.decoded_bbox = BBox{108, 90, 64, 40};
       if (scenario == Merged) obs.decoded_bbox = BBox{60, 80, 160, 60};
       const auto out = c.finish_frame(plan, {obs}, std::nullopt);
       if (i == 2) {
         expect_true(!out.reacquired && !out.accepted, "one match cannot establish a passage");
+      } else if (scenario == Transverse) {
+        expect_true(!out.reacquired && !out.accepted && !out.template_transition &&
+                        !out.search_hint && !out.recovery_confirmation_hits &&
+                        std::string(out.recovery_reason) == "VEHICLE_PASSAGE_TRANSVERSE",
+                    "a high score off the trajectory clears provisional confirmation");
       } else if (scenario == Strip || scenario == Merged) {
         expect_true(!out.reacquired && !out.accepted && !out.template_transition &&
                         std::string(out.recovery_reason) == (scenario == Strip
@@ -6946,7 +6957,7 @@ void test_passage_recovery_gates() {
                     "ordinary confirmation still stages a template");
       }
     }
-    if (scenario == Strip || scenario == Merged) continue;
+    if (scenario == Strip || scenario == Merged || scenario == Transverse) continue;
     if (!c.recovery_probation_ || c.recovery_rollback_.empty()) continue;
     c.recovery_rollback_.front().search_reference = MotionSnapshot{};
     if (scenario == Stationary)
@@ -7097,6 +7108,27 @@ void test_road3_vehicle_passage() {
                   "gap, camera input or a shrinking visible portion are separate cases");
     }
   }
+  for (int scenario = 0; scenario < 5; ++scenario) {
+    auto cfg = config;
+    cfg.road3_vehicle_crossing_guard = scenario != 1;
+    ResolvedControllerFixture c(cfg);
+    const BBox box{280, 90, 100, 50};
+    c.initialize(box, 0, 0, {800, 480}, make_fixed_target_class(2, true));
+    for (int id = 1; id <= 20; ++id)
+      c.vehicle_history_.observe(id * 40, {80.F + 10 * (id - 1), 90, 100, 50});
+    auto plan = c.begin_frame(1, 840, false);
+    plan.vehicle_camera_input = scenario == 2;
+    plan.vehicle_history_interrupted = scenario == 3;
+    auto obs = reliable_observation(plan, TemplateKind::kRecent, box, 1);
+    obs.decoded_bbox = BBox{280, 135, 100, 50};
+    ControllerOutput response;
+    response.response_psr_relative_delta = -.35F;
+    response.response_apce_relative_delta = scenario == 4 ? -.08F : -.35F;
+    bool rear = false, transverse = false;
+    const auto fit = c.vehicle_passage(plan, obs, response, rear, transverse);
+    expect_true(!rear && transverse == (scenario == 0) && fit.has_value() == (scenario == 0),
+                "a cross-track switch requires stable history, a dual response dip and no camera");
+  }
   for (int scenario = 0; scenario < 6; ++scenario) {
     auto cfg = config;
     if (scenario == 1) cfg.road3_vehicle_passage = false;
@@ -7141,7 +7173,7 @@ void test_road3_vehicle_passage() {
     expect_true(!c.vehicle_passage_start_ && !c.vehicle_history_.trend(920),
                 "history is invalidated by a discontinuous search frame");
     c.initialize(box, 0, 0, {800, 480}, make_fixed_target_class(2, true));
-    expect_true(!c.vehicle_passage_start_ && !c.vehicle_clean_trend_, "clear previous target state");
+    expect_true(!c.vehicle_passage_start_ && !c.vehicle_clean_trend_ && !c.vehicle_transverse_, "clear previous target state");
   }
 }
 

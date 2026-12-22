@@ -213,7 +213,7 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       InitializationClassSelection selection;
       selection.measured_roi = clip;
       const auto init = runtime.initialize(image, seed, i, ts, selection,
-          camera_enabled && controller.tracking_instance_guide_enabled
+          camera_enabled && (controller.tracking_instance_guide_enabled || controller.road3_distinct_end_tracking)
               ? std::optional<CameraTranslation>(motion.reference()) : std::nullopt);
       if (!init.detector_error.empty() || init.batch.has_value() == fixed_car)
         throw std::runtime_error("initial detector failed: " + init.detector_error);
@@ -227,7 +227,12 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
         std::cout << "HOST_ISOLATION seed=measured class=" << (fixed_car ? "fixed-car" : "automatic")
                   << " requests=" << detector.submitted() << std::endl;
       }
-      // The initial click remains in the command. Score the box actually sent to NanoTrack.
+      // Keep local templates out of the whole-object evaluation.
+      if (init.local_template_bbox) {
+        const auto& b = *init.local_template_bbox;
+        std::cout << "HOST_LOCAL_TEMPLATE x=" << b.x << " y=" << b.y
+                  << " width=" << b.width << " height=" << b.height << std::endl;
+      }
       file << tracking_csv_row(make_initial_log_row(i, ts, init.tracker_seed_bbox, true, detector.can_submit(),
           controller.detector_target_mode, init.target_class, init.display_bbox)) << '\n';
       std::cout << "HOST_INIT seed=" << init.tracker_seed_reason

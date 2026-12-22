@@ -140,6 +140,10 @@ void append_json_initialization(std::ostream& stream,
   append_json_bbox(stream, result.original_roi);
   stream << ", \"tracker_seed_bbox\": ";
   append_json_bbox(stream, result.tracker_seed_bbox);
+  if (result.local_template_bbox) {
+    stream << ", \"local_template_bbox\": ";
+    append_json_bbox(stream, *result.local_template_bbox);
+  }
   stream << ", \"detector_aligned_seed\": "
          << (result.detector_aligned_seed ? "true" : "false")
          << ", \"tracker_seed_reason\": \"" << json_escape(result.tracker_seed_reason) << "\"";
@@ -1424,6 +1428,19 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   if (result.plan.unknown_appearance_mismatch) {
     if (!row.note.empty()) row.note += ";";
     row.note += "UNKNOWN_APPEARANCE_MISMATCH";
+  }
+  if (result.transverse_crop) row.note += ";VEHICLE_TRANSVERSE_CROP";
+  if (result.contrast_excluded)
+    row.note += ";VEHICLE_CONTRAST_EXCLUDED=" + std::to_string(result.contrast_excluded);
+  if (result.contrast_crop || result.end_tracking) {
+    const auto& crop = result.contrast_crop ? result.contrast_crop : result.end_crop;
+    if (!row.note.empty()) row.note += ";";
+    row.note += result.contrast_crop ? "VEHICLE_CONTRAST_CROP" : "VEHICLE_END";
+    if (crop)
+      row.note += "(bbox=" + number(crop->x) + "," + number(crop->y) + "," +
+          number(crop->width) + "," + number(crop->height) + ")";
+    else
+      row.note += "_MISSING";
   }
   if (result.plan.vehicle_return_crop) {
     if (!row.note.empty()) row.note += ";";

@@ -7,6 +7,7 @@
 #include "detector_track_identity.hpp"
 #include "long_term_controller.hpp"
 #include "short_term_tracker.hpp"
+#include "vehicle_end.hpp"
 #include "vehicle_passage.hpp"
 
 #include <array>
@@ -50,7 +51,8 @@ struct TargetClassInitializationResult {
   std::int64_t timestamp_ms = 0;
   BBox original_roi{};
   bool measured_roi = false;
-  BBox tracker_seed_bbox{};
+  BBox tracker_seed_bbox{};  // Whole object for control and evaluation.
+  std::optional<BBox> local_template_bbox;
   std::string tracker_seed_reason = "DISABLED";
   bool detector_aligned_seed = false;
   int requested_class_id = -1;
@@ -104,6 +106,11 @@ struct RuntimeFrameResult {
   std::optional<BBox> patch_crop;
   float patch_score = 0;
   std::size_t vehicle_color_excluded = 0;
+  std::size_t contrast_excluded = 0;
+  std::optional<BBox> contrast_crop;
+  bool transverse_crop = false;
+  bool end_tracking = false;
+  std::optional<BBox> end_crop;
   std::size_t identity_tracks = 0;
   std::size_t identity_consistent_tracks = 0;
   std::size_t identity_votes = 0;
@@ -406,6 +413,9 @@ class LongTermRuntime {
   VehiclePatch vehicle_patch_;
   VehicleWidthSupport vehicle_width_;
   VehicleColorHistory vehicle_colors_;
+  VehicleContrast vehicle_contrast_;
+  VehicleEnd vehicle_end_;
+  std::optional<VehicleEnd> recovery_end_rollback_;
   bool guard_protection_active_ = false;
   int guarded_visual_misses_ = 0;
   TrackingPhase previous_output_phase_ = TrackingPhase::kInvalid;

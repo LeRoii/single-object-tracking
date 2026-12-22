@@ -1337,6 +1337,90 @@ void test_vehicle_return_probe() {
   }
 }
 
+void test_measured_vehicle_end() {
+  using namespace nanotrack;
+  const BBox roi{420, 300, 480, 220};
+  std::vector<std::uint8_t> pixels(1600 * 1000 * 3, 100);
+  for (int y = 312; y < 364; ++y)
+    for (int x = 432; x < 484; ++x) pixels[(y * 1600 + x) * 3 + 1] = 205;
+  const ImageView image{pixels.data(), 1600, 1000, 1600 * 3, 3};
+  ControllerConfig cfg;
+  expect_true(!cfg.road3_distinct_end_tracking && !cfg.road3_vehicle_contrast &&
+                  !cfg.road3_vehicle_crossing_guard, "occlusion options default off");
+  cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+  cfg.detector_profile.staged = true;
+  cfg.detector_aligned_initialization_enabled = true;
+  cfg.road3_vehicle_rect_seed = cfg.road3_vehicle_long_body = true;
+  cfg.road3_vehicle_passage = cfg.road3_vehicle_occlusion_guard = true;
+  cfg.guarded_visual_tracking_enabled = true;
+  cfg.motion_search_enabled = cfg.recovery_requires_detector_support = true;
+  TargetClassRuntimeConfig classes;
+  classes.class_count = 3;
+  classes.match_config.detector_profile = cfg.detector_profile;
+  enum Case { Disabled, Click, Fixed, Known, DetectorError, Camera, Active, NoResponse, Offset, Failure };
+  for (int test = Disabled; test <= Failure; ++test) {
+    cfg.road3_distinct_end_tracking = test != Disabled;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    detector.fail_blocking = test == DetectorError;
+    classes.requested_class_id = test == Fixed ? 2 : -1;
+    DetectorBatch batch;
+    if (test == Known) batch.candidates = {{roi, .91F, 2}};
+    detector.blocking_batch = batch;
+    LongTermRuntime runtime(cfg, tracker, detector, classes);
+    InitializationClassSelection selection;
+    selection.measured_roi = test != Click;
+    const auto init = runtime.initialize(image, roi, 0, 0, selection,
+        test == Camera ? std::optional<CameraTranslation>(CameraTranslation{}) : std::nullopt);
+    const auto crop = tracker.committed_bbox;
+    expect_true(init.local_template_bbox.has_value() == (test >= Active) &&
+                    same_bbox(init.tracker_seed_bbox, roi) && same_bbox(init.display_bbox, roi) &&
+                    (test < Active ? same_bbox(crop, roi) : crop.width < .25F * roi.width),
+                "only an unresolved measured rectangle may initialize a local template");
+    if (test < Active) continue;
+    TrackerObservation o{1, 33, crop, {.99F, .98F, 9.F, 20.F, .5F}, TemplateKind::kRecent, 1};
+    o.decoded_bbox = crop;
+    if (test == Offset) o.decoded_bbox->x += crop.width;
+    if (test == NoResponse) tracker.emit_reliable = false;
+    else tracker.observation_override = std::vector<TrackerObservation>{o};
+    if (test == Failure) {
+      tracker.on_commit_after_write = [] { throw std::runtime_error("simulated local failure"); };
+      bool caught = false;
+      try {
+        (void)runtime.process_frame(image, 1, 33);
+      } catch (const std::runtime_error&) {
+        caught = true;
+      }
+      expect_true(caught && same_bbox(tracker.committed_bbox, crop) &&
+                      same_bbox(runtime.controller().current_bbox(), roi),
+                  "a failed application restores part and whole in their own coordinates");
+      tracker.on_commit_after_write = {};
+    }
+    const auto result = runtime.process_frame(image, 1, 33);
+    expect_true(result.end_tracking && result.end_crop && !tracker.inferred_plans.empty() &&
+                    !tracker.inferred_plans.back().primary_tracking_crop &&
+                    tracker.inferred_plans.back().predicted_bbox.width < .25F * roi.width &&
+                    tracker.visual_completions == 0, "whole-image geometry cannot replace local crop");
+    if (test == Offset || test == NoResponse) {
+      expect_true(result.observations.empty() && !result.output.accepted &&
+                      !result.output.observation_valid && !result.output.template_transition,
+                  "colour and incompatible responses alone never supply observations");
+      continue;
+    }
+    expect_true(result.output.accepted && result.output.observation_valid &&
+                    result.output.tracking_bbox.width > .95F * roi.width &&
+                    tracker.committed_bbox.width < .25F * roi.width,
+                "only whole-object geometry reaches the controller");
+    const auto missed = runtime.process_frame(image, 2, 66, false, CameraTranslation{});
+    expect_true(!missed.end_crop && !missed.output.observation_valid &&
+                    !missed.output.accepted && missed.tracker_skipped &&
+                    missed.tracker_ms == 0.F && missed.runtime_ms > 0.F,
+                "a skipped local search reports only runtime, never inference latency");
+  }
+}
+
 void test_measured_vehicle_roi() {
   using namespace nanotrack;
   const BBox narrow{570, 410, 56, 68}, neighbor{400, 380, 225, 147};
@@ -6309,6 +6393,7 @@ int main() {
   test_position_verified_detector_scale(image);
   test_detector_aligned_initialization(image);
   test_vehicle_return_probe();
+  test_measured_vehicle_end();
   test_measured_vehicle_roi();
   test_vehicle_seed_calibration(image);
   test_road3_rider_initialization(image);

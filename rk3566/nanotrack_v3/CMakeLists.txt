@@ -72,6 +72,7 @@ add_library(nanotrack_controller_support
   src/controller_config.cpp
   src/long_term_controller.cpp
   src/vehicle_passage.cpp
+  src/vehicle_end.cpp
   src/long_term_runtime.cpp
   src/long_term_types.cpp
   src/recent_safe_templates.cpp

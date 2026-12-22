@@ -396,7 +396,18 @@ TargetClassInitializationResult LongTermRuntime::initialize(
                                FrameSize{image.width, image.height}, &image);
   result.display_bbox = adaptive_display_.current();
   tracker_.configure_visual_tracking(controller_.config());
-  tracker_.initialize(image, seed);
+  vehicle_end_ = {};
+  recovery_end_rollback_.reset();
+  const auto& config = controller_.config();
+  if (config.road3_distinct_end_tracking && config.passage_profile_enabled() &&
+      config.road3_vehicle_long_body && config.guarded_visual_tracking_enabled &&
+      config.detector_aligned_initialization_enabled && !initial_camera &&
+      result.measured_roi && result.batch && !result.detector_aligned_seed &&
+      result.target_class.status == TargetClassStatus::kUnknown &&
+      result.target_class.reason == TargetClassReason::kNoMatch)
+    vehicle_end_.initialize(image, seed, timestamp_ms);
+  if (vehicle_end_.enabled()) result.local_template_bbox = vehicle_end_.local_box(seed);
+  tracker_.initialize(image, result.local_template_bbox.value_or(seed));
   detector_identity_.reset(FrameSize{image.width, image.height},
       controller_.config().detector_identity_enabled
           ? result.target_class.target_class_id.value_or(-1) : -1);
@@ -470,6 +481,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   last_initialization_ = result;
   unknown_history_count_ = unknown_history_next_ = 0;
   vehicle_colors_ = {};
+  vehicle_contrast_ = {};
   vehicle_patch_ = {};
   vehicle_width_ = {};
   if (controller_.config().vehicle_passage_enabled(result.target_class.target_class_id))
@@ -1181,6 +1193,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   bool next_instance_guide_seed_pending = instance_guide_seed_pending_;
   auto next_camera_motion = camera_search_motion_;
   auto next_recovery_camera = recovery_camera_rollback_;
+  auto next_recovery_end = recovery_end_rollback_;
+  auto next_end = vehicle_end_;
   result.target_class = last_initialization_.target_class;
   result.detector.configured = detector_configured_;
   bool completed = false;
@@ -1193,7 +1207,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     abandon_staged_recent(staged_template_slot_id_ == slot_before_frame
                               ? reason : std::nullopt);
     if (bbox_restore) {
-      tracker_.restore_bbox(*bbox_restore);
+      tracker_.restore_bbox(vehicle_end_.local_box(*bbox_restore));
       bbox_restore.reset();
     }
     if (application_checkpoint) {
@@ -1206,7 +1220,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     if (recovery_camera_rollback_ && controller_.recovery_rollback_.empty()) {
       camera_search_motion_ = std::move(*recovery_camera_rollback_);
       recovery_camera_rollback_.reset();
-      tracker_.restore_bbox(controller_.current_bbox());
+      if (recovery_end_rollback_) {
+        vehicle_end_ = *recovery_end_rollback_;
+        recovery_end_rollback_.reset();
+      }
+      tracker_.restore_bbox(vehicle_end_.local_box(controller_.current_bbox()));
     }
   };
   frame_open_ = true;
@@ -1263,6 +1281,28 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       timestamp_ms - controller_.last_timestamp_ms_ > guard_config.motion_max_dt_ms;
   // Keep a failed frame from changing the next crop. Publish local state
   // only after the controller and both template transactions succeed.
+  auto contrast = discontinuity ? VehicleContrast{} : vehicle_contrast_;
+  const bool learn_contrast = monitor_vehicle && guard_config.road3_vehicle_contrast &&
+      !discontinuity;
+  const bool use_contrast = learn_contrast && contrast.ready(timestamp_ms) &&
+      previous_output_phase_ == TrackingPhase::kSearching &&
+      result.plan.tracking_phase == TrackingPhase::kSearching &&
+      controller_.following_passage(result.plan, 1700) &&
+      controller_.search_reacquisition_eligible(timestamp_ms) &&
+      !controller_.recent_probation_ && !controller_.recovery_probation_ &&
+      !result.plan.visual_occlusion_search && !result.plan.recovery_motion_audit;
+  if (!use_contrast) contrast.clear_crop();
+  const auto consider_contrast = [&](const DetectorBatch& batch) {
+    if (!use_contrast || controller_.last_detector_request_ms_ != batch.source_timestamp_ms ||
+        controller_.last_detector_request_frame_ != batch.source_frame_id ||
+        batch.source_frame_id > frame_id ||
+        controller_.last_consumed_detector_frame_ == batch.source_frame_id ||
+        controller_.detector_eligibility_generation_ != batch.generation ||
+        !controller_.last_detector_request_motion_bbox_) return;
+    contrast.consider(image, batch, guard_config.detector_profile,
+                      *controller_.last_detector_request_motion_bbox_,
+                      result.plan.motion_predicted_bbox, timestamp_ms, guard_config.detector_stale_ms);
+  };
   std::optional<VehiclePatch> patch;
   const int detector_side = monitor_vehicle && guard_config.road3_vehicle_long_body &&
       last_initialization_.measured_roi && last_initialization_.detector_aligned_seed
@@ -1502,7 +1542,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         !result.suspected_detector_crop_applied && !result.visual_local_crop_reused &&
         !result.full_object_crop_applied && !visual_request_pending_ &&
         result.detector.error.empty() && detector_.available() &&
-        controller_.can_probe_vehicle_return(result.plan)) {
+        controller_.can_probe_vehicle_return(result.plan, use_contrast)) {
       // Do not wait, resubmit, or consume another batch. The normal result
       // path below still performs class, identity, age and position checks.
       try {
@@ -1514,10 +1554,12 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           controller_.last_detector_request_ms_ == prefetched_batch->source_timestamp_ms &&
           controller_.last_detector_request_frame_ == prefetched_batch->source_frame_id &&
           controller_.detector_eligibility_generation_ == prefetched_batch->generation) {
-        result.plan.vehicle_return_crop = vehicle_return_crop(
-            *prefetched_batch, guard_config.detector_profile,
-            *controller_.last_detector_request_motion_bbox_, result.plan.motion_predicted_bbox,
-            {image.width, image.height});
+        if (result.plan.vehicle_wide_context || result.target_class.class_only_match)
+          result.plan.vehicle_return_crop = vehicle_return_crop(
+              *prefetched_batch, guard_config.detector_profile,
+              *controller_.last_detector_request_motion_bbox_, result.plan.motion_predicted_bbox,
+              {image.width, image.height});
+        consider_contrast(*prefetched_batch);
         if (result.plan.vehicle_return_crop) {
           inference_plan.predicted_bbox = *result.plan.vehicle_return_crop;
           inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
@@ -1531,7 +1573,59 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         !result.full_object_crop_applied &&
         !result.visual_local_crop_reused && !result.suspected_detector_crop_applied &&
         !controller_.recovery_probation_ && !controller_.recent_probation_;
-    result.observations = tracker_.infer(image, inference_plan, result.template_heads);
+    if (use_contrast && inference_plan.primary_tracking_crop &&
+        result.detector.error.empty() && detector_.available() && !visual_request_pending_) {
+      result.contrast_crop = contrast.crop(image, result.plan.motion_predicted_bbox,
+                                           timestamp_ms, guard_config.detector_stale_ms);
+      if (result.contrast_crop) {
+        inference_plan.predicted_bbox = *result.contrast_crop;
+        inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+        inference_plan.search_scale = 1.F;
+        inference_plan.tentative_visual_crop.reset();
+        inference_plan.primary_tracking_crop = false;
+      }
+    }
+    if (controller_.vehicle_transverse_ && !discontinuity &&
+        controller_.following_passage(result.plan, 1250) &&
+        result.plan.hypothesis_source == HypothesisSource::kMotion &&
+        inference_plan.primary_tracking_crop && !result.contrast_crop &&
+        result.plan.tracking_phase == TrackingPhase::kSearching &&
+        !result.plan.visual_occlusion_search && !result.plan.recovery_motion_audit) {
+      // During a transverse jump, widening NanoTrack's motion crop
+      // repeatedly centres the neighbour. Preserve detector-led probes.
+      result.transverse_crop = true;
+      inference_plan.predicted_bbox = result.plan.motion_predicted_bbox;
+      inference_plan.tentative_visual_crop.reset();
+      inference_plan.search_scale = 1.F;
+      inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+      inference_plan.primary_tracking_crop = false;
+    }
+    if (vehicle_end_.enabled()) {
+      result.end_tracking = true;
+      result.end_crop = next_end.search(image, result.plan.motion_predicted_bbox,
+                                        timestamp_ms, discontinuity);
+      if (result.end_crop) {
+        inference_plan.primary_tracking_crop = false;
+        inference_plan.predicted_bbox = *result.end_crop;
+        inference_plan.tentative_visual_crop.reset();
+        inference_plan.search_scale = std::min(inference_plan.search_scale, 1.15F);
+        result.observations = tracker_.infer(image, inference_plan, result.template_heads);
+        auto& obs = result.observations;
+        // Convert outside remove_if. Predicates must leave their inputs untouched.
+        auto kept = obs.begin();
+        for (auto& o : obs) {
+          if (!next_end.restore_extent(o, *result.end_crop, controller_.current_bbox(),
+                                       {image.width, image.height})) continue;
+          if (&o != &*kept) *kept = o;
+          ++kept;
+        }
+        obs.erase(kept, obs.end());
+      } else {
+        result.tracker_skipped = true;
+      }
+    } else {
+      result.observations = tracker_.infer(image, inference_plan, result.template_heads);
+    }
     if (guard_config.tracking_safe_retry_enabled &&
         result.target_class.status != TargetClassStatus::kUnknown &&
         result.plan.tracking_phase == TrackingPhase::kTracking &&
@@ -1557,7 +1651,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     // predict that scale. Its size output retains smoothing from the previous
     // large crop, whereas both response maps and centers can still identify
     // the same target. The detector must already have two independent hits.
-    if (confirmed_tracking_size_candidate_ &&
+    if (!vehicle_end_.enabled() && confirmed_tracking_size_candidate_ &&
         confirmed_tracking_size_source_ms_ &&
         (!last_detector_scale_source_ms_ ||
          *confirmed_tracking_size_source_ms_ > *last_detector_scale_source_ms_) &&
@@ -1652,9 +1746,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         }
       }
     }
-    result.tracker_ms = std::chrono::duration<float, std::milli>(
-                            std::chrono::steady_clock::now() - tracker_start)
-                            .count();
+    // A missing distinctive end costs search time but skips NanoTrack.
+    // runtime_ms includes the search. The CLI excludes skipped inferences
+    // from the tracker average and requires exactly zero in this case.
+    if (!result.tracker_skipped) {
+      result.tracker_ms = std::chrono::duration<float, std::milli>(
+                              std::chrono::steady_clock::now() - tracker_start)
+                              .count();
+    }
   } else {
     result.tracker_skipped = true;
   }
@@ -2796,6 +2895,19 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
             projected.y += now.y - before.y + .5F * (now.height - before.height);
             return contradicts(projected);
           }), candidates.end());
+      if (use_contrast &&
+          controller_.detector_eligibility_generation_ == recovery_batch->generation &&
+          controller_.last_consumed_detector_frame_ != recovery_batch->source_frame_id) {
+        // Check uniqueness before removing opposite-contrast detections.
+        consider_contrast(*recovery_batch);
+        const auto before_contrast = candidates.size();
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+            [&](const DetectorCandidate& c) {
+              return c.class_id == 2 &&
+                  contrast.contradicts(image, c.bbox, before, now, timestamp_ms);
+            }), candidates.end());
+        result.contrast_excluded = before_contrast - candidates.size();
+      }
       result.vehicle_color_excluded = count - candidates.size();
     }
   }
@@ -2851,7 +2963,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       transition->action == TemplateAction::kStageRecent;
   if (result.output.accepted) {
     bbox_restore = application_checkpoint->current_bbox();
-    if (!recovery_prepare) tracker_.commit_bbox(result.output.tracking_bbox);
+    if (!recovery_prepare)
+      tracker_.commit_bbox(vehicle_end_.local_box(result.output.tracking_bbox));
   }
   if (transition) {
     const auto applied = apply_template_transition(image, *transition);
@@ -2867,7 +2980,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       }
       const char* reason = result.output.template_transition_reason;
       rollback_application(std::nullopt);
-      tracker_.restore_bbox(controller_.current_bbox());
+      tracker_.restore_bbox(vehicle_end_.local_box(controller_.current_bbox()));
+      if (next_recovery_end) {
+        next_end = *next_recovery_end;
+        next_recovery_end.reset();
+      }
       if (next_recovery_camera) {
         next_camera_motion = std::move(*next_recovery_camera);
         next_recovery_camera.reset();
@@ -2893,12 +3010,16 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       throw std::logic_error("template transition acknowledgement did not match its request");
     }
   }
-  if (recovery_prepare && result.output.template_transition_applied)
+  if (recovery_prepare && result.output.template_transition_applied) {
     next_recovery_camera = next_camera_motion;
+    if (vehicle_end_.enabled()) next_recovery_end = vehicle_end_;
+  }
   if (transition && transition->recovery &&
       (transition->action == TemplateAction::kCommitRecent || transition->retain_recent) &&
-      result.output.template_transition_applied)
+      result.output.template_transition_applied) {
     next_recovery_camera.reset();
+    next_recovery_end.reset();
+  }
   if (display_batch) {
     adaptive_display_.ingest(*display_batch, result.output, result.target_class);
   }
@@ -3815,7 +3936,28 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         !result.output.template_transition && !result.plan.vehicle_appearance_mismatch) {
       if (patch) patch->observe_stationary(result.output.tracking_bbox, timestamp_ms, image);
       vehicle_colors_.observe(image, result.output.tracking_bbox, timestamp_ms);
+      if (learn_contrast) contrast.observe(image, result.output.tracking_bbox, timestamp_ms);
     }
+  }
+  vehicle_contrast_ = result.recovery_state_restored ? VehicleContrast{} : contrast;
+  if (vehicle_end_.enabled()) {
+    // Carry a local search over the controller's confirmation interval
+    // only if a compatible NanoTrack response was actually computed.
+    const bool consistent = result.end_crop &&
+        std::any_of(result.observations.begin(), result.observations.end(), [&](const auto& o) {
+          return o.metrics.raw_score >= guard_config.reliable_score &&
+              o.metrics.psr >= guard_config.reliable_psr &&
+              o.metrics.apce >= guard_config.reliable_apce &&
+              o.metrics.peak_margin >= guard_config.reliable_peak_margin;
+        });
+    if (result.recovery_state_restored) {
+      next_end.miss(timestamp_ms, true);
+    } else if (!consistent) {
+      next_end = vehicle_end_;
+      next_end.miss(timestamp_ms, discontinuity);
+    }
+    vehicle_end_ = next_end;
+    recovery_end_rollback_ = next_recovery_end;
   }
   if (patch) vehicle_patch_ = std::move(*patch);
   // Do not let a speculative template, a response dip or an interrupted
@@ -3844,7 +3986,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.output.accepted_observation_path == AcceptedObservationPath::kDirect &&
       result.output.selected_template == TemplateKind::kRecent &&
       recent != result.observations.end() && !recent->edge_clip;
-  if (size_config.guarded_visual_tracking_enabled) {
+  if (size_config.guarded_visual_tracking_enabled && !vehicle_end_.enabled()) {
     const auto tracking = result.output.tracking_bbox;
     const auto display = result.output.display_bbox;
     const auto source = result.adaptive_display.source;
@@ -3952,13 +4094,13 @@ TemplateTransitionResult LongTermRuntime::apply_template_transition(
       // cleaned up using the exact same ID.
       staged_template_slot_id_ = slot;
       try {
-        tracker_.prepare_recent(image, request.bbox, slot);
+        tracker_.prepare_recent(image, vehicle_end_.local_box(request.bbox), slot);
       } catch (...) {
         abandon_staged_recent();
         result = TemplateTransitionResult::kPrepareFailed;
         break;
       }
-      if (request.recovery) tracker_.commit_bbox(request.bbox);
+      if (request.recovery) tracker_.commit_bbox(vehicle_end_.local_box(request.bbox));
       result = TemplateTransitionResult::kApplied;
       break;
     case TemplateAction::kCommitRecent:

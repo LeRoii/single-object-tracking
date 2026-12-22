@@ -558,11 +558,11 @@ class LongTermController {
   VehicleExtentHistory vehicle_extent_{};
   std::optional<MotionSnapshot> vehicle_passage(
       const SearchPlan& plan, const TrackerObservation& recent,
-      const ControllerOutput& output, bool& rear_motion);
+      const ControllerOutput& output, bool& rear_motion, bool& transverse);
   bool trusted_box_at_boundary() const;
   bool can_discard_passage_trial(const SearchPlan& plan, const EvaluatedObservation& recent,
                                  const EvaluatedObservation& staged, const ControllerOutput& output) const;
-  bool can_probe_vehicle_return(const SearchPlan& plan) const;
+  bool can_probe_vehicle_return(const SearchPlan& plan, bool contrast = false) const;
   std::optional<RecoveryCandidateKey> vehicle_return_key(
       const SearchPlan& plan, const EvaluatedObservation& recent, const EvaluatedObservation& safe,
       const ControllerOutput& output) const;
@@ -571,6 +571,7 @@ class LongTermController {
   VehicleLateralExit vehicle_exit_{};
   std::optional<std::int64_t> vehicle_passage_start_;
   bool vehicle_rear_motion_ = false;
+  bool vehicle_transverse_ = false;
   std::optional<MotionSnapshot> vehicle_clean_trend_;
   std::int64_t vehicle_trend_ms_ = 0;
 

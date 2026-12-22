@@ -20,6 +20,113 @@ bool sampleable(const ImageView& image, const BBox& box, int width, int height) 
 }
 }  // namespace
 
+bool crosses_vehicle_path(const BBox& box, const BBox& reference, float vx, float vy,
+                          float height_fraction) {
+  if (!positive_box(box) || !positive_box(reference) || !std::isfinite(vx) ||
+      !std::isfinite(vy) || std::abs(vx) < .8F * reference.width ||
+      std::abs(vy) > .55F * std::abs(vx)) return false;
+  const float dx = box.x - reference.x + .5F * (box.width - reference.width);
+  const float dy = box.y - reference.y + .5F * (box.height - reference.height);
+  return std::abs(dy - dx * vy / vx) > height_fraction * reference.height;
+}
+
+namespace {
+// Sample the upper interior to reduce contributions from wheels and shadow.
+// BGR and RGB share this approximation of intensity.
+std::optional<float> dark_fraction(const ImageView& image, const BBox& box) {
+  if (!sampleable(image, box, 20, 12)) return std::nullopt;
+  int count = 0;
+  for (int y = 0; y < 10; ++y) {
+    const int v = static_cast<int>(box.y + box.height * (.12F + .62F * (y + .5F) / 10));
+    const auto* row = image.data + v * image.stride_bytes;
+    for (int x = 0; x < 18; ++x) {
+      const int u = static_cast<int>(box.x + box.width * (.12F + .76F * (x + .5F) / 18));
+      const auto* p = row + 3 * u;
+      if (p[0] + 2 * p[1] + p[2] < 4 * 85) ++count;
+    }
+  }
+  return count / 180.F;
+}
+
+BBox projected_box(BBox box, const BBox& before, const BBox& now) {
+  box.x += now.x - before.x + .5F * (now.width - before.width);
+  box.y += now.y - before.y + .5F * (now.height - before.height);
+  return box;
+}
+
+bool near_motion(const BBox& b, const BBox& motion, float max_dx, float max_dy) {
+  return std::abs(b.x - motion.x + .5F * (b.width - motion.width)) < max_dx * motion.width &&
+         std::abs(b.y - motion.y + .5F * (b.height - motion.height)) < max_dy * motion.height;
+}
+}  // namespace
+
+void VehicleContrast::observe(const ImageView& image, const BBox& box, std::int64_t ms) {
+  if (samples_ && ms >= last_ && ms - last_ < 200) return;
+  if (ms < last_ || ms - last_ > 650) samples_ = 0;
+  if (dark_fraction(image, box).value_or(0) <= .50F) {
+    *this = {};
+    return;
+  }
+  samples_ = std::min(3, samples_ + 1);
+  last_ = ms;
+}
+
+bool VehicleContrast::ready(std::int64_t now) const {
+  return samples_ == 3 && now >= last_ && now - last_ <= 1900;
+}
+
+void VehicleContrast::consider(const ImageView& image, const DetectorBatch& batch,
+                               const DetectorProfile& profile, const BBox& request,
+                               const BBox& motion, std::int64_t now, std::int64_t stale_ms) {
+  clear_crop();
+  if (!ready(now) || !positive_box(motion) || !positive_box(request) ||
+      batch.purpose != DetectorRequestPurpose::kSearchRecovery ||
+      batch.source_timestamp_ms > now || batch.source_timestamp_ms < 0 ||
+      now - batch.source_timestamp_ms > stale_ms) return;
+  std::optional<BBox> pick;
+  int plausible = 0;
+  for (const auto& c : batch.candidates) {
+    if (c.class_id != 2 || !sampleable(image, c.bbox, 20, 12)) continue;
+    const int tier = profile.recovery_tier(c.class_id, c.confidence);
+    if (!tier) continue;
+    const auto b = projected_box(c.bbox, request, motion);
+    if (b.width < .45F * motion.width || b.width > 1.65F * motion.width ||
+        b.height < .50F * motion.height || b.height > 1.60F * motion.height ||
+        !near_motion(b, motion, 1.F, .65F)) continue;
+    const auto ratio = dark_fraction(image, b);
+    if (!ratio) return;
+    if (*ratio < .42F) continue;
+    // A weak same-colour rival still prevents a preference.
+    if (++plausible > 1) return;
+    if (tier == 2 && *ratio > .54F &&
+        b.width > .60F * motion.width && b.width < 1.40F * motion.width &&
+        b.height > .60F * motion.height && b.height < 1.30F * motion.height &&
+        near_motion(b, motion, 1.F, .45F)) pick = b;
+  }
+  hint_ = pick;
+  source_ = batch.source_timestamp_ms;
+  reference_ = motion;
+}
+
+std::optional<BBox> VehicleContrast::crop(const ImageView& image, const BBox& motion,
+                                          std::int64_t now, std::int64_t stale_ms) const {
+  if (!hint_ || !ready(now) || !positive_box(motion) ||
+      now < source_ || now - source_ > stale_ms) return std::nullopt;
+  const auto current = projected_box(*hint_, reference_, motion);
+  if (dark_fraction(image, current).value_or(0) <= .42F) return std::nullopt;
+  return current;
+}
+
+bool VehicleContrast::contradicts(const ImageView& image, const BBox& candidate,
+                                  const BBox& request, const BBox& motion,
+                                  std::int64_t now) const {
+  if (!ready(now) || !positive_box(request) || !positive_box(motion)) return false;
+  const auto projected = projected_box(candidate, request, motion);
+  return near_motion(projected, motion, 1.5F, 1.5F) &&
+      dark_fraction(image, candidate).value_or(1.F) < .38F &&
+      dark_fraction(image, projected).value_or(1.F) < .38F;
+}
+
 std::optional<BBox> fit_vehicle_return(const BBox& tracker, const BBox& prior,
                                       const BBox& support, bool center_fused) {
   // The tracker sometimes includes a sign or the next lane in the first

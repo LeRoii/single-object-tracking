@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-23T04:16:19+08:00 · Road3 V9.3　近邻、长车及第六组遮挡候选标注
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，父提交 `2fcd6b139eda195e5d5b979aed021bddd227b4dc`，本条与代码同提交。[对照、复现与边界](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v93.md)和[模型、二进制、输入及结果路径和 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v93.sha256)。
+
+- `R=/home/u20/single-object-tracking`，`N=$R/artifacts/detector-road3-rk3588-20261218/road3-complex-neighbors`，`X=$R/artifacts/road3-complex-20261222`。`$N/verified93/SOURCES` 为 `574c26b3bd369fb1dad4602d4a5f2afc8ce34d6776e17a86db2473023c9d6d2b`，`$N/timing93/verified93/SOURCES` 为 `b961f3992ac6e9486d503aa46053e5160dfd1bd7a9c5286b4c962526fadfd79c`。后者只改无车头推理时的计时并补测试，复跑受影响的 21 次，4137 行的跟踪及控制结果不变。`$N/verified93/evidence.sha256` 为 `e15894b8a425e6269ebd5af222b954da37e2e0860e5ddb5268aa15c56c9965ee`。主机 `ROAD3_SRC="$(git rev-parse --show-toplevel)" bash "$N/reproduce.sh" --check`、190 项主清单校验、CTest 35/35、A8 另重复 5 次、pytest 465/465 通过。最终主机视频入口八次完整运行。
+- `$R/data/seq8_12_occlusion_validation_v1` 新增 8 段，合计 79 段、15091 个目标帧。`$R/data/seq10_12_auxiliary_v1` 单列 341 个邻车和驾驶室辅助帧。所有标注待人工确认。`$X/score93.tar.gz` 全新目录复算通过。`$X/neighbors` 有三段与五段的全景和对照。
+- V9.2 → V9.3 的主机固定延迟对照 344 次，另做 114 对初框和延迟扰动。1、2 帧延迟下完全遮挡接受且主机 A8 可用各 2/81 → 0/81，运动预测控制仍各 8 帧。部分遮挡共有观测平均中心误差 16.99 → 12.97、15.75 → 11.85 像素，有效观测各减少 11 帧。`12sky` 第二档可见达标少 5 帧，`9sport` 部分遮挡少 9 帧。29 组 seq1–7 与 `occ_video_1` 回归排除计时后和 V9.2 一致。`car_001` 第一档恢复仍偏晚。
+
+### Handoff
+
+保留三个新开关默认关闭。不请求改公共契约或锁定发布。`12deck` 局部模板需要实测框，当前 A8 点选入口不具备。下一步针对小车、扩大区域的自卸车、公交和蓝篷车检查误拒与恢复，复测选框敏感性。主机 ONNX 结果不能代替 RK3588 原生 Debug 验证。协调者确定来源后才可进入后续交叉编译，吊舱实测及验收由人负责。
+
 ## 2026-12-23T01:01:22+08:00 · Road3 V9.2　窄选框、延迟重捕和第五组候选标注
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `e0ac070113cb4ad082b1b16345d7ea0783aede37`，本条与代码同提交。详见[实验记录](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v92.md)及[输入、模型、二进制和结果路径及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v92.sha256)。
