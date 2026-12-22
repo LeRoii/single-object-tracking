@@ -25,10 +25,13 @@ from .vehicle_replay import profile
 
 CONFIGS = {"v86": "1b7c7512bd98cca3a11a9a25029df3e896352e87668543c7e4d21f4ef8712986",
            "v87": "dc6cf112fe9348a91ec27e1ff1d013818cb3a4fc2de4ff5bbdd4d370237a4c35"}
+FIT_CONFIG = "74a630d88b2986c408e51331a819d4c8c0d7d39f20baadfec723c3aa216c6de7"
 PAIRS = {
     "v86-v87": CONFIGS,
     "v87-v88": {"v87": CONFIGS["v87"],
-                "v88": "74a630d88b2986c408e51331a819d4c8c0d7d39f20baadfec723c3aa216c6de7"},
+                "v88": FIT_CONFIG},
+    "v88-v89": {"v88": FIT_CONFIG,
+                "v89": "ed56ce2bc04d9669c3e4f0595bc0ab6637cc24a8e222961773cf8d7d90ace182"},
 }
 GRAPH = "62fd35d9ad278ac8cc389b1c7ebb09627e5bc81891f2692c79faa9b4ad1a57ac"
 MANIFEST = "a744a56245123a4f631b14cb7f96e2b4ab3543a1a344c4f8b0f8d69f6970c68a"

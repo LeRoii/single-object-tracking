@@ -85,12 +85,13 @@ class VehicleColorHistory {
 // A crop is only a search hypothesis. Never publish it as an observation.
 class VehiclePatch {
  public:
-  void initialize(const ImageView& image, const BBox& seed, std::int64_t ms);
+  void initialize(const ImageView& image, const BBox& seed, std::int64_t ms,
+                  bool stationary_guard = false);
   void start(const MotionSnapshot& motion, std::int64_t ms);
   std::optional<BBox> advance(const ImageView& image, std::int64_t ms, bool discontinuity);
   // A stopped vehicle can disappear behind a passing one. The initial
   // texture is a veto and a search location only, never an observation.
-  void observe_stationary(const BBox& box, std::int64_t ms);
+  void observe_stationary(const BBox& box, std::int64_t ms, const ImageView& image = {});
   void check_departure(const ImageView& image, const BBox& raw, std::int64_t ms);
   bool stationary_hidden() const { return hidden_since_.has_value(); }
   bool fresh() const { return count_ >= 3 && crop_ && time_ - last_match_ <= 300; }
@@ -105,7 +106,12 @@ class VehiclePatch {
   float correlation(const ImageView& image, const BBox& box) const;
   float near_seed(const ImageView& image) const;
   float distance(const BBox& box) const;
+  bool stationary_guard_ = false;
+  // Last reliable, geometrically aligned hit and last matching texture
+  // have different expiry times. A displaced peak cannot refresh either.
   std::int64_t stationary_last_ = 0;
+  std::optional<std::int64_t> texture_last_;
+  int stationary_gap_ms() const { return stationary_guard_ ? 250 : 150; }
   std::optional<std::int64_t> hidden_since_, return_ms_;
   int stationary_hits_ = 0, returned_ = 0;
   bool departed_ = false;

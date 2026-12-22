@@ -452,7 +452,8 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   vehicle_colors_ = {};
   vehicle_patch_ = {};
   if (controller_.config().vehicle_passage_enabled(result.target_class.target_class_id))
-    vehicle_patch_.initialize(image, seed, timestamp_ms);
+    vehicle_patch_.initialize(image, seed, timestamp_ms,
+                              controller_.config().road3_vehicle_stationary_guard);
   initialization_seed_pending_ = result.detector_aligned_seed;
   vehicle_motion_verified_ = false;
   vehicle_previous_frame_.reset();
@@ -2683,7 +2684,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
   }
   if (patch) {
-    if (!controller_.loss_start_ms_ && recent != result.observations.end())
+    if (recent != result.observations.end() &&
+        (!controller_.loss_start_ms_ || guard_config.road3_vehicle_stationary_guard))
       patch->check_departure(image, recent->decoded_bbox.value_or(recent->bbox), timestamp_ms);
     result.plan.vehicle_stationary_hidden = patch->stationary_hidden();
     result.plan.vehicle_appearance_mismatch = result.plan.vehicle_stationary_hidden;
@@ -3705,7 +3707,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         result.output.selected_template == TemplateKind::kRecent &&
         !controller_.recent_probation_ && !controller_.recovery_probation_ &&
         !result.output.template_transition && !result.plan.vehicle_appearance_mismatch) {
-      if (patch) patch->observe_stationary(result.output.tracking_bbox, timestamp_ms);
+      if (patch) patch->observe_stationary(result.output.tracking_bbox, timestamp_ms, image);
       vehicle_colors_.observe(image, result.output.tracking_bbox, timestamp_ms);
     }
   }

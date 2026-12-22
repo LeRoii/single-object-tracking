@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-22T16:48:38+08:00 · Road3 V8.9 静止车辆遮挡保护与车队参考集
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `641625a09a3bace63072e418f0464f12ef77e910`。同提交有 [算法、边界和命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v89.md) 和 [模型、程序及数据的 SHA-256 和路径](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v89.sha256)。提交号用 `git log -1 --diff-filter=A --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v89.md` 取得。
+
+- 新增默认关闭的 `road3_vehicle_stationary_guard`。区分静止车辆被遮住前的跟踪漂移和目标真实起步，连续外观证据只解除阻止，不能直接授权控制。`R=/home/u20/single-object-tracking`，`N=$R/artifacts/detector-road3-rk3588-20261218/road3-complex-v89`。实跑主机编译，CTest 35/35，A8 连测 5 次，含浏览器 pytest 433/433，`bash "$N/reproduce.sh" --check` 通过。主机程序 `$N/final89/host/road3_host_replay` SHA-256 `fc8804b8829882abd502195babba9e130bc77f0e90530c1982f8375ce3f306b0`。2353 项归档清单 SHA-256 `7c5adc6fb86fa5f2b12bb6dcf7802e7e2761513dadb768f19b56693319a0e1fb`。
+- 实跑 244 次 V8.8/V8.9 配对回放。主集 45 段延迟 1/2 帧，完全遮挡 76 帧的观测接受和 A8 可用从 9/7 均降至 0，内部预测各余 3 帧。出画 961 帧接受和 A8 可用维持 0，内部预测各 4 帧。部分遮挡平均中心误差从 32.52/31.90 降至 14.25/13.89 像素，接受少 11/10 帧。补充集完整可见达标从 586/587 升至 622/622，分母 624。seq1 三种时序、seq2–7 和 occ_video_1 十目标两时序的非耗时字段与 V8.8 一致，保留 car_001 延迟 1 帧恢复超时。主机结果未覆盖硬件和实际控制。
+- `$R/data/seq11_12_queue_v1-labels.tar.gz` SHA-256 `d6d50e98ea5178292c910641183945037c54ffced6255eaaaa0a11366fd3e954`，9 段共 1445 个目标帧，已核对 PTS、原片裁图、桌面项目和网页。与主集共享原片及部分目标，均待人工复核。`$R/artifacts/road3-complex-20261222/index.html` 有分段回放和失败样本。
+
+### Handoff
+
+仅登记主机实验，暂不变更公共契约、生产默认值或交叉编译输入。下一步先冻结时间不重叠的五个片段再推理，提供独立计分工具并请人工核对身份、完整遮挡和不确定边界。仍需 RK3588 原生 Debug 验证，真实吊舱由人工验收。
+
 ## 2026-12-22T15:48:04+08:00 · Road3 V8.8 遮挡恢复首帧贴合
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `444ee00659354b3ded30f4cee3d54859cbfbf1c9`。同提交附 [算法和复算说明](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v88.md) 与 [工件路径和 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v88.sha256)。提交号用 `git log -1 --diff-filter=A --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v88.md` 取得。

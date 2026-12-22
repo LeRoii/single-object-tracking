@@ -345,8 +345,10 @@ bool VehiclePatch::sample(const ImageView& image, const BBox& box, Grid& grid) {
   return true;
 }
 
-void VehiclePatch::initialize(const ImageView& image, const BBox& seed, std::int64_t ms) {
+void VehiclePatch::initialize(const ImageView& image, const BBox& seed, std::int64_t ms,
+                              bool stationary_guard) {
   *this = {};
+  stationary_guard_ = stationary_guard;
   seed_ = seed;
   time_ = ms;
   ready_ = ms >= 0 && sample(image, seed, reference_);
@@ -377,15 +379,24 @@ float VehiclePatch::distance(const BBox& box) const {
                   std::abs(box.y - seed_.y + .5F * (box.height - seed_.height)) / seed_.height);
 }
 
-void VehiclePatch::observe_stationary(const BBox& box, std::int64_t ms) {
+void VehiclePatch::observe_stationary(const BBox& box, std::int64_t ms,
+                                      const ImageView& image) {
   if (!ready_ || departed_ || stationary_hidden()) return;
+  const float limit = stationary_hits_ < 9 ? .08F : (stationary_guard_ ? .40F : .18F);
   if (ms <= time_ || ms - time_ > 5000 || !positive_box(box) ||
-      distance(box) > (stationary_hits_ < 9 ? .08F : .18F) ||
+      distance(box) > limit ||
       box.width < .75F * seed_.width || box.width > 1.25F * seed_.width ||
       box.height < .75F * seed_.height || box.height > 1.25F * seed_.height ||
-      (stationary_hits_ && (ms <= stationary_last_ || ms - stationary_last_ > 150))) {
+      (stationary_hits_ && (ms <= stationary_last_ ||
+                            ms - stationary_last_ > stationary_gap_ms()))) {
     departed_ = true;
     return;
+  }
+  // A passing vehicle can pull the peak a few frames before the seed
+  // disappears. Keep the previous evidence briefly, without renewing it.
+  if (stationary_guard_) {
+    if (distance(box) > .18F) return;
+    if (correlation(image, seed_) >= .60F) texture_last_ = ms;
   }
   stationary_last_ = ms;
   ++stationary_hits_;
@@ -393,7 +404,8 @@ void VehiclePatch::observe_stationary(const BBox& box, std::int64_t ms) {
 
 void VehiclePatch::check_departure(const ImageView& image, const BBox& raw, std::int64_t ms) {
   if (!ready_ || departed_ || stationary_hits_ < 9 || ms <= stationary_last_ ||
-      ms - stationary_last_ > 150 || ms - time_ < 250 || ms - time_ > 5000 ||
+      ms - stationary_last_ > stationary_gap_ms() || ms - time_ < 250 || ms - time_ > 5000 ||
+      (stationary_guard_ && (!texture_last_ || ms - *texture_last_ > 650)) ||
       !positive_box(raw)) return;
   // A second vehicle can fill the original crop before the peak moves.
   // Also watch for significant shape changes after a stationary warmup.
@@ -401,6 +413,16 @@ void VehiclePatch::check_departure(const ImageView& image, const BBox& raw, std:
   if (distance(raw) < .20F && width >= .8F * height && height >= .8F * width) return;
   // A jump by the tracker alone is not proof of occlusion. The original
   // texture must also have disappeared locally. A moving seed cannot rearm.
+  if (stationary_guard_ && distance(raw) >= .18F) {
+    // A slow departure or a changing crop can move the same texture
+    // out of the fixed window. Test both alignments before blocking.
+    const BBox moved{raw.x + .5F * (raw.width - seed_.width),
+                     raw.y + .5F * (raw.height - seed_.height), seed_.width, seed_.height};
+    if (correlation(image, moved) >= .55F || correlation(image, raw) >= .55F) {
+      departed_ = true;
+      return;
+    }
+  }
   score_ = near_seed(image);
   if (score_ < .35F) {
     hidden_since_ = ms;
