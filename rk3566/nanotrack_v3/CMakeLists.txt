@@ -71,6 +71,7 @@ add_library(nanotrack_controller_support
   src/adaptive_display_box.cpp
   src/controller_config.cpp
   src/long_term_controller.cpp
+  src/vehicle_passage.cpp
   src/long_term_runtime.cpp
   src/long_term_types.cpp
   src/recent_safe_templates.cpp
@@ -243,6 +244,10 @@ if(BUILD_TESTING)
   add_executable(test_controller_support tests/test_controller_support.cpp)
   target_link_libraries(test_controller_support PRIVATE nanotrack_controller_support)
   add_test(NAME controller_support COMMAND test_controller_support)
+
+  add_executable(test_vehicle_passage tests/test_vehicle_passage.cpp)
+  target_link_libraries(test_vehicle_passage PRIVATE nanotrack_controller_support)
+  add_test(NAME vehicle_passage COMMAND test_vehicle_passage)
 
   add_executable(test_long_term_controller tests/test_long_term_controller.cpp)
   target_link_libraries(test_long_term_controller PRIVATE nanotrack_debug_telemetry)

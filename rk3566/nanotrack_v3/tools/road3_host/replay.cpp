@@ -14,13 +14,16 @@
 
 #include <opencv2/videoio.hpp>
 
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -30,8 +33,8 @@ namespace fs = std::filesystem;
 
 class FixedDelay final : public DetectorAdapter {
  public:
-  FixedDelay(std::unique_ptr<DetectorEngine> engine, int frames)
-      : worker_(std::move(engine)), delay_(frames) {}
+  FixedDelay(std::unique_ptr<DetectorEngine> engine, int frames, bool trace)
+      : worker_(std::move(engine)), delay_(frames), trace_(trace) {}
 
   bool available() const override { return worker_.available(); }
   bool can_submit() const override { return !pending_ && worker_.can_submit(); }
@@ -69,6 +72,12 @@ class FixedDelay final : public DetectorAdapter {
       throw std::logic_error("controller missed scheduled delivery");
     }
     ++received_;
+    if (trace_) {
+      for (const auto& c : pending_->candidates)
+        std::cout << "HOST_BOX " << frame_ << ' ' << pending_->source_frame_id << ' '
+                  << c.class_id << ' ' << c.confidence << ' ' << c.bbox.x << ' '
+                  << c.bbox.y << ' ' << c.bbox.width << ' ' << c.bbox.height << '\n';
+    }
     return std::exchange(pending_, std::nullopt);
   }
 
@@ -83,13 +92,23 @@ class FixedDelay final : public DetectorAdapter {
  private:
   YoloDetectorAdapter worker_;
   const int delay_;
+  const bool trace_;
   bool failed_ = false;
   std::uint64_t frame_ = 0, due_ = 0, submitted_ = 0, received_ = 0;
   std::optional<DetectorBatch> pending_;
 };
 
+int frame_number(std::string_view text) {
+  int value = 0;
+  const auto* end = text.data() + text.size();
+  const auto result = std::from_chars(text.data(), end, value);
+  if (result.ec != std::errc{} || result.ptr != end || value < 0)
+    throw std::invalid_argument("invalid frame number");
+  return value;
+}
+
 void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, bool fixed_car,
-            const road3_sequences::Sequence* seq) {
+            const road3_sequences::Sequence* seq, bool clip) {
   const std::string model_dir = argv[1];
   auto controller = load_controller_config(argv[2]);
   YoloRknnEngineConfig cfg;
@@ -106,7 +125,9 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       throw std::invalid_argument("sequence video or historical seed mismatch");
   }
   const bool seq1 = seq && seq->number == 1;
-  const int expected_frames = seq ? seq->count : 271;
+  const int first = clip ? frame_number(argv[15]) : 0;
+  const int expected_frames = clip ? frame_number(argv[16]) : seq ? seq->count : 271;
+  if (!expected_frames) throw std::invalid_argument("empty clip");
   const auto manifest = detector_manifest::load_manifest(cfg);
   if ((!delay && !(seq1 && schedule == "alternate")) || fs::exists(argv[12]) ||
       fs::path(cfg.model_path).extension() != (simulate ? ".rknn" : ".onnx") ||
@@ -115,6 +136,15 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   cv::setNumThreads(1);
   cv::VideoCapture capture(argv[6]);
   if (!capture.isOpened()) throw std::runtime_error("video open failed");
+  // The MOV header may include leading empty edits. Count decoded frames
+  // instead of seeking by the (sometimes inflated) frame index.
+  if (clip) {
+    const double fps = capture.get(cv::CAP_PROP_FPS);
+    if (!std::isfinite(fps) || std::abs(fps - 30.) > 0.01)
+      throw std::invalid_argument("expected 30 Hz clip");
+    for (int skip = 0; skip < first; ++skip)
+      if (!capture.grab()) throw std::runtime_error("clip starts beyond end");
+  }
   MonotonicVideoClock clock(capture.get(cv::CAP_PROP_FPS));
   NanoTrackV3 tracker(model_dir);
   std::unique_ptr<DetectorEngine> engine;
@@ -144,7 +174,7 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   }
   controller.detector_vocabulary = manifest.profile.vocabulary;
   controller.detector_profile = manifest.profile;
-  FixedDelay detector(std::move(engine), delay);
+  FixedDelay detector(std::move(engine), delay, clip);
   LongTermRuntime runtime(controller, tracker, detector, classes);
   PhaseCameraMotion motion;
   std::ofstream file(argv[12]);
@@ -152,15 +182,23 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   file << tracking_csv_header() << '\n';
   cv::Mat frame;
   int i = 0;
-  while (capture.read(frame)) {
+  while ((!clip || i < expected_frames) && capture.read(frame)) {
     if (i >= expected_frames || frame.type() != CV_8UC3 ||
         (seq && (frame.cols != seq->width || frame.rows != seq->height)))
       throw std::runtime_error("unexpected video frame");
-    const auto ts = seq ? std::int64_t(i) * seq->period_us / 1000 :
+    const auto ts = clip ? std::int64_t(i) * 33333 / 1000 :
+                    seq ? std::int64_t(i) * seq->period_us / 1000 :
                           clock.next(capture.get(cv::CAP_PROP_POS_MSEC));
     const ImageView image{frame.data, frame.cols, frame.rows, frame.step[0], 3};
     detector.begin_frame(i);
     if (i == 0) {
+      if (clip) {
+        if (!(seed.x >= 0 && seed.y >= 0 && seed.width > 0 && seed.height > 0 &&
+              seed.x + seed.width <= frame.cols && seed.y + seed.height <= frame.rows))
+          throw std::invalid_argument("seed outside clip");
+        std::cout << "HOST_CLIP first=" << first << " count=" << expected_frames
+                  << " width=" << frame.cols << " height=" << frame.rows << '\n';
+      }
       if (camera_enabled) motion.reset(frame);
       const auto init = runtime.initialize(image, seed, i, ts, {},
           camera_enabled && controller.tracking_instance_guide_enabled
@@ -191,6 +229,22 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       // Preserve float round trips and pass the actual publication flags to
       // test_a8_adapter --replay-outputs. CSV alone cannot reconstruct these.
       const auto& o = result.output;
+      if (clip) {
+        if (result.patch_crop) {
+          const BBox b = *result.patch_crop;
+          std::cout << "HOST_PATCH " << i << ' ' << result.patch_score << ' '
+                    << b.x << ' ' << b.y << ' ' << b.width << ' ' << b.height << '\n';
+        }
+        std::cout << "HOST_PASS " << i << ' ' << result.plan.vehicle_appearance_mismatch
+                  << ' ' << result.identity_excluded_detections << ' '
+                  << result.identity_excluded_observations << ' '
+                  << result.vehicle_color_excluded << ' ' << bool(result.plan.vehicle_patch);
+        if (o.recovery_support_reference) {
+          const auto b = *o.recovery_support_reference;
+          std::cout << ' ' << b.x << ' ' << b.y << ' ' << b.width << ' ' << b.height;
+        }
+        std::cout << '\n';
+      }
       if (result.vehicle_turn_fitted)
         std::cout << "HOST_TURN frame=" << i << '\n';
       if (result.vehicle_center_adjusted)
@@ -216,7 +270,7 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
                   << " control_eased=" << result.vehicle_control_eased
                   << " tracking_eased=" << result.vehicle_tracking_eased << '\n';
       }
-      if (seq1 && result.plan.tracking_phase == TrackingPhase::kSuspected) {
+      if ((seq1 || clip) && result.plan.tracking_phase == TrackingPhase::kSuspected) {
         std::cout << "HOST_SUSPECT frame=" << i << " guard=" << result.plan.suspected_detector_guard
                   << " hits=" << result.suspected_detector_guard_hits
                   << " shrink_supported=" << result.plan.vehicle_shrink_supported
@@ -236,7 +290,7 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
     ++i;
   }
   file.close();
-  if (i != expected_frames || (!fixed_car && !detector.submitted())) throw std::runtime_error("incomplete replay");
+  if (!file || i != expected_frames || (!fixed_car && !detector.submitted())) throw std::runtime_error("incomplete replay");
   std::cout << "HOST_END frames=" << i << " delay=" << schedule << " camera=" << camera_enabled
             << " submitted=" << detector.submitted() << " delivered=" << detector.received() << '\n';
 }
@@ -245,19 +299,20 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
 int main(int argc, char** argv) {
   try {
     const bool toolkit = argc == 15 && std::string(argv[14]) == "--toolkit";
+    const bool clip = argc == 17 && std::string(argv[14]) == "--clip30";
     const bool keep_seed = argc == 15 && std::string(argv[14]) == "--keep-seed";
     const road3_sequences::Sequence* seq = nullptr;
     if (argc == 15)
       for (const auto& item : road3_sequences::sequences)
         if ("--seq" + std::to_string(item.number) == argv[14]) seq = &item;
     const bool fixed_car = seq || (argc == 15 && std::string(argv[14]) == "--fixed-car");
-    if (argc != 13 && !((argc == 14 || toolkit || keep_seed || fixed_car) &&
+    if (argc != 13 && !((argc == 14 || toolkit || keep_seed || fixed_car || clip) &&
                         std::string(argv[13]) == "--camera-off"))
       throw std::invalid_argument(
           "expected tracker-dir controller.conf model manifest labels video x y w h "
           "delay(1|2|alternate for seq1) csv "
-          "[--camera-off [--toolkit|--keep-seed|--fixed-car|--seq1..--seq7]]");
-    replay(argv, argc == 13, toolkit, keep_seed, fixed_car, seq);
+          "[--camera-off [--toolkit|--keep-seed|--fixed-car|--seq1..--seq7|--clip30 first count]]");
+    replay(argv, argc == 13, toolkit, keep_seed, fixed_car, seq, clip);
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "host replay failed: " << e.what() << '\n';

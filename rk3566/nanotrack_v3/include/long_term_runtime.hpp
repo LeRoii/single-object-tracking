@@ -7,6 +7,7 @@
 #include "detector_track_identity.hpp"
 #include "long_term_controller.hpp"
 #include "short_term_tracker.hpp"
+#include "vehicle_passage.hpp"
 
 #include <array>
 #include <cstdint>
@@ -95,6 +96,9 @@ struct RuntimeFrameResult {
   std::uint64_t instance_guide_source = 0;
   std::int64_t instance_guide_age_ms = -1;
   bool initialization_seed_unverified = false;
+  std::optional<BBox> patch_crop;
+  float patch_score = 0;
+  std::size_t vehicle_color_excluded = 0;
   std::size_t identity_tracks = 0;
   std::size_t identity_consistent_tracks = 0;
   std::size_t identity_votes = 0;
@@ -394,6 +398,8 @@ class LongTermRuntime {
   std::size_t unknown_history_count_ = 0;
   std::size_t unknown_history_next_ = 0;
   std::int64_t unknown_history_ms_ = 0;
+  VehiclePatch vehicle_patch_;
+  VehicleColorHistory vehicle_colors_;
   bool guard_protection_active_ = false;
   int guarded_visual_misses_ = 0;
   TrackingPhase previous_output_phase_ = TrackingPhase::kInvalid;

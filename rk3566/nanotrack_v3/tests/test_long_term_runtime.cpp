@@ -5926,6 +5926,66 @@ void test_failed_acceptance_preserves_search_wait_credit() {
   }
 }
 
+void test_long_loss_color_veto() {
+  using namespace nanotrack;
+  for (bool enabled : {false, true}) {
+    ControllerConfig cfg;
+    cfg.road3_vehicle_passage = enabled;
+    cfg.guarded_visual_tracking_enabled = cfg.motion_search_enabled = true;
+    cfg.road3_vehicle_occlusion_guard = cfg.recovery_requires_detector_support = true;
+    cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.staged = true;
+    cfg.unknown_response_grace_ms = 300;
+    cfg.unknown_response_recovery_ms = 60;
+    cfg.search_reacquisition_min_age_ms = 0;
+    cfg.recovery_confirmation_required = 3;
+    cfg.recent_update_interval_ms = 5000;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = tracker.reuse_safe = true;
+    NullDetectorAdapter detector;
+    LongTermRuntime runtime(cfg, tracker, detector, {-1, 3, {}});
+    const BBox box{80, 64, 32, 32};
+    tracker.reliable_bbox = tracker.weak_bbox = box;
+    constexpr int stride = 200 * 3 + 16;
+    std::vector<std::uint8_t> data(stride * 160, 90);
+    const ImageView image{data.data(), 200, 160, stride, 3};
+    // Equal luminance. Only the persistent chromatic signal changes.
+    const auto paint = [&](int columns) {
+      for (int y = 64; y < 96; ++y) {
+        for (int x = 80; x < 112; ++x) {
+          auto* pixel = data.data() + stride * y + 3 * x;
+          pixel[0] = x < 80 + columns ? 30 : 90;
+          pixel[1] = pixel[2] = x < 80 + columns ? 120 : 90;
+        }
+      }
+    };
+    paint(20);
+    runtime.initialize(image, box, 0, 0);
+    for (int i = 1; i <= 14; ++i)
+      expect_true(runtime.process_frame(image, i, 100 * i).output.accepted, "warm colour history");
+    tracker.emit_weak = true;
+    const auto lost = runtime.process_frame(image, 15, 1500);
+    expect_true(!lost.output.accepted, "unknown loss starts with a hard rejection");
+    tracker.emit_weak = tracker.emit_reliable = false;
+    for (int i = 16; i <= 18; ++i) runtime.process_frame(image, i, i * 100);
+    tracker.emit_reliable = true;
+    paint(6);
+    const auto probe = runtime.process_frame(image, 19, 1900);
+    expect_true(probe.plan.unknown_appearance_mismatch == enabled &&
+                    !probe.output.accepted && !probe.output.reacquired &&
+                    !probe.plan.vehicle_patch && !probe.patch_crop &&
+                    probe.target_class.status == TargetClassStatus::kUnknown,
+                "a persistent colour veto cannot establish a class or authorize recovery");
+    if (!enabled) continue;
+    expect_true(!probe.output.search_hint && probe.output.recovery_confirmation_hits == 0,
+                "background must not advance confirmation");
+    paint(20);
+    for (int i = 20; i <= 22; ++i)
+      expect_true(runtime.process_frame(image, i, i * 100).output.reacquired == (i == 22),
+                  "a return after a veto needs a complete new sequence");
+  }
+}
+
 void test_guarded_unknown_appearance() {
   using namespace nanotrack;
   enum Scenario { Blank, Replacement, Inverted, Brighter, Independent, Reset,
@@ -6027,6 +6087,7 @@ void test_guarded_unknown_appearance() {
 
 
 int main() {
+  test_long_loss_color_veto();
   test_guarded_unknown_appearance();
   {
     using nanotrack::BBox;

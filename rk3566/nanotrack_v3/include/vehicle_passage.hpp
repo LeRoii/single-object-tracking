@@ -1,0 +1,117 @@
+#pragma once
+
+#include "motion_estimator.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+namespace nanotrack {
+
+// Separate history of committed vehicle centres. At a narrow occluder,
+// even a strong response on a partial vehicle can corrupt ordinary velocity.
+class VehicleMotionHistory {
+ public:
+  void clear() noexcept { count_ = 0; }
+  void observe(std::int64_t ms, const BBox& box) noexcept;
+  std::optional<MotionSnapshot> trend(std::int64_t now) const;
+  std::optional<MotionSnapshot> passage(std::int64_t now, const BBox& raw,
+                                        float psr_delta, float apce_delta,
+                                        bool appearance_conflict) const;
+
+ private:
+  struct Sample {
+    std::int64_t ms;
+    float x, y, w, h;
+  };
+  std::array<Sample, 36> samples_{};
+  std::size_t count_ = 0;
+  std::optional<MotionSnapshot> longer_trend(
+      std::int64_t now, const BBox& raw, float psr_delta, float apce_delta,
+      const std::optional<MotionSnapshot>& recent) const;
+};
+
+// A clipped tracker can reverse its velocity and jump to a neighbour.
+// This veto uses the last untruncated approach, never a predicted target.
+class VehicleLateralExit {
+ public:
+  void observe(const BBox& box, std::int64_t ms, float vx, float vy, int image_width);
+  bool conflicts(const BBox& raw, float psr_change, float apce_change) const;
+  bool at_edge() const { return touched_; }
+  void detector_sample(std::int64_t source_ms, std::optional<BBox> unique,
+                       std::int64_t max_gap_ms);
+  bool permits_return(const BBox& tracker, std::int64_t now, std::int64_t stale_ms) const;
+
+ private:
+  // Measure inwards from either edge. The inner end of a clipped box
+  // follows the last part of the vehicle still visible in the image.
+  float margin(const BBox& box) const;
+  float extent(const BBox& box) const { return margin(box) + box.width; }
+  BBox previous_{}, reference_{};
+  int right_edge_ = 0;
+  int steps_ = 0;
+  bool touched_ = false;
+  float least_extent_ = 0.F;
+  std::int64_t approach_ms_ = 0, previous_ms_ = 0;
+  std::optional<BBox> entry_;
+  std::int64_t entry_ms_ = -1;
+  bool inward_ = false;
+};
+
+// Test for loss of a previously persistent colour. Counts only veto a
+// candidate. They cannot confirm identity, change the class or move a box.
+class VehicleColorHistory {
+ public:
+  void observe(const ImageView& image, const BBox& box, std::int64_t ms);
+  bool contradicts(const ImageView& image, const BBox& box, std::int64_t ms,
+                   bool long_unclassified_loss = false) const;
+
+ private:
+  using Chroma = std::array<int, 6>;
+  static std::optional<Chroma> sample(const ImageView& image, const BBox& box);
+  std::array<Chroma, 4> views_{};
+  std::array<std::optional<std::int64_t>, 4> times_{};
+  std::size_t next_ = 0;
+  std::optional<std::int64_t> latest_;
+};
+
+// Local zero-mean normalised cross-correlation for slow lateral passages.
+// A crop is only a search hypothesis. Never publish it as an observation.
+class VehiclePatch {
+ public:
+  void initialize(const ImageView& image, const BBox& seed, std::int64_t ms);
+  void start(const MotionSnapshot& motion, std::int64_t ms);
+  std::optional<BBox> advance(const ImageView& image, std::int64_t ms, bool discontinuity);
+  // A stopped vehicle can disappear behind a passing one. The initial
+  // texture is a veto and a search location only, never an observation.
+  void observe_stationary(const BBox& box, std::int64_t ms);
+  void check_departure(const ImageView& image, const BBox& raw, std::int64_t ms);
+  bool stationary_hidden() const { return hidden_since_.has_value(); }
+  bool fresh() const { return count_ >= 3 && crop_ && time_ - last_match_ <= 300; }
+  float score() const { return score_; }
+
+ private:
+  static constexpr int kCols = 24, kRows = 16;
+  using Grid = std::array<float, kCols * kRows>;
+  struct Hit { std::int64_t time; float x; };
+  static bool sample(const ImageView& image, const BBox& box, Grid& grid);
+  void correct(float dx, float dy);
+  float correlation(const ImageView& image, const BBox& box) const;
+  float near_seed(const ImageView& image) const;
+  float distance(const BBox& box) const;
+  std::int64_t stationary_last_ = 0;
+  std::optional<std::int64_t> hidden_since_, return_ms_;
+  int stationary_hits_ = 0, returned_ = 0;
+  bool departed_ = false;
+  BBox seed_{};
+  Grid reference_{};
+  std::optional<BBox> crop_;
+  float vx_ = 0, vy_ = 0, initial_vx_ = 0, score_ = 0;
+  std::int64_t time_ = 0, start_ = 0, last_match_ = 0;
+  bool ready_ = false;
+  std::array<Hit, 16> hits_{};
+  std::size_t count_ = 0;
+};
+
+}  // namespace nanotrack

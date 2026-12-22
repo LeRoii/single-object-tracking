@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-22T14:31:24+08:00 · Road3 V8.7 车辆遮挡主机回放与逐帧真值草稿
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `37ec2df556e7546eb423a663d7b4b6d63fad9f5f`。算法、测试、[实验记录和命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v87.md) 与 [87 项工件清单](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v87.sha256) 同一提交。仓库根目录用 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v87.md` 取结果 ID。
+
+- `R=/home/u20/single-object-tracking`，`J=$R/artifacts/detector-road3-rk3588-20261218/road3-complex-v87`。有效回放在 `$J/final87`，主机 `host/road3_host_replay` 为 `f08fd90917f0f502d22333f25d3e55734408a83496443a3eaaf3ee17a57d0d21`，`debug/test_a8_adapter` 为 `0a6420d094d93a7278a3c573f47be1bd67c9f86f31cd850c37ec62c913b888a9`，`v87.conf` 为 `dc6cf112fe9348a91ec27e1ff1d013818cb3a4fc2de4ff5bbdd4d370237a4c35`。模型未变，报告列出路径和 SHA-256。CPU ONNX，关闭相机运动与算法侧限幅。V8.7 只打开默认关闭的 `road3_vehicle_passage`，测试运动接管、颜色与静止图案否决、分层重捕、试用模板回退和侧向出画保护。
+- 实际执行 CMake、CTest 35/35，A8 另连续 5 次，pytest 432/432。使用 `road3.vehicle_passages`、`road3.passage_annotations`、`road3.vehicle_replay` 和 A8 适配器复查。新片段合计 208 次 45012 帧，最长片段逐帧计分 180 次。晚 1/2 帧时完整可见匹配 2856 → 3119、2719 → 3053，分母 3267。完全遮挡接受 40 → 9、55 → 7，分母 76，剩余均为 12queue。出画 961 帧均无接受或 A8 可用，未知类别 8yellow 有 4 帧内部预测。9 组 seq1–7 回归非耗时字段完全一致。十车匹配 2440 → 2440、2437 → 2438，零新增漏匹配，晚 1 帧 car_001 仍超时。`bash "$J/reproduce.sh" --check` 实际通过，1764 项实物校验、原始轨迹与报告复算一致。
+- `$R/data/seq8_12_occlusion_v1` 有 45 段 10032 目标帧，2551 个候选关键帧，6288 个段内插值框，1193 帧无框。逐帧原图裁图和时间戳已校验，0 帧人工确认，限开发。便携包 `$R/data/seq8_12_occlusion_v1-labels.tar.gz` 为 `224339ef4a8c108c6877ce1d35b99584fd7e40e2cbf54a5e81ac6cfed660d38a`。只读复用桌面程序 `896d316d6389a95b5ff42944c155aa07c8e6d251`，测试在临时副本执行。候选页 `review.html`、工作副本 `$R/data/seq8_12_review`、视频入口 `$R/artifacts/road3-complex-20261222/final/index.html`。44 个 MP4 严格解码 15968 帧，保留失败片段。
+
+### Handoff
+
+请协调对话仅登记默认关闭的主机实验，不调整模型、公共契约或生产锁定。优先核验 5 段完全遮挡及 12queue、11lamp 身份，继续处理 seq12 遮挡后框偏大与 8yellow 重捕。缺独立真值、同目标重入及 RK3588 原生 Debug 异步 INT8 对照。未连接硬件、未交叉编译。真实吊舱部署、测试和验收由人工完成。
+
 ## 2026-12-21T21:45:22+08:00 · Road3 V8.6 转向覆盖、恢复跟随与未确认输出
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `e8d0bce1c49be052507861c4ad43f2dd145c4ec3`。代码、测试、[主机对照与完整复现命令](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v86.md) 和 [435 项绝对路径及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v86.sha256) 同一提交。仓库根目录执行 `git log -1 --format=%H -- rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v86.md` 获取提交 ID。

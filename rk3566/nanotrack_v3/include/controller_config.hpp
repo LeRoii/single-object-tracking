@@ -156,6 +156,7 @@ struct ControllerConfig {
   bool road3_vehicle_tight_output = false;
   bool road3_vehicle_resume_fit = false;
   bool road3_vehicle_follow = false;
+  bool road3_vehicle_passage = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
   std::int64_t tracking_instance_guide_max_age_ms = 300;
@@ -240,6 +241,16 @@ struct ControllerConfig {
   bool staged_vehicle(std::optional<int> id) const {
     return id == 2 && detector_target_mode == DetectorTargetMode::kFullObject &&
            detector_profile.tiered_recovery();
+  }
+
+  bool passage_profile_enabled() const {
+    return road3_vehicle_passage && road3_vehicle_occlusion_guard && motion_search_enabled &&
+        recovery_requires_detector_support && detector_target_mode == DetectorTargetMode::kFullObject &&
+        detector_profile.tiered_recovery();
+  }
+
+  bool vehicle_passage_enabled(std::optional<int> id) const {
+    return id == 2 && passage_profile_enabled();
   }
 };
 

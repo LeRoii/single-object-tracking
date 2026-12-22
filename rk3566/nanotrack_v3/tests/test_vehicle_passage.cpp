@@ -1,0 +1,242 @@
+#include "vehicle_passage.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <limits>
+
+namespace {
+using namespace nanotrack;
+int failures = 0;
+void check(bool value, const char* description) {
+  if (!value) {
+    std::cerr << "FAIL: " << description << '\n';
+    ++failures;
+  }
+}
+
+void motion_tests() {
+  for (int sign : {-1, 1}) {
+    VehicleMotionHistory h;
+    for (int i = 0; i < 20; ++i) {
+      // Travel at 2.5 widths/s. The last three samples stick to the pole.
+      h.observe(40 * i, {400.F + sign * 10 * std::min(i, 16), 100, 100, 50});
+    }
+    const BBox behind{400.F + sign * 160, 100, 100, 50};
+    const auto p = h.passage(800, behind, -.17F, -.14F, false);
+    check(p && std::abs(p->bbox.x - (400 + sign * 200)) < .01F &&
+              std::abs(p->velocity_x - sign * 250) < .01F &&
+              p->velocity_evidence_timestamp_ms == 640,
+          "a lagging response preserves the original observation age and direction");
+    check(!h.passage(800, behind, -.01F, -.01F, false), "lag alone is insufficient");
+    check(!h.passage(800, {400.F + sign * 200, 100, 100, 50}, -.25F, -.18F, false),
+          "weak response alone is insufficient");
+    check(!h.trend(760) && !h.trend(1000), "reject duplicate time or stale data");
+    h.observe(760, behind);
+    check(!h.trend(800), "out of order input clears history");
+  }
+  VehicleMotionHistory still, vertical, turn, slow;
+  for (int i = 0; i < 36; ++i) {
+    still.observe(33 * i, {100, 100, 100, 50});
+    vertical.observe(33 * i, {100.F + i * 6, 100.F + i * 5, 100, 50});
+    turn.observe(33 * i, {100.F + i * 6, i <= 25 ? 100.F : 140.F, 100, 50});
+    const float width = i < 10 ? 100.F : 100.F - (i - 10) * 1.5F;
+    slow.observe(33 * i, {150.F + i * 1.5F - .5F * width, 100, width, 50});
+  }
+  check(!still.trend(1188) && !vertical.trend(1188) && !turn.trend(1188),
+        "do not extrapolate stationary, diagonal or turning objects");
+  const auto m = slow.passage(1188, {172, 100, 60, 50}, -.24F, -.18F, false);
+  check(m && std::abs(m->bbox.width - 100) < .01F && m->velocity_x > 45 &&
+             m->velocity_evidence_timestamp_ms == 27 * 33,
+        "use trailing edge when a slow vehicle shortens at the front");
+  check(!slow.passage(1188, {172, 100, 60, 24}, -.24F, -.18F, false),
+        "two-axis shrink is not front occlusion");
+  slow.clear();
+  check(!slow.passage(1188, {172, 100, 60, 50}, -.24F, -.18F, false),
+        "history must warm up after reset");
+}
+
+constexpr int stride = 320 * 3 + 20;
+using Pixels = std::array<std::uint8_t, stride * 96>;
+ImageView image(const Pixels& data) { return {data.data(), 320, 96, stride, 3}; }
+const BBox seed{60, 20, 96, 48};
+
+void exit_tests() {
+  for (bool right : {false, true}) {
+    const auto box = [&](float margin, float width = 100, float y = 90) {
+      return BBox{right ? 800 - margin - width : margin, y, width, 50};
+    };
+    const int vx = right ? 300 : -300;
+    VehicleLateralExit exit, stopped, vertical, reverse;
+    for (int i = 0; i < 5; ++i) {
+      const auto b = box(48 - 12 * i);
+      const int t = i * 40;
+      exit.observe(b, t, vx, 0, 800);
+      stopped.observe(b, t, 0, 0, 800);
+      vertical.observe(b, t, vx, 300, 800);
+      reverse.observe(b, t, -vx, 0, 800);
+      check(exit.at_edge() == (i == 4), "arm only after reaching the boundary");
+    }
+    check(!stopped.at_edge() && !vertical.at_edge() && !reverse.at_edge(),
+          "lane-aligned motion toward this edge is required");
+    auto duplicate = exit;
+    duplicate.observe(box(0), 160, vx, 0, 800);
+    check(!duplicate.at_edge(), "reject duplicate time");
+    auto stop = exit;
+    for (int i = 5; i <= 32; ++i) stop.observe(box(0), i * 40, 0, 0, 800);
+    check(!stop.at_edge(), "a vehicle stopping at the edge does not imply exit");
+    check(!exit.conflicts(box(0, 60), -.4F, -.3F), "allow a shortening visible portion");
+    exit.observe(box(0, 60), 200, 0, 0, 800);
+    check(exit.conflicts(box(0, 60, 60), 0, 0) &&
+              exit.conflicts(box(10, 100), 0, 0) &&
+              exit.conflicts(box(0, 80), -.17F, -.15F) &&
+              !exit.conflicts(box(0, 80), -.17F, 0),
+          "veto lane switch, reversal or a retreat accompanied by response collapse");
+    const auto head = box(0, 52);
+    const auto target = box(0, 70);
+    exit.detector_sample(440, head, 150);
+    check(!exit.permits_return(head, 480, 150), "one boundary detection is insufficient");
+    auto interrupted = exit;
+    interrupted.detector_sample(480, std::nullopt, 150);
+    interrupted.detector_sample(520, target, 150);
+    check(!interrupted.permits_return(target, 560, 150), "ambiguous batch cancels return");
+    auto stale = exit;
+    stale.detector_sample(600, target, 150);
+    check(!stale.permits_return(target, 640, 150), "consecutive samples must be fresh");
+    for (auto b : {head, box(0, 20), box(48, 40), box(0, 70, 105), box(0, 70, 130),
+                   box(0, 70, std::numeric_limits<float>::quiet_NaN())}) {
+      auto trial = exit;
+      trial.detector_sample(520, b, 150);
+      check(!trial.permits_return(b, 560, 150), "reject stationary, outward and wrong-lane samples");
+    }
+    exit.detector_sample(520, target, 150);
+    check(exit.permits_return(target, 560, 150) &&
+              !exit.permits_return(box(125, 70), 560, 150) &&
+              !exit.permits_return(target, 510, 150) &&
+              !exit.permits_return(target, 671, 150),
+          "require a fresh same-edge return consistent with the tracker");
+    exit.detector_sample(520, target, 150);
+    check(!exit.permits_return(target, 560, 150), "duplicate source cannot count twice");
+  }
+}
+
+void color_tests() {
+  Pixels blue{}, red{}, grey{};
+  for (int y = 0; y < 96; ++y) {
+    for (int x = 0; x < 320; ++x) {
+      blue[y * stride + x * 3] = 180;
+      red[y * stride + x * 3 + 2] = 180;
+    }
+  }
+  VehicleColorHistory h, neutral;
+  for (int i : {0, 40, 80, 400}) h.observe(image(blue), seed, i);
+  check(!h.contradicts(image(red), seed, 500), "two independent views cannot veto");
+  h.observe(image(blue), seed, 800);
+  check(!h.contradicts(image(blue), seed, 900) && h.contradicts(image(red), seed, 900),
+        "three persistent chromatic views detect a switch");
+  for (int i : {0, 400, 800}) neutral.observe(image(grey), seed, i);
+  check(!neutral.contradicts(image(red), seed, 900), "neutral reference abstains");
+  check(!h.contradicts({}, seed, 900) && !h.contradicts(image(red), {-2, 0, 96, 48}, 900) &&
+            !h.contradicts(image(red), seed, 5001) && !h.contradicts(image(red), seed, 790),
+        "ignore invalid geometry, stale views, and time reversal");
+}
+
+void patch_tests() {
+  Pixels data{}, empty{};
+  const auto render = [&](int dx) {
+    data.fill(0);
+    for (int y = 0; y < 48; ++y)
+      for (int x = 0; x < 96; ++x)
+        for (int c = 0; c < 3; ++c)
+          data[(20 + y) * stride + (60 + dx + x) * 3 + c] = (x * y + 127 * x + y) % 255;
+    return image(data);
+  };
+  VehiclePatch p;
+  MotionSnapshot m;
+  m.bbox = seed;
+  m.velocity_x = 50;
+  p.initialize(render(0), seed, 0);
+  p.start(m, 100);
+  for (int i = 1; i <= 18; ++i) {
+    auto crop = p.advance(render(i * 2), 100 + i * 40, false);
+    check(crop && std::abs(crop->x - 60 - i * 2) < .1F && p.score() > .99F &&
+              p.fresh() == (i >= 3), "local match follows texture and needs three hits");
+  }
+  for (int i = 1; i <= 8; ++i)
+    check(p.advance(image(empty), 820 + 40 * i, false).has_value(),
+          "a short occlusion can keep the search crop");
+  check(!p.fresh(), "coasting cannot provide fresh appearance evidence");
+  check(!p.advance(render(40), 1180, true) && !p.fresh(), "camera motion cancels the crop");
+  p.start(m, 1200);
+  check(!p.advance(render(40), 1240, false), "an expired crop cannot restart itself");
+  const auto stopped = [&] {
+    VehiclePatch initial;
+    initial.initialize(render(0), seed, 0);
+    for (int i = 1; i <= 10; ++i) initial.observe_stationary(seed, i * 33);
+    return initial;
+  };
+  const BBox away{seed.x + 40, seed.y - 14, seed.width, seed.height};
+  auto steady = stopped();
+  steady.check_departure(render(0), away, 363);
+  check(!steady.stationary_hidden(), "jump alone is insufficient while seed is visible");
+  steady.check_departure(image(empty), seed, 363);
+  check(!steady.stationary_hidden(), "texture loss alone is insufficient");
+  auto deformed = steady;
+  const BBox tall{seed.x, seed.y - .25F * seed.height, seed.width, 1.5F * seed.height};
+  deformed.check_departure(image(empty), tall, 363);
+  check(deformed.stationary_hidden(), "a tall occluder can fill the same position");
+  deformed.advance(render(0), 396, false);
+  deformed.advance(render(0), 540, false);
+  check(deformed.stationary_hidden(), "separated samples cannot release a stationary veto");
+  check(!deformed.advance(render(0), 540, false), "repeated timestamp cancels the crop");
+  auto moved = steady;
+  moved.observe_stationary(away, 363);
+  moved.check_departure(image(empty), away, 396);
+  check(!moved.stationary_hidden(), "a moving subject cannot rearm the stationary gate");
+  moved = steady;
+  moved.check_departure(image(empty), away, 550);
+  check(!moved.stationary_hidden(), "stale accepted position cannot initiate a veto");
+  steady.check_departure(image(empty), away, 363);
+  check(steady.stationary_hidden(), "new position and missing texture trigger protection");
+  steady.start(m, 363);
+  check(steady.advance(image(empty), 396, false) && steady.stationary_hidden() &&
+            !steady.fresh(), "veto holds a search crop but cannot support admission");
+  auto cancel = steady;
+  check(!cancel.advance(render(0), 429, true) && !cancel.stationary_hidden(),
+        "camera input cancels stationary search");
+  cancel = steady;
+  check(!cancel.advance(render(0), 3900, false) && !cancel.stationary_hidden(),
+        "stationary crop expires");
+  steady.advance(render(0), 429, false);
+  steady.advance(image(empty), 462, false);
+  steady.advance(render(0), 495, false);
+  check(steady.stationary_hidden(), "non-consecutive texture matches keep the veto");
+  steady.advance(render(0), 528, false);
+  check(!steady.stationary_hidden() && !steady.fresh() &&
+        steady.advance(render(0), 561, false) && !steady.advance(render(0), 850, false),
+        "a short return crop resumes normal verification without supporting admission");
+  p.initialize(image(empty), seed, 0);
+  p.start(m, 100);
+  check(!p.advance(render(0), 140, false), "reject a textureless seed");
+  for (int i = 0; i < 5; ++i) {
+    p.initialize(render(0), seed, 0);
+    auto request = m;
+    const int start = i == 0 ? 5001 : 100;
+    if (i == 1) request.velocity_x = 150;
+    if (i == 2) request.velocity_x = 0;
+    if (i == 3) request.velocity_y = 70;
+    p.start(request, start);
+    check(!p.advance(render(2), start + (i == 4 ? 101 : 40), false),
+          "stale seed, fast or wrong direction and time gaps disable patch search");
+  }
+}
+}  // namespace
+
+int main() {
+  motion_tests();
+  exit_tests();
+  color_tests();
+  patch_tests();
+  return failures != 0;
+}

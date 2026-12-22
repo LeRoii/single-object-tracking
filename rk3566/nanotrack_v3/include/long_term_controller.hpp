@@ -6,6 +6,7 @@
 #include "motion_estimator.hpp"
 #include "occlusion_evidence.hpp"
 #include "response_baseline.hpp"
+#include "vehicle_passage.hpp"
 #include "recovery_candidates.hpp"
 
 #include <array>
@@ -44,6 +45,12 @@ struct SearchPlan {
   std::size_t detector_same_class_candidates = 0;
   bool detector_same_class_ambiguous = false;
   bool vehicle_trial_veto = false;
+  // Hints from the current image. Never an observation or detector hit.
+  bool vehicle_history_interrupted = false;
+  bool vehicle_camera_input = false;
+  bool vehicle_appearance_mismatch = false;
+  bool vehicle_stationary_hidden = false;
+  std::optional<BBox> vehicle_patch;
   bool detector_candidate_locked = false;
   std::size_t detector_probe_index = 0;
   bool request_detector = false;
@@ -545,6 +552,17 @@ class LongTermController {
   bool vehicle_fragment(const SearchPlan& plan, const TrackerObservation& recent,
                         const ResponseReference& reference);
   VehicleExtentHistory vehicle_extent_{};
+  std::optional<MotionSnapshot> vehicle_passage(
+      const SearchPlan& plan, const TrackerObservation& recent, const ControllerOutput& output);
+  bool trusted_box_at_boundary() const;
+  bool can_discard_passage_trial(const SearchPlan& plan, const EvaluatedObservation& recent,
+                                 const EvaluatedObservation& staged, const ControllerOutput& output) const;
+  bool following_passage(const SearchPlan& plan, std::int64_t max_age_ms) const;
+  VehicleMotionHistory vehicle_history_{};
+  VehicleLateralExit vehicle_exit_{};
+  std::optional<std::int64_t> vehicle_passage_start_;
+  std::optional<MotionSnapshot> vehicle_clean_trend_;
+  std::int64_t vehicle_trend_ms_ = 0;
 
   struct PredictionCheckpoint {
     MotionEstimator motion;
@@ -569,6 +587,7 @@ class LongTermController {
     std::optional<std::int64_t> motion_response_drop_since_ms;
     TrackingMode mode;
     VehicleExtentHistory vehicle_extent;
+    VehicleLateralExit vehicle_exit;
   };
 
   // Trusted state retained across a recovery template trial. Frame IDs,
@@ -596,6 +615,8 @@ class LongTermController {
     std::size_t coast_age;
     std::size_t suspicion_frames;
     std::optional<ScaleReference> frozen_scale;
+    std::int64_t stage_ms;
+    float stage_x;
   };
   PredictionCheckpoint capture_prediction_checkpoint() const;
   void restore_recovery_state() noexcept;

@@ -449,6 +449,10 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   previous_output_phase_ = TrackingPhase::kTracking;
   last_initialization_ = result;
   unknown_history_count_ = unknown_history_next_ = 0;
+  vehicle_colors_ = {};
+  vehicle_patch_ = {};
+  if (controller_.config().vehicle_passage_enabled(result.target_class.target_class_id))
+    vehicle_patch_.initialize(image, seed, timestamp_ms);
   initialization_seed_pending_ = result.detector_aligned_seed;
   vehicle_motion_verified_ = false;
   vehicle_previous_frame_.reset();
@@ -1082,7 +1086,8 @@ void LongTermRuntime::publish_vehicle_prediction(RuntimeFrameResult& result, Fra
   if (!vehicle_previous_frame_ || plan.frame_id != *vehicle_previous_frame_ + 1 ||
       plan.timestamp_ms <= vehicle_previous_ms_ ||
       plan.timestamp_ms - vehicle_previous_ms_ > cfg.motion_max_dt_ms ||
-      out.reacquired || result.recovery_state_restored || result.initialization_seed_unverified)
+      out.reacquired || result.recovery_state_restored || result.initialization_seed_unverified ||
+      plan.vehicle_stationary_hidden)
     vehicle_motion_verified_ = false;
   vehicle_previous_frame_ = plan.frame_id;
   vehicle_previous_ms_ = plan.timestamp_ms;
@@ -1092,7 +1097,9 @@ void LongTermRuntime::publish_vehicle_prediction(RuntimeFrameResult& result, Fra
       vehicle_motion_verified_ = true;
     return;
   }
-  if (!vehicle_motion_verified_ || out.tracking_phase != TrackingPhase::kSuspected ||
+  // A coast can sit one pixel inside an already clipped image boundary.
+  if (controller_.vehicle_exit_.at_edge() || !vehicle_motion_verified_ ||
+      out.tracking_phase != TrackingPhase::kSuspected ||
       out.control_valid || out.template_transition || out.motion_update_valid ||
       !controller_.shadow_motion_ || out.mode == TrackingMode::kLost ||
       !controller_.trusted_control_live(plan.timestamp_ms) ||
@@ -1223,6 +1230,29 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.camera_unclipped_bbox = camera_hint->unclipped_bbox;
   }
   const auto& guard_config = controller_.config();
+  const bool monitor_vehicle =
+      guard_config.vehicle_passage_enabled(result.target_class.target_class_id);
+  // The last accepted box can stay on the image boundary throughout
+  // a loss. A colour veto there could remove a competing identity and
+  // make a following car appear unique. Disable appearance cues there.
+  const bool discontinuity = controller_.trusted_box_at_boundary() ||
+      result.plan.camera_motion_applied || camera.has_value() ||
+      frame_id != controller_.last_frame_id_ + 1 ||
+      timestamp_ms - controller_.last_timestamp_ms_ > guard_config.motion_max_dt_ms;
+  // Keep a failed frame from changing the next crop. Publish local state
+  // only after the controller and both template transactions succeed.
+  std::optional<VehiclePatch> patch;
+  if (monitor_vehicle) {
+    result.plan.vehicle_history_interrupted = discontinuity;
+    result.plan.vehicle_camera_input = camera.has_value();
+    patch = vehicle_patch_;
+    result.patch_crop = patch->advance(image, timestamp_ms, discontinuity);
+    result.patch_score = patch->score();
+    if (patch->fresh()) result.plan.vehicle_patch = result.patch_crop;
+    if (result.patch_crop && result.plan.detector_request)
+      result.plan.detector_request->roi =
+          detector_crop_roi(*result.patch_crop, image.width, image.height);
+  }
   const bool vehicle_scale = guard_config.road3_vehicle_shrink_continuity &&
       guard_config.staged_vehicle(result.target_class.target_class_id) &&
       !guard_config.detector_full_object_crop_enabled;
@@ -1415,8 +1445,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
     // Keep result.plan unchanged: original geometry and quality gates still
     // validate the observation; the detector only changes the inference crop.
+    if (result.patch_crop) {
+      inference_plan.predicted_bbox = *result.patch_crop;
+      inference_plan.search_scale =
+          result.plan.tracking_phase == TrackingPhase::kSearching ? 1.F : 1.10F;
+      inference_plan.tentative_visual_crop.reset();
+    }
     inference_plan.primary_tracking_crop =
-        !result.instance_guide_applied && !result.full_object_crop_applied &&
+        !result.patch_crop && !result.instance_guide_applied && !result.full_object_crop_applied &&
         !result.visual_local_crop_reused && !result.suspected_detector_crop_applied &&
         !controller_.recovery_probation_ && !controller_.recent_probation_;
     result.observations = tracker_.infer(image, inference_plan, result.template_heads);
@@ -2646,9 +2682,53 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.identity_excluded_detections = count - candidates.size();
     }
   }
+  if (patch) {
+    if (!controller_.loss_start_ms_ && recent != result.observations.end())
+      patch->check_departure(image, recent->decoded_bbox.value_or(recent->bbox), timestamp_ms);
+    result.plan.vehicle_stationary_hidden = patch->stationary_hidden();
+    result.plan.vehicle_appearance_mismatch = result.plan.vehicle_stationary_hidden;
+  }
+  if (monitor_vehicle && !discontinuity && recent != result.observations.end()) {
+    const auto& raw = recent->decoded_bbox.value_or(recent->bbox);
+    const auto contradicts = [&](const BBox& box) {
+      return vehicle_colors_.contradicts(image, box, timestamp_ms);
+    };
+    result.plan.vehicle_appearance_mismatch = result.plan.vehicle_stationary_hidden ||
+        contradicts(raw) ||
+        (result.patch_crop && controller_.loss_start_ms_ &&
+         bbox_iou(recent->bbox, *result.patch_crop) < .40F);
+    // A delayed box lives in the request frame. Test both its original
+    // position and the motion-compensated one. A single compatible sample
+    // leaves ordinary class, geometry and verification gates in charge.
+    if (recovery_batch && controller_.loss_start_ms_ &&
+        controller_.last_detector_request_frame_ == recovery_batch->source_frame_id &&
+        controller_.last_detector_request_ms_ == recovery_batch->source_timestamp_ms &&
+        controller_.last_detector_request_motion_bbox_ &&
+        timestamp_ms >= recovery_batch->source_timestamp_ms &&
+        timestamp_ms - recovery_batch->source_timestamp_ms <= guard_config.detector_stale_ms) {
+      const auto& before = *controller_.last_detector_request_motion_bbox_;
+      const auto& now = result.plan.motion_predicted_bbox;
+      auto& candidates = recovery_batch->candidates;
+      const auto count = candidates.size();
+      candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+          [&](const DetectorCandidate& c) {
+            if (c.class_id != result.target_class.target_class_id || !contradicts(c.bbox))
+              return false;
+            BBox projected = c.bbox;
+            projected.x += now.x - before.x + .5F * (now.width - before.width);
+            projected.y += now.y - before.y + .5F * (now.height - before.height);
+            return contradicts(projected);
+          }), candidates.end());
+      result.vehicle_color_excluded = count - candidates.size();
+    }
+  }
   const bool guarded_unknown = guard_config.guarded_visual_tracking_enabled &&
       guard_config.unknown_response_grace_ms > 0 &&
       result.target_class.status == TargetClassStatus::kUnknown;
+  // An unclassified click cannot enter the vehicle path or use a
+  // class-matched detector. During a long loss, a persistent colour
+  // disappearing from both heads may veto a background-only recovery.
+  const bool monitor_unknown_color = guarded_unknown && guard_config.passage_profile_enabled();
   if (guarded_unknown && result.template_heads.safe_reused_recent &&
       recent != result.observations.end() && unknown_history_count_ >= 3 &&
       (controller_.unknown_grace_since_ms_ || controller_.loss_start_ms_)) {
@@ -2657,6 +2737,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         timestamp_ms - *controller_.unaccepted_since_ms_ >= guard_config.unknown_response_grace_ms;
     result.plan.unknown_appearance_mismatch = sample && contradicts_history(*sample, prolonged);
   }
+  if (monitor_unknown_color && !discontinuity && controller_.loss_start_ms_ &&
+      timestamp_ms - *controller_.loss_start_ms_ >= guard_config.unknown_response_grace_ms &&
+      recent != result.observations.end() &&
+      vehicle_colors_.contradicts(image, recent->bbox, timestamp_ms, true) &&
+      (result.template_heads.safe_reused_recent ||
+       (safe != result.observations.end() &&
+        vehicle_colors_.contradicts(image, safe->bbox, timestamp_ms, true))))
+    result.plan.unknown_appearance_mismatch = true;
   if (guard_config.road3_vehicle_resume_fit && controller_.recovery_probation_)
     result.plan.vehicle_trial_veto = result.guard_matching_candidates > 1 ||
                                      !result.detector.error.empty();
@@ -3604,6 +3692,24 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.output.motion_control_authorized = false;
     result.output.control_source = ControlSource::kNone;
   }
+  if (patch && controller_.vehicle_passage_start_ == timestamp_ms &&
+      controller_.search_motion_reference_)
+    patch->start(*controller_.search_motion_reference_, timestamp_ms);
+  if (monitor_vehicle || monitor_unknown_color) {
+    if (discontinuity) vehicle_colors_ = {};
+    if (!discontinuity && result.output.accepted && !result.output.reacquired &&
+        !result.output.unknown_learning_paused &&
+        result.output.tracking_phase == TrackingPhase::kTracking &&
+        result.output.accepted_observation_path == AcceptedObservationPath::kDirect &&
+        result.output.quality == QualityLevel::kReliable &&
+        result.output.selected_template == TemplateKind::kRecent &&
+        !controller_.recent_probation_ && !controller_.recovery_probation_ &&
+        !result.output.template_transition && !result.plan.vehicle_appearance_mismatch) {
+      if (patch) patch->observe_stationary(result.output.tracking_bbox, timestamp_ms);
+      vehicle_colors_.observe(image, result.output.tracking_bbox, timestamp_ms);
+    }
+  }
+  if (patch) vehicle_patch_ = std::move(*patch);
   // Do not let a speculative template, a response dip or an interrupted
   // application replace the last good appearance. Space views in time.
   if (guarded_unknown && result.output.accepted && !result.output.reacquired &&
@@ -3661,12 +3767,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
   }
   publish_vehicle_prediction(result, FrameSize{image.width, image.height});
-  // Keep the A8 phase contract. Once a prediction was hidden from the
-  // host, expiry or clipping must not re-open it as an unverified track.
-  // The controller and its detector cadence still see the original phase.
-  if (vehicle_scale && size_config.road3_vehicle_follow) {
+  // A8 also treats SUSPECTED as available. While the last trusted
+  // approach is clipped, a tentative match cannot reopen the interface.
+  // Preserve the internal tentative phase and detector cadence.
+  const bool exiting = controller_.vehicle_exit_.at_edge() || result.plan.vehicle_stationary_hidden;
+  const bool hold_after_coast = vehicle_scale && size_config.road3_vehicle_follow;
+  if (exiting || hold_after_coast) {
     auto& out = result.output;
-    if (vehicle_waiting_for_observation_ && !out.accepted && !out.control_valid &&
+    if ((exiting || vehicle_waiting_for_observation_) && !out.accepted && !out.control_valid &&
         out.control_source == ControlSource::kNone &&
         out.tracking_phase == TrackingPhase::kSuspected) {
       // Keep the provisional rectangle for diagnostics. Do not advertise
@@ -3676,7 +3784,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       LongTermController::finalize_output_semantics(out);
       out.state_change_reason = "VEHICLE_AWAITING_OBSERVATION";
     } else {
-      vehicle_waiting_for_observation_ =
+      vehicle_waiting_for_observation_ = hold_after_coast &&
           std::string_view(out.state_change_reason) == "VEHICLE_PREDICTION_TAKEOVER";
     }
   } else {
