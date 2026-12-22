@@ -16,6 +16,57 @@ void check(bool value, const char* description) {
   }
 }
 
+void return_tests() {
+  for (int direction : {-1, 1}) {
+    VehicleMotionHistory history;
+    const auto pos = [direction](int i) {
+      return BBox{600.F + direction * 9.F * i, 300.F - 2.F * i, 120, 60};
+    };
+    for (int i = 0; i < 36; ++i) history.observe(i * 40, pos(i >= 34 ? 33 : i));
+    const auto fit = history.trailing_edge(1440, pos(36), direction * 225.F);
+    check(fit && std::abs(fit->velocity_x - direction * 225.F) < .1F &&
+          std::abs(fit->velocity_y + 50.F) < .1F &&
+          std::abs(fit->bbox.width - 84.F) < .1F &&
+          std::abs(fit->bbox.x - pos(36).x - (direction < 0 ? 36.F : 0.F)) < .1F &&
+          fit->velocity_evidence_timestamp_ms == 1320,
+          "preserve trailing edge and exclude the last two centres");
+    check(!history.trailing_edge(1440, pos(36), -direction * 225.F) &&
+          !history.trailing_edge(1700, pos(36), direction * 225.F) &&
+          !history.trailing_edge(1440, {600, 300, 120, 15}, direction * 225.F),
+          "reject reversal, stale motion and extreme scale change");
+    history.clear();
+    check(!history.trailing_edge(1440, pos(36), direction * 225.F), "no inherited trajectory");
+  }
+
+  DetectorBatch batch;
+  DetectorProfile profile;
+  profile.vocabulary = DetectorVocabulary::kRoad3;
+  profile.staged = true;
+  const FrameSize frame{1280, 720};
+  const BBox request{310, 260, 100, 60}, current{280, 250, 100, 60};
+  batch.candidates.push_back({{306, 258, 95, 55}, .9F, 2});
+  const auto probe = [&] { return vehicle_return_crop(batch, profile, request, current, frame); };
+  const auto accepted = probe();
+  check(accepted && accepted->x == 276 && accepted->y == 248 && accepted->width == 95,
+        "project the unique strong match to the current frame");
+  batch.candidates.push_back({{342, 258, 95, 55}, profile.recovery[2], 2});
+  check(!probe(), "even a weak neighbouring vehicle blocks the return crop");
+  batch.candidates.pop_back();
+  batch.candidates.front().confidence = profile.recovery[2];
+  check(!probe(), "weak-only match cannot steer the search");
+  batch.candidates.front().confidence = .9F;
+  batch.candidates.front().class_id = 1;
+  check(!probe(), "reject different class");
+  batch.candidates.front().class_id = 2;
+  batch.purpose = DetectorRequestPurpose::kDisplayRefresh;
+  check(!probe(), "display hints never guide the return crop");
+  batch.purpose = DetectorRequestPurpose::kSearchRecovery;
+  check(!vehicle_return_crop(batch, profile, request, {3, 250, 100, 60}, frame),
+        "reject a projected crop outside the image");
+  batch.candidates.front().bbox.x = std::numeric_limits<float>::infinity();
+  check(!probe(), "reject non-finite coordinates");
+}
+
 void extent_tests() {
   const BBox seed{130, 100, 100, 50};
   for (const int direction : {-1, 1}) {
@@ -409,6 +460,7 @@ void patch_tests() {
 int main() {
   motion_tests();
   extent_tests();
+  return_tests();
   fit_tests();
   exit_tests();
   color_tests();

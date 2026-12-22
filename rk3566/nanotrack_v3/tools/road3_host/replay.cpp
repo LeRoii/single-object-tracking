@@ -1,5 +1,5 @@
 // No board, host camera commands or control I/O. NanoTrack runs in ONNX Runtime.
-// The controller receives detections after a fixed number of video frames.
+// The controller receives detections after a reproducible sequence of frame delays.
 #include "controller_config.hpp"
 #include "../road3_sequences.hpp"
 #include "detector_manifest.hpp"
@@ -33,8 +33,8 @@ namespace fs = std::filesystem;
 
 class FixedDelay final : public DetectorAdapter {
  public:
-  FixedDelay(std::unique_ptr<DetectorEngine> engine, int frames, bool trace)
-      : worker_(std::move(engine)), delay_(frames), trace_(trace) {}
+  FixedDelay(std::unique_ptr<DetectorEngine> engine, std::string schedule, bool trace)
+      : worker_(std::move(engine)), schedule_(std::move(schedule)), trace_(trace) {}
 
   bool available() const override { return worker_.available(); }
   bool can_submit() const override { return !pending_ && worker_.can_submit(); }
@@ -59,9 +59,13 @@ class FixedDelay final : public DetectorAdapter {
           pending_->purpose != request.purpose || pending_->generation != request.generation)
         throw std::runtime_error("wrong detector response");
       ++submitted_;
-      // Only the fixed-seed seq1 stress test uses an alternating schedule.
-      const auto lag = delay_ == 0 ? 1 + (submitted_ - 1) % 2 : delay_;
-      due_ = frame_ + (request.purpose == DetectorRequestPurpose::kInitialization ? 0 : lag);
+      // The synchronous initialization never advances the asynchronous cycle.
+      if (request.purpose == DetectorRequestPurpose::kInitialization) {
+        due_ = frame_;
+      } else {
+        due_ = frame_ + (schedule_[next_delay_] - '0');
+        next_delay_ = (next_delay_ + 1) % schedule_.size();
+      }
     } catch (...) {
       failed_ = true;
       throw;
@@ -94,7 +98,8 @@ class FixedDelay final : public DetectorAdapter {
 
  private:
   YoloDetectorAdapter worker_;
-  const int delay_;
+  const std::string schedule_;
+  std::size_t next_delay_ = 0;
   const bool trace_;
   bool failed_ = false;
   std::uint64_t frame_ = 0, due_ = 0, submitted_ = 0, received_ = 0;
@@ -120,7 +125,8 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   cfg.labels_path = argv[5];
   const BBox seed{std::stof(argv[7]), std::stof(argv[8]), std::stof(argv[9]), std::stof(argv[10])};
   const std::string schedule = argv[11];
-  const int delay = schedule == "1" ? 1 : schedule == "2" ? 2 : 0;
+  const bool cycle = clip && !schedule.empty() && schedule.size() <= 64 &&
+      schedule.find_first_not_of("123456") == std::string::npos;
   if (seq) {
     const auto& expected = road3_sequences::seeds[seq->number - 1];
     if (seed.x != expected[0] || seed.y != expected[1] || seed.width != expected[2] ||
@@ -132,7 +138,8 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   const int expected_frames = clip ? frame_number(argv[16]) : seq ? seq->count : 271;
   if (!expected_frames) throw std::invalid_argument("empty clip");
   const auto manifest = detector_manifest::load_manifest(cfg);
-  if ((!delay && !(seq1 && schedule == "alternate")) || fs::exists(argv[12]) ||
+  if ((!cycle && schedule != "1" && schedule != "2" && !(seq1 && schedule == "alternate")) ||
+      fs::exists(argv[12]) ||
       fs::path(cfg.model_path).extension() != (simulate ? ".rknn" : ".onnx") ||
       (!simulate && manifest.quantized))
     throw std::invalid_argument("invalid model, delay or existing host output");
@@ -177,7 +184,7 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
   }
   controller.detector_vocabulary = manifest.profile.vocabulary;
   controller.detector_profile = manifest.profile;
-  FixedDelay detector(std::move(engine), delay, clip);
+  FixedDelay detector(std::move(engine), schedule == "alternate" ? "12" : schedule, clip);
   LongTermRuntime runtime(controller, tracker, detector, classes);
   PhaseCameraMotion motion;
   std::ofstream file(argv[12]);
@@ -322,7 +329,7 @@ int main(int argc, char** argv) {
                         std::string(argv[13]) == "--camera-off"))
       throw std::invalid_argument(
           "expected tracker-dir controller.conf model manifest labels video x y w h "
-          "delay(1|2|alternate for seq1) csv "
+          "delay(1|2|alternate for seq1|cycle of 1..6 for clip30) csv "
           "[--camera-off [--toolkit|--keep-seed|--fixed-car|--seq1..--seq7|--clip30 first count]]");
     replay(argv, argc == 13, toolkit, keep_seed, fixed_car, seq, clip);
     return 0;

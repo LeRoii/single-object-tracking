@@ -1425,6 +1425,13 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "UNKNOWN_APPEARANCE_MISMATCH";
   }
+  if (result.plan.vehicle_return_crop) {
+    if (!row.note.empty()) row.note += ";";
+    const auto& crop = *result.plan.vehicle_return_crop;
+    row.note += "VEHICLE_RETURN_CROP(bbox=" + number(crop.x) + "," + number(crop.y) + "," +
+        number(crop.width) + "," + number(crop.height) + ")";
+  }
+  if (output.vehicle_return_aligned) row.note += ";VEHICLE_RETURN_ALIGNED";
   if (result.plan.recovery_paired_tracker_probe) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PAIRED_TRACKER_PROBE";

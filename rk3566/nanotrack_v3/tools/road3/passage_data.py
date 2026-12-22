@@ -1,4 +1,4 @@
-"""Read-only identities of the four Road3 4K development datasets."""
+"""Read-only identities of the five Road3 4K development datasets."""
 WIDTH, HEIGHT = 3840, 2160
 DATA = {
     "dataset-manifest.json": "ed262eea9943c9334211f6cb2ac9e9687021ba2981071f2235e9c62fb4ba11ee",
@@ -19,6 +19,13 @@ CHECK = {
     "annotations/episodes.json": "29b77aa83bef14862e3b716f6944fca9c1161d9c077dc346cf20f5b8be8752b8",
     "annotations/events.json": "188d307cce7992bd8bf0d5f6dee0777edf4e42e7ea745a6490a4d5dd1d036ae2",
     "provenance/passages.json": "93c7c624099b46947b9d66a5028bee955ce2afbf93aace74987581d75bb1d680",
+    "provenance/extras6.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+}
+RESERVE = {
+    "dataset-manifest.json": "7dbe750629bfec783cc17d0f8ed80f2643cf8475c0274e8f0f9a52e6c6348c45",
+    "annotations/episodes.json": "12fae687a8d578a561a55636509060c769bd408b8ba33aff4f490cd82340d5cf",
+    "annotations/events.json": "947fd44615f3c2a2708d217c24a0ea1074647fb2678c22f962899783a4d0b4e2",
+    "provenance/passages.json": "aa1857ea66ab9fd7df3e06d82c983ee0d12f71d2523f8b6ccd95b3aaf38bbea3",
     "provenance/extras6.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
 }
 TEMPORAL = {

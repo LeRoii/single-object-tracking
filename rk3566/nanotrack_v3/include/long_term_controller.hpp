@@ -52,6 +52,7 @@ struct SearchPlan {
   bool vehicle_appearance_mismatch = false;
   bool vehicle_stationary_hidden = false;
   std::optional<BBox> vehicle_patch;
+  std::optional<BBox> vehicle_return_crop;
   bool detector_candidate_locked = false;
   std::size_t detector_probe_index = 0;
   bool request_detector = false;
@@ -175,6 +176,7 @@ struct ControllerOutput {
   bool recovery_shape_window_reset = false;
   std::size_t recovery_focus_retained_hits = 0;
   bool recovery_alias_restarted = false;
+  bool vehicle_return_aligned = false;
   std::optional<BBox> recovery_support_reference;
   std::optional<std::uint64_t> recovery_support_frame;
   bool motion_update_valid = false;
@@ -560,6 +562,10 @@ class LongTermController {
   bool trusted_box_at_boundary() const;
   bool can_discard_passage_trial(const SearchPlan& plan, const EvaluatedObservation& recent,
                                  const EvaluatedObservation& staged, const ControllerOutput& output) const;
+  bool can_probe_vehicle_return(const SearchPlan& plan) const;
+  std::optional<RecoveryCandidateKey> vehicle_return_key(
+      const SearchPlan& plan, const EvaluatedObservation& recent, const EvaluatedObservation& safe,
+      const ControllerOutput& output) const;
   bool following_passage(const SearchPlan& plan, std::int64_t max_age_ms) const;
   VehicleMotionHistory vehicle_history_{};
   VehicleLateralExit vehicle_exit_{};

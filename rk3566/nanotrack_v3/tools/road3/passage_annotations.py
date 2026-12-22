@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from . import tracking_boxes as boxes
 from .geometry import iou
 from .io_utils import digest, dump, rows
-from .passage_data import CHECK, DATA, HEIGHT, QUEUE, TEMPORAL, WIDTH
+from .passage_data import CHECK, DATA, HEIGHT, QUEUE, RESERVE, TEMPORAL, WIDTH
 
 VISIBLE, PARTIAL, HIDDEN, OUT, UNKNOWN = STATES = (
     "visible", "partial_occlusion", "full_occlusion", "out_of_view", "ambiguous")
@@ -139,7 +139,7 @@ def index(data, video):
 
 def package_for(data):
     sha = digest(data/"dataset-manifest.json")
-    for package in (DATA, QUEUE, TEMPORAL, CHECK):
+    for package in (DATA, QUEUE, TEMPORAL, CHECK, RESERVE):
         if sha == package["dataset-manifest.json"]:
             return package
     raise ValueError(f"unknown dataset {data}")
@@ -329,6 +329,8 @@ def main():
                             help="score only the queue clips with --data as the base replay plan")
     extra_data.add_argument("--temporal", type=lambda x: Path(x).resolve(),
                             help="score only the additional time intervals on the same videos")
+    extra_data.add_argument("--reserve", type=lambda x: Path(x).resolve(),
+                            help="score the seven additional intervals reserved for v92")
     extra_data.add_argument("--postfreeze", type=lambda x: Path(x).resolve(),
                             help="score only the five clips labelled after the v90 freeze")
     ref = p.add_mutually_exclusive_group(required=True)
@@ -341,9 +343,9 @@ def main():
     action.add_argument("--report", type=Path)
     action.add_argument("--check", type=Path)
     args = p.parse_args()
-    supplement = args.queue or args.temporal or args.postfreeze
+    supplement = args.queue or args.temporal or args.postfreeze or args.reserve
     args.package = (QUEUE if args.queue else TEMPORAL if args.temporal else
-                    CHECK if args.postfreeze else DATA)
+                    CHECK if args.postfreeze else RESERVE if args.reserve else DATA)
     labels, cases = dataset(supplement or args.data, args.case, args.allow_draft, args.projects,
                             package=args.package)
     a = SimpleNamespace(**vars(args), out=args.runs/"passages", batch=None, check_only=True,

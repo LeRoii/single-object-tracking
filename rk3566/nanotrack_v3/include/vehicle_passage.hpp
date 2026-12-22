@@ -15,6 +15,8 @@ class VehicleMotionHistory {
  public:
   void clear() noexcept { count_ = 0; }
   void observe(std::int64_t ms, const BBox& box) noexcept;
+  std::optional<MotionSnapshot> trailing_edge(
+      std::int64_t now, const BBox& raw, float horizontal_velocity) const;
   std::optional<MotionSnapshot> trend(std::int64_t now) const;
   // The front may already be hidden while the rear still moves. Use
   // earlier stable extents only after the recent centre starts lagging.
@@ -38,6 +40,11 @@ class VehicleMotionHistory {
       std::int64_t now, const BBox& raw, float psr_delta, float apce_delta,
       const std::optional<MotionSnapshot>& recent) const;
 };
+
+// Project a unique, strong vehicle detection for a single local search.
+std::optional<BBox> vehicle_return_crop(
+    const DetectorBatch& batch, const DetectorProfile& profile, const BBox& request,
+    const BBox& motion, FrameSize size);
 
 // Independent detector sources must agree after compensating for travel.
 // The result can steer one local inference. It cannot confirm an observation.

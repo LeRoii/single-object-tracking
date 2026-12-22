@@ -28,6 +28,34 @@ def schedule(rows, lines, delay, fixed):
     end = fields("END " + single(lines, "HOST_END"))
     if end["camera"] != "0" or end["delay"] != delay or len(rows) != int(end["frames"]):
         raise ValueError("wrong host replay")
+    if not fixed and 1 < len(delay) <= 64 and all(c in "123456" for c in delay):
+        # A clip starts with a synchronous seed request. Assign delays only
+        # to subsequent requests, exactly once and in submission order.
+        if not any(line.startswith("HOST_CLIP ") for line in lines):
+            raise ValueError("delay cycle outside clip replay")
+        sent, received = {}, set()
+        for i, row in enumerate(rows):
+            flag = row["detector_requested"]
+            if row["frame_id"] != str(i) or flag not in ("0", "1"):
+                raise ValueError("wrong clip frame or request flag")
+            if flag == "1":
+                purpose = row["detector_request_purpose"]
+                if not i or row["detector_request_frame_id"] != str(i) or purpose not in {
+                        "DISPLAY_REFRESH", "SUSPECTED_VALIDATION", "SEARCH_RECOVERY", "VISUAL_OCCLUSION"}:
+                    raise ValueError("wrong clip request")
+                sent[i] = i + int(delay[len(sent) % len(delay)]), purpose
+            if row["detector_batch_frame_id"]:
+                source = int(row["detector_batch_frame_id"])
+                if sent.get(source) != (i, row["detector_batch_purpose"]) or source in received:
+                    raise ValueError("wrong clip response")
+                received.add(source)
+        if (len(sent) + 1 != int(end["submitted"]) or len(received) + 1 != int(end["delivered"])
+                or received != {i for i, (due, _) in sent.items() if due < len(rows)}):
+            raise ValueError("incomplete clip schedule")
+        return
+    if delay not in ("1", "2", "alternate") and (fixed or delay not in ("3", "4", "5", "6") or
+                                                not any(s.startswith("HOST_CLIP ") for s in lines)):
+        raise ValueError("invalid replay schedule")
     if delay != "alternate":
         replay.requests(rows, {k: int(v) for k, v in end.items()}, fixed=fixed)
         return

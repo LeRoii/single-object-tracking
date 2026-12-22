@@ -198,6 +198,8 @@ void set_value(ControllerConfig& config,
     config.road3_vehicle_rect_seed = parse_bool(key, value);
   else if (key == "road3_vehicle_long_body")
     config.road3_vehicle_long_body = parse_bool(key, value);
+  else if (key == "road3_vehicle_return_probe")
+    config.road3_vehicle_return_probe = parse_bool(key, value);
   else if (key == "road3_vehicle_extent_motion")
     config.road3_vehicle_extent_motion = parse_bool(key, value);
   else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
@@ -850,6 +852,7 @@ std::string controller_config_identity(const ControllerConfig& config) {
   if (config.road3_vehicle_extent_motion) stream << "|road3_vehicle_extent_motion=1";
   if (config.road3_vehicle_rect_seed) stream << "|road3_vehicle_rect_seed=1";
   if (config.road3_vehicle_long_body) stream << "|road3_vehicle_long_body=1";
+  if (config.road3_vehicle_return_probe) stream << "|road3_vehicle_return_probe=1";
   return stream.str();
 }
 

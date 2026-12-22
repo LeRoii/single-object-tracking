@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-23T01:01:22+08:00 · Road3 V9.2　窄选框、延迟重捕和第五组候选标注
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `e0ac070113cb4ad082b1b16345d7ea0783aede37`，本条与代码同提交。详见[实验记录](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v92.md)及[输入、模型、二进制和结果路径及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v92.sha256)。
+
+- `R=/home/u20/single-object-tracking`，`N=$R/artifacts/detector-road3-rk3588-20261218/road3-complex-reserve`。`$N/verified92/SOURCES` 为 `02af3eb34135b9c350c46752658a9e1b8d3e24416af34bbabaa895f9e05279c3`，`evidence.sha256` 为 `30fb0f1d1038d6e9022da5d83560113df1ab4f8a94854929f4fb5262ec1d1d9a`。`ROAD3_SRC="$(git rev-parse --show-toplevel)" bash "$N/reproduce.sh" --check` 及 146 项主清单验证通过。主机 CTest 35/35，A8 另重复 5 次，pytest 465/465。
+- `$R/data/seq8_12_occlusion_reserve_v1` 新增 7 段，合计 71 段、13998 目标帧，均待人工复核。标准对照 312 次，去重延长段后 284 份。1、2 帧延迟下新增部分遮挡观测 5、3 帧，完全可见达标数不变，完全遮挡误接受两档仍各 2/81。另测 57 对选框及延迟扰动，固定 4 帧延迟时 `12twin` 和 `9rust` 内部重捕各 0/7 → 7/7，5、6 帧限制仍在。seq1–7 和 occ_video_1 的 29 组非计时字段与 V9.1 一致。`car_001` 第一档恢复仍晚。
+- `$R/artifacts/road3-complex-20261222/score92.tar.gz` 在全新目录复算通过，`extended` 保存五段对照与全景，帧号从 1 开始。旧版 64 段便携包、离线复核笔记和视频总览亦已验明。
+
+### Handoff
+
+`road3_vehicle_return_probe` 保持默认关闭，不建议改公共契约。待解决新增段 `10plain` 换车、`12deck` 重捕后停在路牌及 `8black` 搜索不稳定。只完成主机 ONNX 试验，交叉编译前仍需 RK3588 原生 Debug、真实异步回放和人工复核，吊舱验收由人完成。
+
 ## 2026-12-22T21:41:19+08:00 · Road3 V9.1 画框初始化和长车遮挡
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，基线 `6916003c690cccc88183150d858dcba7d54f962b`，本条与代码同提交。详见[实验、标注、复算与局限](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v91.md)及[输入与工件清单](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v91.sha256)。

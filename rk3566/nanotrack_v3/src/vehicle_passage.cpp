@@ -122,6 +122,86 @@ VehicleMotionHistory::Sample VehicleMotionHistory::mean(int start) const {
   return p;
 }
 
+// A narrow hand selection may show only the back of a vehicle. As the
+// tracker grows into the neighbouring lane, the trailing edge is less
+// sensitive to width drift than the centre. Exclude the last two samples
+// and require consistent direction, scale and residuals over both windows.
+std::optional<MotionSnapshot> VehicleMotionHistory::trailing_edge(
+    std::int64_t now, const BBox& raw, float horizontal_velocity) const {
+  if (count_ != samples_.size() || now <= samples_.back().ms || !positive_box(raw) ||
+      !std::isfinite(horizontal_velocity) || horizontal_velocity == 0.F) return std::nullopt;
+
+  const float side = horizontal_velocity < 0.F ? 1.F : -1.F;
+  const auto edge = [side](const Sample& p) { return p.x + .5F * side * p.w; };
+  const auto start = mean(1), middle = mean(13), prior = mean(17), end = mean(27);
+  const float early = (middle.ms - start.ms) * .001F;
+  const float dt = (end.ms - prior.ms) * .001F;
+  const float gap = (now - end.ms) * .001F;
+  if (dt < .16F || dt > .6F || gap <= 0.F || gap > .4F || early < .20F || early > .72F ||
+      end.h < .8F * start.h || end.h > 1.22F * start.h ||
+      end.w < .75F * start.w || end.w > 1.4F * start.w ||
+      raw.width < .75F * end.w || raw.width > 1.4F * end.w ||
+      raw.height < .6F * end.h || raw.height > 1.06F * end.h) return std::nullopt;
+
+  const float early_vx = (edge(middle) - edge(start)) / early;
+  const float vx = (edge(end) - edge(prior)) / dt;
+  // Vertical drift often begins earlier, as the leading end disappears.
+  const float vy = (middle.y - start.y) / early;
+  if (vx * side >= -1.3F * end.w || vx * early_vx <= 0.F || std::abs(vx) > 4.F * end.w ||
+      vx / early_vx < .65F || vx / early_vx > 1.2F || std::abs(vy) > .55F * std::abs(vx))
+    return std::nullopt;
+  for (std::size_t i = 0; i < samples_.size() - 2; ++i) {
+    const auto& p = samples_[i];
+    const float time = (p.ms - end.ms) * .001F;
+    if (std::abs(edge(p) - edge(end) - vx * time) > .25F * end.w ||
+        std::abs(p.y - end.y - vy * time) > .4F * end.h) return std::nullopt;
+  }
+
+  MotionSnapshot fit;
+  const float width = std::min(1.4F * end.h, end.w);
+  fit.bbox = {end.x + .5F * side * (end.w - width) - .5F * width + gap * vx,
+              end.y - .5F * end.h + gap * vy, width, end.h};
+  if (!positive_box(fit.bbox)) return std::nullopt;
+  fit.velocity_x = vx;
+  fit.velocity_y = vy;
+  fit.velocity_evidence_timestamp_ms = samples_[samples_.size() - 3].ms;
+  return fit;
+}
+
+std::optional<BBox> vehicle_return_crop(
+    const DetectorBatch& batch, const DetectorProfile& profile, const BBox& request,
+    const BBox& motion, FrameSize size) {
+  if (batch.purpose != DetectorRequestPurpose::kSearchRecovery ||
+      !positive_box(request) || !positive_box(motion)) return std::nullopt;
+  std::optional<BBox> pick;
+  const float diagonal = std::hypot(request.width, request.height);
+  int nearby = 0;
+  for (const auto& c : batch.candidates) {
+    if (c.class_id != 2) continue;
+    const int tier = profile.recovery_tier(c.class_id, c.confidence);
+    const auto& b = c.bbox;
+    if (!tier || !positive_box(b)) continue;
+    const float distance = std::hypot(b.x - request.x + .5F * (b.width - request.width),
+                                      b.y - request.y + .5F * (b.height - request.height));
+    // A second plausible vehicle, including a weak candidate, vetoes
+    // the local crop. The ordinary candidate table still sees the batch.
+    if (b.width >= .45F * request.width && b.height >= .55F * request.height &&
+        b.width <= 1.7F * request.width && b.height <= 1.7F * request.height &&
+        distance <= .50F * diagonal && ++nearby > 1) return std::nullopt;
+    if (tier == 2 && b.width >= .55F * request.width && b.height >= .65F * request.height &&
+        b.width <= 1.3F * request.width && b.height <= 1.3F * request.height &&
+        distance <= .40F * diagonal) pick = b;
+  }
+  const auto inside = [&](const BBox& box) {
+    return box.x > 1.F && box.y > 1.F && box.x + box.width < size.width - 1.F &&
+           box.y + box.height < size.height - 1.F;
+  };
+  if (!pick || !inside(*pick)) return std::nullopt;
+  pick->x += motion.x - request.x + .5F * (motion.width - request.width);
+  pick->y += motion.y - request.y + .5F * (motion.height - request.height);
+  return inside(*pick) ? pick : std::nullopt;
+}
+
 std::optional<MotionSnapshot> VehicleMotionHistory::shortening(
     std::int64_t now, const BBox& raw, float apce_delta, ExtentPolicy policy) const {
   if (count_ != samples_.size() || now <= samples_.back().ms || !positive_box(raw) ||

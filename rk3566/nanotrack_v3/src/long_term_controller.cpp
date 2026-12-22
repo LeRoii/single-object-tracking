@@ -2303,6 +2303,54 @@ bool LongTermController::can_discard_passage_trial(
       b.metrics.apce >= config_.reliable_apce;
 }
 
+// A response arriving just before expiry cannot wait in the candidate table
+// for the next frame. It may guide this frame's crop, never grant a hit.
+bool LongTermController::can_probe_vehicle_return(const SearchPlan& plan) const {
+  if (!config_.road3_vehicle_return_probe ||
+      !config_.vehicle_passage_enabled(target_class_.target_class_id) ||
+      !(plan.vehicle_wide_context || target_class_.class_only_match) ||
+      !uses_unified_recovery() || !search_reacquisition_eligible(plan.timestamp_ms) ||
+      plan.tracking_phase != TrackingPhase::kSearching || !plan.motion_prediction_confident ||
+      plan.vehicle_history_interrupted || plan.vehicle_camera_input || plan.camera_motion_applied ||
+      plan.visual_occlusion_search || plan.tentative_visual_crop || plan.recovery_motion_audit ||
+      recovery_probation_ || recent_probation_ || plan.detector_request ||
+      !last_detector_request_motion_bbox_ || !last_detector_request_ms_ ||
+      !last_detector_request_frame_ || last_consumed_detector_frame_ == last_detector_request_frame_ ||
+      plan.frame_id != last_frame_id_ + 1 || plan.timestamp_ms <= last_timestamp_ms_ ||
+      *last_detector_request_ms_ > last_timestamp_ms_ ||
+      *last_detector_request_frame_ > last_frame_id_) return false;
+  const auto age = plan.timestamp_ms - *last_detector_request_ms_;
+  const auto interval = plan.timestamp_ms - last_timestamp_ms_;
+  return interval <= config_.motion_max_dt_ms && age <= config_.detector_stale_ms &&
+         config_.detector_stale_ms - age < interval;
+}
+
+// A new detection may have returned after an unrelated probe was chosen.
+// Match the precise cropped region to the admitted detector and both raw
+// tracker outputs. The existing staged verifier applies all ordinary gates.
+std::optional<RecoveryCandidateKey> LongTermController::vehicle_return_key(
+    const SearchPlan& plan, const EvaluatedObservation& recent, const EvaluatedObservation& safe,
+    const ControllerOutput& output) const {
+  if (!config_.road3_vehicle_return_probe || !target_class_.class_only_match ||
+      !config_.vehicle_passage_enabled(target_class_.target_class_id) ||
+      !plan.vehicle_return_crop || plan.recovery_motion_audit || !plan.motion_prediction_confident ||
+      output.detector_status != DetectorBatchStatus::kAccepted ||
+      !last_detector_request_frame_ || !last_detector_request_ms_ ||
+      last_consumed_detector_frame_ != last_detector_request_frame_ ||
+      !recent.observation.decoded_bbox || !safe.observation.decoded_bbox) return std::nullopt;
+  const auto key = recovery_candidates_.unique_detector_agreement(
+      *recent.observation.decoded_bbox, *safe.observation.decoded_bbox);
+  const auto* candidate = key ? recovery_candidates_.find(*key) : nullptr;
+  if (!candidate || candidate->subtarget_carrier) return std::nullopt;
+  const auto& detector = candidate->from(RecoveryCandidateSource::kDetector);
+  // The table records admission frame and original observation time.
+  if (!detector || detector->detector_tier != 2 || detector->frame_id != plan.frame_id ||
+      detector->timestamp_ms != *last_detector_request_ms_ ||
+      detector->detector_class_id != target_class_.target_class_id ||
+      bbox_iou(*plan.vehicle_return_crop, detector->bbox) < .999F) return std::nullopt;
+  return key;
+}
+
 bool LongTermController::following_passage(
     const SearchPlan& plan, std::int64_t max_age_ms) const {
   return vehicle_passage_start_ && vehicle_passage_start_ == loss_start_ms_ &&
@@ -2341,6 +2389,25 @@ std::optional<MotionSnapshot> LongTermController::vehicle_passage(
     passage->bbox.x += passage->velocity_x * dt;
     passage->bbox.y += passage->velocity_y * dt;
     if (bbox_iou(passage->bbox, current_bbox_) < .25F) passage.reset();
+  }
+  if (config_.road3_vehicle_return_probe && target_class_.class_only_match &&
+      !plan.vehicle_camera_input && !plan.vehicle_appearance_mismatch &&
+      plan.motion_predicted_bbox.width > 1.45F * initial_bbox_.width &&
+      std::abs(plan.motion_velocity_x) > 1.3F * plan.motion_predicted_bbox.width &&
+      std::abs(plan.motion_velocity_y) < .55F * std::abs(plan.motion_velocity_x)) {
+    // A broadening side view can briefly weaken the peak before any
+    // occlusion. Do not freeze that early velocity as the whole search.
+    const auto& raw = *recent.decoded_bbox;
+    const auto& pred = plan.motion_predicted_bbox;
+    if (passage && raw.height >= .98F * pred.height && (psr > -.20F || apce > -.15F))
+      passage.reset();
+    if (psr < -.20F && apce < -.18F && raw.height < .98F * pred.height &&
+        (raw.width * pred.height > 1.08F * raw.height * pred.width ||
+         (psr < -.30F && apce < -.25F))) {
+      if (auto fit = vehicle_history_.trailing_edge(plan.timestamp_ms, raw, plan.motion_velocity_x)) {
+        passage = fit;
+      }
+    }
   }
   if (!passage && config_.road3_vehicle_extent_motion && !plan.vehicle_camera_input &&
       initial_bbox_.width > 1.45F * initial_bbox_.height) {
@@ -2612,6 +2679,17 @@ LongTermController::confirm_recovery_candidate(
   }
   if (search_reacquisition_eligible(plan.timestamp_ms)) {
     early_verification_.reset();
+    if (plan.vehicle_return_crop && recent && safe) {
+      if (const auto key = vehicle_return_key(plan, *recent, *safe, output)) {
+        auto aligned = plan;
+        aligned.recovery_probe = key;
+        aligned.hypothesis_source = HypothesisSource::kDetector;
+        aligned.predicted_bbox = *plan.vehicle_return_crop;
+        aligned.search_scale = 1.F;
+        output.vehicle_return_aligned = true;
+        return verify_recovery_candidate(recovery_candidates_, aligned, recent, safe, output);
+      }
+    }
     return verify_recovery_candidate(recovery_candidates_, plan, recent, safe, output);
   }
 
@@ -5661,6 +5739,7 @@ ControllerOutput LongTermController::finish_frame(
     const auto& search_size = vehicle_passage_start_ && search_motion_reference_held_ &&
         search_motion_reference_ && (passage || vehicle_passage_start_ == loss_start_ms_) &&
         (vehicle_rear_motion_ ||
+         (config_.road3_vehicle_return_probe && target_class_.class_only_match) ||
          std::abs(search_motion_reference_->velocity_x) < search_motion_reference_->bbox.width)
         ? search_motion_reference_->bbox : current_bbox_;
     motion_.freeze_scale(search_size.width, search_size.height);

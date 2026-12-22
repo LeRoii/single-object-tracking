@@ -1244,6 +1244,99 @@ void test_frame_lifetime(const nanotrack::ImageView& image) {
   }
 }
 
+void test_vehicle_return_probe() {
+  using namespace nanotrack;
+  const std::vector<std::uint8_t> pixels(1600 * 1000 * 3, 110);
+  const ImageView view{pixels.data(), 1600, 1000, 1600 * 3, 3};
+  const BBox narrow{570, 410, 56, 68}, neighbor{400, 380, 225, 147};
+  ControllerConfig cfg;
+  cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+  cfg.detector_profile.staged = true;
+  cfg.detector_aligned_initialization_enabled = true;
+  expect_true(!cfg.road3_vehicle_return_probe, "vehicle recovery probe defaults off");
+  cfg.road3_vehicle_rect_seed = true;
+  cfg.road3_vehicle_passage = cfg.road3_vehicle_occlusion_guard = true;
+  cfg.motion_search_enabled = cfg.recovery_requires_detector_support = true;
+  cfg.recovery_confirmation_required = 3;
+  cfg.detector_interval_ms = 100;
+  TargetClassRuntimeConfig classes;
+  classes.class_count = 3;
+  classes.match_config.detector_profile = cfg.detector_profile;
+  enum class Case { kValid, kDisabled, kEarly, kStale, kGeneration, kWeak, kRival, kNoObservation };
+  for (auto test : {Case::kValid, Case::kDisabled, Case::kEarly, Case::kStale,
+                    Case::kGeneration, Case::kWeak, Case::kRival, Case::kNoObservation}) {
+    cfg.road3_vehicle_return_probe = test != Case::kDisabled;
+    FakeTracker tracker;
+    tracker.emit_recent_safe_roles = true;
+    FakeDetector detector;
+    detector.enabled = true;
+    DetectorBatch batch;
+    batch.candidates = {{neighbor, .9F, 2}};
+    detector.blocking_batch = batch;
+    LongTermRuntime runtime(cfg, tracker, detector, classes);
+    InitializationClassSelection selection;
+    selection.measured_roi = true;
+    const auto init = runtime.initialize(view, narrow, 0, 0, selection);
+    expect_true(init.target_class.class_only_match, "retain only neighbour category");
+    tracker.reliable_bbox = narrow;
+    int due = 0;
+    const int latency = test == Case::kEarly ? 3 : test == Case::kStale ? 5 : 4;
+    const bool aligned = test == Case::kValid;
+    bool saw_batch = false;
+    for (int i = 1; i <= 26; ++i) {
+      tracker.emit_reliable = i <= 9;
+      if (i == due) {
+        const auto& request = detector.last_request;
+        batch.source_timestamp_ms = request.timestamp_ms;
+        batch.source_frame_id = request.frame_id;
+        batch.generation = request.generation;
+        batch.purpose = request.purpose;
+        batch.candidates = {{narrow, test == Case::kWeak ? .4F : .91F, 2}};
+        if (test == Case::kRival)
+          batch.candidates.push_back({{591, 412, 56, 68}, .4F, 2});
+        if (test == Case::kGeneration) ++batch.generation;
+        detector.next_batch = batch;
+      }
+      if (due && i >= due && i < due + 3 && test != Case::kNoObservation) {
+        TrackerObservation a{static_cast<std::uint64_t>(i), i * 33, narrow,
+                             {.92F, .90F, 10.F, 12.F, .2F}, TemplateKind::kRecent, tracker.search_token + 1};
+        a.decoded_bbox = narrow;
+        auto b = a;
+        b.template_kind = TemplateKind::kSafe;
+        tracker.observation_override = std::vector<TrackerObservation>{a, b};
+      } else tracker.observation_override.reset();
+      const auto result = runtime.process_frame(view, i, i * 33);
+      if (!due && detector.last_request.purpose == DetectorRequestPurpose::kSearchRecovery)
+        due = static_cast<int>(detector.last_request.frame_id) + latency;
+      const bool steer = i == due && (aligned || test == Case::kNoObservation);
+      expect_true(result.plan.vehicle_return_crop.has_value() == steer &&
+                      result.output.vehicle_return_aligned == (i == due && aligned),
+                  "confine local search to an unambiguous response about to expire");
+      if (i == due) {
+        saw_batch = result.detector.batch_received;
+        expect_true(!result.output.reacquired && !result.output.observation_valid &&
+                        result.output.recovery_confirmation_hits <= 1,
+                    "one return or detector alone must never confirm recovery");
+        if (steer) {
+          const auto& actual = tracker.inferred_plans.back();
+          expect_true(!actual.primary_tracking_crop && actual.search_scale == 1.F &&
+                          actual.template_run_mode == TemplateRunMode::kRecentAndSafe,
+                      "use one two-template local crop");
+        }
+        if (!aligned) break;
+      }
+      if (due && i == due + 2) {
+        expect_true(result.output.reacquired && result.output.recovery_confirmation_hits == 3 &&
+                        result.output.observation_valid &&
+                        result.output.control_source == ControlSource::kObservation,
+                    "three different frames confirm the supported recovery");
+        break;
+      }
+    }
+    expect_true(saw_batch, "fixture must deliver a search request");
+  }
+}
+
 void test_measured_vehicle_roi() {
   using namespace nanotrack;
   const BBox narrow{570, 410, 56, 68}, neighbor{400, 380, 225, 147};
@@ -6215,6 +6308,7 @@ int main() {
   test_tracking_size_detector_evidence(image);
   test_position_verified_detector_scale(image);
   test_detector_aligned_initialization(image);
+  test_vehicle_return_probe();
   test_measured_vehicle_roi();
   test_vehicle_seed_calibration(image);
   test_road3_rider_initialization(image);

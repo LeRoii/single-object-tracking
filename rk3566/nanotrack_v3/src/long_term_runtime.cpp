@@ -1496,7 +1496,37 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           inference_plan.predicted_bbox = *result.vehicle_width_crop;
       }
     }
+    if (guard_config.road3_vehicle_return_probe && monitor_vehicle && !discontinuity &&
+        previous_output_phase_ == TrackingPhase::kSearching &&
+        !result.patch_crop && !result.vehicle_width_crop && !result.instance_guide_applied &&
+        !result.suspected_detector_crop_applied && !result.visual_local_crop_reused &&
+        !result.full_object_crop_applied && !visual_request_pending_ &&
+        result.detector.error.empty() && detector_.available() &&
+        controller_.can_probe_vehicle_return(result.plan)) {
+      // Do not wait, resubmit, or consume another batch. The normal result
+      // path below still performs class, identity, age and position checks.
+      try {
+        if (!prefetched_batch) prefetched_batch = detector_.poll();
+      } catch (const std::exception& error) {
+        result.detector.error = error.what();
+      }
+      if (prefetched_batch &&
+          controller_.last_detector_request_ms_ == prefetched_batch->source_timestamp_ms &&
+          controller_.last_detector_request_frame_ == prefetched_batch->source_frame_id &&
+          controller_.detector_eligibility_generation_ == prefetched_batch->generation) {
+        result.plan.vehicle_return_crop = vehicle_return_crop(
+            *prefetched_batch, guard_config.detector_profile,
+            *controller_.last_detector_request_motion_bbox_, result.plan.motion_predicted_bbox,
+            {image.width, image.height});
+        if (result.plan.vehicle_return_crop) {
+          inference_plan.predicted_bbox = *result.plan.vehicle_return_crop;
+          inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+          inference_plan.search_scale = 1.F;
+        }
+      }
+    }
     inference_plan.primary_tracking_crop =
+        !result.plan.vehicle_return_crop &&
         !result.vehicle_width_crop && !result.patch_crop && !result.instance_guide_applied &&
         !result.full_object_crop_applied &&
         !result.visual_local_crop_reused && !result.suspected_detector_crop_applied &&
