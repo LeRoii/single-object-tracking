@@ -44,6 +44,23 @@ std::optional<BBox> fit_vehicle_return(const BBox& tracker, const BBox& prior,
   return BBox{cx - .5F * support.width, y - .5F * height, support.width, height};
 }
 
+std::optional<BBox> fit_long_vehicle_return(const BBox& tracker, const BBox& prior,
+                                           const BBox& support, bool center_fused) {
+  if (!positive_box(tracker) || !positive_box(prior) || !positive_box(support) ||
+      tracker.height <= 1.10F * prior.height || tracker.height <= 1.20F * support.height ||
+      support.height <= .80F * prior.height || support.height > prior.height ||
+      support.width <= .75F * prior.width || support.width >= 1.10F * prior.width ||
+      support.height <= .65F * tracker.height || support.width <= .75F * tracker.width ||
+      support.width <= 1.80F * support.height || bbox_iou(support, tracker) <= .55F)
+    return std::nullopt;
+  const float cy = tracker.y + .5F * tracker.height;
+  const float sy = support.y + .5F * support.height;
+  const float y = center_fused ? cy : .5F * (sy + cy);
+  const float width = std::min(tracker.width, support.width);
+  return BBox{tracker.x + .5F * tracker.width - .5F * width, y - .5F * support.height,
+              width, support.height};
+}
+
 void VehicleMotionHistory::observe(std::int64_t ms, const BBox& box) noexcept {
   if (!positive_box(box) || ms < 0 || (count_ && ms <= samples_[count_ - 1].ms)) {
     clear();
@@ -106,17 +123,24 @@ VehicleMotionHistory::Sample VehicleMotionHistory::mean(int start) const {
 }
 
 std::optional<MotionSnapshot> VehicleMotionHistory::shortening(
-    std::int64_t now, const BBox& raw, float apce_delta) const {
+    std::int64_t now, const BBox& raw, float apce_delta, ExtentPolicy policy) const {
   if (count_ != samples_.size() || now <= samples_.back().ms || !positive_box(raw) ||
-      !std::isfinite(apce_delta) || apce_delta >= -.09F) return std::nullopt;
+      !std::isfinite(apce_delta)) return std::nullopt;
 
   // Two almost equally sized, elongated views, then sustained one-axis
   // contraction. Avoid rapid turns and the fast passages already covered
   // by the short fit. Do not treat a zoom as a disappearing front.
   const auto a = mean(0), b = mean(21);
   const float dt = (b.ms - a.ms) * .001F, gap = (now - b.ms) * .001F;
+  // A long trailer can yield a strong peak on its rear after the cab
+  // disappears. Only allow this exception for a sustained, deeper loss
+  // of length in a wide search window. Keep the same lateral fit checks.
+  const bool long_body = policy == ExtentPolicy::kWide &&
+      a.w > 2.F * a.h && b.w > .80F * a.w && raw.width < .70F * a.w &&
+      samples_.back().w < .84F * a.w;
   if (dt <= .35F || dt >= 1.15F || gap <= 0 || gap >= .65F ||
-      a.w < 1.6F * a.h || b.w <= .91F * a.w || b.w >= 1.09F * a.w ||
+      (!long_body && (apce_delta >= -.09F || b.w <= .91F * a.w)) ||
+      a.w < 1.6F * a.h || b.w >= 1.09F * a.w ||
       b.h < .85F * a.h || b.h > 1.15F * a.h || raw.height <= .85F * a.h ||
       raw.height >= 1.15F * a.h || raw.width >= .8F * a.w ||
       samples_.back().w >= .9F * a.w) return std::nullopt;
@@ -124,7 +148,7 @@ std::optional<MotionSnapshot> VehicleMotionHistory::shortening(
   const float sign = std::copysign(1.F, b.x - a.x);
   const auto rear = [&](const Sample& p) { return p.x - sign * .5F * p.w; };
   const float vx = (rear(b) - rear(a)) / dt, vy = (b.y - a.y) / dt;
-  if (sign * vx < .8F * a.w || sign * vx > 2.F * a.w ||
+  if (sign * vx < (long_body ? .65F : .8F) * a.w || sign * vx > 2.F * a.w ||
       std::abs(vy) > .40F * std::abs(vx)) return std::nullopt;
   for (int i = 0; i < 28; ++i) {
     const auto& p = samples_[i];
@@ -134,11 +158,17 @@ std::optional<MotionSnapshot> VehicleMotionHistory::shortening(
   }
   const float x = rear(b) + vx * gap + sign * .5F * a.w, y = b.y + vy * gap;
   const float lag = sign * (x - raw.x - .5F * raw.width) / a.w;
+  // Fast vehicles can move a tenth of their length in fewer than
+  // three frames. Require at least 100 ms of displacement as well.
+  if (policy != ExtentPolicy::kOriginal && lag < .10F * sign * vx / a.w)
+    return std::nullopt;
   if (lag < .10F || lag > .35F || std::abs(y - raw.y - .5F * raw.height) > .20F * a.h ||
       std::abs(lag - .5F * (1.F - raw.width / a.w)) > .15F) return std::nullopt;
   MotionSnapshot m;
-  m.velocity_x = vx;
-  m.velocity_y = vy;
+  // A shortening rear edge overestimates speed if the trailer is
+  // turning. Extrapolate the centre and damp the transverse component.
+  m.velocity_x = long_body && b.w < a.w ? (b.x - a.x) / dt : vx;
+  m.velocity_y = long_body ? .70F * vy : vy;
   m.bbox = {x - .5F * a.w, y - .5F * b.h, a.w, b.h};
   m.velocity_evidence_timestamp_ms = samples_[27].ms;
   return m;

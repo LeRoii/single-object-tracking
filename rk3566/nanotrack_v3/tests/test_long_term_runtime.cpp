@@ -1244,6 +1244,77 @@ void test_frame_lifetime(const nanotrack::ImageView& image) {
   }
 }
 
+void test_measured_vehicle_roi() {
+  using namespace nanotrack;
+  const BBox narrow{570, 410, 56, 68}, neighbor{400, 380, 225, 147};
+  const BBox trailer{600, 335, 344, 154};
+  const std::vector<std::uint8_t> pixels(1600 * 1000 * 3, 110);
+  const ImageView view{pixels.data(), 1600, 1000, 1600 * 3, 3};
+  ControllerConfig cfg;
+  expect_true(!cfg.road3_vehicle_rect_seed && !cfg.road3_vehicle_long_body,
+              "measured vehicle changes are opt in");
+  cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
+  cfg.detector_profile.staged = true;
+  cfg.detector_aligned_initialization_enabled = true;
+  cfg.road3_vehicle_rect_seed = cfg.road3_vehicle_long_body = true;
+  cfg.road3_vehicle_passage = cfg.road3_vehicle_occlusion_guard = true;
+  cfg.motion_search_enabled = cfg.recovery_requires_detector_support = true;
+  TargetClassRuntimeConfig classes;
+  classes.class_count = 3;
+  classes.match_config.detector_profile = cfg.detector_profile;
+  auto check = [&](BBox roi, BBox candidate, int id, bool measured, int side, bool use) {
+    FakeTracker tracker;
+    FakeDetector detector;
+    detector.enabled = true;
+    DetectorBatch batch;
+    batch.candidates = {{candidate, .9F, id}};
+    detector.blocking_batch = batch;
+    LongTermRuntime runtime(cfg, tracker, detector, classes);
+    InitializationClassSelection selection;
+    selection.measured_roi = measured;
+    const auto init = runtime.initialize(view, roi, 0, 0, selection);
+    expect_true(detector.submit_calls == 1 && detector.blocking_calls == 0 &&
+                    detector.last_request.purpose == DetectorRequestPurpose::kInitialization &&
+                    detector.last_request.roi.width == side && detector.last_request.roi.height == side &&
+                    init.measured_roi == measured && init.detector_aligned_seed == use &&
+                    init.target_class.target_class_id == id &&
+                    (use || init.tracker_seed_reason == "VEHICLE_OFF_CENTER_EXPANSION") &&
+                    same_bbox(tracker.committed_bbox, use ? candidate : roi),
+                "apply measured extent only with compatible flags and geometry");
+    const auto log = make_initial_log_row(0, 0, init.tracker_seed_bbox, true, true,
+                                         cfg.detector_target_mode, init.target_class,
+                                         init.display_bbox);
+    expect_true(init.target_class.selected_candidate && init.target_class.class_only_match != use &&
+                    same_bbox(init.display_bbox, use ? candidate : roi) &&
+                    same_bbox(log.display_bbox, init.display_bbox) &&
+                    (log.display_box_source == DisplayBoxSource::kDetectorInitialized) == use &&
+                    (log.note.find("CLASS_ONLY_MATCH") != std::string::npos) == !use,
+                "reject neighbour geometry without erasing the class match");
+    tracker.reliable_bbox = tracker.committed_bbox;
+    const auto result = runtime.process_frame(view, 1, 40);
+    expect_true(result.plan.vehicle_wide_context == (measured && id == 2 && side > 416),
+                "keep wide context only for a confirmed vehicle");
+  };
+  check(narrow, neighbor, 2, false, 416, true);
+  check(narrow, neighbor, 2, true, 416, false);
+  check(narrow, neighbor, 1, true, 416, true);
+  check({482, 410, 56, 68}, neighbor, 2, true, 416, true);
+  check(trailer, trailer, 2, true, 768, true);
+  check(trailer, trailer, 2, false, 416, true);
+  check(trailer, trailer, 0, true, 768, true);
+  cfg.road3_vehicle_rect_seed = cfg.road3_vehicle_long_body = false;
+  check(narrow, neighbor, 2, true, 416, true);
+  check(trailer, trailer, 2, true, 416, true);
+  expect_true(vehicle_detector_side({0, 0, 319, 111}) == 416 &&
+                  vehicle_detector_side({0, 0, 320, 161}) == 416 &&
+                  vehicle_detector_side({0, 0, 320, 160}) == 640 &&
+                  vehicle_detector_side({0, 0, 740, 262}) == 1280 &&
+                  vehicle_detector_side({0, 0, std::numeric_limits<float>::infinity(), 120}) == 416 &&
+                  same_bbox(detector_crop_roi({1520, 850, 80, 48}, 1600, 1000, 1280),
+                            {320, 0, 1280, 1000}),
+              "bound wide crops and clip them to the actual input");
+}
+
 void test_vehicle_seed_calibration(const nanotrack::ImageView& image) {
   using namespace nanotrack;
   const BBox detection{40, 30, 20, 20};
@@ -6144,6 +6215,7 @@ int main() {
   test_tracking_size_detector_evidence(image);
   test_position_verified_detector_scale(image);
   test_detector_aligned_initialization(image);
+  test_measured_vehicle_roi();
   test_vehicle_seed_calibration(image);
   test_road3_rider_initialization(image);
   test_continuous_instance_guide(image);

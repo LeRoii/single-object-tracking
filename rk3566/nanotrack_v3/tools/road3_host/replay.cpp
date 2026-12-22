@@ -44,6 +44,9 @@ class FixedDelay final : public DetectorAdapter {
     try {
       if (!can_submit() || request.frame_id != frame_)
         throw std::logic_error("busy or wrong frame");
+      if (trace_)
+        std::cout << "HOST_ROI " << frame_ << ' ' << request.roi.width << ' '
+                  << request.roi.height << ' ' << static_cast<int>(request.purpose) << '\n';
       worker_.submit(image, request);
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
       while (!(pending_ = worker_.poll())) {
@@ -200,7 +203,9 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
                   << " width=" << frame.cols << " height=" << frame.rows << '\n';
       }
       if (camera_enabled) motion.reset(frame);
-      const auto init = runtime.initialize(image, seed, i, ts, {},
+      InitializationClassSelection selection;
+      selection.measured_roi = clip;
+      const auto init = runtime.initialize(image, seed, i, ts, selection,
           camera_enabled && controller.tracking_instance_guide_enabled
               ? std::optional<CameraTranslation>(motion.reference()) : std::nullopt);
       if (!init.detector_error.empty() || init.batch.has_value() == fixed_car)
@@ -230,6 +235,8 @@ void replay(char** argv, bool camera_enabled, bool simulate, bool keep_seed, boo
       // test_a8_adapter --replay-outputs. CSV alone cannot reconstruct these.
       const auto& o = result.output;
       if (clip) {
+        if (o.recovery_passage_fitted)
+          std::cout << "HOST_PASSAGE_FIT " << i << '\n';
         if (result.vehicle_width_crop) {
           const auto b = *result.vehicle_width_crop;
           std::cout << "HOST_WIDTH_CROP " << i << ' ' << b.x << ' ' << b.y << ' '

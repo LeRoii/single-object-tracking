@@ -167,6 +167,7 @@ void append_json_initialization(std::ostream& stream,
   } else {
     stream << "null";
   }
+  if (result.target_class.class_only_match) stream << ", \"class_only_match\": true";
   stream << ", \"selected_candidate\": ";
   if (result.target_class.selected_candidate) {
     append_json_candidate(stream, *result.target_class.selected_candidate);
@@ -860,13 +861,14 @@ TrackingLogRow make_initial_log_row(std::uint64_t frame_id,
   row.detector_target_mode = detector_target_mode;
   row.target_class = target_class;
   row.display_class_id = target_class.target_class_id;
-  row.display_box_source = target_class.selected_candidate
+  row.display_box_source = target_class.use_initial_envelope()
       ? DisplayBoxSource::kDetectorInitialized
       : DisplayBoxSource::kTrackerPropagated;
   row.detector_worker_status = !detector_configured
                                    ? "disabled"
                                    : (detector_ready ? "ready" : "busy");
   row.note = "INITIALIZED";
+  if (target_class.class_only_match) row.note += ";CLASS_ONLY_MATCH";
   // The production CSV has no companion JSON. Retain bounded evidence for
   // the class assigned to the click, without serializing every detection.
   if (target_class.selected_candidate) {

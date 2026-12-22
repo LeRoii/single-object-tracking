@@ -39,6 +39,9 @@ struct InitializationClassSelection {
   std::optional<DetectorBlockingResult> detection;
   std::size_t selected_candidate_index = 0;
   std::string detector_error;
+  // Only an explicit box drawn on the target conveys its visible extent.
+  // Point clicks (including the A8 adapter's request) retain their semantics.
+  bool measured_roi = false;
 };
 
 struct TargetClassInitializationResult {
@@ -46,6 +49,7 @@ struct TargetClassInitializationResult {
   std::uint64_t frame_id = 0;
   std::int64_t timestamp_ms = 0;
   BBox original_roi{};
+  bool measured_roi = false;
   BBox tracker_seed_bbox{};
   std::string tracker_seed_reason = "DISABLED";
   bool detector_aligned_seed = false;

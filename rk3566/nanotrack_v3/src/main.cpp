@@ -622,8 +622,10 @@ int main(int argc, char** argv) {
         camera_motion.reset(frame);
         initial_camera = camera_motion.reference();
       }
+      nanotrack::InitializationClassSelection selection;
+      selection.measured_roi = true;  // --bbox or an explicitly drawn rectangle
       const nanotrack::TargetClassInitializationResult initialization =
-          runtime.initialize(image_view(frame), bbox, source_frame, timestamp_ms, {}, initial_camera);
+          runtime.initialize(image_view(frame), bbox, source_frame, timestamp_ms, selection, initial_camera);
       if (options.camera_motion && !initial_camera) camera_motion.reset(frame);
       nanotrack::record_target_class_initialization(session_metadata, initialization);
       debug_telemetry.reset();
@@ -641,19 +643,25 @@ int main(int argc, char** argv) {
       initial_output.observation_present = true;
       initial_output.trusted_for_state_update = true;
       initial_output.control_source = nanotrack::ControlSource::kObservation;
-      initial_output.tracking_bbox = bbox;
+      // Keep the command and selection log in original image coordinates.
+      // Record the actual template seed for the measured-ROI experiment.
+      const bool measured_profile = initialization.measured_roi &&
+          controller_config.passage_profile_enabled() &&
+          (controller_config.road3_vehicle_rect_seed || controller_config.road3_vehicle_long_body);
+      const auto& seed = measured_profile ? initialization.tracker_seed_bbox : bbox;
+      initial_output.tracking_bbox = seed;
       initial_output.display_bbox = initialization.display_bbox;
-      initial_output.control_bbox = bbox;
+      initial_output.control_bbox = seed;
       initial_output.target_class = initialization.target_class;
       nanotrack::RuntimeFrameResult initial_result;
       initial_result.plan.frame_id = source_frame;
       initial_result.plan.timestamp_ms = timestamp_ms;
-      initial_result.plan.motion_predicted_bbox = bbox;
-      initial_result.plan.predicted_bbox = bbox;
+      initial_result.plan.motion_predicted_bbox = seed;
+      initial_result.plan.predicted_bbox = seed;
       initial_result.plan.detector_target_mode = controller_config.detector_target_mode;
       initial_result.output = initial_output;
       initial_result.target_class = initialization.target_class;
-      initial_result.adaptive_display.source = initialization.target_class.selected_candidate
+      initial_result.adaptive_display.source = initialization.target_class.use_initial_envelope()
           ? nanotrack::DisplayBoxSource::kDetectorInitialized
           : nanotrack::DisplayBoxSource::kTrackerPropagated;
       initial_result.adaptive_display.class_id =
@@ -675,7 +683,7 @@ int main(int argc, char** argv) {
           boxes.open(artifacts.boxes);
           if (!boxes) throw std::runtime_error("cannot open output CSV");
           const auto initial_row = nanotrack::make_initial_log_row(
-              source_frame, timestamp_ms, bbox, detector->available(),
+              source_frame, timestamp_ms, seed, detector->available(),
               detector->available() && detector->can_submit(),
               controller_config.detector_target_mode, initialization.target_class,
               initialization.display_bbox);

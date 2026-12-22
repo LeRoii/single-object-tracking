@@ -28,6 +28,7 @@ CONFIGS = {"v86": "1b7c7512bd98cca3a11a9a25029df3e896352e87668543c7e4d21f4ef8712
            "v87": "dc6cf112fe9348a91ec27e1ff1d013818cb3a4fc2de4ff5bbdd4d370237a4c35"}
 FIT_CONFIG = "74a630d88b2986c408e51331a819d4c8c0d7d39f20baadfec723c3aa216c6de7"
 STATIONARY_CONFIG = "ed56ce2bc04d9669c3e4f0595bc0ab6637cc24a8e222961773cf8d7d90ace182"
+EXTENT_CONFIG = "6ec6768b948c2b7f2d7d48c64fccb08bb7dc0b3a9b5125e60ecbbf543e278000"
 PAIRS = {
     "v86-v87": CONFIGS,
     "v87-v88": {"v87": CONFIGS["v87"],
@@ -35,7 +36,9 @@ PAIRS = {
     "v88-v89": {"v88": FIT_CONFIG,
                 "v89": STATIONARY_CONFIG},
     "v89-v90": {"v89": STATIONARY_CONFIG,
-                "v90": "6ec6768b948c2b7f2d7d48c64fccb08bb7dc0b3a9b5125e60ecbbf543e278000"},
+                "v90": EXTENT_CONFIG},
+    "v90-v91": {"v90": EXTENT_CONFIG,
+                "v91": "a9dcbf1776c9c1634c23c3a8286ef2710a20f1ad2138a90c8819112363c8b6e8"},
 }
 GRAPH = "62fd35d9ad278ac8cc389b1c7ebb09627e5bc81891f2692c79faa9b4ad1a57ac"
 MANIFEST = "a744a56245123a4f631b14cb7f96e2b4ab3543a1a344c4f8b0f8d69f6970c68a"
@@ -275,6 +278,29 @@ def metrics(results):
                 all_points=sum(all(p["match"] for p in e) for e in events))
 
 
+def check_initialization(paired, pair, name, case, mode, init):
+    # The CLI, video segment and original selection have already been checked.
+    # Only v91 can change the result of the automatic seed alignment. Repeated
+    # runs must agree within a profile, including both delayed schedules.
+    profiles = paired.setdefault(name, {})
+    if profiles.setdefault(mode, init) != init:
+        raise ValueError(f"different initial conditions {name} {mode}")
+    if len(profiles) < 2 or all(v == init for v in profiles.values()):
+        return
+    if pair == "v90-v91" and set(profiles) == {"v90", "v91"}:
+        _, _, w, h = case["xywh"]
+        if w >= 320 and w >= 2*h:
+            return
+        before, after = profiles["v90"], profiles["v91"]
+        if (h > w and before["adopted"] == "1" and after["adopted"] == "0" and
+                before["class_id"] == after["class_id"] == "2" and
+                before["status"] == after["status"] and
+                after["seed"] == "VEHICLE_OFF_CENTER_EXPANSION" and
+                tuple(after["box"]) == tuple(case["xywh"])):
+            return
+    raise ValueError(f"different initial conditions {name}")
+
+
 def evaluate(a, plan, jobs):
     data, paired = [], {}
     for item in jobs:
@@ -283,8 +309,7 @@ def evaluate(a, plan, jobs):
         if shlex.split(path.with_suffix(".command").read_text()) != argv:
             raise ValueError(f"different CLI {path}")
         result = score(a.adapter, Path(argv[2]), path, case, d)
-        if paired.setdefault(name, result["init"]) != result["init"]:
-            raise ValueError(f"different initial conditions {name}")
+        check_initialization(paired, a.pair, name, case, mode, result["init"])
         files = run_hashes(path)
         if files != json.loads(path.with_suffix(".sha256.json").read_text()):
             raise ValueError(f"changed output {path}")

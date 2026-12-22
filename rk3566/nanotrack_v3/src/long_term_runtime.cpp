@@ -74,6 +74,19 @@ void select_initial_tracker_seed(TargetClassInitializationResult& result,
   }
   result.tracker_seed_reason = "AMBIGUOUS_CLICK_INSTANCES";
   if (instances_at_click != 1) return;
+  // A tall, narrow selection can describe the visible end of an
+  // occluded vehicle. Do not silently expand it into the broadside of
+  // a neighbour when the selection sits at that detection's outer edge.
+  const auto& roi = result.original_roi;
+  if (result.measured_roi && config.road3_vehicle_rect_seed &&
+      config.vehicle_passage_enabled(match.candidate.class_id) &&
+      roi.height > roi.width && box.width > 2.F * roi.width &&
+      box.height > 1.5F * roi.height &&
+      std::abs(cx - box.x - .5F * box.width) > .35F * box.width) {
+    result.target_class.class_only_match = true;
+    result.tracker_seed_reason = "VEHICLE_OFF_CENTER_EXPANSION";
+    return;
+  }
   result.tracker_seed_bbox = box;
   if (config.staged_vehicle(match.candidate.class_id)) {
     const auto calibrated = calibrated_vehicle_box(box, size, config.road3_vehicle_size_scale);
@@ -295,6 +308,9 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   result.frame_id = frame_id;
   result.timestamp_ms = timestamp_ms;
   result.original_roi = initial_bbox;
+  result.measured_roi = selection.measured_roi &&
+      selection.mode == InitializationClassMode::kConfigured &&
+      target_class_config_.requested_class_id < 0;
   result.requested_class_id = target_class_config_.requested_class_id;
   result.target_class = make_unknown_target_class(TargetClassReason::kDetectorUnavailable);
   if (selection.mode != InitializationClassMode::kConfigured) {
@@ -337,8 +353,12 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   } else if (target_class_config_.class_count > 0) {
     // The adapter owns request IDs. Initialization waits for its own worker
     // result and never borrows a recovery request or eligibility generation.
+    const auto& cfg = controller_.config();
+    const bool use_extent = result.measured_roi && cfg.detector_aligned_initialization_enabled &&
+        cfg.road3_vehicle_long_body && cfg.passage_profile_enabled();
+    const int side = use_extent ? vehicle_detector_side(initial_bbox) : kDetectorCropSide;
     const DetectorRequest request{frame_id, timestamp_ms,
-        detector_crop_roi(initial_bbox, image.width, image.height),
+        detector_crop_roi(initial_bbox, image.width, image.height, side),
         std::numeric_limits<std::size_t>::max(), 0,
         DetectorRequestPurpose::kInitialization};
     std::optional<DetectorBlockingResult> detected;
@@ -1244,16 +1264,21 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // Keep a failed frame from changing the next crop. Publish local state
   // only after the controller and both template transactions succeed.
   std::optional<VehiclePatch> patch;
+  const int detector_side = monitor_vehicle && guard_config.road3_vehicle_long_body &&
+      last_initialization_.measured_roi && last_initialization_.detector_aligned_seed
+      ? vehicle_detector_side(last_initialization_.original_roi) : kDetectorCropSide;
   if (monitor_vehicle) {
+    result.plan.vehicle_wide_context = detector_side > kDetectorCropSide &&
+        image.width > kDetectorCropSide;
     result.plan.vehicle_history_interrupted = discontinuity;
     result.plan.vehicle_camera_input = camera.has_value();
     patch = vehicle_patch_;
     result.patch_crop = patch->advance(image, timestamp_ms, discontinuity);
     result.patch_score = patch->score();
     if (patch->fresh()) result.plan.vehicle_patch = result.patch_crop;
-    if (result.patch_crop && result.plan.detector_request)
-      result.plan.detector_request->roi =
-          detector_crop_roi(*result.patch_crop, image.width, image.height);
+    if (result.plan.detector_request && (result.patch_crop || detector_side != kDetectorCropSide))
+      result.plan.detector_request->roi = detector_crop_roi(
+          result.patch_crop.value_or(result.plan.predicted_bbox), image.width, image.height, detector_side);
   }
   const bool vehicle_scale = guard_config.road3_vehicle_shrink_continuity &&
       guard_config.staged_vehicle(result.target_class.target_class_id) &&
@@ -1303,7 +1328,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                result.detector.ready && (refresh_growth || next_identity.should_request(timestamp_ms))))) {
     display_request = adaptive_display_.make_request(frame_id, timestamp_ms);
     display_request->roi = detector_crop_roi(result.plan.predicted_bbox,
-                                             image.width, image.height);
+                                             image.width, image.height, detector_side);
     result.detector.request_frame_id = frame_id;
     result.detector.request_purpose = display_request->purpose;
     try {
@@ -2189,7 +2214,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       detector_center = *recent_head->decoded_bbox;
     }
     const DetectorRequest request{frame_id, timestamp_ms,
-        detector_crop_roi(detector_center, image.width, image.height),
+        detector_crop_roi(detector_center, image.width, image.height, detector_side),
         std::numeric_limits<std::size_t>::max(), 0,
         DetectorRequestPurpose::kSuspectedValidation};
     result.detector.request_frame_id = frame_id;
@@ -3742,7 +3767,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.output.motion_control_authorized = false;
     result.output.control_source = ControlSource::kNone;
   }
-  if (patch && controller_.vehicle_passage_start_ == timestamp_ms &&
+  // A fixed-scale template spanning a long articulated vehicle can coast
+  // past the cab as perspective changes. Keep the wider recovery region.
+  if (patch && !result.plan.vehicle_wide_context &&
+      controller_.vehicle_passage_start_ == timestamp_ms &&
       controller_.search_motion_reference_)
     patch->start(*controller_.search_motion_reference_, timestamp_ms);
   if (monitor_vehicle || monitor_unknown_color) {

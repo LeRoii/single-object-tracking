@@ -96,7 +96,7 @@ void AdaptiveDisplayBox::initialize(const BBox& tracking_bbox,
                                     const ImageView* image) {
   frame_size_ = frame_size;
   initialized_ = true;
-  initialized_from_detector_ = target_class.selected_candidate.has_value();
+  initialized_from_detector_ = target_class.use_initial_envelope();
   first_update_ = true;
   class_id_ = target_class.target_class_id;
   pending_candidate_.reset();
@@ -123,7 +123,7 @@ void AdaptiveDisplayBox::initialize(const BBox& tracking_bbox,
   static_anchor_retired_ = false;
 
   BBox envelope = tracking_bbox;
-  if (target_class.selected_candidate) {
+  if (initialized_from_detector_) {
     envelope = padded(target_class.selected_candidate->clipped_bbox,
                       target_class.target_class_id);
   }

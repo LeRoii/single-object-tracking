@@ -194,6 +194,11 @@ void test_target_class_presentation() {
                   overlay.texts[0].label.find("reason=INVALID_BOX") != std::string::npos &&
                   !overlay.control_valid && overlay.status_label == "REJECTED NO_CTRL",
               "invalid initialization geometry stays text-only and selection never grants control");
+  state.class_only_match = true;
+  overlay = make_interactive_debug_overlay(initialization, labels);
+  expect_true(overlay.boxes[2].kind == DebugBoxKind::kDetectorCandidateRejected &&
+                  overlay.boxes[2].label.find("SELECTED") == std::string::npos,
+              "a class-only match cannot highlight the neighbour as selected");
 }
 
 }  // namespace

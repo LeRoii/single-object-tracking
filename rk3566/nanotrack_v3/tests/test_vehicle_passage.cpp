@@ -42,8 +42,27 @@ void extent_tests() {
           !h.shortening(1440, raw, std::numeric_limits<float>::quiet_NaN()) &&
           !h.shortening(1400, raw, -.15F) && !h.shortening(1800, raw, -.15F),
           "require a response dip, stable lane, lag, contraction and fresh evidence");
+    using Policy = VehicleMotionHistory::ExtentPolicy;
+    check(h.shortening(1440, raw, -.15F, Policy::kTimed).has_value() &&
+              !h.shortening(1440, clipped(36, 76), -.15F, Policy::kTimed) &&
+              h.shortening(1440, clipped(36, 76), -.15F).has_value(),
+          "require a tenth of a second of travel for timed motion only");
     h.clear();
     check(!h.shortening(1440, raw, -.15F), "no use of a cleared track");
+
+    const auto trailer = [&](int i, float w) {
+      auto box = clipped(i, w);
+      box.height = 42;
+      return box;
+    };
+    for (int i = 0; i < 36; ++i)
+      h.observe(i * 40, trailer(i, 100 - 3.F * std::max(0, i - 26)));
+    const auto shortened = trailer(36, 62);
+    check(h.shortening(1440, shortened, .1F, Policy::kWide).has_value() &&
+              !h.shortening(1440, shortened, .1F) &&
+              !h.shortening(1440, shortened, .1F, Policy::kTimed) &&
+              !h.shortening(1440, trailer(36, 71), .1F, Policy::kWide),
+          "allow a strong peak only on a deeply shortened trailer with wide context");
 
     VehicleWidthSupport pair;
     MotionSnapshot trend;
@@ -148,6 +167,19 @@ void fit_tests() {
                  BBox{90, 96, 126, 48}, BBox{90, 96, 100, 0}})
     check(!fit_vehicle_return(tracker, prior, b, false), "reject conflicting support scales");
   check(!fit_vehicle_return(tracker, {}, support, false), "require a valid motion scale");
+
+  const BBox tall{100, 90, 210, 63}, forecast{95, 92, 218, 55}, ref{98, 94, 213, 50};
+  const auto fitted = fit_long_vehicle_return(tall, forecast, ref, false);
+  const auto fused = fit_long_vehicle_return(tall, forecast, ref, true);
+  check(fitted && fused && fitted->x == 100 && fitted->y == 95.25F && fused->y == 96.5F &&
+            fitted->width == 210 && fitted->height == 50 &&
+            !fit_vehicle_return(tall, forecast, ref, false),
+        "long return keeps the confirmed x and never enlarges width or blends y twice");
+  for (auto b : {BBox{98, 94, 213, 60}, BBox{98, 94, 213, 43}, BBox{98, 94, 156, 50},
+                 BBox{98, 94, 245, 50}, BBox{15, 94, 213, 50}, BBox{},
+                 BBox{98, 94, std::numeric_limits<float>::quiet_NaN(), 50}})
+    check(!fit_long_vehicle_return(tall, forecast, b, false),
+          "require agreement of two valid scale references and a nearby verified box");
 }
 
 void exit_tests() {

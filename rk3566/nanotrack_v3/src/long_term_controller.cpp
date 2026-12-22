@@ -2344,7 +2344,10 @@ std::optional<MotionSnapshot> LongTermController::vehicle_passage(
   }
   if (!passage && config_.road3_vehicle_extent_motion && !plan.vehicle_camera_input &&
       initial_bbox_.width > 1.45F * initial_bbox_.height) {
-    passage = vehicle_history_.shortening(plan.timestamp_ms, *recent.decoded_bbox, apce);
+    using Policy = VehicleMotionHistory::ExtentPolicy;
+    const auto policy = !config_.road3_vehicle_long_body ? Policy::kOriginal
+        : plan.vehicle_wide_context ? Policy::kWide : Policy::kTimed;
+    passage = vehicle_history_.shortening(plan.timestamp_ms, *recent.decoded_bbox, apce, policy);
     rear_motion = passage.has_value();
   }
   if (passage && (touches_image_boundary(passage->bbox, frame_size_) ||
@@ -3541,13 +3544,21 @@ void LongTermController::defer_recovery_acceptance(
   // Fit the first confirmed crop before it seeds motion, scale and STAGED.
   if (config_.road3_vehicle_passage_fit &&
       config_.vehicle_passage_enabled(target_class_.target_class_id) &&
-      verified_support_reference && following_passage(plan, 1200) &&
+      verified_support_reference &&
       !output.weak_recovery_trail_trimmed && !plan.detector_same_class_ambiguous &&
       !selected.observation.edge_clip && !touches_image_boundary(bbox, frame_size_) &&
       !touches_image_boundary(plan.motion_predicted_bbox, frame_size_)) {
-    const auto fitted = fit_vehicle_return(bbox, plan.motion_predicted_bbox,
-                                           *output.recovery_support_reference,
-                                           output.recovery_detector_center_fused);
+    const auto& ref = *output.recovery_support_reference;
+    std::optional<BBox> fitted;
+    if (following_passage(plan, 1200))
+      fitted = fit_vehicle_return(bbox, plan.motion_predicted_bbox, ref,
+                                  output.recovery_detector_center_fused);
+    if (!fitted && config_.road3_vehicle_long_body && plan.vehicle_wide_context &&
+        vehicle_rear_motion_ && following_passage(plan, 1800)) {
+      fitted = fit_long_vehicle_return(bbox, plan.motion_predicted_bbox, ref,
+                                      output.recovery_detector_center_fused);
+      if (fitted && touches_image_boundary(*fitted, frame_size_)) fitted.reset();
+    }
     if (fitted) {
       bbox = *fitted;
       output.recovery_passage_fitted = true;

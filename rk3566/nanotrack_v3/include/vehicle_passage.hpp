@@ -18,8 +18,10 @@ class VehicleMotionHistory {
   std::optional<MotionSnapshot> trend(std::int64_t now) const;
   // The front may already be hidden while the rear still moves. Use
   // earlier stable extents only after the recent centre starts lagging.
-  std::optional<MotionSnapshot> shortening(std::int64_t now, const BBox& raw,
-                                            float apce_delta) const;
+  enum class ExtentPolicy { kOriginal, kTimed, kWide };
+  std::optional<MotionSnapshot> shortening(
+      std::int64_t now, const BBox& raw, float apce_delta,
+      ExtentPolicy policy = ExtentPolicy::kOriginal) const;
   std::optional<MotionSnapshot> passage(std::int64_t now, const BBox& raw,
                                         float psr_delta, float apce_delta,
                                         bool appearance_conflict) const;
@@ -56,6 +58,10 @@ class VehicleWidthSupport {
 // Neither a motion prior nor detector support can authorize a recovery.
 std::optional<BBox> fit_vehicle_return(const BBox& tracker, const BBox& prior,
                                       const BBox& support, bool center_fused);
+// A long vehicle's first verified return may include a large strip of
+// background above or below it without expanding horizontally.
+std::optional<BBox> fit_long_vehicle_return(const BBox& tracker, const BBox& prior,
+                                           const BBox& support, bool center_fused);
 
 // A clipped tracker can reverse its velocity and jump to a neighbour.
 // This veto uses the last untruncated approach, never a predicted target.

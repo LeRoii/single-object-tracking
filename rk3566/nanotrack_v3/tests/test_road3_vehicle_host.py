@@ -8,6 +8,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from road3 import tracking_int8_host, vehicle_comparison, vehicle_replay, vehicle_size_calibration
 from road3 import vehicle_host_resume as resume
+from road3 import vehicle_passages as vp
+
+
+def test_only_measured_vehicle_seeds_can_differ_in_v91_comparison():
+    before = dict(adopted="1", box=(4, 10, 90, 50), class_id="2", status="ESTABLISHED",
+                  seed="UNIQUE_SAME_FRAME_CLICK")
+    narrow = dict(xywh=[75, 15, 16, 30])
+    after = dict(before, box=tuple(narrow["xywh"]), adopted="0",
+                 seed="VEHICLE_OFF_CENTER_EXPANSION")
+    wide = dict(xywh=[0, 0, 320, 150])
+    for case, new in [(narrow, after), (wide, dict(before, box=(0, 5, 313, 152)))]:
+        paired = {}
+        vp.check_initialization(paired, "v90-v91", "example", case, "v91", new)
+        vp.check_initialization(paired, "v90-v91", "example", case, "v90", before)
+        with pytest.raises(ValueError):
+            vp.check_initialization(paired, "v90-v91", "example", case, "v91", before)
+    for pair, case, new in [
+            ("v89-v90", narrow, after), ("v90-v91", narrow, dict(after, seed="OTHER")),
+            ("v90-v91", narrow, dict(after, class_id="1")),
+            ("v90-v91", dict(xywh=[0, 0, 319, 150]), after)]:
+        paired = {}
+        old, version = pair.split("-")
+        vp.check_initialization(paired, pair, "example", case, old, before)
+        with pytest.raises(ValueError):
+            vp.check_initialization(paired, pair, "example", case, version, new)
 
 
 def test_a8_resume_does_not_count_suspected_or_search_as_verified():
@@ -108,23 +133,28 @@ def test_profile_ablation_is_explicit():
     assert profile(base, "v81") == profile(base, "v8")+vehicle_replay.V81_OPTIONS
     assert profile(base, "v82") == profile(base, "v81")+b"road3_vehicle_shrink_continuity=true\n"
     assert all(b"road3_vehicle_shrink_continuity" not in profile(base, mode)
-               for mode in vehicle_replay.MODES if mode not in ("v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90"))
+               for mode in vehicle_replay.MODES if mode not in ("v82", "v83", "v84", "v85", "v86", "v87", "v88", "v89", "v90", "v91"))
     assert profile(base, "v83") == profile(base, "v82")+b"road3_vehicle_scale_transition=true\n"
     assert profile(base, "v84") == profile(base, "v83")+b"road3_vehicle_tight_output=true\n"
     assert profile(base, "v85") == profile(base, "v84")+b"road3_vehicle_resume_fit=true\n"
     assert profile(base, "v86") == profile(base, "v85")+b"road3_vehicle_follow=true\n"
     assert profile(base, "v87") == profile(base, "v86")+b"road3_vehicle_passage=true\n"
     assert all(b"road3_vehicle_passage" not in profile(base, m)
-               for m in vehicle_replay.MODES if m not in ("v87", "v88", "v89", "v90"))
+               for m in vehicle_replay.MODES if m not in ("v87", "v88", "v89", "v90", "v91"))
     assert profile(base, "v88") == profile(base, "v87")+b"road3_vehicle_passage_fit=true\n"
     assert all(b"road3_vehicle_passage_fit" not in profile(base, m)
-               for m in vehicle_replay.MODES if m not in ("v88", "v89", "v90"))
+               for m in vehicle_replay.MODES if m not in ("v88", "v89", "v90", "v91"))
     assert profile(base, "v89") == profile(base, "v88")+b"road3_vehicle_stationary_guard=true\n"
     assert all(b"road3_vehicle_stationary_guard" not in profile(base, m)
-               for m in vehicle_replay.MODES if m not in ("v89", "v90"))
+               for m in vehicle_replay.MODES if m not in ("v89", "v90", "v91"))
     assert profile(base, "v90") == profile(base, "v89")+b"road3_vehicle_extent_motion=true\n"
     assert all(b"road3_vehicle_extent_motion" not in profile(base, m)
-               for m in vehicle_replay.MODES if m != "v90")
+               for m in vehicle_replay.MODES if m not in ("v90", "v91"))
+    assert profile(base, "v91") == (profile(base, "v90") + b"road3_vehicle_rect_seed=true\n"
+                                    b"road3_vehicle_long_body=true\n")
+    assert all(b"road3_vehicle_rect_seed" not in profile(base, m) and
+               b"road3_vehicle_long_body" not in profile(base, m)
+               for m in vehicle_replay.MODES if m != "v91")
     for key, option in vehicle_replay.V8_OPTIONS.items():
         assert profile(base, key) == profile(base, "v7")+option
     with pytest.raises(ValueError):
