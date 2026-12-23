@@ -210,6 +210,12 @@ void set_value(ControllerConfig& config,
     config.road3_vehicle_contrast_probe = parse_bool(key, value);
   else if (key == "road3_vehicle_end_calibration")
     config.road3_vehicle_end_calibration = parse_bool(key, value);
+  else if (key == "road3_vehicle_entry_guard")
+    config.road3_vehicle_entry_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_long_return")
+    config.road3_vehicle_long_return = parse_bool(key, value);
+  else if (key == "road3_vehicle_neutral_guide")
+    config.road3_vehicle_neutral_guide = parse_bool(key, value);
   else if (key == "road3_distinct_end_tracking")
     config.road3_distinct_end_tracking = parse_bool(key, value);
   else if (key == "road3_vehicle_extent_motion")
@@ -870,6 +876,9 @@ std::string controller_config_identity(const ControllerConfig& config) {
   if (config.road3_vehicle_occlusion_trend) stream << "|road3_vehicle_occlusion_trend=1";
   if (config.road3_vehicle_contrast_probe) stream << "|road3_vehicle_contrast_probe=1";
   if (config.road3_vehicle_end_calibration) stream << "|road3_vehicle_end_calibration=1";
+  if (config.road3_vehicle_entry_guard) stream << "|road3_vehicle_entry_guard=1";
+  if (config.road3_vehicle_long_return) stream << "|road3_vehicle_long_return=1";
+  if (config.road3_vehicle_neutral_guide) stream << "|road3_vehicle_neutral_guide=1";
   if (config.road3_distinct_end_tracking) stream << "|road3_distinct_end_tracking=1";
   return stream.str();
 }

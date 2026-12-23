@@ -490,6 +490,21 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   vehicle_colors_ = {};
   vehicle_contrast_ = {};
   vehicle_patch_ = {};
+  vehicle_entry_ = {};
+  neutral_guide_.reset();
+  if (config.road3_vehicle_neutral_guide && config.road3_vehicle_occlusion_trend &&
+      config.passage_profile_enabled() && config.guarded_visual_tracking_enabled &&
+      result.measured_roi && result.batch && !initial_camera && !vehicle_end_.enabled() &&
+      ((!result.detector_aligned_seed && result.target_class.reason == TargetClassReason::kNoMatch) ||
+       (result.detector_aligned_seed && config.vehicle_passage_enabled(result.target_class.target_class_id)))) {
+    neutral_guide_.emplace().initialize(image, seed, timestamp_ms);
+    if (!neutral_guide_->active()) neutral_guide_.reset();
+  }
+  vehicle_entry_blend_ = {};
+  if (config.road3_vehicle_entry_guard && config.road3_vehicle_occlusion_trend &&
+      !initial_camera && !vehicle_end_.enabled() &&
+      config.vehicle_passage_enabled(result.target_class.target_class_id))
+    vehicle_entry_.initialize(image, seed, timestamp_ms);
   vehicle_width_ = {};
   if (controller_.config().vehicle_passage_enabled(result.target_class.target_class_id))
     vehicle_patch_.initialize(image, seed, timestamp_ms,
@@ -1206,6 +1221,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   auto next_recovery_camera = recovery_camera_rollback_;
   auto next_recovery_end = recovery_end_rollback_;
   auto next_end = vehicle_end_;
+  auto next_neutral = neutral_guide_;
   result.target_class = last_initialization_.target_class;
   result.detector.configured = detector_configured_;
   bool completed = false;
@@ -1336,11 +1352,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   if (monitor_vehicle) {
     result.plan.vehicle_wide_context = detector_side > kDetectorCropSide &&
         image.width > kDetectorCropSide;
+    if (!discontinuity) result.plan.vehicle_entry = vehicle_entry_.estimate(timestamp_ms);
     patch = vehicle_patch_;
     result.patch_crop = patch->advance(image, timestamp_ms, discontinuity);
     result.patch_score = patch->score();
     if (patch->fresh()) result.plan.vehicle_patch = result.patch_crop;
-    if (result.plan.detector_request && (result.patch_crop || detector_side != kDetectorCropSide))
+    if (result.plan.detector_request && controller_.vehicle_boundary_.active() &&
+        controller_.following_passage(result.plan, 800) && !result.patch_crop && !discontinuity &&
+        result.plan.detector_request->purpose == DetectorRequestPurpose::kSearchRecovery)
+      result.plan.detector_request->roi = detector_crop_roi(
+          result.plan.motion_predicted_bbox, image.width, image.height, std::max(detector_side, 416));
+    else if (result.plan.detector_request && (result.patch_crop || detector_side != kDetectorCropSide))
       result.plan.detector_request->roi = detector_crop_roi(
           result.patch_crop.value_or(result.plan.predicted_bbox), image.width, image.height, detector_side);
   }
@@ -1627,7 +1649,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     }
     if (controller_.vehicle_transverse_ && !discontinuity &&
         controller_.following_passage(result.plan, 1250) &&
-        result.plan.hypothesis_source == HypothesisSource::kMotion &&
+        (result.plan.hypothesis_source == HypothesisSource::kMotion ||
+         (controller_.vehicle_boundary_.active() && result.plan.search_hint &&
+          result.plan.search_hint->used && result.plan.recovery_probe &&
+          result.plan.recovery_probe->source == RecoveryCandidateSource::kDetector &&
+          bbox_iou(result.plan.predicted_bbox, result.plan.motion_predicted_bbox) >= .35F)) &&
         inference_plan.primary_tracking_crop && !result.contrast_crop &&
         result.plan.tracking_phase == TrackingPhase::kSearching &&
         !result.plan.visual_occlusion_search && !result.plan.recovery_motion_audit) {
@@ -1639,6 +1665,23 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       inference_plan.search_scale = 1.F;
       inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
       inference_plan.primary_tracking_crop = false;
+    }
+    // Only guide an otherwise ordinary search. Never override an
+    // identity hypothesis, a recovery proposal or a camera correction.
+    if (next_neutral && !discontinuity && inference_plan.primary_tracking_crop &&
+        !result.instance_guide_applied && !result.patch_crop && !result.vehicle_width_crop &&
+        !result.plan.recovery_probe && !result.plan.visual_occlusion_search &&
+        !result.plan.camera_motion_applied && !result.plan.search_hint) {
+      result.neutral_crop = next_neutral->advance(image, result.plan.motion_predicted_bbox, timestamp_ms);
+      if (!next_neutral->active()) next_neutral.reset();
+      if (result.neutral_crop) {
+        inference_plan.primary_tracking_crop = false;
+        inference_plan.predicted_bbox = *result.neutral_crop;
+        inference_plan.search_scale = 1.F;
+        inference_plan.tentative_visual_crop.reset();
+      }
+    } else {
+      next_neutral.reset();
     }
     if (vehicle_end_.enabled()) {
       result.end_tracking = true;
@@ -4006,6 +4049,15 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     vehicle_end_ = next_end;
     recovery_end_rollback_ = next_recovery_end;
   }
+  if (guard_config.road3_vehicle_entry_guard && guard_config.road3_vehicle_occlusion_trend &&
+      monitor_vehicle && !discontinuity && result.output.accepted && !result.output.reacquired &&
+      result.output.accepted_observation_path == AcceptedObservationPath::kDirect &&
+      result.output.quality == QualityLevel::kReliable && !result.output.motion_input_frozen &&
+      result.output.selected_template == TemplateKind::kRecent)
+    vehicle_entry_.observe(image, result.output.tracking_bbox, timestamp_ms);
+  else if (vehicle_entry_.active())
+    vehicle_entry_ = {};
+  neutral_guide_ = std::move(next_neutral);
   if (patch) vehicle_patch_ = std::move(*patch);
   // Do not let a speculative template, a response dip or an interrupted
   // application replace the last good appearance. Space views in time.
@@ -4104,6 +4156,26 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     vehicle_resume_fit_.apply(result, {image.width, image.height}, size_config);
   else
     vehicle_resume_fit_ = {};
+  auto& out = result.output;
+  if (size_config.road3_vehicle_entry_guard && size_config.road3_vehicle_occlusion_trend &&
+      monitor_vehicle && !discontinuity && out.control_valid && !out.reacquired &&
+      !result.recovery_state_restored &&
+      ((out.accepted && out.observation_valid && out.control_source == ControlSource::kObservation) ||
+       (!out.accepted && out.tracking_phase == TrackingPhase::kSearching &&
+        out.motion_control_authorized && out.control_source == ControlSource::kMotionSearch))) {
+    const bool begin = !out.accepted && out.vehicle_fast_entry;
+    const auto& published = result.vehicle_control_eased ? out.control_bbox : out.tracking_bbox;
+    if (auto eased = vehicle_entry_blend_.step(published, timestamp_ms, begin,
+                                              out.motion_velocity_x, out.motion_velocity_y)) {
+      if (!out.accepted && eased->x > 0 && eased->y > 0 &&
+          eased->x + eased->width < image.width && eased->y + eased->height < image.height) {
+        out.tracking_bbox = out.control_bbox = out.display_bbox = out.bbox = *eased;
+        result.vehicle_entry_eased = true;
+      } else vehicle_entry_blend_ = {};
+    }
+  } else {
+    vehicle_entry_blend_ = {};
+  }
   return result;
 }
 

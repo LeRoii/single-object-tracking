@@ -53,6 +53,7 @@ struct SearchPlan {
   bool vehicle_appearance_mismatch = false;
   bool vehicle_stationary_hidden = false;
   std::optional<BBox> vehicle_patch;
+  std::optional<MotionSnapshot> vehicle_entry;
   std::optional<BBox> vehicle_return_crop;
   bool detector_candidate_locked = false;
   std::size_t detector_probe_index = 0;
@@ -178,6 +179,7 @@ struct ControllerOutput {
   std::size_t recovery_focus_retained_hits = 0;
   bool recovery_alias_restarted = false;
   bool vehicle_return_aligned = false;
+  bool vehicle_fast_entry = false;
   std::optional<BBox> recovery_support_reference;
   std::optional<std::uint64_t> recovery_support_frame;
   bool motion_update_valid = false;
@@ -559,7 +561,8 @@ class LongTermController {
   VehicleExtentHistory vehicle_extent_{};
   std::optional<MotionSnapshot> vehicle_passage(
       const SearchPlan& plan, const TrackerObservation& recent,
-      const ControllerOutput& output, bool& rear_motion, bool& transverse);
+      const ControllerOutput& output, bool& rear_motion, bool& transverse,
+      bool& entry);
   bool trusted_box_at_boundary() const;
   bool can_discard_passage_trial(const SearchPlan& plan, const EvaluatedObservation& recent,
                                  const EvaluatedObservation& staged, const ControllerOutput& output) const;
@@ -570,6 +573,7 @@ class LongTermController {
   bool following_passage(const SearchPlan& plan, std::int64_t max_age_ms) const;
   VehicleMotionHistory vehicle_history_{};
   VehicleLateralExit vehicle_exit_{};
+  VehicleBoundaryWindow vehicle_boundary_{};
   std::optional<std::int64_t> vehicle_passage_start_;
   bool vehicle_rear_motion_ = false;
   bool vehicle_transverse_ = false;
@@ -600,6 +604,7 @@ class LongTermController {
     TrackingMode mode;
     VehicleExtentHistory vehicle_extent;
     VehicleLateralExit vehicle_exit;
+    VehicleBoundaryWindow vehicle_boundary;
   };
 
   // Trusted state retained across a recovery template trial. Frame IDs,

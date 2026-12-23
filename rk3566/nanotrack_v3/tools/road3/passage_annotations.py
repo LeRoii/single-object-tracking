@@ -22,7 +22,8 @@ from types import SimpleNamespace
 from . import tracking_boxes as boxes
 from .geometry import iou
 from .io_utils import digest, dump, rows
-from .passage_data import CHECK, DATA, HEIGHT, QUEUE, RESERVE, TEMPORAL, VALIDATION, WIDTH
+from .passage_data import (CHECK, DATA, HEIGHT, HOLDBACK, QUEUE, RESERVE, TEMPORAL,
+                           VALIDATION, WIDTH)
 
 VISIBLE, PARTIAL, HIDDEN, OUT, UNKNOWN = STATES = (
     "visible", "partial_occlusion", "full_occlusion", "out_of_view", "ambiguous")
@@ -139,7 +140,7 @@ def index(data, video):
 
 def package_for(data):
     sha = digest(data/"dataset-manifest.json")
-    for package in (DATA, QUEUE, TEMPORAL, CHECK, RESERVE, VALIDATION):
+    for package in (DATA, QUEUE, TEMPORAL, CHECK, RESERVE, VALIDATION, HOLDBACK):
         if sha == package["dataset-manifest.json"]:
             return package
     raise ValueError(f"unknown dataset {data}")
@@ -329,6 +330,8 @@ def main():
                             help="score only the queue clips with --data as the base replay plan")
     extra_data.add_argument("--temporal", type=lambda x: Path(x).resolve(),
                             help="score only the additional time intervals on the same videos")
+    extra_data.add_argument("--holdback", type=lambda x: Path(x).resolve(),
+                            help="score the fourteen intervals added during v94")
     extra_data.add_argument("--validation", type=lambda x: Path(x).resolve(),
                             help="score the eight intervals collected after v93")
     extra_data.add_argument("--reserve", type=lambda x: Path(x).resolve(),
@@ -345,10 +348,10 @@ def main():
     action.add_argument("--report", type=Path)
     action.add_argument("--check", type=Path)
     args = p.parse_args()
-    supplement = args.queue or args.temporal or args.postfreeze or args.reserve or args.validation
+    supplement = args.queue or args.temporal or args.postfreeze or args.reserve or args.validation or args.holdback
     args.package = (QUEUE if args.queue else TEMPORAL if args.temporal else
                     CHECK if args.postfreeze else RESERVE if args.reserve else
-                    VALIDATION if args.validation else DATA)
+                    VALIDATION if args.validation else HOLDBACK if args.holdback else DATA)
     labels, cases = dataset(supplement or args.data, args.case, args.allow_draft, args.projects,
                             package=args.package)
     a = SimpleNamespace(**vars(args), out=args.runs/"passages", batch=None, check_only=True,

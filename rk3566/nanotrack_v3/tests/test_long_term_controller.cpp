@@ -7124,9 +7124,9 @@ void test_road3_vehicle_passage() {
     ControllerOutput response;
     response.response_psr_relative_delta = -.35F;
     response.response_apce_relative_delta = scenario == 4 ? -.08F : -.35F;
-    bool rear = false, transverse = false;
-    const auto fit = c.vehicle_passage(plan, obs, response, rear, transverse);
-    expect_true(!rear && transverse == (scenario == 0) && fit.has_value() == (scenario == 0),
+    bool rear = false, transverse = false, entry = false;
+    const auto fit = c.vehicle_passage(plan, obs, response, rear, transverse, entry);
+    expect_true(!rear && !entry && transverse == (scenario == 0) && fit.has_value() == (scenario == 0),
                 "a cross-track switch requires stable history, a dual response dip and no camera");
   }
   for (int scenario = 0; scenario < 6; ++scenario) {

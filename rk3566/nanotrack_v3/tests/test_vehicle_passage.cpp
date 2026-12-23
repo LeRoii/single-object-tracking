@@ -18,6 +18,163 @@ void check(bool value, const char* description) {
   }
 }
 
+void fast_entry_tests() {
+  constexpr int width = 800, height = 360;
+  std::vector<std::uint8_t> image(width * height * 3);
+  const auto render = [&](int x, bool flat = false) {
+    std::fill(image.begin(), image.end(), 32);
+    for (int j = 0; j < 80; ++j) for (int i = 0; i < 168; ++i) {
+      const int value = flat ? 90 : 20 + (i * i + 5 * j * j + 7 * i * j) % 192;
+      for (int c = 0; c < 3; ++c) image[((120 + j) * width + x + i) * 3 + c] = value;
+    }
+    return ImageView{image.data(), width, height, width * 3, 3};
+  };
+  for (int dir : {-1, 1}) {
+    const auto box = [dir](int x) { return BBox{300.F + dir * x, 120, 168, 80}; };
+    VehicleEntry entry;
+    entry.initialize(render(300, true), box(0), 0);
+    check(!entry.active(), "flat texture must not support an entry velocity");
+    entry.initialize(render(300), box(0), 0);
+    auto interrupted = entry;
+    interrupted.observe(render(300 + 24 * dir), box(24), 151);
+    check(!interrupted.active(), "entry must use the first few frames");
+    entry.observe(render(300 + 24 * dir), box(16), 40);
+    check(!entry.estimate(80), "one texture match is insufficient");
+    entry.observe(render(300 + 48 * dir), box(32), 80);
+    auto seed = entry.estimate(200);
+    check(seed && std::abs(seed->velocity_x - dir * 600) < 25 &&
+              seed->velocity_evidence_timestamp_ms == 80 &&
+              !entry.estimate(80) && !entry.estimate(461),
+          "two consistent matches have a bounded lifetime");
+    if (!seed) continue;
+    VehicleMotionHistory history, reversed;
+    for (int i = 0; i < 5; ++i) {
+      history.observe(i * 40, box(16 * i));
+      reversed.observe(i * 40, box(i == 2 ? 14 : 16 * i));
+    }
+    auto raw = box(76);
+    raw.width -= 32;
+    raw.x += 16;
+    const auto fit = history.entering(200, raw, -.25F, -.23F, *seed);
+    auto opposite = *seed;
+    opposite.velocity_x *= -1;
+    check(fit && fit->velocity_evidence_timestamp_ms == 80 &&
+              !history.entering(200, raw, 0, -.23F, *seed) &&
+              !history.entering(200, box(76), -.25F, -.23F, *seed) &&
+              !history.entering(200, raw, -.25F, -.23F, opposite) &&
+              !reversed.entering(200, raw, -.25F, -.23F, *seed),
+          "only a shrinking, lagging response consistent with both histories starts a passage");
+    VehicleEntryBlend blend;
+    check(!blend.step(box(0), 100, false, 0, 0), "a new observation is not blended");
+    const auto eased = blend.step(box(80), 140, true, dir * 600.F, 0);
+    check(eased && std::abs(eased->x - (300 + dir * 33.6F)) < .01F &&
+              !blend.step(box(10), 180, false, dir * 600.F, 0) &&
+              !blend.step(box(110), 290, true, dir * 600.F, 0),
+          "limit published prediction step only in the direction of travel and without a gap");
+  }
+}
+
+void boundary_window_tests() {
+  for (bool right : {false, true}) {
+    const auto box = [right](float margin, float width = 100) {
+      return BBox{right ? 800 - margin - width : margin, 120, width, 50};
+    };
+    MotionSnapshot seed;
+    seed.bbox = box(150);
+    seed.velocity_x = right ? 300 : -300;
+    seed.velocity_y = 0;
+    VehicleBoundaryWindow window;
+    VehicleLateralExit edge;
+    window.predict(seed, 0, {800, 360});
+    check(window.active() && !window.update(480, edge) && !edge.at_edge(),
+          "do not declare an exit before the predicted crossing");
+    auto stopped = window, clipped = window, turn = window, stale = window;
+    stopped.observe(box(0), 520);
+    stopped.observe(box(0), 620);
+    turn.observe(box(0), 520);
+    turn.observe(box(16), 620);
+    check(!turn.active() && !stopped.update(670, edge) && !stopped.active() &&
+              !edge.at_edge() && !stale.update(1001, edge) && !stale.active(),
+          "a stop, turn or stale forecast cancels an inferred exit");
+    clipped.observe(box(0), 520);
+    clipped.observe(box(0, 72), 620);
+    check(clipped.update(670, edge) && !clipped.active() && edge.forecast_only() &&
+              edge.at_edge() && edge.conflicts(box(15), 0, 0),
+          "a shrinking box at the boundary cannot be dragged back by a neighbour");
+    VehicleLateralExit predicted;
+    check(window.update(670, predicted) && predicted.at_edge(),
+          "a prolonged absence cannot extend predicted control past the crossing");
+    const auto b = box(0, 80);
+    edge.detector_sample(670, box(0, 60), 150);
+    edge.detector_sample(710, b, 150);
+    check(!edge.permits_return(b, 715, 150), "pre-crossing evidence cannot establish return");
+    edge.detector_sample(750, box(0), 150);
+    check(edge.permits_return(b, 770, 150) && !edge.permits_return(b, 910, 150),
+          "an inferred exit also requires fresh, inward evidence and a matching tracker");
+    seed.velocity_y = 200;
+    window.predict(seed, 0, {800, 360});
+    check(!window.active(), "no lateral exit gate for steep motion");
+  }
+}
+
+void neutral_guide_tests() {
+  constexpr int width = 576, height = 252, stride = 3 * width + 16;
+  std::vector<std::uint8_t> image(height * stride);
+  const auto box = [](int d) { return BBox{160.F + d, 64, 192, 108}; };
+  const auto render = [&](int d, int kind = 0) {
+    std::fill(image.begin(), image.end(), 30);
+    for (int j = 0; j < 72; ++j) for (int i = 0; i < 42; ++i) {
+      const int x = 175 + d + i;
+      const int y = 80 + j;
+      for (int c = 0; c < 3; ++c) {
+        image[y * stride + x * 3 + c] = kind == 2 && c == 0 ? 50 : 234;
+        if (kind == 1) image[y * stride + (x + 118) * 3 + c] = 234;
+      }
+    }
+    return ImageView{image.data(), width, height, stride, 3};
+  };
+  NeutralMotionGuide guide;
+  guide.initialize(render(0, 1), box(0), 0);
+  check(!guide.active(), "reject bright panels on both ends");
+  guide.initialize(render(0, 2), box(0), 0);
+  check(!guide.active(), "a saturated coloured patch is not a neutral panel");
+  guide.initialize(render(0), box(-158), 0);
+  check(!guide.active(), "require space for the search and filter margins");
+  guide.initialize(render(0), box(0), 0);
+  auto stationary = guide;
+  for (int i = 1; i <= 6; ++i) {
+    check(!stationary.advance(render(0), box(0), i * 40), "static clutter cannot guide a crop");
+    const auto hint = guide.advance(render(6 * i), box(5 * i), i * 40);
+    check(i < 3 ? !hint : (hint && std::abs(hint->x - box(i * 6).x) < 10 &&
+                           hint->width == 192 && hint->height == 108),
+          "require repeated lateral displacement and retain the original search extent");
+  }
+  auto missing = guide;
+  check(!missing.advance({}, box(42), 280) && !missing.active() &&
+            !guide.advance(render(42), box(42), 341) && !guide.active(),
+        "a missing image or time discontinuity discards the mask");
+}
+
+void long_load_tests() {
+  for (int dir : {-1, 1}) {
+    VehicleMotionHistory history, ordinary;
+    for (int i = 0; i < 36; ++i) {
+      const float x = 960.F + dir * 15 * i;
+      ordinary.observe(i * 40, {x - 160, 100, 320, 110});
+      const float dw = std::max(i - 31, 0) * 10.F;
+      history.observe(i * 40, {x - 160 + .5F * dw, 100 - .125F * dw, 320 - dw, 110 + .25F * dw});
+    }
+    const BBox raw{960.F + dir * (36 * 15 - 80) - 125, 85, 250, 140};
+    const auto fit = history.occluded_trend(1440, raw, 0, 0, false, false, true);
+    check(fit && std::abs(fit->velocity_x - dir * 375) < .01F &&
+              std::abs(fit->bbox.width - 307.2F) < .01F && fit->velocity_evidence_timestamp_ms == 1080 &&
+              !history.occluded_trend(1440, raw, 0, 0, false, false) &&
+              !history.occluded_trend(1440, raw, 0, 0, false, true, true) &&
+              !ordinary.occluded_trend(1440, raw, 0, 0, false, false, true),
+          "opposing scale trends can extend a stable long-body fit before the final eight samples");
+  }
+}
+
 void occluded_trend_tests() {
   for (int dir : {-1, 1}) {
     VehicleMotionHistory h;
@@ -635,6 +792,10 @@ void patch_tests() {
 }  // namespace
 
 int main() {
+  fast_entry_tests();
+  boundary_window_tests();
+  neutral_guide_tests();
+  long_load_tests();
   occluded_trend_tests();
   motion_tests();
   extent_tests();

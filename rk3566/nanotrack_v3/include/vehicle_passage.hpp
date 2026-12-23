@@ -9,12 +9,55 @@
 
 namespace nanotrack {
 
+// A partially occluded vehicle with a bright panel can share more
+// texture with a stationary branch than with the next frame. Correlate
+// its bright interior for a search centre only. No template or class.
+class NeutralMotionGuide {
+ public:
+  void initialize(const ImageView& image, const BBox& seed, std::int64_t ms);
+  std::optional<BBox> advance(const ImageView& image, const BBox& prior, std::int64_t ms);
+  bool active() const { return last_ms_ >= 0; }
+
+ private:
+  static constexpr int kW = 64, kH = 36, kX = 7, kY = 5;
+  using Mask = std::array<std::uint8_t, (kW + kX * 2) * (kH + kY * 2)>;
+  int sample(const ImageView& image, const BBox& box, Mask& mask) const;
+  Mask previous_{};
+  BBox reference_{};
+  std::int64_t last_ms_ = -1, seen_ms_ = -1, start_ms_ = -1;
+  int count_ = 0, hits_ = 0;
+  float vx_ = 0.F, vy_ = 0.F;
+};
+
+// Short sequences can encounter an occluder before a normal motion fit
+// exists. Match only the initial texture on a sparse grid. At most three
+// accepted frames contribute. The match alone can never start a search.
+class VehicleEntry {
+ public:
+  void initialize(const ImageView& image, const BBox& seed, std::int64_t ms);
+  void observe(const ImageView& image, const BBox& tracked, std::int64_t ms);
+  std::optional<MotionSnapshot> estimate(std::int64_t now) const;
+  bool active() const { return seed_.width > 0; }
+
+ private:
+  static constexpr int kRows = 12, kCols = 20;
+  using Grid = std::array<float, kRows * kCols>;
+  static bool sample(const ImageView& image, const BBox& box, Grid& grid);
+  Grid reference_{};
+  BBox seed_{};
+  std::int64_t start_ = 0, last_ = 0;
+  float vx_ = 0.F, vy_ = 0.F;
+  int attempts_ = 0, hits_ = 0;
+};
+
 // Separate history of committed vehicle centres. At a narrow occluder,
 // even a strong response on a partial vehicle can corrupt ordinary velocity.
 class VehicleMotionHistory {
  public:
   void clear() noexcept { count_ = 0; }
   void observe(std::int64_t ms, const BBox& box) noexcept;
+  std::optional<MotionSnapshot> entering(
+      std::int64_t now, const BBox& raw, float psr, float apce, const MotionSnapshot& seed) const;
   std::optional<MotionSnapshot> trailing_edge(
       std::int64_t now, const BBox& raw, float horizontal_velocity) const;
   std::optional<MotionSnapshot> trend(std::int64_t now) const;
@@ -26,7 +69,7 @@ class VehicleMotionHistory {
       ExtentPolicy policy = ExtentPolicy::kOriginal) const;
   std::optional<MotionSnapshot> occluded_trend(
       std::int64_t now, const BBox& raw, float psr, float apce,
-      bool appearance_conflict, bool unclassified) const;
+      bool appearance_conflict, bool unclassified, bool long_load = false) const;
   std::optional<MotionSnapshot> passage(std::int64_t now, const BBox& raw,
                                         float psr_delta, float apce_delta,
                                         bool appearance_conflict) const;
@@ -108,12 +151,18 @@ class VehicleLateralExit {
  public:
   void observe(const BBox& box, std::int64_t ms, float vx, float vy, int image_width);
   bool conflicts(const BBox& raw, float psr_change, float apce_change) const;
-  bool at_edge() const { return touched_; }
+  bool at_edge() const { return touched_ || forecast_; }
+  bool forecast_only() const { return forecast_; }
   void detector_sample(std::int64_t source_ms, std::optional<BBox> unique,
                        std::int64_t max_gap_ms);
   bool permits_return(const BBox& tracker, std::int64_t now, std::int64_t stale_ms) const;
 
  private:
+  friend class VehicleBoundaryWindow;
+  // A crossing inferred from early motion is distinct from a directly
+  // observed clip. It can only restrict output and require fresh re-entry.
+  void forecast(const BBox& gate, int width, float vx, std::int64_t ms);
+  bool forecast_ = false;
   // Measure inwards from either edge. The inner end of a clipped box
   // follows the last part of the vehicle still visible in the image.
   float margin(const BBox& box) const;
@@ -127,6 +176,37 @@ class VehicleLateralExit {
   std::optional<BBox> entry_;
   std::int64_t entry_ms_ = -1;
   bool inward_ = false;
+};
+
+// The width can stop changing once a clipped tracker drags the box
+// back inside the frame. Keep the original intercept for at most 1 s.
+// A prediction can veto a claim, never validate it.
+class VehicleBoundaryWindow {
+ public:
+  void predict(const MotionSnapshot& seed, std::int64_t ms, FrameSize frame);
+  void observe(const BBox& box, std::int64_t ms);
+  bool update(std::int64_t ms, VehicleLateralExit& edge);
+  void clear() noexcept { *this = {}; }
+  bool active() const { return seed_.has_value(); }
+
+ private:
+  std::optional<MotionSnapshot> seed_;
+  std::int64_t start_ = 0, last_ = 0;
+  int width_ = 0;
+  float widest_ = 0.F, last_extent_ = 0.F, last_margin_ = 0.F;
+  unsigned near_ = 0, deviating_ = 0;
+};
+
+// Ease only the published motion prediction at the start of a fast
+// passage. The internal search centre must stay ahead of the occluder.
+class VehicleEntryBlend {
+ public:
+  std::optional<BBox> step(const BBox& box, std::int64_t ms, bool begin, float vx, float vy);
+
+ private:
+  BBox last_{};
+  std::int64_t last_ms_ = -1;
+  bool easing_ = false;
 };
 
 // Test for loss of a previously persistent colour. Counts only veto a

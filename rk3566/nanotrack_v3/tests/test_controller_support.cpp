@@ -368,6 +368,9 @@ int main() {
                             "road3_vehicle_occlusion_trend=true",
                             "road3_vehicle_contrast_probe=true",
                             "road3_vehicle_end_calibration=true",
+                            "road3_vehicle_entry_guard=true",
+                            "road3_vehicle_long_return=true",
+                            "road3_vehicle_neutral_guide=true",
                             "road3_distinct_end_tracking=true"}) {
     write_file(config_path, std::string(entry) + "\n");
     const auto enabled = load_controller_config(config_path);

@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-23T14:02:29+08:00 · Road3 V9.5　进入遮挡、出画和恢复验证
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，父提交 `7be60e07241ebbddfd75711d52b15e6e28eda598`，本条与代码同提交。[同输入对照、复核与复现](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v95.md)和[输入、模型、配置、二进制与输出的 251 个路径及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v95.sha256)。
+
+- `R=/home/u20/single-object-tracking`，`N=$R/artifacts/detector-road3-rk3588-20261218/road3-complex-startup/bench`。`$N/verified95/SOURCES` 为 `dbdabdc83402edbbf61a149d4f119e521d67e99aea9694606e34c1d72e678ab8`，`v95.conf` 为 `7c8214569611f12dc42776b51de0cff25428a2854e5a20de4ce666e1b09b8efb`。`bash "$N/reproduce.sh" --check` 含 8207 条证据复核通过。主机 CTest 35/35，A8 另重复 5 次，pytest 466/466。
+- `$R/data/seq8_12_occlusion_audit_v1` 追加 7 段 1115 帧，累计 100 段 17970 个目标帧。`$R/artifacts/road3-complex-20261222` 有 `results.html`、`score100.tar.gz`、`review-100.html`。`$R/data/seq8_12_full_events_v1.tar.gz` 单列 7 次完全遮挡前后共 354 帧，原图补点覆盖原插值，不重复计数。两组包解压复算通过，均为未签核开发参考。
+- V9.4 → V9.5 共 428 次标准回放、407 对扰动、32 次异步入口和 14 次时序回放。两档完全可见达标 4893 → 4893、4877 → 4894，分母 4915。部分可见共有观测中心误差 13.57 → 13.03、13.44 → 12.37 px。完全遮挡确认和 A8 可用均为 0/81，预测控制 8 帧。连续三帧达标 7 → 7、6 → 7 次。出画确认 41 → 0、55 → 14 帧。`10west` 对向车误跟的初框与时序组合 24/42 → 0/42。29 组 seq1–7 及 `occ_video_1` 排除计时后相同。
+
+### Handoff
+
+暂不申请公共契约或生产配置变更。优先检查 `11steel` 出画后仍可用、`11line` 初框截断、`11load` 亮色车头误导和 `12twin` 异步未恢复。保留三个新增开关默认关闭。仅主机 ONNX。后续需协调锁定前的 RK3588 原生 Debug，生产交叉编译等待正式交接，真实吊舱部署与验收由人完成。
+
 ## 2026-12-23T09:08:40+08:00 · Road3 V9.4　遮挡前估速、异步延迟和留出时段
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，父提交 `e34f0b4455834832e722f81bab6ef144a1cefce4`，本条与代码同提交。[同输入评测与复现](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v94.md)和[主机输入、模型、二进制、输出路径及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v94.sha256)。

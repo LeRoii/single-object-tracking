@@ -1430,6 +1430,12 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += "UNKNOWN_APPEARANCE_MISMATCH";
   }
   if (result.transverse_crop) row.note += ";VEHICLE_TRANSVERSE_CROP";
+  if (result.vehicle_entry_eased) row.note += ";VEHICLE_FAST_ENTRY_BLEND";
+  if (result.neutral_crop) {
+    const auto& crop = *result.neutral_crop;
+    row.note += ";NEUTRAL_CROP(bbox=" + number(crop.x) + "," + number(crop.y) + "," +
+        number(crop.width) + "," + number(crop.height) + ")";
+  }
   if (result.contrast_focus) row.note += ";VEHICLE_CONTRAST_FOCUS";
   if (result.contrast_excluded)
     row.note += ";VEHICLE_CONTRAST_EXCLUDED=" + std::to_string(result.contrast_excluded);

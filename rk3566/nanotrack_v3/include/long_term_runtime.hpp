@@ -110,6 +110,8 @@ struct RuntimeFrameResult {
   std::optional<BBox> contrast_crop;
   bool contrast_focus = false;
   bool transverse_crop = false;
+  bool vehicle_entry_eased = false;
+  std::optional<BBox> neutral_crop;
   bool end_tracking = false;
   std::optional<BBox> end_crop;
   std::size_t identity_tracks = 0;
@@ -416,6 +418,9 @@ class LongTermRuntime {
   std::size_t unknown_history_next_ = 0;
   std::int64_t unknown_history_ms_ = 0;
   VehiclePatch vehicle_patch_;
+  VehicleEntry vehicle_entry_;
+  std::optional<NeutralMotionGuide> neutral_guide_;
+  VehicleEntryBlend vehicle_entry_blend_;
   VehicleWidthSupport vehicle_width_;
   VehicleColorHistory vehicle_colors_;
   VehicleContrast vehicle_contrast_;

@@ -43,6 +43,8 @@ PAIRS = {
                 "v91": SEED_CONFIG},
     "v91-v92": {"v91": SEED_CONFIG,
                 "v92": RETURN_CONFIG},
+    "v94-v95": {"v94": "b2ae5cfc4a9e7572dd75e4d5278e19cb1d641468b233481115bbac98d79038b8",
+                "v95": "7c8214569611f12dc42776b51de0cff25428a2854e5a20de4ce666e1b09b8efb"},
     "v93-v94": {"v93": "6443ffd41fc4dc266004f03b8e6a2fc929de5891b34393b8167879790f3d4daf",
                 "v94": "b2ae5cfc4a9e7572dd75e4d5278e19cb1d641468b233481115bbac98d79038b8"},
     "v92-v93": {"v92": RETURN_CONFIG,

@@ -168,6 +168,9 @@ struct ControllerConfig {
   bool road3_vehicle_occlusion_trend = false;
   bool road3_vehicle_contrast_probe = false;
   bool road3_vehicle_end_calibration = false;
+  bool road3_vehicle_entry_guard = false;
+  bool road3_vehicle_long_return = false;
+  bool road3_vehicle_neutral_guide = false;
   bool road3_distinct_end_tracking = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
