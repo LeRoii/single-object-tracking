@@ -18,6 +18,111 @@ void check(bool value, const char* description) {
   }
 }
 
+void contraction_tests() {
+  for (int dir : {-1, 1}) {
+    VehicleMotionHistory short_body, load;
+    for (int i = 0; i < 36; ++i) {
+      const float dx = std::max(0, i - 31) * 4.F;
+      short_body.observe(i * 40, {800.F + dir * i * 12 + .5F * dx,
+                                   240.F + 3 * i, 160 - dx, 90});
+      load.observe(i * 40, {900.F + dir * i * 16 + dx, 190, 300 - 2 * dx, 100});
+    }
+    const BBox raw{800.F + dir * (36 * 12 - 42) + 14, 328, 132, 90};
+    auto fit = short_body.occluded_trend(1440, raw, -.14F, -.15F, false, false, true, true);
+    check(fit && fit->velocity_evidence_timestamp_ms == 640 &&
+              std::abs(fit->velocity_x - dir * 300) < .1F &&
+              std::abs(fit->velocity_y - 75) < .1F &&
+              !short_body.occluded_trend(1440, raw, -.14F, -.15F, false, false, true) &&
+              !short_body.occluded_trend(1440, raw, -.04F, -.05F, false, false, true, true) &&
+              !short_body.occluded_trend(1440, raw, -.14F, -.15F, false, true, true, true),
+          "falling response, class, two-axis lag and contraction are all necessary");
+    const BBox flat{900.F + dir * (36 * 16 - 60) + 20, 209, 260, 100};
+    fit = load.occluded_trend(1440, flat, -.14F, -.15F, false, true, true, true);
+    check(fit && fit->velocity_evidence_timestamp_ms == 1080 &&
+              std::abs(fit->velocity_x - dir * 400) < .1F &&
+              !load.occluded_trend(1440, flat, -.14F, -.15F, false, true, true) &&
+              !load.occluded_trend(1440, flat, -.14F, -.15F, false, true, false, true),
+          "unclassified long loads use their stable span only with both options");
+  }
+}
+
+void painted_extent_tests() {
+  constexpr int width = 640, height = 320, pitch = width * 3 + 16;
+  std::vector<std::uint8_t> data(pitch * height, 94);
+  const ImageView frame{data.data(), width, height, pitch, 3};
+  const BBox load{120, 90, 320, 100}, swollen{80, 48, 393, 185};
+  PaintedExtent fit;
+  fit.initialize(frame, load);
+  check(!fit.active(), "neutral references cannot trim");
+  auto fill = [&](int channel) {
+    std::fill(data.begin(), data.end(), 94);
+    for (int y = 96; y < 164; ++y)
+      for (int x = 134; x < 425; ++x) data[y * pitch + x * 3 + channel] = 203;
+  };
+  fill(0);
+  fit.initialize(frame, load);
+  auto b = fit.fit(frame, swollen);
+  check(fit.active() && !fit.fit(frame, load) && b && b->x >= swollen.x &&
+            b->y >= swollen.y && b->x + b->width <= swollen.x + swollen.width &&
+            b->y + b->height <= swollen.y + swollen.height &&
+            std::abs(b->width - load.width) < 24 && std::abs(b->height - load.height) < 12 &&
+            std::abs(b->y - load.y) < 10, "same paint can shrink an inflated observation");
+  fill(1);
+  check(!fit.fit(frame, swollen) && !fit.fit({}, swollen), "wrong hue or absent frame abstains");
+  fit.initialize(frame, {120, 90, 200, 100});
+  check(!fit.active(), "reset between targets and exclude short seeds");
+  fit.initialize({data.data(), width, height, pitch, 1}, load);
+  check(!fit.active(), "channel mismatch cannot read a colour signature");
+
+  const BBox partial{120, 90, 248, 100};
+  check(measured_vehicle_end(frame, load, partial) &&
+            !measured_vehicle_end(frame, load, {120, 90, 302, 100}) &&
+            !measured_vehicle_end(frame, load, {148, 90, 248, 100}) &&
+            !measured_vehicle_end(frame, load, {120, 119, 248, 100}) &&
+            !measured_vehicle_end({}, load, partial),
+        "a short aligned detection must omit a coloured end");
+  std::fill(data.begin(), data.end(), 94);
+  check(!measured_vehicle_end(frame, load, partial), "plain road cannot establish a longer body");
+}
+
+void direct_exit_tests() {
+  for (bool right : {false, true}) {
+    const auto box = [=](float distance, float width = 100) {
+      return BBox{right ? 800 - distance - width : distance, 110, width, 50};
+    };
+    VehicleBoundaryWindow window;
+    VehicleLateralExit exit;
+    const float vx = right ? 150.F : -150.F;
+    window.approach(box(10), 60, vx, 0, {800, 360});
+    window.approach(box(50), 100, vx * .5F, 0, {800, 360});
+    check(!window.active(), "too late or too slow for an independent exit snapshot");
+    window.approach(box(50), 140, vx, 0, {800, 360});
+    check(window.active() && window.direct() && !window.update(790, exit),
+          "take an early approach snapshot without new control authority");
+    auto stop = window;
+    stop.observe(box(0), 710);
+    stop.observe(box(0), 790);
+    check(!stop.update(810, exit) && !stop.direct(), "a stable edge width cancels the forecast");
+    window.observe(box(0), 710);
+    window.observe(box(0, 78), 790);
+    check(window.update(810, exit) && exit.at_edge(), "two clipped positions and shrinking width");
+    auto duplicate = exit;
+    exit.tracker_sample(850, box(0, 45), 120);
+    exit.tracker_sample(890, box(0, 65), 120);
+    check(!exit.permits_return(box(0, 65), 890, 0), "a pair cannot release an unclassified exit");
+    exit.tracker_sample(930, box(0, 80), 120);
+    check(exit.permits_return(box(0, 80), 930, 0) && !exit.permits_return(box(0, 80), 931, 0) &&
+              !exit.permits_return(box(120, 80), 930, 0),
+          "three inward positions permit only synchronous ordinary confirmation");
+    duplicate.tracker_sample(850, box(0, 45), 120);
+    duplicate.tracker_sample(850, box(0, 65), 120);
+    duplicate.tracker_sample(890, box(0, 80), 120);
+    check(!duplicate.permits_return(box(0, 80), 890, 0), "a repeated frame cannot establish return");
+    exit.tracker_sample(970, std::nullopt, 120);
+    check(!exit.permits_return(box(0, 80), 970, 0), "missing evidence clears an inward chain");
+  }
+}
+
 void fast_entry_tests() {
   constexpr int width = 800, height = 360;
   std::vector<std::uint8_t> image(width * height * 3);
@@ -134,6 +239,17 @@ void neutral_guide_tests() {
     return ImageView{image.data(), width, height, stride, 3};
   };
   NeutralMotionGuide guide;
+  guide.initialize(render(0), box(0), 0, true);
+  check(guide.active(), "a neutral panel can still guide the crop");
+  render(0);
+  for (int j = 83; j < 149; ++j)
+    for (int i = 240; i < 296; ++i) image[j * stride + i * 3] = 130;
+  const ImageView colored{image.data(), width, height, stride, 3};
+  guide.initialize(colored, box(0), 0);
+  check(guide.active(), "without filtering a white cab can look like a neutral panel");
+  guide.initialize(colored, box(0), 0, true);
+  check(!guide.active(), "exclude white cabs on coloured bodies");
+
   guide.initialize(render(0, 1), box(0), 0);
   check(!guide.active(), "reject bright panels on both ends");
   guide.initialize(render(0, 2), box(0), 0);
@@ -661,6 +777,41 @@ void patch_tests() {
   MotionSnapshot m;
   m.bbox = seed;
   m.velocity_x = 50;
+  DetectorBatch display;
+  display.purpose = DetectorRequestPurpose::kDisplayRefresh;
+  display.source_timestamp_ms = 60;
+  display.candidates = {{seed, .91F, 2}, {{100, 50, 96, 45}, .8F, 2}};
+  p.initialize(render(0), seed, 0);
+  p.observe_lane(display, seed, 220, 150);
+  check(!p.lane_risk(220), "stale neighbours cannot affect a crop");
+  p.observe_lane(display, seed, 100, 150);
+  check(p.lane_risk(110) && !p.lane_risk(55) && !p.lane_risk(470),
+        "require a fresh, source-aligned competing vehicle");
+  auto fast = m;
+  fast.bbox = {63, 20, 116, 54};
+  fast.velocity_x = 380;
+  fast.velocity_y = 52;
+  auto disabled = p;
+  disabled.start(fast, 100);
+  check(!disabled.rapid(), "ordinary tracking retains the original speed limit");
+  p.start(fast, 100, true);
+  check(p.rapid() && !p.fresh() && p.advance(image(empty), 140, false) && !p.fresh(),
+        "a lane crop can coast but does not produce a fresh observation");
+  check(!p.advance(render(0), 180, true) && !p.rapid() && !p.lane_risk(180),
+        "camera input discards both crop and lane history");
+  for (int scenario = 0; scenario < 6; ++scenario) {
+    auto input = display;
+    if (scenario == 0) input.candidates.back().class_id = 1;
+    if (scenario == 1) input.candidates.back().bbox.y = 22;
+    if (scenario == 2) input.candidates.back().confidence = .15F;
+    if (scenario == 3) input.candidates.push_back(input.candidates.front());
+    if (scenario == 4) input.purpose = DetectorRequestPurpose::kSearchRecovery;
+    if (scenario == 5) input.source_timestamp_ms = 120;
+    p.initialize(render(0), seed, 0);
+    p.observe_lane(input, seed, 110, 150);
+    p.start(fast, 120, true);
+    check(!p.lane_risk(120) && !p.rapid(), "do not enable the rapid crop on unrelated evidence");
+  }
   p.initialize(render(0), seed, 0);
   p.start(m, 100);
   for (int i = 1; i <= 18; ++i) {
@@ -792,6 +943,9 @@ void patch_tests() {
 }  // namespace
 
 int main() {
+  contraction_tests();
+  painted_extent_tests();
+  direct_exit_tests();
   fast_entry_tests();
   boundary_window_tests();
   neutral_guide_tests();

@@ -7067,6 +7067,33 @@ void test_road3_vehicle_passage() {
   expect_true(!config.vehicle_passage_enabled(2), "passage cannot bypass the detector");
   config.recovery_requires_detector_support = true;
   config.stable_frames_for_update = 100;
+  {
+    auto cfg = config;
+    cfg.road3_vehicle_exit_guard = true;
+    cfg.road3_vehicle_occlusion_trend = true;
+    ResolvedControllerFixture c(cfg);
+    const BBox edge{0, 90, 260, 80};
+    SearchPlan plan;
+    c.initialize(edge, 0, 0, {960, 480}, make_fixed_target_class(2, true));
+    expect_true(!c.can_publish_prediction(plan, true), "do not coast a clipped vehicle");
+    plan.camera_motion_applied = true;
+    expect_true(c.can_publish_prediction(plan, true) && !c.can_publish_prediction(plan, false),
+                "a camera projection requires fresh velocity");
+    plan.camera_motion_applied = false;
+    c.initialize(edge, 0, 0, {960, 480}, make_unknown_target_class(TargetClassReason::kNoMatch));
+    expect_true(c.can_publish_prediction(plan, true), "do not classify a click by its geometry");
+    plan.unclassified_long_roi = true;
+    expect_true(!c.can_publish_prediction(plan, true), "measured long boxes can veto a prediction");
+    plan.unclassified_long_roi = false;
+    c.initialize(edge, 0, 0, {960, 480}, make_fixed_target_class(1, true));
+    expect_true(c.can_publish_prediction(plan, true), "leave the rider path alone");
+    c.initialize({350, 90, 260, 80}, 0, 0, {960, 480}, make_fixed_target_class(2, true));
+    expect_true(c.can_publish_prediction(plan, true) && !c.can_publish_prediction(plan, false),
+                "an interior prediction must be confident");
+    ResolvedControllerFixture base(config);
+    base.initialize(edge, 0, 0, {960, 480}, make_fixed_target_class(2, true));
+    expect_true(base.can_publish_prediction(plan, false), "historical configuration is unchanged");
+  }
   for (const BBox edge : {BBox{0, 70, 80, 40}, BBox{720, 70, 80, 40},
                           BBox{120, 0, 80, 40}, BBox{120, 440, 80, 40}}) {
     ResolvedControllerFixture c(config);

@@ -29,9 +29,10 @@ BBox calibrated_vehicle_box(const BBox& box, FrameSize size, float scale) {
 }
 
 void select_initial_tracker_seed(TargetClassInitializationResult& result,
-                                 FrameSize size,
+                                 const ImageView& image,
                                  const TargetClassRuntimeConfig& class_config,
                                  const ControllerConfig& config) {
+  const FrameSize size{image.width, image.height};
   result.tracker_seed_bbox = result.original_roi;
   if (!config.detector_aligned_initialization_enabled) return;
   result.tracker_seed_reason = "NO_ESTABLISHED_MATCH";
@@ -85,6 +86,14 @@ void select_initial_tracker_seed(TargetClassInitializationResult& result,
       std::abs(cx - box.x - .5F * box.width) > .35F * box.width) {
     result.target_class.class_only_match = true;
     result.tracker_seed_reason = "VEHICLE_OFF_CENTER_EXPANSION";
+    return;
+  }
+  if (result.measured_roi && config.road3_vehicle_body_seed && config.road3_vehicle_rect_seed &&
+      config.road3_vehicle_long_body && config.vehicle_passage_enabled(match.candidate.class_id) &&
+      measured_vehicle_end(image, roi, box)) {
+    result.target_class.class_only_match = true;
+    result.preserved_vehicle_end = true;
+    result.tracker_seed_reason = "VEHICLE_SHORT_BODY";
     return;
   }
   result.tracker_seed_bbox = box;
@@ -385,8 +394,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
     }
   }
 
-  select_initial_tracker_seed(result, FrameSize{image.width, image.height},
-                              target_class_config_, controller_.config());
+  select_initial_tracker_seed(result, image, target_class_config_, controller_.config());
   const BBox seed = result.tracker_seed_bbox;
   initialized_ = false;
   abandon_staged_recent(TemplateSlotRevocationReason::kReinitialized);
@@ -413,6 +421,13 @@ TargetClassInitializationResult LongTermRuntime::initialize(
       vehicle_end_.initialize(image, seed, timestamp_ms, VehicleEnd::Mode::kClassified);
     }
   }
+  painted_extent_ = {};
+  if (config.road3_vehicle_body_seed && config.passage_profile_enabled() &&
+      config.guarded_visual_tracking_enabled && config.road3_vehicle_occlusion_trend &&
+      result.measured_roi && result.batch && !result.detector_aligned_seed &&
+      result.target_class.reason == TargetClassReason::kNoMatch && !initial_camera &&
+      !vehicle_end_.enabled())
+    painted_extent_.initialize(image, seed);
   if (vehicle_end_.enabled()) result.local_template_bbox = vehicle_end_.local_box(seed);
   tracker_.initialize(image, result.local_template_bbox.value_or(seed));
   detector_identity_.reset(FrameSize{image.width, image.height},
@@ -425,8 +440,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
     auto identity_seed = result;
     auto identity_config = controller_.config();
     identity_config.detector_aligned_initialization_enabled = true;
-    select_initial_tracker_seed(identity_seed, FrameSize{image.width,image.height},
-                                target_class_config_, identity_config);
+    select_initial_tracker_seed(identity_seed, image, target_class_config_, identity_config);
     if (identity_seed.detector_aligned_seed)
       instance_guide_.initialize({image.width,image.height},
           result.target_class.target_class_id.value_or(-1), identity_seed.tracker_seed_bbox,
@@ -497,7 +511,7 @@ TargetClassInitializationResult LongTermRuntime::initialize(
       result.measured_roi && result.batch && !initial_camera && !vehicle_end_.enabled() &&
       ((!result.detector_aligned_seed && result.target_class.reason == TargetClassReason::kNoMatch) ||
        (result.detector_aligned_seed && config.vehicle_passage_enabled(result.target_class.target_class_id)))) {
-    neutral_guide_.emplace().initialize(image, seed, timestamp_ms);
+    neutral_guide_.emplace().initialize(image, seed, timestamp_ms, config.road3_vehicle_neutral_filter);
     if (!neutral_guide_->active()) neutral_guide_.reset();
   }
   vehicle_entry_blend_ = {};
@@ -1155,6 +1169,7 @@ void LongTermRuntime::publish_vehicle_prediction(RuntimeFrameResult& result, Fra
   }
   // A coast can sit one pixel inside an already clipped image boundary.
   if (controller_.vehicle_exit_.at_edge() || !vehicle_motion_verified_ ||
+      !controller_.can_publish_prediction(plan, true) ||
       out.tracking_phase != TrackingPhase::kSuspected ||
       out.control_valid || out.template_transition || out.motion_update_valid ||
       !controller_.shadow_motion_ || out.mode == TrackingMode::kLost ||
@@ -1354,10 +1369,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         image.width > kDetectorCropSide;
     if (!discontinuity) result.plan.vehicle_entry = vehicle_entry_.estimate(timestamp_ms);
     patch = vehicle_patch_;
+    result.plan.vehicle_lane_risk = guard_config.road3_vehicle_lane_guard &&
+        !discontinuity && patch->lane_risk(timestamp_ms);
     result.patch_crop = patch->advance(image, timestamp_ms, discontinuity);
     result.patch_score = patch->score();
+    result.rapid_patch_applied = patch->rapid();
     if (patch->fresh()) result.plan.vehicle_patch = result.patch_crop;
     if (result.plan.detector_request && controller_.vehicle_boundary_.active() &&
+        !controller_.vehicle_boundary_.direct() &&
         controller_.following_passage(result.plan, 800) && !result.patch_crop && !discontinuity &&
         result.plan.detector_request->purpose == DetectorRequestPurpose::kSearchRecovery)
       result.plan.detector_request->roi = detector_crop_roi(
@@ -1650,7 +1669,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     if (controller_.vehicle_transverse_ && !discontinuity &&
         controller_.following_passage(result.plan, 1250) &&
         (result.plan.hypothesis_source == HypothesisSource::kMotion ||
-         (controller_.vehicle_boundary_.active() && result.plan.search_hint &&
+         (controller_.vehicle_boundary_.active() && !controller_.vehicle_boundary_.direct() &&
+          result.plan.search_hint &&
           result.plan.search_hint->used && result.plan.recovery_probe &&
           result.plan.recovery_probe->source == RecoveryCandidateSource::kDetector &&
           bbox_iou(result.plan.predicted_bbox, result.plan.motion_predicted_bbox) >= .35F)) &&
@@ -3011,7 +3031,10 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.plan.unknown_appearance_mismatch = sample && contradicts_history(*sample, prolonged);
   }
   if (monitor_unknown_color && !discontinuity && controller_.loss_start_ms_ &&
-      timestamp_ms - *controller_.loss_start_ms_ >= guard_config.unknown_response_grace_ms &&
+      (timestamp_ms - *controller_.loss_start_ms_ >= guard_config.unknown_response_grace_ms ||
+       (guard_config.road3_vehicle_body_seed && result.plan.unclassified_long_roi &&
+        init.original_roi.width > 2.5F * init.original_roi.height &&
+        controller_.following_passage(result.plan, 1000))) &&
       recent != result.observations.end() &&
       vehicle_colors_.contradicts(image, recent->bbox, timestamp_ms, true) &&
       (result.template_heads.safe_reused_recent ||
@@ -3077,7 +3100,12 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
       result.recovery_state_restored = true;
       // Evaluate an observation-free frame from the last trusted motion state.
       // This advances the timestamp once and rechecks search authorization.
-      const auto search = controller_.begin_frame(frame_id, timestamp_ms, false, restored_hint);
+      auto search = controller_.begin_frame(frame_id, timestamp_ms, false, restored_hint);
+      if (guard_config.road3_vehicle_exit_guard) {
+        search.unclassified_long_roi = result.plan.unclassified_long_roi;
+        search.vehicle_camera_input = result.plan.vehicle_camera_input;
+        search.vehicle_history_interrupted = result.plan.vehicle_history_interrupted;
+      }
       result.recovery_rollback_camera_applied = search.camera_motion_applied;
       result.camera_unclipped_bbox = search.camera_motion_applied && restored_hint
           ? restored_hint->unclipped_bbox : std::nullopt;
@@ -4008,10 +4036,12 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   }
   // A fixed-scale template spanning a long articulated vehicle can coast
   // past the cab as perspective changes. Keep the wider recovery region.
-  if (patch && !result.plan.vehicle_wide_context &&
+  // The separate cab evidence preserved a measured full-body seed. Keep
+  // its patch as a crop proposal even inside the wider detector search.
+  if (patch && (!result.plan.vehicle_wide_context || init.preserved_vehicle_end) &&
       controller_.vehicle_passage_start_ == timestamp_ms &&
       controller_.search_motion_reference_)
-    patch->start(*controller_.search_motion_reference_, timestamp_ms);
+    patch->start(*controller_.search_motion_reference_, timestamp_ms, guard_config.road3_vehicle_lane_guard);
   if (monitor_vehicle || monitor_unknown_color) {
     if (discontinuity) vehicle_colors_ = {};
     if (!discontinuity && result.output.accepted && !result.output.reacquired &&
@@ -4023,6 +4053,16 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         !controller_.recent_probation_ && !controller_.recovery_probation_ &&
         !result.output.template_transition && !result.plan.vehicle_appearance_mismatch) {
       if (patch) patch->observe_stationary(result.output.tracking_bbox, timestamp_ms, image);
+      if (patch && guard_config.road3_vehicle_lane_guard && display_batch &&
+          display_batch->source_frame_id <= frame_id) {
+        for (const auto& s : guard_observations_) {
+          if (s.frame_id == display_batch->source_frame_id &&
+              s.timestamp_ms == display_batch->source_timestamp_ms) {
+            patch->observe_lane(*display_batch, s.recent_bbox, timestamp_ms, guard_config.detector_stale_ms);
+            break;
+          }
+        }
+      }
       vehicle_colors_.observe(image, result.output.tracking_bbox, timestamp_ms);
       if (learn_contrast)
         contrast.observe(image, result.output.tracking_bbox, timestamp_ms,
@@ -4157,6 +4197,19 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   else
     vehicle_resume_fit_ = {};
   auto& out = result.output;
+  if (size_config.road3_vehicle_body_seed && result.plan.unclassified_long_roi &&
+      !discontinuity && out.accepted && !out.reacquired && out.observation_valid &&
+      !result.recovery_state_restored && out.tracking_phase == TrackingPhase::kTracking &&
+      out.quality == QualityLevel::kReliable && out.selected_template == TemplateKind::kRecent &&
+      out.accepted_observation_path == AcceptedObservationPath::kDirect &&
+      !controller_.recent_probation_ && !controller_.recovery_probation_) {
+    if (const auto fit = painted_extent_.fit(image, out.tracking_bbox)) {
+      out.tracking_bbox = out.control_bbox = *fit;
+      if (result.adaptive_display.source == DisplayBoxSource::kTrackerPropagated)
+        out.display_bbox = out.bbox = *fit;
+      result.painted_extent_fitted = true;
+    }
+  }
   if (size_config.road3_vehicle_entry_guard && size_config.road3_vehicle_occlusion_trend &&
       monitor_vehicle && !discontinuity && out.control_valid && !out.reacquired &&
       !result.recovery_state_restored &&

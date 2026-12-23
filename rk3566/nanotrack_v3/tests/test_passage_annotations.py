@@ -15,12 +15,15 @@ BOX = [1., 3., 18., 10.]
 
 
 def test_validation_package_only_selected_by_exact_manifest(tmp_path, monkeypatch):
-    assert len({p["dataset-manifest.json"] for p in
-                (pa.DATA, pa.QUEUE, pa.CHECK, pa.TEMPORAL, pa.RESERVE, pa.VALIDATION, pa.HOLDBACK)}) == 7
-    monkeypatch.setattr(pa, "digest", lambda path: pa.VALIDATION["dataset-manifest.json"])
-    assert pa.package_for(tmp_path) == pa.VALIDATION
-    monkeypatch.setattr(pa, "digest", lambda path: pa.HOLDBACK["dataset-manifest.json"])
-    assert pa.package_for(tmp_path) == pa.HOLDBACK
+    packages = (pa.DATA, pa.QUEUE, pa.CHECK, pa.TEMPORAL, pa.RESERVE, pa.VALIDATION,
+                pa.HOLDBACK, pa.AUDIT, pa.CHALLENGE)
+    assert len({p["dataset-manifest.json"] for p in packages}) == len(packages)
+    for package in packages:
+        monkeypatch.setattr(pa, "digest", lambda path, p=package: p["dataset-manifest.json"])
+        assert pa.package_for(tmp_path) == package
+    monkeypatch.setattr(pa, "digest", lambda path: "0" * 64)
+    with pytest.raises(ValueError, match="unknown dataset"):
+        pa.package_for(tmp_path)
 
 
 def label(state, t=10):

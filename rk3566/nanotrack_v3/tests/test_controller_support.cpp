@@ -371,6 +371,11 @@ int main() {
                             "road3_vehicle_entry_guard=true",
                             "road3_vehicle_long_return=true",
                             "road3_vehicle_neutral_guide=true",
+                            "road3_vehicle_exit_guard=true",
+                            "road3_vehicle_body_seed=true",
+                            "road3_vehicle_neutral_filter=true",
+                            "road3_vehicle_lane_guard=true",
+                            "road3_vehicle_contraction_guard=true",
                             "road3_distinct_end_tracking=true"}) {
     write_file(config_path, std::string(entry) + "\n");
     const auto enabled = load_controller_config(config_path);

@@ -52,6 +52,7 @@ struct SearchPlan {
   bool vehicle_wide_context = false;
   bool vehicle_appearance_mismatch = false;
   bool vehicle_stationary_hidden = false;
+  bool vehicle_lane_risk = false;
   std::optional<BBox> vehicle_patch;
   std::optional<MotionSnapshot> vehicle_entry;
   std::optional<BBox> vehicle_return_crop;
@@ -463,6 +464,7 @@ class LongTermController {
   float trusted_elapsed_seconds(std::int64_t timestamp_ms) const;
   bool trusted_control_live(std::int64_t timestamp_ms) const;
   bool search_control_live(std::int64_t timestamp_ms) const;
+  bool can_publish_prediction(const SearchPlan&, bool confident) const;
   BBox bound_recent_scale(const BBox& bbox, std::int64_t timestamp_ms) const;
   bool add_confirmation(std::uint64_t frame_id, const BBox& bbox);
   bool uses_unified_recovery() const noexcept;

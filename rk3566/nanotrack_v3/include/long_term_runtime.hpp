@@ -55,6 +55,7 @@ struct TargetClassInitializationResult {
   std::optional<BBox> local_template_bbox;
   std::string tracker_seed_reason = "DISABLED";
   bool detector_aligned_seed = false;
+  bool preserved_vehicle_end = false;
   int requested_class_id = -1;
   std::optional<std::uint64_t> request_id;
   std::optional<DetectorBatch> batch;
@@ -111,6 +112,8 @@ struct RuntimeFrameResult {
   bool contrast_focus = false;
   bool transverse_crop = false;
   bool vehicle_entry_eased = false;
+  bool painted_extent_fitted = false;
+  bool rapid_patch_applied = false;
   std::optional<BBox> neutral_crop;
   bool end_tracking = false;
   std::optional<BBox> end_crop;
@@ -418,6 +421,7 @@ class LongTermRuntime {
   std::size_t unknown_history_next_ = 0;
   std::int64_t unknown_history_ms_ = 0;
   VehiclePatch vehicle_patch_;
+  PaintedExtent painted_extent_;
   VehicleEntry vehicle_entry_;
   std::optional<NeutralMotionGuide> neutral_guide_;
   VehicleEntryBlend vehicle_entry_blend_;

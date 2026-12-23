@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-23T19:52:35+08:00 · Road3 V9.6　长车、超车和出画
+
+分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，父提交 `70803622188cf3fd115b2fdad26026b1db113e58`，本条与源码同提交。[验证、复现与失败边界](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v96.md)和[307 项输入、输出、模型、二进制及脚本的路径和 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v96.sha256)。
+
+- `R=/home/u20/single-object-tracking`，`N=$R/artifacts/detector-road3-rk3588-20261218/road3-complex-lanes/bench`。`verified96/SOURCES` 为 `129a0da0564f356605fcc5b7217d10c591f5fc0d1ee9509d30f96600eb9bc823`，`verified96/v96.conf` 为 `28c90f9fda066fba057b350cde7f2a84b514a4cc8f3b5f06aba132a670717c2e`。`bash "$N/reproduce.sh" --core`、`bash "$N/seg_check.sh"` 分五批检查及 `bash "$N/reproduce.sh" --evidence` 通过，归档 12443 条。主机 CTest 35/35、A8 另重复 5 次、pytest 467/467。
+- `$R/data/seq8_12_occlusion_challenge_v1` 新增 7 个目标。`$R/artifacts/road3-complex-20261222` 内有 `results107.html`、`score107.tar.gz`、`review-107.html`。累计 107 个目标、19151 个目标帧，补读版 5519 个直接读点。`$R/data/seq8_12_occlusion_adjacent_v1.tar.gz` 单独复核 98 帧与 153 个邻车框。解包和复算通过。所有标注仍需人工核对。
+- V9.5 → V9.6 同输入标准回放 456 次、扰动 743 对、异步入口 48 次、时序诊断 14 次。两档可见达标 5216 → 5293、5242 → 5297，分母 5319。补读版共有部分观测中心均值 16.06 → 11.67、15.36 → 11.38 px。81 个完全遮挡帧确认与 A8 均 0，预测控制 8 帧。7 个事件均连续三帧达标。1103 个出画帧确认 15 → 0、29 → 0，控制许可 52 → 0、66 → 0。`seq1–7` 与 `occ_video_1` 共 29 组，确认数量未变，控制与接口有变化。
+
+### Handoff
+
+暂不申请公共契约、默认参数或生产交接变更。4 帧延迟加初框扰动暴露 `11line`、`11utility` 出画预测控制 33、12 帧。`seq3` 界面第 2257–2260 帧未确认但 A8 仍可用。继续核对这三处和 `8shuttle`、`9convoy` 等邻车误跟。五个新开关默认关闭。仅主机 ONNX，待协调后开展 RK3588 原生 Debug，生产交叉编译等正式交接，真实吊舱由人部署与验收。
+
 ## 2026-12-23T14:02:29+08:00 · Road3 V9.5　进入遮挡、出画和恢复验证
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，父提交 `7be60e07241ebbddfd75711d52b15e6e28eda598`，本条与代码同提交。[同输入对照、复核与复现](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v95.md)和[输入、模型、配置、二进制与输出的 251 个路径及 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v95.sha256)。

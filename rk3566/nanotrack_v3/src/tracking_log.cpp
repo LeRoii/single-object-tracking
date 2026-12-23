@@ -1430,6 +1430,13 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     row.note += "UNKNOWN_APPEARANCE_MISMATCH";
   }
   if (result.transverse_crop) row.note += ";VEHICLE_TRANSVERSE_CROP";
+  if (result.plan.vehicle_lane_risk) row.note += ";VEHICLE_LANE_RISK";
+  if (result.rapid_patch_applied && result.patch_crop) {
+    const auto& b = *result.patch_crop;
+    row.note += ";VEHICLE_LANE_CROP(" + number(b.x) + "," + number(b.y) + "," +
+                number(b.width) + "," + number(b.height) + "," + number(result.patch_score) + ")";
+  }
+  if (result.painted_extent_fitted) row.note += ";VEHICLE_PAINTED_EXTENT";
   if (result.vehicle_entry_eased) row.note += ";VEHICLE_FAST_ENTRY_BLEND";
   if (result.neutral_crop) {
     const auto& crop = *result.neutral_crop;

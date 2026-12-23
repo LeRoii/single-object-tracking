@@ -43,6 +43,8 @@ PAIRS = {
                 "v91": SEED_CONFIG},
     "v91-v92": {"v91": SEED_CONFIG,
                 "v92": RETURN_CONFIG},
+    "v95-v96": {"v95": "7c8214569611f12dc42776b51de0cff25428a2854e5a20de4ce666e1b09b8efb",
+                "v96": "28c90f9fda066fba057b350cde7f2a84b514a4cc8f3b5f06aba132a670717c2e"},
     "v94-v95": {"v94": "b2ae5cfc4a9e7572dd75e4d5278e19cb1d641468b233481115bbac98d79038b8",
                 "v95": "7c8214569611f12dc42776b51de0cff25428a2854e5a20de4ce666e1b09b8efb"},
     "v93-v94": {"v93": "6443ffd41fc4dc266004f03b8e6a2fc929de5891b34393b8167879790f3d4daf",
@@ -290,13 +292,30 @@ def metrics(results):
 
 def check_initialization(paired, pair, name, case, mode, init):
     # The CLI, video segment and original selection have already been checked.
-    # Only v91 can change the result of the automatic seed alignment. Repeated
-    # runs must agree within a profile, including both delayed schedules.
+    # Allow only the declared alignment changes for their respective pairs.
+    # Repeats within a profile must agree across delayed schedules.
     profiles = paired.setdefault(name, {})
     if profiles.setdefault(mode, init) != init:
         raise ValueError(f"different initial conditions {name} {mode}")
     if len(profiles) < 2 or all(v == init for v in profiles.values()):
         return
+    if pair == "v95-v96" and set(profiles) == {"v95", "v96"}:
+        before, after = profiles["v95"], profiles["v96"]
+        x, y, w, h = case["xywh"]
+        bx, by, bw, bh = before["box"]
+        # Only the measured long vehicle can retain its original extent.
+        # Use small tolerances for the rounded coordinates in the trace.
+        left, right = bx-x, x+w-bx-bw
+        if (w >= 3*h > 0 and before["seed"] == "UNIQUE_SAME_FRAME_CLICK" and
+                before["adopted"] == "1" and after["adopted"] == "0" and
+                before["class_id"] == after["class_id"] == "2" and
+                before["status"] == after["status"] == "ESTABLISHED" and
+                after["seed"] == "VEHICLE_SHORT_BODY" and
+                tuple(after["box"]) == tuple(case["xywh"]) and
+                .62*w-.01 <= bw <= .90*w+.01 and .80*h-.01 <= bh <= 1.34*h+.01 and
+                abs(by-y+.5*(bh-h)) <= .17*h+.01 and
+                min(abs(left), abs(right)) <= .07*w+.01 and max(left, right) >= .12*w-.01):
+            return
     if pair == "v90-v91" and set(profiles) == {"v90", "v91"}:
         _, _, w, h = case["xywh"]
         if w >= 320 and w >= 2*h:

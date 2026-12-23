@@ -1308,8 +1308,12 @@ void LongTermController::complete_frame(const SearchPlan& plan,
       output.motion_gate_reason = "FROZEN_NO_ACCEPTED_OBSERVATION";
     }
   }
-  if (plan.vehicle_stationary_hidden && !output.accepted &&
-      config_.vehicle_passage_enabled(target_class_.target_class_id)) {
+  const bool vehicle = config_.vehicle_passage_enabled(target_class_.target_class_id);
+  // Retain the runtime's measured-ROI evidence for a later stage failure.
+  active_plan_.unclassified_long_roi = plan.unclassified_long_roi;
+  const bool unsafe_coast = output.motion_control_authorized && !output.observation_present &&
+      !can_publish_prediction(plan, output.motion_prediction_confident);
+  if (!output.accepted && ((plan.vehicle_stationary_hidden && vehicle) || unsafe_coast)) {
     output.control_valid = false;
     output.motion_control_authorized = false;
   }
@@ -1418,9 +1422,22 @@ void LongTermController::complete_frame(const SearchPlan& plan,
     const bool clean = output.accepted && output.observation_valid &&
         output.accepted_observation_path == AcceptedObservationPath::kDirect &&
         output.quality == QualityLevel::kReliable && !output.motion_input_frozen;
-    if (!classified_vehicle || !continuous) vehicle_boundary_.clear();
-    else if (clean) vehicle_boundary_.observe(output.tracking_bbox, plan.timestamp_ms);
-    if (!classified_vehicle || !continuous || output.reacquired ||
+    const bool measured_long = config_.road3_vehicle_exit_guard && plan.unclassified_long_roi &&
+        config_.passage_profile_enabled() && target_class_.status == TargetClassStatus::kUnknown &&
+        initial_bbox_.width > 2.5F * initial_bbox_.height;
+    if ((!classified_vehicle && !measured_long) || !continuous) vehicle_boundary_.clear();
+    else if (clean) {
+      const auto observed = output.selected_observation_bbox.value_or(output.tracking_bbox);
+      if (config_.road3_vehicle_exit_guard && !vehicle_exit_.at_edge() &&
+          !output.reacquired && !recent_probation_ && !recovery_probation_) {
+        vehicle_boundary_.approach(observed, plan.timestamp_ms, plan.motion_velocity_x,
+                                   plan.motion_velocity_y, frame_size_);
+      }
+      // The smoothed width can lag a real edge contraction by several frames.
+      vehicle_boundary_.observe(vehicle_boundary_.direct() ? observed : output.tracking_bbox,
+                                plan.timestamp_ms);
+    }
+    if ((!classified_vehicle && !measured_long) || !continuous || output.reacquired ||
         (!vehicle_exit_.forecast_only() && output.template_action == TemplateAction::kRollbackRecent)) {
       vehicle_exit_ = {};
     } else if (clean) {
@@ -1564,7 +1581,8 @@ bool LongTermController::publish_template_transition(
       output.display_bbox = motion_bbox;
       output.control_bbox = motion_bbox;
       output.bbox = motion_bbox;
-      output.motion_control_authorized = search_control_live(output.timestamp_ms);
+      output.motion_control_authorized = search_control_live(output.timestamp_ms) &&
+          can_publish_prediction(active_plan_, output.motion_prediction_confident);
       output.control_valid = output.motion_control_authorized;
       output.control_source = output.control_valid ? ControlSource::kMotionSearch
                                                    : ControlSource::kNone;
@@ -1596,7 +1614,8 @@ bool LongTermController::publish_template_transition(
       output.tracking_bbox = output.display_bbox = output.control_bbox =
           output.bbox = predictor.current_bbox();
       output.selected_observation_bbox.reset();
-      output.motion_control_authorized = search_control_live(output.timestamp_ms);
+      output.motion_control_authorized = search_control_live(output.timestamp_ms) &&
+          can_publish_prediction(active_plan_, snapshot.prediction_confident);
       output.control_valid = output.motion_control_authorized;
       output.control_source = output.control_valid ? ControlSource::kMotionSearch
                                                    : ControlSource::kNone;
@@ -1628,6 +1647,15 @@ float LongTermController::trusted_elapsed_seconds(std::int64_t timestamp_ms) con
 
 bool LongTermController::trusted_control_live(std::int64_t timestamp_ms) const {
   return timestamp_ms - last_trusted_timestamp_ms_ <= config_.motion_search_confidence_ms;
+}
+
+bool LongTermController::can_publish_prediction(const SearchPlan& plan, bool confident) const {
+  if (!config_.road3_vehicle_exit_guard || !config_.passage_profile_enabled()) return true;
+  const bool measured = plan.unclassified_long_roi && config_.road3_vehicle_occlusion_trend &&
+      target_class_.status == TargetClassStatus::kUnknown;
+  if (!measured && !config_.vehicle_passage_enabled(target_class_.target_class_id)) return true;
+  return confident && !vehicle_exit_.at_edge() &&
+      (plan.camera_motion_applied || !trusted_box_at_boundary());
 }
 
 bool LongTermController::search_control_live(std::int64_t timestamp_ms) const {
@@ -2407,7 +2435,8 @@ std::optional<MotionSnapshot> LongTermController::vehicle_passage(
         (unclassified && !plan.unclassified_long_roi)) return std::nullopt;
     auto fit = vehicle_history_.occluded_trend(
         plan.timestamp_ms, *recent.decoded_bbox, psr, apce, plan.vehicle_appearance_mismatch,
-        unclassified, config_.road3_vehicle_long_return && config_.road3_vehicle_long_body);
+        unclassified, config_.road3_vehicle_long_return && config_.road3_vehicle_long_body,
+        config_.road3_vehicle_contraction_guard);
     if (!fit || touches_image_boundary(fit->bbox, frame_size_) || !fit->velocity_evidence_timestamp_ms ||
         plan.timestamp_ms - *fit->velocity_evidence_timestamp_ms > config_.motion_search_confidence_ms)
       return std::nullopt;
@@ -2484,6 +2513,19 @@ std::optional<MotionSnapshot> LongTermController::vehicle_passage(
                              trend->velocity_y, .70F)) {
       passage = trend;
       transverse = true;
+    }
+  }
+  if (!passage && config_.road3_vehicle_lane_guard && plan.vehicle_lane_risk &&
+      !plan.vehicle_camera_input && psr < -.13F && apce < -.11F) {
+    if (const auto fit = vehicle_history_.trend(plan.timestamp_ms)) {
+      const auto& b = fit->bbox;
+      const auto& raw = *recent.decoded_bbox;
+      const float u = std::abs(fit->velocity_x);
+      if (b.width > 1.10F * initial_bbox_.width && u > 2.7F * b.width &&
+          std::abs(fit->velocity_y) < .25F * u && raw.width < .90F * b.width &&
+          raw.height > b.height && raw.height < 1.4F * b.height &&
+          bbox_iou(b, raw) > .38F)
+        passage = fit;
     }
   }
   if (!passage && config_.road3_vehicle_extent_motion && !plan.vehicle_camera_input &&
@@ -3310,8 +3352,9 @@ LongTermController::verify_recovery_candidate(
         return std::nullopt;
       }
     }
+    const auto return_age = known_target_class ? config_.detector_stale_ms : 0;
     if (selected && !vehicle_exit_.permits_return(selected->observation.bbox, plan.timestamp_ms,
-                                                  config_.detector_stale_ms)) {
+                                                  return_age)) {
       output.recovery_reason = "VEHICLE_EXIT_UNCONFIRMED";
       return std::nullopt;
     }
@@ -4691,13 +4734,26 @@ ControllerOutput LongTermController::finish_frame(
   bool high_score_fragment = false;
   const bool adjacent = plan.frame_id == last_frame_id_ + 1 &&
       plan.timestamp_ms - last_timestamp_ms_ <= config_.motion_max_dt_ms;
-  const bool lateral_guard = config_.vehicle_passage_enabled(target_class_.target_class_id);
+  const bool measured_exit = config_.road3_vehicle_exit_guard && plan.unclassified_long_roi &&
+      config_.road3_vehicle_occlusion_trend && config_.passage_profile_enabled() &&
+      target_class_.status == TargetClassStatus::kUnknown && initial_bbox_.width > 2.5F * initial_bbox_.height;
+  const bool lateral_guard = config_.vehicle_passage_enabled(target_class_.target_class_id) || measured_exit;
   if (lateral_guard && (!adjacent || plan.camera_motion_applied || plan.vehicle_camera_input)) {
     vehicle_exit_ = {};
     vehicle_boundary_.clear();
   }
   const bool overdue = lateral_guard && vehicle_boundary_.update(plan.timestamp_ms, vehicle_exit_);
-  if (lateral_guard && loss_start_ms_ && vehicle_exit_.at_edge() && detector_batch &&
+  if (measured_exit && loss_start_ms_ && vehicle_exit_.at_edge()) {
+    // An unclassified ROI has no class-matched detector. Only a sequence
+    // of fresh, agreeing tracker observations moving back from this edge
+    // may lift the extra veto. Ordinary confirmation is still required.
+    std::optional<BBox> inward;
+    if (recent && safe && !plan.unknown_appearance_mismatch &&
+        recent->quality == QualityLevel::kReliable && safe->quality == QualityLevel::kReliable &&
+        bbox_iou(recent->observation.bbox, safe->observation.bbox) >= .65F)
+      inward = recent->observation.bbox;
+    vehicle_exit_.tracker_sample(plan.timestamp_ms, inward, config_.motion_max_dt_ms);
+  } else if (lateral_guard && loss_start_ms_ && vehicle_exit_.at_edge() && detector_batch &&
       detector_batch->purpose == DetectorRequestPurpose::kSearchRecovery) {
     // Retain only fresh, unambiguous, class-matched strong evidence.
     // This never contributes a tracker hit, authorizes control or moves a crop.
@@ -5282,7 +5338,8 @@ ControllerOutput LongTermController::finish_frame(
       disposition = RecentDisposition::kSearch;
     }
     const bool long_roi = plan.unclassified_long_roi && config_.road3_vehicle_occlusion_trend &&
-        current_bbox_.width > 1.45F * initial_bbox_.width;
+        (current_bbox_.width > 1.45F * initial_bbox_.width ||
+         (config_.road3_vehicle_body_seed && initial_bbox_.width > 2.5F * initial_bbox_.height));
     if ((lateral_guard || long_roi) && !lateral_jump && !stationary_occlusion &&
         !plan.vehicle_history_interrupted && adjacent && recent) {
       passage = vehicle_passage(plan, recent->observation, output, rear_motion, transverse, entry);

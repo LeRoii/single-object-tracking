@@ -173,6 +173,130 @@ std::optional<BBox> fit_long_vehicle_return(const BBox& tracker, const BBox& pri
               width, support.height};
 }
 
+namespace {
+// Inspect only a small interior grid. Channel order does not matter.
+// Colour can disqualify a motion guide or support a measured extent.
+// It cannot classify an object or grant an observation.
+int chromatic_samples(const ImageView& im, const BBox& box, int difference) {
+  if (!positive_box(box) || !sampleable(im, box, 16, 16)) return -1;
+  int count = 0;
+  for (int y = 0; y < 16; ++y) {
+    const auto iy = static_cast<std::size_t>(box.y + (y + .5F) * box.height / 16);
+    const auto* row = im.data + iy * im.stride_bytes;
+    for (int x = 0; x < 16; ++x) {
+      const auto* p = row + 3 * static_cast<std::size_t>(box.x + (x + .5F) * box.width / 16);
+      count += std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}) > difference;
+    }
+  }
+  return count;
+}
+}  // namespace
+
+std::optional<BBox> PaintedExtent::read(const ImageView& image, const BBox& box,
+                                        Tone& tone, bool initialize) {
+  constexpr int width = 64, height = 32;
+  if (!sampleable(image, box, width * 2, height * 2)) return {};
+  const auto square = [](float v) { return v * v; };
+  Tone sum{};
+  std::array<int, width> cols{};
+  std::array<int, height> rows{};
+  int colored = 0, hits = 0;
+  // Use differences of channels so a brightness shift has little effect.
+  // A seed has to contain one coherent dominant hue, not just mixed colour.
+  for (int step = initialize ? 0 : 1; step <= 1; ++step) {
+    for (int y = 0; y < height; ++y) {
+      const auto iy = static_cast<std::size_t>(box.y + (y + .5F) * box.height / height);
+      const auto* row = image.data + iy * image.stride_bytes;
+      for (int x = 0; x < width; ++x) {
+        const auto* p = row + 3 * static_cast<std::size_t>(box.x + (x + .5F) * box.width / width);
+        if (std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}) <= 45) continue;
+        const float a = p[2] - p[0], b = p[0] - p[1], c = p[1] - p[2];
+        if (!step) {
+          ++colored;
+          sum[0] += a;
+          sum[1] += b;
+          sum[2] += c;
+        } else {
+          const float dot = a * tone[0] + b * tone[1] + c * tone[2];
+          if (dot <= 0 || square(dot) < square(.965F) * (square(a) + square(b) + square(c))) continue;
+          ++cols[x];
+          ++rows[y];
+          ++hits;
+        }
+      }
+    }
+    if (!step) {
+      const float magnitude = std::sqrt(square(sum[0]) + square(sum[1]) + square(sum[2]));
+      if (colored < width * height / 5 || magnitude < 55.F * colored) return {};
+      for (int i = 0; i < 3; ++i) tone[i] = sum[i] / magnitude;
+    }
+  }
+  if (hits < width * height / 8 || (initialize && hits < .75F * colored)) return {};
+  const auto bound = [&](const auto& counts, int rank) {
+    int k = 0;
+    while (k + 1 < static_cast<int>(counts.size()) && rank >= counts[k])
+      rank -= counts[k++];
+    return k;
+  };
+  const int trim = hits / 50;
+  const int x = bound(cols, trim), y = bound(rows, trim);
+  return BBox{x / float(width), y / float(height),
+              (bound(cols, hits - 1 - trim) + 1 - x) / float(width),
+              (bound(rows, hits - 1 - trim) + 1 - y) / float(height)};
+}
+
+void PaintedExtent::initialize(const ImageView& image, const BBox& measured) {
+  *this = {};
+  if (!positive_box(measured) || measured.width < 230.F || measured.width < 2.5F * measured.height)
+    return;
+  const auto part = read(image, measured, tone_, true);
+  if (!part || part->width < .70F || part->height < .58F) return;
+  fraction_ = *part;
+  measured_ = measured;
+}
+
+std::optional<BBox> PaintedExtent::fit(const ImageView& image, const BBox& box) const {
+  if (!active() || !positive_box(box) ||
+      box.height < 1.06F * measured_.height || box.height > 2.1F * measured_.height ||
+      box.width < .86F * measured_.width || box.width > 1.50F * measured_.width)
+    return {};
+  Tone tone = tone_;
+  const auto part = read(image, box, tone, false);
+  if (!part || part->width < .64F || part->height < .31F) return {};
+  const float h = part->height * box.height / fraction_.height;
+  const float span = part->width * box.width;
+  if (h < .84F * measured_.height || h > 1.26F * measured_.height ||
+      h > .96F * box.height || span < .72F * measured_.width) return {};
+  // Depth and viewing angle can change the width of a long vehicle.
+  // Enclose its coloured span with a small allowance for unpainted ends.
+  const float w = std::min(box.width, span + .10F * measured_.width);
+  const float x = box.x + (part->x + .5F * part->width) * box.width - .5F * w;
+  const float y = box.y + part->y * box.height - fraction_.y * h;
+  const float blend = std::clamp((box.height / h - 1.04F) * 5.F, 0.F, 1.F);
+  return BBox{box.x + blend * std::clamp(x - box.x, 0.F, box.width - w),
+              box.y + blend * std::clamp(y - box.y, 0.F, box.height - h),
+              box.width + blend * (w - box.width), box.height + blend * (h - box.height)};
+}
+
+bool measured_vehicle_end(const ImageView& image, const BBox& roi, const BBox& detection) {
+  // A measured long body can include the cab beyond a load-only detection.
+  // Require one aligned end, vertical agreement and evidence in the omitted
+  // strip. A point click or an arbitrary large crop must never enter here.
+  if (!positive_box(roi) || !positive_box(detection) ||
+      roi.width < 3.F * roi.height || detection.width >= .90F * roi.width ||
+      detection.width < .62F * roi.width || detection.height < .80F * roi.height ||
+      detection.height > 1.34F * roi.height ||
+      std::abs(roi.y - detection.y + .5F * (roi.height - detection.height)) > .17F * roi.height)
+    return false;
+  const float left = detection.x - roi.x;
+  const float right = roi.x + roi.width - detection.x - detection.width;
+  if (std::min(std::abs(left), std::abs(right)) > .07F * roi.width ||
+      std::max(left, right) < .12F * roi.width) return false;
+  const BBox strip{left > right ? roi.x : detection.x + detection.width,
+                   roi.y + .1F * roi.height, std::max(left, right), .8F * roi.height};
+  return chromatic_samples(image, strip, 60) >= 32;
+}
+
 int NeutralMotionGuide::sample(const ImageView& image, const BBox& box, Mask& mask) const {
   constexpr int stride = kW + 2 * kX;
   const float step_x = box.width / kW, step_y = box.height / kH;
@@ -205,10 +329,16 @@ int NeutralMotionGuide::sample(const ImageView& image, const BBox& box, Mask& ma
   return total;
 }
 
-void NeutralMotionGuide::initialize(const ImageView& im, const BBox& seed, std::int64_t ms) {
+void NeutralMotionGuide::initialize(const ImageView& im, const BBox& seed, std::int64_t ms,
+                                    bool check_chroma) {
   *this = {};
   if (!positive_box(seed) || ms < 0 || seed.width < 96 || seed.width > 280 ||
       seed.height < 54 || seed.width < 1.3F * seed.height || seed.width > 2.6F * seed.height) return;
+  if (check_chroma) {
+    // A white cab on a strongly coloured body is not an achromatic seed.
+    const int colored = chromatic_samples(im, seed, 40);
+    if (colored < 0 || colored >= 16) return;
+  }
   count_ = sample(im, seed, previous_);
   if (count_ < .08F * kW * kH || count_ > .28F * kW * kH) return;
   int left = 0, right = 0;
@@ -745,7 +875,7 @@ std::optional<MotionSnapshot> VehicleMotionHistory::longer_trend(
 // may only extend the fit if the long-body checks below pass.
 std::optional<MotionSnapshot> VehicleMotionHistory::occluded_trend(
     std::int64_t now, const BBox& raw, float psr, float apce,
-    bool appearance_conflict, bool unclassified, bool long_load) const {
+    bool appearance_conflict, bool unclassified, bool long_load, bool contraction_guard) const {
   if (count_ != samples_.size() || now <= samples_.back().ms || !positive_box(raw) ||
       !std::isfinite(psr) || !std::isfinite(apce)) return std::nullopt;
   const auto a = mean(0), b = mean(10);
@@ -756,9 +886,11 @@ std::optional<MotionSnapshot> VehicleMotionHistory::occluded_trend(
         std::abs(vy) <= .48F * std::abs(vx))) return std::nullopt;
   const auto x = [&](std::int64_t ms) { return a.x + vx * ((ms - a.ms) * .001F); };
   const auto y = [&](std::int64_t ms) { return a.y + vy * ((ms - a.ms) * .001F); };
+  bool height_scatter = false;
   for (int i = 0; i <= 16; ++i) {
     const auto& s = samples_[i];
-    if (std::abs(x(s.ms) - s.x) > .075F * a.w || std::abs(y(s.ms) - s.y) > .075F * a.h ||
+    if (std::abs(y(s.ms) - s.y) > .075F * a.h) height_scatter = true;
+    if (std::abs(x(s.ms) - s.x) > .075F * a.w || std::abs(y(s.ms) - s.y) > .12F * a.h ||
         std::abs(s.w - a.w) > .12F * a.w || std::abs(s.h - a.h) > .13F * a.h)
       return std::nullopt;
   }
@@ -788,10 +920,27 @@ std::optional<MotionSnapshot> VehicleMotionHistory::occluded_trend(
       raw.height > 1.18F * a.h && raw.width < .85F * a.w &&
       samples_[35].w < .94F * a.w && samples_[35].h > 1.01F * a.h &&
       samples_[35].w < .96F * samples_[31].w && samples_[35].h > 1.04F * samples_[31].h;
-  if (!shortened && (unclassified || !(tall || crossed || fragment || upright)))
+  // A nearly horizontal long body may lose length with no class match.
+  const bool contracting = contraction_guard && unclassified && long_load && a.w > 2.5F * a.h &&
+      std::abs(vx) > .9F * a.w && std::abs(vy) < .18F * std::abs(vx) &&
+      dx > .09F && dx < .45F && std::abs(dy) > .08F && std::abs(dy) < .50F &&
+      raw.width < .91F * a.w && samples_[35].w < .95F * a.w &&
+      samples_[35].w < .96F * samples_[31].w && psr < -.05F && apce < -.10F;
+  // For a diagonal crossing require two-axis lag, horizontal contraction
+  // and a falling response. Vertical jitter alone cannot start a search.
+  const bool pinched = contraction_guard && !unclassified && diagonal &&
+      a.w > 1.55F * a.h && a.w < 2.6F * a.h &&
+      std::abs(vx) > 1.30F * a.w && std::abs(vx) < 2.4F * a.w &&
+      dx > .17F && dx < .40F && dy > .12F && dy < .45F &&
+      raw.width > .72F * a.w && raw.width < .88F * a.w &&
+      raw.height > .90F * a.h && raw.height < 1.16F * a.h &&
+      samples_[35].w < .94F * a.w && samples_[35].w < .96F * samples_[31].w &&
+      psr < -.10F && apce < -.10F;
+  if (!pinched && height_scatter) return std::nullopt;
+  if (!pinched && !contracting && !shortened && (unclassified || !(tall || crossed || fragment || upright)))
     return std::nullopt;
   MotionSnapshot fit;
-  if (upright) {
+  if (upright || contracting) {
     // Long and nearly horizontal, with stable early shape. Refit using
     // two separated windows ending before the vertical stretch. A tiny
     // slope error can put the first confirmation one cab length ahead.
@@ -819,7 +968,8 @@ std::optional<MotionSnapshot> VehicleMotionHistory::occluded_trend(
   }
   fit.velocity_x = vx;
   fit.velocity_y = vy;
-  fit.bbox = {x(now) - .45F * a.w, y(now) - .45F * a.h, .90F * a.w, .90F * a.h};
+  const float half = pinched ? .48F : .45F;
+  fit.bbox = {x(now) - half * a.w, y(now) - half * a.h, 2 * half * a.w, 2 * half * a.h};
   if (!positive_box(fit.bbox)) return std::nullopt;
   fit.velocity_evidence_timestamp_ms = samples_[16].ms;
   return fit;
@@ -860,14 +1010,15 @@ void VehicleLateralExit::forecast(const BBox& gate, int width, float vx, std::in
   previous_ms_ = ms;
 }
 
-void VehicleBoundaryWindow::predict(const MotionSnapshot& seed, std::int64_t ms, FrameSize frame) {
+void VehicleBoundaryWindow::predict(const MotionSnapshot& seed, std::int64_t ms, FrameSize frame,
+                                    bool direct) {
   clear();
   const auto& box = seed.bbox;
   const float vx = seed.velocity_x;
   if (ms < 0 || !positive_box(box) || !std::isfinite(vx) || !std::isfinite(seed.velocity_y) ||
       box.x < 0 || box.x + box.width > frame.width || box.width * 3.F > frame.width ||
       box.y < 0 || box.y + box.height > frame.height ||
-      std::abs(vx) < 2.F * box.width || std::abs(seed.velocity_y) > .5F * std::abs(vx))
+      std::abs(vx) < (direct ? 1.1F : 2.F) * box.width || std::abs(seed.velocity_y) > .5F * std::abs(vx))
     return;
   const float distance = vx > 0 ? frame.width - box.x - .5F * box.width
                                 : box.x + .5F * box.width;
@@ -877,6 +1028,21 @@ void VehicleBoundaryWindow::predict(const MotionSnapshot& seed, std::int64_t ms,
   seed_ = seed;
   start_ = last_ = ms;
   width_ = frame.width;
+}
+
+void VehicleBoundaryWindow::approach(const BBox& observed, std::int64_t ms,
+                                     float vx, float vy, FrameSize frame) {
+  if (active() || !positive_box(observed)) return;
+  // The motion estimator can zero horizontal velocity once the crop
+  // touches the frame edge. Take one snapshot well before that point.
+  const float margin = vx > 0 ? frame.width - observed.x - observed.width : observed.x;
+  if (margin < .35F * observed.width || margin >= .75F * observed.width) return;
+  MotionSnapshot seed;
+  seed.bbox = observed;
+  seed.velocity_x = vx;
+  seed.velocity_y = vy;
+  predict(seed, ms, frame, true);
+  direct_ = active();
 }
 
 void VehicleBoundaryWindow::observe(const BBox& box, std::int64_t ms) {
@@ -1008,10 +1174,21 @@ bool VehicleLateralExit::conflicts(const BBox& raw, float psr, float apce) const
       (drop && (retreat > .11F || margin(raw) > .06F * reference_.width));
 }
 
+void VehicleLateralExit::tracker_sample(std::int64_t ms, std::optional<BBox> observed,
+                                         std::int64_t max_gap_ms) {
+  if (!at_edge()) return;
+  const unsigned prior = inward_steps_;
+  detector_sample(ms, observed, max_gap_ms);
+  // Three distinct frames. Recent/Safe agreement is one sample per frame.
+  inward_steps_ = inward_ ? std::min(2U, prior + 1U) : 0U;
+  inward_ = inward_steps_ == 2 && entry_ && entry_->width >= .60F * reference_.width;
+}
+
 void VehicleLateralExit::detector_sample(std::int64_t ms, std::optional<BBox> unique,
                                          std::int64_t max_gap_ms) {
   if (!at_edge()) return;
   const auto prior = entry_;
+  inward_steps_ = 0;
   inward_ = false;
   entry_.reset();
   if (!unique || ms <= previous_ms_ || ms <= entry_ms_ || !positive_box(*unique)) return;
@@ -1208,20 +1385,55 @@ void VehiclePatch::check_departure(const ImageView& image, const BBox& raw, std:
   }
 }
 
-void VehiclePatch::start(const MotionSnapshot& motion, std::int64_t ms) {
+void VehiclePatch::observe_lane(const DetectorBatch& batch, const BBox& tracked,
+                                 std::int64_t now, std::int64_t stale_ms) {
+  if (!ready_ || !positive_box(tracked) || batch.purpose != DetectorRequestPurpose::kDisplayRefresh ||
+      batch.source_timestamp_ms < 0 || now < batch.source_timestamp_ms ||
+      now - batch.source_timestamp_ms > stale_ms ||
+      (lane_ms_ && batch.source_timestamp_ms <= *lane_ms_)) return;
+  int aligned = 0;
+  bool beside = false;
+  for (const auto& c : batch.candidates) {
+    if (c.class_id != 2 || !(c.confidence >= .55F && c.confidence <= 1.F) ||
+        !positive_box(c.bbox)) continue;
+    const auto& b = c.bbox;
+    if (bbox_iou(b, tracked) >= .55F) {
+      ++aligned;
+      continue;
+    }
+    const float dx = (b.x - tracked.x + .5F * (b.width - tracked.width)) / tracked.width;
+    const float dy = (b.y - tracked.y + .5F * (b.height - tracked.height)) / tracked.height;
+    if (std::abs(dx) <= 1.15F && std::abs(dy) > .40F && std::abs(dy) < 1.20F &&
+        b.width >= .60F * tracked.width && b.width <= 1.5F * tracked.width &&
+        b.height >= .55F * tracked.height && b.height <= 1.6F * tracked.height)
+      beside = true;
+  }
+  if (aligned == 1 && beside) lane_ms_ = batch.source_timestamp_ms;
+}
+
+bool VehiclePatch::lane_risk(std::int64_t ms) const {
+  return lane_ms_ && ms >= *lane_ms_ && ms - *lane_ms_ <= 400;
+}
+
+void VehiclePatch::start(const MotionSnapshot& motion, std::int64_t ms, bool rapid) {
   // One attempt per seed. A later turn, zoom or different vehicle must
   // not revive an old appearance simply because it has the same dimensions.
   const auto& box = motion.bbox;
   const float speed = std::abs(motion.velocity_x);
+  rapid = rapid && lane_risk(ms) && box.width > 1.10F * seed_.width &&
+      speed >= 2.7F * box.width && speed <= 5.F * box.width &&
+      std::abs(motion.velocity_y) >= .08F * speed && box.width >= 1.25F * box.height;
   if (!ready_ || stationary_hidden() || ms < time_ || ms - time_ > 5000 || !std::isfinite(speed) ||
       !std::isfinite(motion.velocity_y) || !std::isfinite(box.x) || !std::isfinite(box.y) ||
       !std::isfinite(box.width) || !std::isfinite(box.height) ||
-      speed >= box.width || std::abs(motion.velocity_y) > .25F * speed ||
+      (!rapid && speed >= box.width) || std::abs(motion.velocity_y) > .25F * speed ||
       speed < .3F * box.width || box.width < .7F * seed_.width ||
-      box.width > 1.3F * seed_.width || box.height < .65F * seed_.height ||
-      box.height > 1.35F * seed_.height) return;
+      box.width > (rapid ? 1.70F : 1.30F) * seed_.width || box.height < .65F * seed_.height ||
+      box.height > (rapid ? 1.65F : 1.35F) * seed_.height) return;
   crop_ = BBox{box.x + .5F * (box.width - seed_.width),
                box.y + .5F * (box.height - seed_.height), seed_.width, seed_.height};
+  rapid_ = rapid;
+  if (rapid_) crop_ = box;
   initial_vx_ = vx_ = motion.velocity_x;
   vy_ = motion.velocity_y;
   time_ = start_ = last_match_ = ms;
@@ -1254,6 +1466,7 @@ void VehiclePatch::correct(float dx, float dy) {
       if (sign * v > lo && sign * v < hi) vx_ = .7F * vx_ + .3F * v;
     }
   }
+  if (rapid_) return;
   vy_ = std::clamp(vy_ + .45F * dy, -.12F * box.height, .12F * box.height);
 }
 
@@ -1297,7 +1510,7 @@ std::optional<BBox> VehiclePatch::advance(
   }
   if (!crop_) return {};
   if (ms <= time_ || ms - time_ > 100 ||
-      ms - start_ > 11000 || ms - last_match_ > 2500) {
+      ms - start_ > (rapid_ ? 1750 : 11000) || ms - last_match_ > (rapid_ ? 800 : 2500)) {
     crop_.reset();
     return {};
   }
@@ -1325,7 +1538,9 @@ std::optional<BBox> VehiclePatch::advance(
       }
     }
   }
-  if (score_ >= .30F && (score_ >= .35F || std::abs(dx) < .1F * box.width ||
+  if (rapid_) {
+    if (score_ >= .44F) correct(dx, dy);
+  } else if (score_ >= .30F && (score_ >= .35F || std::abs(dx) < .1F * box.width ||
                          ms - last_match_ > 250)) correct(dx, dy);
   return crop_;
 }

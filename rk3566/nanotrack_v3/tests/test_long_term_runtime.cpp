@@ -1494,6 +1494,34 @@ void test_measured_vehicle_roi() {
   check(trailer, trailer, 2, true, 768, true);
   check(trailer, trailer, 2, false, 416, true);
   check(trailer, trailer, 0, true, 768, true);
+  {
+    cfg.road3_vehicle_body_seed = true;
+    std::vector<std::uint8_t> cab_pixels(1600 * 1000 * 3, 110);
+    const ImageView cab{cab_pixels.data(), 1600, 1000, 1600 * 3, 3};
+    for (int y = 360; y < 430; ++y)
+      for (int x = 880; x < 933; ++x) cab_pixels[3 * (1600 * y + x)] = 222;
+    const BBox measured{600, 350, 340, 96};
+    const BBox short_detection{600, 348, 264, 100};
+    for (int scenario = 0; scenario < 4; ++scenario) {
+      FakeTracker tracker;
+      FakeDetector detector;
+      detector.enabled = true;
+      DetectorBatch batch;
+      batch.candidates = {{short_detection, .91F, scenario == 3 ? 1 : 2}};
+      detector.blocking_batch = batch;
+      LongTermRuntime runtime(cfg, tracker, detector, classes);
+      InitializationClassSelection selection;
+      selection.measured_roi = scenario != 1;
+      const auto init = runtime.initialize(scenario == 2 ? view : cab, measured, 0, 0, selection);
+      const bool preserve = scenario == 0;
+      expect_true(init.preserved_vehicle_end == preserve && init.detector_aligned_seed != preserve &&
+                      init.target_class.class_only_match == preserve &&
+                      same_bbox(tracker.committed_bbox, preserve ? measured : short_detection) &&
+                      same_bbox(init.display_bbox, tracker.committed_bbox),
+                  "only a measured, coloured vehicle end may override the load detection");
+    }
+    cfg.road3_vehicle_body_seed = false;
+  }
   cfg.road3_vehicle_rect_seed = cfg.road3_vehicle_long_body = false;
   check(narrow, neighbor, 2, true, 416, true);
   check(trailer, trailer, 2, true, 416, true);

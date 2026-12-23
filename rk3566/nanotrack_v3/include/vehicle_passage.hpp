@@ -9,12 +9,31 @@
 
 namespace nanotrack {
 
+// An elongated, measured object with no detector match can have a
+// distinctive painted surface. Estimate a tighter *output* only when
+// this surface still spans the body inside an already accepted box.
+class PaintedExtent {
+ public:
+  void initialize(const ImageView& image, const BBox& measured);
+  std::optional<BBox> fit(const ImageView& image, const BBox& accepted) const;
+  bool active() const { return measured_.width > 0; }
+
+ private:
+  using Tone = std::array<float, 3>;
+  static std::optional<BBox> read(const ImageView&, const BBox&, Tone&, bool initialize);
+  Tone tone_{};
+  BBox measured_{}, fraction_{};
+};
+
+bool measured_vehicle_end(const ImageView& image, const BBox& roi, const BBox& detection);
+
 // A partially occluded vehicle with a bright panel can share more
 // texture with a stationary branch than with the next frame. Correlate
 // its bright interior for a search centre only. No template or class.
 class NeutralMotionGuide {
  public:
-  void initialize(const ImageView& image, const BBox& seed, std::int64_t ms);
+  void initialize(const ImageView& image, const BBox& seed, std::int64_t ms,
+                  bool check_chroma = false);
   std::optional<BBox> advance(const ImageView& image, const BBox& prior, std::int64_t ms);
   bool active() const { return last_ms_ >= 0; }
 
@@ -69,7 +88,8 @@ class VehicleMotionHistory {
       ExtentPolicy policy = ExtentPolicy::kOriginal) const;
   std::optional<MotionSnapshot> occluded_trend(
       std::int64_t now, const BBox& raw, float psr, float apce,
-      bool appearance_conflict, bool unclassified, bool long_load = false) const;
+      bool appearance_conflict, bool unclassified, bool long_load = false,
+      bool contraction_guard = false) const;
   std::optional<MotionSnapshot> passage(std::int64_t now, const BBox& raw,
                                         float psr_delta, float apce_delta,
                                         bool appearance_conflict) const;
@@ -153,6 +173,7 @@ class VehicleLateralExit {
   bool conflicts(const BBox& raw, float psr_change, float apce_change) const;
   bool at_edge() const { return touched_ || forecast_; }
   bool forecast_only() const { return forecast_; }
+  void tracker_sample(std::int64_t ms, std::optional<BBox> observed, std::int64_t max_gap_ms);
   void detector_sample(std::int64_t source_ms, std::optional<BBox> unique,
                        std::int64_t max_gap_ms);
   bool permits_return(const BBox& tracker, std::int64_t now, std::int64_t stale_ms) const;
@@ -176,6 +197,7 @@ class VehicleLateralExit {
   std::optional<BBox> entry_;
   std::int64_t entry_ms_ = -1;
   bool inward_ = false;
+  unsigned inward_steps_ = 0;
 };
 
 // The width can stop changing once a clipped tracker drags the box
@@ -183,7 +205,9 @@ class VehicleLateralExit {
 // A prediction can veto a claim, never validate it.
 class VehicleBoundaryWindow {
  public:
-  void predict(const MotionSnapshot& seed, std::int64_t ms, FrameSize frame);
+  void predict(const MotionSnapshot& seed, std::int64_t ms, FrameSize frame, bool direct = false);
+  void approach(const BBox& observed, std::int64_t ms, float vx, float vy, FrameSize frame);
+  bool direct() const { return direct_; }
   void observe(const BBox& box, std::int64_t ms);
   bool update(std::int64_t ms, VehicleLateralExit& edge);
   void clear() noexcept { *this = {}; }
@@ -195,6 +219,7 @@ class VehicleBoundaryWindow {
   int width_ = 0;
   float widest_ = 0.F, last_extent_ = 0.F, last_margin_ = 0.F;
   unsigned near_ = 0, deviating_ = 0;
+  bool direct_ = false;
 };
 
 // Ease only the published motion prediction at the start of a fast
@@ -232,7 +257,10 @@ class VehiclePatch {
  public:
   void initialize(const ImageView& image, const BBox& seed, std::int64_t ms,
                   bool stationary_guard = false);
-  void start(const MotionSnapshot& motion, std::int64_t ms);
+  void observe_lane(const DetectorBatch& batch, const BBox& tracked, std::int64_t now,
+                    std::int64_t stale_ms);
+  bool lane_risk(std::int64_t ms) const;
+  void start(const MotionSnapshot& motion, std::int64_t ms, bool rapid = false);
   std::optional<BBox> advance(const ImageView& image, std::int64_t ms, bool discontinuity);
   // A stopped vehicle can disappear behind a passing one. The initial
   // texture is a veto and a search location only, never an observation.
@@ -241,6 +269,7 @@ class VehiclePatch {
   bool stationary_hidden() const { return hidden_since_.has_value(); }
   bool fresh() const { return count_ >= 3 && crop_ && time_ - last_match_ <= 300; }
   float score() const { return score_; }
+  bool rapid() const { return rapid_ && crop_.has_value(); }
 
  private:
   static constexpr int kCols = 24, kRows = 16;
@@ -265,7 +294,8 @@ class VehiclePatch {
   std::optional<BBox> crop_;
   float vx_ = 0, vy_ = 0, initial_vx_ = 0, score_ = 0;
   std::int64_t time_ = 0, start_ = 0, last_match_ = 0;
-  bool ready_ = false;
+  std::optional<std::int64_t> lane_ms_;
+  bool ready_ = false, rapid_ = false;
   std::array<Hit, 16> hits_{};
   std::size_t count_ = 0;
 };
