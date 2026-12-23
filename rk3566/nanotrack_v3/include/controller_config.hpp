@@ -176,6 +176,9 @@ struct ControllerConfig {
   bool road3_vehicle_neutral_filter = false;
   bool road3_vehicle_lane_guard = false;
   bool road3_vehicle_contraction_guard = false;
+  bool road3_vehicle_overlap_guard = false;
+  bool road3_vehicle_patch_guard = false;
+  bool road3_vehicle_exit_margin = false;
   bool road3_distinct_end_tracking = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;

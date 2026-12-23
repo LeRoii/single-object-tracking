@@ -80,6 +80,8 @@ class VehicleMotionHistory {
   std::optional<MotionSnapshot> trailing_edge(
       std::int64_t now, const BBox& raw, float horizontal_velocity) const;
   std::optional<MotionSnapshot> trend(std::int64_t now) const;
+  std::optional<MotionSnapshot> overlapping(std::int64_t now, const BBox& raw,
+                                            const BBox& seed) const;
   // The front may already be hidden while the rear still moves. Use
   // earlier stable extents only after the recent centre starts lagging.
   enum class ExtentPolicy { kOriginal, kTimed, kWide };
@@ -256,10 +258,15 @@ class VehicleColorHistory {
 class VehiclePatch {
  public:
   void initialize(const ImageView& image, const BBox& seed, std::int64_t ms,
-                  bool stationary_guard = false);
+                  bool stationary_guard = false, bool overlap_guard = false,
+                  bool patch_guard = false);
   void observe_lane(const DetectorBatch& batch, const BBox& tracked, std::int64_t now,
                     std::int64_t stale_ms);
   bool lane_risk(std::int64_t ms) const;
+  // Two distinct source frames may guide a *search* for a receding
+  // vehicle only while the measured motion agrees with our own.
+  std::optional<BBox> receding(std::int64_t now, std::int64_t stale_ms,
+                               const BBox& predicted, float vx, float vy) const;
   void start(const MotionSnapshot& motion, std::int64_t ms, bool rapid = false);
   std::optional<BBox> advance(const ImageView& image, std::int64_t ms, bool discontinuity);
   // A stopped vehicle can disappear behind a passing one. The initial
@@ -270,6 +277,11 @@ class VehiclePatch {
   bool fresh() const { return count_ >= 3 && crop_ && time_ - last_match_ <= 300; }
   float score() const { return score_; }
   bool rapid() const { return rapid_ && crop_.has_value(); }
+  bool fit_ready() const {
+    return overlap_ && fresh() && time_ == last_match_ && score_ >= .44F;
+  }
+  bool contrast_loss() const;
+  bool focus_crop() const;
 
  private:
   static constexpr int kCols = 24, kRows = 16;
@@ -281,6 +293,7 @@ class VehiclePatch {
   float near_seed(const ImageView& image) const;
   float distance(const BBox& box) const;
   bool stationary_guard_ = false;
+  bool overlap_guard_ = false, patch_guard_ = false;
   // Last reliable, geometrically aligned hit and last matching texture
   // have different expiry times. A displaced peak cannot refresh either.
   std::int64_t stationary_last_ = 0;
@@ -295,7 +308,15 @@ class VehiclePatch {
   float vx_ = 0, vy_ = 0, initial_vx_ = 0, score_ = 0;
   std::int64_t time_ = 0, start_ = 0, last_match_ = 0;
   std::optional<std::int64_t> lane_ms_;
-  bool ready_ = false, rapid_ = false;
+  struct LaneAnchor {
+    std::uint64_t frame;
+    std::int64_t ms;
+    BBox box;
+    float vx = 0, vy = 0;
+    bool paired = false;
+  };
+  std::optional<LaneAnchor> anchor_;
+  bool ready_ = false, rapid_ = false, overlap_ = false;
   std::array<Hit, 16> hits_{};
   std::size_t count_ = 0;
 };

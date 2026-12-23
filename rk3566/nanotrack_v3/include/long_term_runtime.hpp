@@ -104,6 +104,8 @@ struct RuntimeFrameResult {
   std::int64_t instance_guide_age_ms = -1;
   bool initialization_seed_unverified = false;
   std::optional<BBox> vehicle_width_crop;
+  bool vehicle_receding_crop = false;
+  bool vehicle_focused_crop = false;
   std::optional<BBox> patch_crop;
   float patch_score = 0;
   std::size_t vehicle_color_excluded = 0;

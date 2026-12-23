@@ -45,6 +45,8 @@ PAIRS = {
                 "v92": RETURN_CONFIG},
     "v95-v96": {"v95": "7c8214569611f12dc42776b51de0cff25428a2854e5a20de4ce666e1b09b8efb",
                 "v96": "28c90f9fda066fba057b350cde7f2a84b514a4cc8f3b5f06aba132a670717c2e"},
+    "v96-v97": {"v96": "28c90f9fda066fba057b350cde7f2a84b514a4cc8f3b5f06aba132a670717c2e",
+                "v97": "64cc7fbaaa51924f3b6903c3faa34a839bf646183d3b4e97513b7ce6a47f06d9"},
     "v94-v95": {"v94": "b2ae5cfc4a9e7572dd75e4d5278e19cb1d641468b233481115bbac98d79038b8",
                 "v95": "7c8214569611f12dc42776b51de0cff25428a2854e5a20de4ce666e1b09b8efb"},
     "v93-v94": {"v93": "6443ffd41fc4dc266004f03b8e6a2fc929de5891b34393b8167879790f3d4daf",

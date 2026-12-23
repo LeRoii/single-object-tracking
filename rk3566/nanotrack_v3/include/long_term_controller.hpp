@@ -52,6 +52,9 @@ struct SearchPlan {
   bool vehicle_wide_context = false;
   bool vehicle_appearance_mismatch = false;
   bool vehicle_stationary_hidden = false;
+  bool vehicle_patch_hidden = false;
+  bool vehicle_hidden() const { return vehicle_stationary_hidden || vehicle_patch_hidden; }
+  bool vehicle_patch_fit = false;
   bool vehicle_lane_risk = false;
   std::optional<BBox> vehicle_patch;
   std::optional<MotionSnapshot> vehicle_entry;
@@ -325,6 +328,7 @@ struct ControllerOutput {
   bool recovery_supported_center_fused = false;
   bool weak_recovery_trail_trimmed = false;
   bool recovery_passage_fitted = false;
+  bool recovery_patch_fitted = false;
   bool recovery_conflict = false;
   std::vector<DetectorCandidateDiagnostic> detector_candidate_diagnostics;
   TargetClassState target_class{};

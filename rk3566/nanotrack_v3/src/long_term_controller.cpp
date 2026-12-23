@@ -1313,7 +1313,7 @@ void LongTermController::complete_frame(const SearchPlan& plan,
   active_plan_.unclassified_long_roi = plan.unclassified_long_roi;
   const bool unsafe_coast = output.motion_control_authorized && !output.observation_present &&
       !can_publish_prediction(plan, output.motion_prediction_confident);
-  if (!output.accepted && ((plan.vehicle_stationary_hidden && vehicle) || unsafe_coast)) {
+  if (!output.accepted && ((plan.vehicle_hidden() && vehicle) || unsafe_coast)) {
     output.control_valid = false;
     output.motion_control_authorized = false;
   }
@@ -1654,6 +1654,16 @@ bool LongTermController::can_publish_prediction(const SearchPlan& plan, bool con
   const bool measured = plan.unclassified_long_roi && config_.road3_vehicle_occlusion_trend &&
       target_class_.status == TargetClassStatus::kUnknown;
   if (!measured && !config_.vehicle_passage_enabled(target_class_.target_class_id)) return true;
+  if (config_.road3_vehicle_exit_margin && !plan.camera_motion_applied) {
+    const auto& b = plan.motion_predicted_bbox;
+    if (!finite_bbox(b) || b.width <= 0 || b.height <= 0) return false;
+    // A clipped long vehicle can contract to a small, seemingly interior
+    // fragment while its motion estimate still points out of the frame.
+    const float margin = std::min(b.x, frame_size_.width - b.x - b.width);
+    const bool fragment = initial_bbox_.width > 2.5F * initial_bbox_.height &&
+        b.width < .45F * initial_bbox_.width && b.width < 1.30F * b.height;
+    if (margin <= 1.F || (fragment && margin <= .12F * b.width)) return false;
+  }
   return confident && !vehicle_exit_.at_edge() &&
       (plan.camera_motion_applied || !trusted_box_at_boundary());
 }
@@ -2528,6 +2538,9 @@ std::optional<MotionSnapshot> LongTermController::vehicle_passage(
         passage = fit;
     }
   }
+  if (!passage && config_.road3_vehicle_overlap_guard && config_.road3_vehicle_lane_guard &&
+      plan.vehicle_lane_risk && !plan.vehicle_camera_input)
+    passage = vehicle_history_.overlapping(plan.timestamp_ms, *recent.decoded_bbox, initial_bbox_);
   if (!passage && config_.road3_vehicle_extent_motion && !plan.vehicle_camera_input &&
       initial_bbox_.width > 1.45F * initial_bbox_.height) {
     using Policy = VehicleMotionHistory::ExtentPolicy;
@@ -3343,6 +3356,14 @@ LongTermController::verify_recovery_candidate(
         output.recovery_reason = "VEHICLE_LONG_BODY_FRAGMENT";
         return std::nullopt;
       }
+      if (config_.road3_vehicle_overlap_guard && plan.vehicle_patch_fit && plan.vehicle_patch &&
+          !plan.vehicle_camera_input && plan.motion_search_age_ms <= 800 &&
+          std::abs(plan.motion_velocity_x) > 2.F * motion.width &&
+          std::abs(raw.x - motion.x + .5F * (raw.width - motion.width)) > .30F * motion.width &&
+          bbox_iou(raw, motion) < .48F) {
+        output.recovery_reason = "VEHICLE_LANE_OFFSET";
+        return std::nullopt;
+      }
       const bool narrow = raw.width < .85F * motion.width;
       const bool distorted = raw.width < motion.width &&
           raw.width * motion.height < .78F * raw.height * motion.width;
@@ -3663,6 +3684,7 @@ void LongTermController::defer_recovery_acceptance(
     }
   }
   bool verified_support_reference = false;
+  bool strong_support = false;
   // Recovery has already passed all tracker, identity and support gates.
   // The bounded support reference remains attached to a live verified hit
   // after raw detector metadata expires. Its center is translated by the
@@ -3684,6 +3706,7 @@ void LongTermController::defer_recovery_acceptance(
             config_.detector_confirmation_center_distance) {
       center_reference = output.recovery_support_reference;
       verified_support_reference = true;
+      strong_support = candidate->supported_detector_tier == 2;
     } else {
       // Preserve the original fresh-detector path for existing callers,
       // including UNKNOWN sessions without a projected support reference.
@@ -3835,6 +3858,28 @@ void LongTermController::defer_recovery_acceptance(
       output.recovery_passage_fitted = true;
       output.recovery_detector_center_fused = output.recovery_supported_center_fused = true;
     }
+  }
+  // Adjust the first already-verified strong return only. A coasting
+  // patch, a tentative peak or weak support cannot change the seed.
+  if (config_.road3_vehicle_overlap_guard && strong_support && plan.vehicle_patch &&
+      following_passage(plan, 1650) &&
+      config_.road3_vehicle_lane_guard && plan.vehicle_patch_fit &&
+      !plan.vehicle_camera_input && !plan.detector_same_class_ambiguous &&
+      !output.weak_recovery_trail_trimmed && !output.recovery_passage_fitted &&
+      !selected.observation.edge_clip && verified_support_reference &&
+      !touches_image_boundary(*plan.vehicle_patch, frame_size_) &&
+      !touches_image_boundary(plan.motion_predicted_bbox, frame_size_) &&
+      bbox_iou(*plan.vehicle_patch, bbox) > .35F &&
+      bbox_iou(*plan.vehicle_patch, *output.recovery_support_reference) > .24F &&
+      bbox_iou(*plan.vehicle_patch, plan.motion_predicted_bbox) > .55F &&
+      std::abs(plan.motion_velocity_x) > 1.F * plan.motion_predicted_bbox.width &&
+      std::abs(plan.motion_velocity_x) < 2.40F * plan.motion_predicted_bbox.width) {
+    const auto& q = *plan.vehicle_patch;
+    const auto mix = [](float a, float b) { return .15F * a + .85F * b; };
+    bbox = {mix(bbox.x, q.x), mix(bbox.y, q.y), mix(bbox.width, q.width),
+            mix(bbox.height, q.height)};
+    output.selected_observation_bbox = selected.observation.bbox;
+    output.recovery_patch_fitted = true;
   }
   recovery_rollback_.front().stage_x = bbox.x + .5F * bbox.width;
   recovery->bbox = bbox;
@@ -4792,8 +4837,8 @@ ControllerOutput LongTermController::finish_frame(
   // Border clipping alone is normal. After a sustained motion freeze, a
   // flattened, widening response at that same border can follow background
   // even after the target leaves. Do not reanchor or keep steering by it.
-  const bool stationary_occlusion = lateral_guard && plan.vehicle_stationary_hidden;
-  const bool border_fragment = lateral_jump || stationary_occlusion || [&] {
+  const bool texture_occlusion = lateral_guard && plan.vehicle_hidden();
+  const bool border_fragment = lateral_jump || texture_occlusion || [&] {
     if (!config_.road3_vehicle_fragment_entry_guard || !config_.road3_vehicle_high_score_guard ||
         !config_.road3_vehicle_occlusion_guard || !config_.staged_vehicle(target_class_.target_class_id) ||
         !ordinary_recent || !recent || !recent->observation.decoded_bbox ||
@@ -5328,9 +5373,9 @@ ControllerOutput LongTermController::finish_frame(
       disposition = RecentDisposition::kDirect;
       detector_paired_safe_reanchor = true;
     }
-    if (lateral_jump || stationary_occlusion) {
+    if (lateral_jump || texture_occlusion) {
       output.motion_gate_reason = lateral_jump ? "VEHICLE_LATERAL_EXIT" :
-                                                "VEHICLE_STATIONARY_OCCLUSION";
+          plan.vehicle_patch_hidden ? "VEHICLE_PATCH_OCCLUSION" : "VEHICLE_STATIONARY_OCCLUSION";
       disposition = RecentDisposition::kSearch;
       response_continuity_reanchor = false;
     } else if (border_fragment && disposition != RecentDisposition::kSearch) {
@@ -5340,7 +5385,7 @@ ControllerOutput LongTermController::finish_frame(
     const bool long_roi = plan.unclassified_long_roi && config_.road3_vehicle_occlusion_trend &&
         (current_bbox_.width > 1.45F * initial_bbox_.width ||
          (config_.road3_vehicle_body_seed && initial_bbox_.width > 2.5F * initial_bbox_.height));
-    if ((lateral_guard || long_roi) && !lateral_jump && !stationary_occlusion &&
+    if ((lateral_guard || long_roi) && !lateral_jump && !texture_occlusion &&
         !plan.vehicle_history_interrupted && adjacent && recent) {
       passage = vehicle_passage(plan, recent->observation, output, rear_motion, transverse, entry);
       const bool patch_conflict = plan.vehicle_patch && !recent_probation_ &&

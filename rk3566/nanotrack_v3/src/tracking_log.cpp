@@ -1409,6 +1409,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
         std::to_string(result.plan.recovery_probation_detector_source_frame_id.value_or(0)) +
         ";hits=" + std::to_string(output.recovery_probation_detector_hits) + ")";
   }
+  if (output.recovery_patch_fitted) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PATCH_FITTED";
+  }
   if (output.recovery_passage_fitted) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PASSAGE_FITTED";
@@ -1431,6 +1435,10 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   }
   if (result.transverse_crop) row.note += ";VEHICLE_TRANSVERSE_CROP";
   if (result.plan.vehicle_lane_risk) row.note += ";VEHICLE_LANE_RISK";
+  if (result.vehicle_receding_crop) row.note += ";VEHICLE_RECEDING_CROP";
+  if (result.vehicle_focused_crop) row.note += ";VEHICLE_FOCUSED_CROP";
+  if (result.plan.vehicle_patch_hidden) row.note += ";VEHICLE_PATCH_HIDDEN";
+  if (result.plan.vehicle_patch_fit) row.note += ";VEHICLE_PATCH_MATCH";
   if (result.rapid_patch_applied && result.patch_crop) {
     const auto& b = *result.patch_crop;
     row.note += ";VEHICLE_LANE_CROP(" + number(b.x) + "," + number(b.y) + "," +

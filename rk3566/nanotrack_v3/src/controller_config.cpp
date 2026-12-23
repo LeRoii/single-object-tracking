@@ -226,6 +226,12 @@ void set_value(ControllerConfig& config,
     config.road3_vehicle_lane_guard = parse_bool(key, value);
   else if (key == "road3_vehicle_contraction_guard")
     config.road3_vehicle_contraction_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_overlap_guard")
+    config.road3_vehicle_overlap_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_patch_guard")
+    config.road3_vehicle_patch_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_exit_margin")
+    config.road3_vehicle_exit_margin = parse_bool(key, value);
   else if (key == "road3_distinct_end_tracking")
     config.road3_distinct_end_tracking = parse_bool(key, value);
   else if (key == "road3_vehicle_extent_motion")
@@ -894,6 +900,9 @@ std::string controller_config_identity(const ControllerConfig& config) {
   if (config.road3_vehicle_neutral_filter) stream << "|road3_vehicle_neutral_filter=1";
   if (config.road3_vehicle_lane_guard) stream << "|road3_vehicle_lane_guard=1";
   if (config.road3_vehicle_contraction_guard) stream << "|road3_vehicle_contraction_guard=1";
+  if (config.road3_vehicle_overlap_guard) stream << "|road3_vehicle_overlap_guard=1";
+  if (config.road3_vehicle_patch_guard) stream << "|road3_vehicle_patch_guard=1";
+  if (config.road3_vehicle_exit_margin) stream << "|road3_vehicle_exit_margin=1";
   if (config.road3_distinct_end_tracking) stream << "|road3_distinct_end_tracking=1";
   return stream.str();
 }

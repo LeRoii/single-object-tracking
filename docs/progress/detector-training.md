@@ -1,5 +1,16 @@
 # Detector 训练任务进度
 
+## 2026-12-23T22:48:36+08:00 · Road3 V9.7 研究快照
+
+`codex/detector-road3-rk3588`，`/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，父提交 `0eeb1eac2898265d78195fbe45a306b12fa7fd63`。用户要求立即停止新增算法规则，原有 15 项改动单独保存，与本记录同提交。[核对命令及证据边界](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v97.md)，[148 项工件 SHA-256 与路径](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v97.sha256)。
+
+- `N=/home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/road3-complex-passing/bench`，`source "$N/snapshot-env.sh"`，`bash "$N/snapshot.sh"` 核对通过，清单 `94acf4c017b22ed2a63507ec3709dc85d2512e9d3c9cfcc8b96fcd27a7f3ccb8`，`verified97/v97.conf` 为 `64cc7fbaaa51924f3b6903c3faa34a839bf646183d3b4e97513b7ce6a47f06d9`。主机 CTest 35/35、A8 另重复 5 次、pytest 467/467、ASan/UBSan 5/5。
+- `"$P" "$N/regress.py"` 核对 29 组回归。V9.6 → V9.7，seq1–7 确认数无下降，seq3 未确认但接口可用 4 → 0。十车两档排除耗时无差异，评估器通过 7/10、8/10。两组已知初框与检测延迟组合的出画控制许可均归零。部分遮挡仍可漏跟。seq8–12 完整对照仍在进行，开发标注未经用户签核。
+
+### Handoff
+
+暂停研究迭代，独立分支处理 RC1 选版、配置路径和 A8 兼容性，保留本分支。仅 x86_64 ONNX 证据，未授权生产或改动公共契约。RK3588 原生 Debug 由开发板任务验证，协调者锁定后才允许交叉编译，真实吊舱由人操作。
+
 ## 2026-12-23T19:52:35+08:00 · Road3 V9.6　长车、超车和出画
 
 分支 `codex/detector-road3-rk3588`，工作树 `/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，父提交 `70803622188cf3fd115b2fdad26026b1db113e58`，本条与源码同提交。[验证、复现与失败边界](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v96.md)和[307 项输入、输出、模型、二进制及脚本的路径和 SHA-256](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v96.sha256)。

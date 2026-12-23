@@ -763,14 +763,31 @@ void color_tests() {
         "ignore invalid geometry, stale views, and time reversal");
 }
 
+void overlap_tests() {
+  for (int direction : {-1, 1}) {
+    VehicleMotionHistory h;
+    for (int i = 0; i < 20; ++i)
+      h.observe(40 * i, {400.F + direction * i * 12, 70.F + i * 2, 150, 50});
+    const BBox raw{410.F + direction * 240, 104, 130, 62};
+    const auto fit = h.overlapping(800, raw, seed);
+    check(fit && std::abs(fit->bbox.width - 100) < .01F &&
+              std::abs(fit->bbox.x - (direction > 0 ? 640 : 210)) < .01F &&
+              std::abs(fit->bbox.y - 114.5F) < .01F && fit->velocity_evidence_timestamp_ms == 640,
+          "use a trailing-edge crop while retaining the motion age in either direction");
+    check(!h.overlapping(800, raw, {}) && !h.overlapping(800, raw, {100, 70, 145, 50}) &&
+          !h.overlapping(800, {raw.x, 104, 130, 55}, seed) && !h.overlapping(1010, raw, seed),
+          "a width change alone or stale trajectory cannot imply lane overlap");
+  }
+}
+
 void patch_tests() {
   Pixels data{}, empty{};
-  const auto render = [&](int dx) {
+  const auto render = [&](int dx, int dy = 0) {
     data.fill(0);
     for (int y = 0; y < 48; ++y)
       for (int x = 0; x < 96; ++x)
         for (int c = 0; c < 3; ++c)
-          data[(20 + y) * stride + (60 + dx + x) * 3 + c] = (x * y + 127 * x + y) % 255;
+          data[(20 + y + dy) * stride + (60 + dx + x) * 3 + c] = (x * y + 127 * x + y) % 255;
     return image(data);
   };
   VehiclePatch p;
@@ -781,6 +798,88 @@ void patch_tests() {
   display.purpose = DetectorRequestPurpose::kDisplayRefresh;
   display.source_timestamp_ms = 60;
   display.candidates = {{seed, .91F, 2}, {{100, 50, 96, 45}, .8F, 2}};
+  const auto lane = [&](int i) {
+    auto b = display;
+    b.source_frame_id = i;
+    b.source_timestamp_ms = i * 100;
+    b.candidates[0].bbox = {53.F + 12 * i, 16.F + 4 * i, 60, 28};
+    b.candidates[1].bbox = {67.F + 12 * i, 37.F + 4 * i, 60, 28};
+    return b;
+  };
+  const auto crop = [](const VehiclePatch& q, int now = 250, float vx = 120) {
+    return q.receding(now, 150, {83, 26, 60, 40}, vx, 40);
+  };
+  for (int scenario = 0; scenario <= 10; ++scenario) {
+    p.initialize(render(0), seed, 0, true, scenario != 1);
+    auto a = lane(1), b = lane(2);
+    p.observe_lane(a, a.candidates[0].bbox, 140, 150);
+    check(!crop(p), "one source cannot move the crop");
+    if (scenario == 2) b.candidates[0].confidence = .74F;
+    if (scenario == 3) b.candidates.push_back(b.candidates[0]);
+    if (scenario == 4) b.source_frame_id = 1;
+    if (scenario == 5) b.source_timestamp_ms = 100;
+    if (scenario == 6) b.source_timestamp_ms = 355;
+    if (scenario == 7) b.candidates[1].class_id = 1;
+    if (scenario == 8) b.candidates[0].bbox.height = 31;
+    if (scenario == 9) b.candidates[0].class_id = 1;
+    if (scenario == 10) b.source_frame_id = 0;
+    p.observe_lane(b, b.candidates[0].bbox, b.source_timestamp_ms + 20, 150);
+    if (scenario) {
+      check(!crop(p, b.source_timestamp_ms + 50), "require distinct aligned nearby source frames");
+      continue;
+    }
+    const auto fit = crop(p);
+    check(fit && fit->x == 83 && fit->y == 26 && fit->width == 60 && fit->height == 34 &&
+              !crop(p, 351) && !crop(p, 199) && !crop(p, 250, -120),
+          "a fresh bounded crop needs direction agreement and keeps a height floor");
+    auto conflict = lane(3);
+    conflict.candidates.push_back(conflict.candidates[0]);
+    p.observe_lane(conflict, conflict.candidates[0].bbox, 300, 150);
+    check(!crop(p, 300), "a new conflict revokes crop support");
+  }
+  for (int scenario = 0; scenario < 4; ++scenario) {
+    p.initialize(render(0), seed, 0, true, scenario != 1);
+    if (scenario != 2) p.observe_lane(display, seed, 90, 150);
+    auto request = m;
+    request.velocity_x = 200;
+    request.velocity_y = 24;
+    auto diagonal = p;
+    p.start(request, 100, scenario != 3);
+    request.bbox = {64, 20, 88, 38};
+    request.velocity_y = 80;
+    diagonal.start(request, 100, scenario != 3);
+    check(p.rapid() == (scenario == 0) && diagonal.rapid() == (scenario == 0) && !p.fit_ready(),
+          "the new lanes require both switches, a neighbour and later measurements");
+    if (scenario == 0) {
+      for (int i = 1; i <= 3; ++i) p.advance(render(4 * i, i == 1 ? 0 : 1), 100 + 20 * i, false);
+      check(p.fit_ready(), "a fresh local match may refine an already verified return");
+      p.advance(image(empty), 180, false);
+      check(p.fresh() && !p.fit_ready(), "a coasting patch cannot refine the return");
+    }
+  }
+  for (bool enabled : {false, true}) {
+    p.initialize(render(0), seed, 0, true, false, enabled);
+    for (int i = 1; i <= 30; ++i) p.observe_stationary(seed, 33 * i, render(0));
+    p.check_departure(image(empty), {76, 20, 96, 48}, 1023);
+    check(p.stationary_hidden() == enabled, "texture loss after a long stop and a small pull");
+    auto drift = m;
+    drift.bbox.x = 3;
+    drift.velocity_x = 2000.F / 22;
+    p.initialize(render(-57), drift.bbox, 0, true, false, enabled);
+    p.start(drift, 100);
+    for (int i = 1; i <= 92; ++i) {
+      p.advance(render(2 * i - 57), 100 + i * 22, false);
+      check(!p.contrast_loss() && (p.focus_crop() == (enabled && i >= 16)),
+            "narrow only the inference window after sustained motion");
+    }
+    const int last = 100 + 92 * 22;
+    p.advance(image(empty), last + 80, false);
+    check(!p.contrast_loss(), "a single unmatched frame is insufficient");
+    p.advance(image(empty), last + 160, false);
+    check(p.contrast_loss() == enabled, "loss of a well-established local texture suppresses steering");
+    p.advance(image(empty), last + 220, true);
+    check(!p.contrast_loss() && !p.focus_crop(), "interruption clears the local evidence");
+  }
   p.initialize(render(0), seed, 0);
   p.observe_lane(display, seed, 220, 150);
   check(!p.lane_risk(220), "stale neighbours cannot affect a crop");
@@ -960,5 +1059,6 @@ int main() {
   vehicle_end_tests();
   color_tests();
   patch_tests();
+  overlap_tests();
   return failures != 0;
 }

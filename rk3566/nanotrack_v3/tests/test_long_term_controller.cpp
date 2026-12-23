@@ -7091,6 +7091,22 @@ void test_road3_vehicle_passage() {
     expect_true(c.can_publish_prediction(plan, true) && !c.can_publish_prediction(plan, false),
                 "an interior prediction must be confident");
     ResolvedControllerFixture base(config);
+    cfg.road3_vehicle_exit_margin = true;
+    ResolvedControllerFixture margin(cfg);
+    margin.initialize({350, 90, 260, 80}, 0, 0, {960, 480}, make_fixed_target_class(2, true));
+    for (const auto& p : {BBox{1, 90, 260, 80}, BBox{699, 90, 260, 80},
+                          BBox{11, 90, 100, 80}, BBox{849, 90, 100, 80}, BBox{}}) {
+      plan.motion_predicted_bbox = p;
+      expect_true(!margin.can_publish_prediction(plan, true) && c.can_publish_prediction(plan, true),
+                  "block clipped predictions and narrow edge fragments only when enabled");
+    }
+    for (const auto& p : {BBox{13, 90, 100, 80}, BBox{3, 90, 100, 50}, BBox{2, 90, 260, 80}}) {
+      plan.motion_predicted_bbox = p;
+      expect_true(margin.can_publish_prediction(plan, true), "retain interior predictions");
+    }
+    plan.motion_predicted_bbox = {0, 90, 260, 80};
+    plan.camera_motion_applied = true;
+    expect_true(margin.can_publish_prediction(plan, true), "do not replace camera projection policy");
     base.initialize(edge, 0, 0, {960, 480}, make_fixed_target_class(2, true));
     expect_true(base.can_publish_prediction(plan, false), "historical configuration is unchanged");
   }

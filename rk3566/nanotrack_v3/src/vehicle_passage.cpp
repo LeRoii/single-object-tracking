@@ -590,6 +590,28 @@ void VehicleMotionHistory::observe(std::int64_t ms, const BBox& box) noexcept {
                         box.width, box.height};
 }
 
+// Two partially overlapping vehicles can first inflate the measured
+// width, then present a taller peak as the tracker switches lanes. Use
+// the trailing edge and the seed aspect only to start a bounded search.
+std::optional<MotionSnapshot> VehicleMotionHistory::overlapping(
+    std::int64_t now, const BBox& raw, const BBox& seed) const {
+  if (!positive_box(raw) || !positive_box(seed)) return std::nullopt;
+  auto fit = trend(now);
+  if (!fit) return std::nullopt;
+  auto& b = fit->bbox;
+  const float u = std::abs(fit->velocity_x), v = std::abs(fit->velocity_y);
+  if (b.width <= 1.35F * seed.width || u <= 1.5F * b.width ||
+      v <= .08F * u || v >= .23F * u || raw.width >= .92F * b.width ||
+      raw.height <= 1.13F * b.height || raw.height >= 1.4F * b.height ||
+      b.width * seed.height <= 1.29F * b.height * seed.width ||
+      bbox_iou(b, raw) <= .42F) return std::nullopt;
+  const float w = b.height * seed.width / seed.height;
+  if (fit->velocity_x < 0) b.x += b.width - w;
+  b.width = w;
+  b.y += std::copysign(.09F * b.height, fit->velocity_y);
+  return fit;
+}
+
 std::optional<MotionSnapshot> VehicleMotionHistory::trend(std::int64_t now) const {
   if (count_ < 15) return std::nullopt;
   const auto* samples = samples_.data() + count_ - 15;
@@ -1300,9 +1322,11 @@ bool VehiclePatch::sample(const ImageView& image, const BBox& box, Grid& grid) {
 }
 
 void VehiclePatch::initialize(const ImageView& image, const BBox& seed, std::int64_t ms,
-                              bool stationary_guard) {
+                              bool stationary_guard, bool overlap_guard, bool patch_guard) {
   *this = {};
   stationary_guard_ = stationary_guard;
+  overlap_guard_ = overlap_guard;
+  patch_guard_ = patch_guard;
   seed_ = seed;
   time_ = ms;
   ready_ = ms >= 0 && sample(image, seed, reference_);
@@ -1364,10 +1388,12 @@ void VehiclePatch::check_departure(const ImageView& image, const BBox& raw, std:
   // A second vehicle can fill the original crop before the peak moves.
   // Also watch for significant shape changes after a stationary warmup.
   const float width = raw.width / seed_.width, height = raw.height / seed_.height;
-  if (distance(raw) < .20F && width >= .8F * height && height >= .8F * width) return;
+  const bool long_stop = patch_guard_ && stationary_guard_ && stationary_hits_ >= 30 &&
+      distance(raw) >= .15F && correlation(image, raw) < .25F;
+  if (!long_stop && distance(raw) < .20F && width >= .8F * height && height >= .8F * width) return;
   // A jump by the tracker alone is not proof of occlusion. The original
   // texture must also have disappeared locally. A moving seed cannot rearm.
-  if (stationary_guard_ && distance(raw) >= .18F) {
+  if (stationary_guard_ && (long_stop || distance(raw) >= .18F)) {
     // A slow departure or a changing crop can move the same texture
     // out of the fixed window. Test both alignments before blocking.
     const BBox moved{raw.x + .5F * (raw.width - seed_.width),
@@ -1378,7 +1404,9 @@ void VehiclePatch::check_departure(const ImageView& image, const BBox& raw, std:
     }
   }
   score_ = near_seed(image);
-  if (score_ < .35F) {
+  // A passing vehicle can obscure the original target while a pole
+  // or fixed edge in the seed crop still gives moderate correlation.
+  if (score_ < .35F || (long_stop && score_ < .50F)) {
     hidden_since_ = ms;
     stationary_last_ = ms;
     departed_ = true;
@@ -1393,12 +1421,14 @@ void VehiclePatch::observe_lane(const DetectorBatch& batch, const BBox& tracked,
       (lane_ms_ && batch.source_timestamp_ms <= *lane_ms_)) return;
   int aligned = 0;
   bool beside = false;
+  std::optional<BBox> best;
   for (const auto& c : batch.candidates) {
     if (c.class_id != 2 || !(c.confidence >= .55F && c.confidence <= 1.F) ||
         !positive_box(c.bbox)) continue;
     const auto& b = c.bbox;
     if (bbox_iou(b, tracked) >= .55F) {
       ++aligned;
+      if (c.confidence >= .75F) best = b;
       continue;
     }
     const float dx = (b.x - tracked.x + .5F * (b.width - tracked.width)) / tracked.width;
@@ -1409,6 +1439,59 @@ void VehiclePatch::observe_lane(const DetectorBatch& batch, const BBox& tracked,
       beside = true;
   }
   if (aligned == 1 && beside) lane_ms_ = batch.source_timestamp_ms;
+  if (!overlap_guard_) return;
+  if (aligned != 1 || !beside || !best) {
+    anchor_.reset();
+    return;
+  }
+  LaneAnchor next{batch.source_frame_id, batch.source_timestamp_ms, *best};
+  if (anchor_ && next.frame > anchor_->frame) {
+    const auto& old = anchor_->box;
+    const auto dt = next.ms - anchor_->ms;
+    if (dt >= 95 && dt <= 250 &&
+        best->width > .83F * old.width && best->width < 1.08F * old.width &&
+        best->height > .8F * old.height && best->height < 1.08F * old.height) {
+      next.vx = (best->x - old.x + .5F * (best->width - old.width)) * (1000.F / dt);
+      next.vy = (best->y - old.y + .5F * (best->height - old.height)) * (1000.F / dt);
+      next.paired = true;
+    }
+  }
+  anchor_ = next;
+}
+
+std::optional<BBox> VehiclePatch::receding(std::int64_t now, std::int64_t stale_ms,
+                                            const BBox& predicted, float vx, float vy) const {
+  if (!ready_ || !lane_risk(now) || !anchor_ || !anchor_->paired ||
+      now < anchor_->ms || now - anchor_->ms > stale_ms || !positive_box(predicted))
+    return std::nullopt;
+  const auto& b = anchor_->box;
+  const float speed = std::abs(vx);
+  if (!std::isfinite(vx) || !std::isfinite(vy) || speed < 1.45F * predicted.width ||
+      std::abs(vy) < .18F * speed || std::abs(vy) > .65F * speed ||
+      std::abs(vy - anchor_->vy) > .25F * speed || std::abs(vx - anchor_->vx) > .35F * speed ||
+      b.width > .85F * seed_.width || b.height > .85F * seed_.height ||
+      b.width < .80F * predicted.width || b.width > 1.20F * predicted.width ||
+      b.height < .52F * predicted.height || b.height > .90F * predicted.height)
+    return std::nullopt;
+  // Pin the upper edge to avoid bringing the closer lane into the crop,
+  // but keep enough height for the tracker to recover the whole vehicle.
+  const float dt = (now - anchor_->ms) * .001F;
+  BBox q{b.x + dt * anchor_->vx, b.y + dt * anchor_->vy, b.width, b.height};
+  if (!positive_box(q) || bbox_iou(q, predicted) < .40F) return std::nullopt;
+  q.height = std::max(q.height, .85F * predicted.height);
+  return q;
+}
+
+// A sustained local track can start following the foreground texture.
+// A coast without a current match cannot then authorize recovery.
+bool VehiclePatch::contrast_loss() const {
+  return patch_guard_ && crop_ && !rapid_ && count_ >= 80 && last_match_ - start_ >= 2000 &&
+      std::abs(vx_) > .90F * crop_->width && time_ - last_match_ >= 125 && score_ < .30F;
+}
+
+bool VehiclePatch::focus_crop() const {
+  return patch_guard_ && !rapid_ && crop_ && count_ >= hits_.size() && time_ - last_match_ <= 200 &&
+      std::abs(vx_) > .60F * seed_.width && std::abs(vx_) < 1.5F * seed_.width;
 }
 
 bool VehiclePatch::lane_risk(std::int64_t ms) const {
@@ -1420,19 +1503,29 @@ void VehiclePatch::start(const MotionSnapshot& motion, std::int64_t ms, bool rap
   // not revive an old appearance simply because it has the same dimensions.
   const auto& box = motion.bbox;
   const float speed = std::abs(motion.velocity_x);
-  rapid = rapid && lane_risk(ms) && box.width > 1.10F * seed_.width &&
-      speed >= 2.7F * box.width && speed <= 5.F * box.width &&
-      std::abs(motion.velocity_y) >= .08F * speed && box.width >= 1.25F * box.height;
+  const float vertical = std::abs(motion.velocity_y);
+  const bool adjacent = rapid && lane_risk(ms);
+  const bool lateral = adjacent && speed <= 5.F * box.width &&
+      vertical >= .08F * speed && box.width >= 1.25F * box.height;
+  const bool fast = lateral && box.width > 1.10F * seed_.width && speed >= 2.7F * box.width;
+  const bool overlap = overlap_guard_ && lateral && !fast &&
+      box.width > .90F * seed_.width && speed >= 1.5F * box.width;
+  const bool diagonal = overlap_guard_ && adjacent &&
+      box.width < .95F * seed_.width && box.height < .82F * seed_.height &&
+      speed >= 1.35F * box.width && speed <= 3.5F * box.width &&
+      vertical > .25F * speed && vertical <= .55F * speed && box.width > 1.33F * box.height;
+  rapid = fast || overlap || diagonal;
   if (!ready_ || stationary_hidden() || ms < time_ || ms - time_ > 5000 || !std::isfinite(speed) ||
       !std::isfinite(motion.velocity_y) || !std::isfinite(box.x) || !std::isfinite(box.y) ||
       !std::isfinite(box.width) || !std::isfinite(box.height) ||
-      (!rapid && speed >= box.width) || std::abs(motion.velocity_y) > .25F * speed ||
+      (!rapid && speed >= box.width) || (!diagonal && vertical > .25F * speed) ||
       speed < .3F * box.width || box.width < .7F * seed_.width ||
       box.width > (rapid ? 1.70F : 1.30F) * seed_.width || box.height < .65F * seed_.height ||
       box.height > (rapid ? 1.65F : 1.35F) * seed_.height) return;
   crop_ = BBox{box.x + .5F * (box.width - seed_.width),
                box.y + .5F * (box.height - seed_.height), seed_.width, seed_.height};
   rapid_ = rapid;
+  overlap_ = overlap;
   if (rapid_) crop_ = box;
   initial_vx_ = vx_ = motion.velocity_x;
   vy_ = motion.velocity_y;

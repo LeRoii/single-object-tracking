@@ -521,8 +521,8 @@ TargetClassInitializationResult LongTermRuntime::initialize(
     vehicle_entry_.initialize(image, seed, timestamp_ms);
   vehicle_width_ = {};
   if (controller_.config().vehicle_passage_enabled(result.target_class.target_class_id))
-    vehicle_patch_.initialize(image, seed, timestamp_ms,
-                              controller_.config().road3_vehicle_stationary_guard);
+    vehicle_patch_.initialize(image, seed, timestamp_ms, config.road3_vehicle_stationary_guard,
+                              config.road3_vehicle_overlap_guard, config.road3_vehicle_patch_guard);
   initialization_seed_pending_ = result.detector_aligned_seed;
   vehicle_motion_verified_ = false;
   vehicle_previous_frame_.reset();
@@ -1157,7 +1157,7 @@ void LongTermRuntime::publish_vehicle_prediction(RuntimeFrameResult& result, Fra
       plan.timestamp_ms <= vehicle_previous_ms_ ||
       plan.timestamp_ms - vehicle_previous_ms_ > cfg.motion_max_dt_ms ||
       out.reacquired || result.recovery_state_restored || result.initialization_seed_unverified ||
-      plan.vehicle_stationary_hidden)
+      plan.vehicle_hidden())
     vehicle_motion_verified_ = false;
   vehicle_previous_frame_ = plan.frame_id;
   vehicle_previous_ms_ = plan.timestamp_ms;
@@ -1375,6 +1375,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     result.patch_score = patch->score();
     result.rapid_patch_applied = patch->rapid();
     if (patch->fresh()) result.plan.vehicle_patch = result.patch_crop;
+    result.plan.vehicle_patch_fit = patch->fit_ready();
     if (result.plan.detector_request && controller_.vehicle_boundary_.active() &&
         !controller_.vehicle_boundary_.direct() &&
         controller_.following_passage(result.plan, 800) && !result.patch_crop && !discontinuity &&
@@ -1583,6 +1584,14 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     // validate the observation; the detector only changes the inference crop.
     if (result.patch_crop) {
       inference_plan.predicted_bbox = *result.patch_crop;
+      if (patch && patch->focus_crop()) {
+        auto& b = inference_plan.predicted_bbox;
+        b.x += .05F * b.width;
+        b.y += .05F * b.height;
+        b.width *= .90F;
+        b.height *= .90F;
+        result.vehicle_focused_crop = true;
+      }
       inference_plan.search_scale =
           result.plan.tracking_phase == TrackingPhase::kSearching ? 1.F : 1.10F;
       inference_plan.tentative_visual_crop.reset();
@@ -1595,15 +1604,21 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         !result.plan.visual_occlusion_search && !result.plan.tentative_visual_crop &&
         result.plan.tracking_phase == TrackingPhase::kTracking &&
         result.plan.template_run_mode == TemplateRunMode::kRecentOnly) {
-      if (const auto trend = controller_.vehicle_history_.trend(timestamp_ms)) {
-        result.vehicle_width_crop = vehicle_width_.crop(
-            timestamp_ms, guard_config.detector_stale_ms, controller_.initial_bbox_,
-            result.plan.predicted_bbox, *trend);
-        // A local crop must also bypass the native tracker's previous
-        // precise extent. All acceptance gates keep the original plan.
-        if (result.vehicle_width_crop)
-          inference_plan.predicted_bbox = *result.vehicle_width_crop;
+      if (patch && result.plan.vehicle_lane_risk) {
+        result.vehicle_width_crop = patch->receding(timestamp_ms, guard_config.detector_stale_ms,
+            result.plan.predicted_bbox, result.plan.motion_velocity_x, result.plan.motion_velocity_y);
+        result.vehicle_receding_crop = result.vehicle_width_crop.has_value();
       }
+      if (!result.vehicle_width_crop) {
+        if (const auto trend = controller_.vehicle_history_.trend(timestamp_ms))
+          result.vehicle_width_crop = vehicle_width_.crop(
+              timestamp_ms, guard_config.detector_stale_ms, controller_.initial_bbox_,
+              result.plan.predicted_bbox, *trend);
+      }
+      // A local crop must also bypass the native tracker's previous
+      // precise extent. All acceptance gates keep the original plan.
+      if (result.vehicle_width_crop)
+        inference_plan.predicted_bbox = *result.vehicle_width_crop;
     }
     if (guard_config.road3_vehicle_return_probe && monitor_vehicle && !discontinuity &&
         previous_output_phase_ == TrackingPhase::kSearching &&
@@ -2966,14 +2981,15 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         (!controller_.loss_start_ms_ || guard_config.road3_vehicle_stationary_guard))
       patch->check_departure(image, recent->decoded_bbox.value_or(recent->bbox), timestamp_ms);
     result.plan.vehicle_stationary_hidden = patch->stationary_hidden();
-    result.plan.vehicle_appearance_mismatch = result.plan.vehicle_stationary_hidden;
+    result.plan.vehicle_patch_hidden = patch->contrast_loss();
+    result.plan.vehicle_appearance_mismatch = result.plan.vehicle_hidden();
   }
   if (monitor_vehicle && !discontinuity && recent != result.observations.end()) {
     const auto& raw = recent->decoded_bbox.value_or(recent->bbox);
     const auto contradicts = [&](const BBox& box) {
       return vehicle_colors_.contradicts(image, box, timestamp_ms);
     };
-    result.plan.vehicle_appearance_mismatch = result.plan.vehicle_stationary_hidden ||
+    result.plan.vehicle_appearance_mismatch = result.plan.vehicle_hidden() ||
         contradicts(raw) ||
         (result.patch_crop && controller_.loss_start_ms_ &&
          bbox_iou(recent->bbox, *result.patch_crop) < .40F);
@@ -4159,7 +4175,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   // A8 also treats SUSPECTED as available. While the last trusted
   // approach is clipped, a tentative match cannot reopen the interface.
   // Preserve the internal tentative phase and detector cadence.
-  const bool exiting = controller_.vehicle_exit_.at_edge() || result.plan.vehicle_stationary_hidden;
+  const bool exiting = controller_.vehicle_exit_.at_edge() || result.plan.vehicle_hidden() ||
+      (size_config.road3_vehicle_exit_margin && !controller_.can_publish_prediction(result.plan, true));
   const bool hold_after_coast = vehicle_scale && size_config.road3_vehicle_follow;
   if (exiting || hold_after_coast) {
     auto& out = result.output;
