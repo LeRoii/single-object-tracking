@@ -87,8 +87,12 @@ def main():
     check(git("rev-parse","HEAD") == a.commit and len(a.commit) == 40 and
           not git("status","--porcelain","--untracked-files=all"), "use a clean, exact commit")
     git("merge-base","--is-ancestor",RESEARCH,"HEAD")
-    check(not git("diff","--name-only",RESEARCH,"HEAD","--","src","include","config"),
-          "algorithm core changed")
+    # The Debug CLI alone has a GTK window visibility fix. Keep it pinned
+    # separately. No production translation unit or algorithm may diverge.
+    changed = git("diff","--relative","--name-only",RESEARCH,"HEAD","--","src","include","config")
+    check(changed == "src/main.cpp" and sha(NT/"src/main.cpp") ==
+          "59b632f06b31f5b1972827d4b33d4053deee4d3068597b3306a1c6616bfb4a1a",
+          "algorithm core or Debug CLI changed")
     inputs = audit.verify_inputs(a.stage)
     models = {name:(a.stage/name).read_bytes() for name in [*inputs, "config/inputs.sha256"]}
     for rel in ("controller.conf","inputs.sha256","production-deployment.conf"):

@@ -10,11 +10,12 @@
 
 研究分支 `codex/detector-road3-rk3588` 的 [V9.7](../../docs/road3-rk3588-vehicle-v97.md) 为 `39116ca93340f09438753d5fb0f4a2a911ae0fb0`，父提交 V9.6 为 `0eeb1eac2898265d78195fbe45a306b12fa7fd63`。已将当时的 15 项修改和证据单独提交保存。选 V9.7 的依据是标准回放中 seq1–7 确认数未下降，seq3 未确认但接口可用从 4 帧降为 0，十车两档非耗时列一致，两个已知扰动案例的出画内部预测许可从 33、12 帧降为 0。107 段开发集的完全可见匹配增加，两档身份待定确认归零。代价包括第 2 档部分遮挡少确认 45 帧，实际异步路径仍可能锁错或丢失。此选择没有引入新算法规则。
 
-在 `rk3566/nanotrack_v3` 目录执行以下检查。`src`、`include`、`config` 三棵子树的 Git 对象应分别为 `bf67f911ecfd90cc14c605d9505f71235f6030ea`、`6a5a8a989845c16318df7c1c6d1a407e58cedcf7`、`8a319cf5bcbd84afdf6ba549c1cde5629762e16d`。完整历史 diff 保留在 Git。
+在 `rk3566/nanotrack_v3` 目录执行以下检查。`src`、`include`、`config` 三棵子树的 Git 对象应分别为 `3ae64f28b0c2df97d52bcc33cd41c944438bb642`、`6a5a8a989845c16318df7c1c6d1a407e58cedcf7`、`8a319cf5bcbd84afdf6ba549c1cde5629762e16d`。完整历史 diff 保留在 Git。
 
 ```bash
 v97=39116ca93340f09438753d5fb0f4a2a911ae0fb0
-git diff --exit-code "$v97" Road3-RC1 -- src include config
+git diff --exit-code "$v97" Road3-RC1 -- src include config ':(exclude)src/main.cpp'
+git diff "$v97" Road3-RC1 -- src/main.cpp
 git diff --stat "$v97" Road3-RC1 -- . ../../docs/progress
 git diff "$v97" Road3-RC1 -- adapters/a8
 git rev-parse Road3-RC1:rk3566/nanotrack_v3/{src,include,config}
@@ -26,8 +27,9 @@ git rev-parse Road3-RC1:rk3566/nanotrack_v3/{src,include,config}
 | 宿主路径 | `/app/nanotrack_rk3588_a8_camera_seed_20261129`，版本 `nanotrack-a8-camera-seed-v1` | 唯一根 `/app/road3-rc1`，版本 `Road3-RC1`。固定 `config/production-deployment.conf` 和 `log/frames.csv`。拒绝路径重定向、错误指纹、类别或非分层组合 |
 | 环境 | 可切换相机、算法限幅、大小核、角点留图和调试计时。原适配器相机开关还受实例引导约束 | 固定与所选实验相符的取值，拒绝不兼容环境。仅请求检测线程 CPU 4–7。去除角点采集与检测计时日志，保留逐帧日志，增加初始化实际种子、耗时和加载信号。时间开销可能变化 |
 | 模型初始化 | 入口错误时曾可能沿用旧会话 | 进入 `tracker_detector_init` 即清理上下文和输出，模型错误时标记可见光不可用并清版本。合法输入使用共用构造函数。就绪标记输出到 stderr，不能作为首次跟踪或控制证明 |
-| 帧与取消 | 先检查帧，缺像素的替换 INIT 可能保留上一目标 | 拒绝 `is_bad_frame`。新 INIT 先撤销旧任务，即使失败也不能继续旧目标。坏 DO 帧清输出、返回 false，后续正常帧仍可处理。尺寸不匹配拒绝，不能热切换分辨率。CSV 无法写入时初始化失败或当前任务失效。取消和红外切换保持原撤销行为 |
+| 帧与取消 | 先检查帧，缺像素的替换 INIT 可能保留上一目标 | 拒绝 `is_bad_frame`。新 INIT 先撤销旧任务，即使失败也不能继续旧目标。坏 DO 帧清输出、返回 false，后续正常帧仍可处理。尺寸不匹配拒绝，不能热切换分辨率。CSV 无法写入时初始化失败或本次 DO 清输出并返回失败。DO 写入失败并不自动撤销整个会话，须立即人工停止排查。取消和红外切换保持原撤销行为 |
 | ABI 和几何 | INIT 握手，DO 按阶段返回，可选平滑控制框 | `native-lib.h`、`control_rect.hpp`、`host_tracking_status.hpp`、对外 C 函数签名和合法帧输出选择未改。没有附加控制限幅，没有改宿主对失败、串口和保持时间的处理 |
+| 交互调试入口 | OpenCV 在窗口仍显示时可能报告 NaN，导致首次按键即退出 | 仅 `src/main.cpp` 的窗口存活判断改变。OpenCV 4 的属性为 NaN 或 -1 时查询实际图像区域，缺失或异常时退出。只影响交互可用性，SDK、离线回调和固定回放均不编译该文件 |
 | 构建 | 研究工具、历史 SDK 接入方法共存 | 独立 SDK 源清单和启动器。增加测试及主机离线入口，编译选项隔离。新增生产链接依赖检查，含 LK 使用的 `opencv_video`。所有测试替身、主机适配、固定时序工具均在 SDK 编译清单外 |
 
 `main` 与研究线分叉，未覆盖或合并。`main` 上移除初始化 ROI IoU 下限的意图已在本线实现，见 `src/long_term_runtime.cpp` 的 `select_initial_tracker_seed` 和 `tests/test_a8_adapter.cpp` 的 128×128/32×64 例。其他分支、既有实验记录及公共契约没有随本标签更新。
@@ -83,6 +85,8 @@ git rev-parse Road3-RC1:rk3566/nanotrack_v3/{src,include,config}
 初始化为同帧阻塞检测，再建立模板。ROI 左上和右下在源图裁剪，最小边 1。先在每类内择优，再按类别分差 0.10 排除歧义。候选资格看中心在框内且归一化中心距 ≤0.60，或覆盖 ROI 面积 ≥0.50。排序含 0.10 权重的 IoU 项，**没有采用框的最小 IoU 门槛**。采用还需唯一覆盖中心、同源帧/时间、已建立类别、完整目标模式及分数 >0.50。多实例、离中心、低分等可沿用原 ROI，未识别时可能 UNKNOWN。手工实测范围还可能触发长车端部保留。`init_ack=1` 只表示完成初始化，`seed_unverified` 标记检测对齐后尚待跟踪确认的种子。
 
 4K 例 `11line`，原图 `(145,1309,868,245)` 作为实测框时初次检测窗口可扩大到 1280，A8 采用常规 416 窗口。128×128 点选只是一个宿主实例，不能从尺寸认定用户做了点选。`11line` 及 `11line128` 在首轮异步实验均为 `NO_ESTABLISHED_MATCH`。实际 A8 框选能否由上游提供可靠来源标记需另行确认，本轮未改变 ABI。
+
+交互式程序还会在车辆且 `lower_band_visibility_veto=true` 时调用 `lower_occluding_band`。固定回放和 A8 传 false。V9.7 的 `LongTermRuntime::process_frame` 显式丢弃该入参。两端仍可用内部视觉证据，额外计算可能改变实际时序。CLI 会话元数据 `rect0_bbox=tracking_bbox` 是调试约定，无法记录真实 A8 的条件切换。窗口历史标题 `NanoTrack V3 RK3566 Debug` 也不能用于判定芯片或已加载模型。
 
 异步跟踪不保证检测在下一帧到达。`detector_interval_ms=100`，搜索探测间隔 100 ms，显示检测初值 200 ms、范围 100–1000 ms。`detector_stale_ms=150` 用于时效检查，代次、帧号、请求时间及用途另有约束。批次年龄与网络推理耗时不同，超过 150 ms 的批次未必全记为 `STALE`。真实耗时还会影响显示刷新间隔和暂停状态。`motion_max_dt_ms=200`、`motion_search_confidence_ms=2500`、`search_reacquisition_min_age_ms=400` 不能解释为宿主固定保持或失控保护时限。
 

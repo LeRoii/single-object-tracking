@@ -284,8 +284,15 @@ cv::Mat render_interactive(const cv::Mat& source,
 
 bool window_visible(const std::string& window_name) noexcept {
   try {
-    return nanotrack::interactive_window_visible(
-        cv::getWindowProperty(window_name, cv::WND_PROP_VISIBLE));
+    const double visible = cv::getWindowProperty(window_name, cv::WND_PROP_VISIBLE);
+    // GTK can return NaN or -1 even with an image on screen. A destroyed
+    // GTK window has no image rectangle (or throws in getWindowImageRect).
+#if CV_VERSION_MAJOR >= 4
+    if (std::isnan(visible) || visible == -1.0) {
+      return !cv::getWindowImageRect(window_name).empty();
+    }
+#endif
+    return nanotrack::interactive_window_visible(visible);
   } catch (const cv::Exception&) {
     return false;
   }

@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-24T01:53:46+08:00 · 原生调试窗口兼容性与人工检查表
+
+`codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 `db26121d4fa66e80c7efcb1717ea34e940f62776`。`RS=/home/u20/single-object-tracking/artifacts/road3-rc1/study`。本次仅修复妨碍交互调试的窗口判断，更新导出检查和 `rk3566/nanotrack_v3/deploy/road3-rc1/{README,BUILD,CHECKLIST}.md`。不改变生产程序的行为或算法参数。
+
+- 主机 OpenCV 4.5.5 GTK 独立虚拟显示，`gui/trial1` 未取得显示连接，`gui/trial2/out.log`（`1dd2e9c0b85f84acda4e018a391fd19e889287a37dae1cb6a13581b2b55b2ce3`）按 R 即误报 window_closed。`cd "$RS/gui"`，`xvfb-run -a -e /dev/stderr -s '-screen 0 1440x900x24 -nolisten tcp' ./probe`，`probe.log` 为 `b09afc3503fd5643a12d5d3d3e70e2ccdcfe294249be0cbf3694166ee69dd6d9`。活动 1280×720 时可见性为 NaN，关闭后 -1 且取矩形异常。OpenCV 4 及以上只在两个不确定值下核对窗口图像区域，零值和异常仍退出。
+- `cmake --build "$RS/host" --parallel 1 --target road3_host_cli`，主机 CLI 从 `7739c82d1d09f3a71b5b9f3f5f24004bb818566ed3e8b690bba908c99ae9dfbc` 更新至 `d29edf58c3cfa04e7162ae824f128f22e5a0ef8ec7a1ec83c59a52fdb77b21d6`。`xvfb-run -a -e /dev/stderr -s '-screen 0 1440x900x24 -nolisten tcp' bash "$RS/gui/check.sh" trial3`，`gui/trial3/command` 为原命令，`files.sha256` 为 `4f483657ea5d4eac3f6208e36b004a2c4c3cb275e514c942da173b904cf00dbf`，`sha256sum --quiet -c files.sha256` 通过。取消、拖框、单步、重选、播放/暂停、主动退出共 28 帧，两次初始目标均为车辆。测试辅助文件仅存主机。CLI 元数据的 rect0_bbox 字段不可当作 A8 有条件平滑的实际输出。
+- `git diff --exit-code 39116ca93340f09438753d5fb0f4a2a911ae0fb0 -- src include config ':(exclude)src/main.cpp'` 在 NanoTrack 目录为空。导出器现单独锁死 `src/main.cpp` 的 SHA-256 `59b632f06b31f5b1972827d4b33d4053deee4d3068597b3306a1c6616bfb4a1a`。此文件在板端源码清单，未出现在 SDK 的 74 个生产源/头中。`road3_host_replay` 和 `road3_rc1_offline` 仍为 `85b5e634fa38375645088a286faa0b36d2aa36e3a41619a2c61725262fd23034`、`331c4e8804f78738be9f92cc2b0a6346f098c748e6e0e2bb2101153fae96a61e`。主机脚本块过语法检查。
+
+### Handoff
+
+该兼容性修复须用板端真实 HighGUI 后端复核。手动清单列明失控、遮挡、出画、误锁与日志边界。下一步结束异步复核、最终解包重建和冻结，不能以主机 UI 测试替代板端。
+
 ## 2026-12-24T01:35:16+08:00 · RC1 配置核对、模型来源与编译交接
 
 `codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 `bed71a65d194066b6349f837abe490dcdf6e1057`。`R=/home/u20/single-object-tracking`，`RS=$R/artifacts/road3-rc1/study`，`DD=rk3566/nanotrack_v3/deploy/road3-rc1`。仅更新文档。结果提交由 `git log --format=%H --diff-filter=A -- "$DD/SETTINGS.md"` 获取。

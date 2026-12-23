@@ -133,6 +133,19 @@ python3 -B tests/road3_rc1_packaging.py --export "$pkg" --native-header "$SDK/na
 
 上述 `init` 使用内存中的模型接口替身，异常入口及只执行 `--check` 的启动测试均不涉及设备。另将 `tests/road3_rc1_link.cpp` 中 `int main()` 之前的拒绝调用桩编成静态库，替代下节 `RKNN_LIBRARY` 在 x86 复建板端源码包。只能执行 CTest、非法入口检查和 `preflight`，该替身被调用会终止。板上严禁使用这些桩。
 
+### 主机交互入口复验
+
+主机 `road3_host_cli` 仅用于 ONNX 交互测试。`src/main.cpp` 的 GTK 兼容修复后 SHA-256 为 `59b632f06b31f5b1972827d4b33d4053deee4d3068597b3306a1c6616bfb4a1a`，导出器只允许 V9.7 三个源码目录中这一个固定文件有差异。主机原有二进制不用于板端。可使用既有的独立虚拟屏幕操作记录复验。必须使用专用临时显示，禁止向工作桌面发送按键。`gui/trial3/command` 是实际主机模型和视频参数，`gui/trial3/files.sha256` 可核对输出。自动操作的播放帧数随时序变化。可在上文主机复现环境用以下命令。`RS` 必须为新的输出目录，所需 Xvfb、XTest 和 GTK 只用于测试。
+
+```bash
+export RS RD V T RM YO K
+mkdir "$RS/gui"
+cp "$RC/study/gui/"{check.sh,key.cpp} "$RS/gui/"
+c++ -std=c++17 -O2 -Wall -Wextra -Werror "$RS/gui/key.cpp" -lXtst -lX11 -o "$RS/gui/key"
+unset WAYLAND_DISPLAY
+xvfb-run -a -e /dev/stderr -s '-screen 0 1440x900x24 -nolisten tcp' bash "$RS/gui/check.sh" repeat
+```
+
 ## 开发板原生 Debug 和离线验证
 
 由板端对话在具备完整原生开发环境的独立 RK3588 上操作。此处是待执行步骤。不能把吊舱当开发板。仅在设备识别、输入摘要和板端运行库确认后开始。使用上文 `pair=board` 的工作目录，Bash、CMake ≥3.16（以下 `ctest --test-dir` 使用 ≥3.20）、C++17、Python 3、OpenCV（含 video、videoio、highgui、imgcodecs、可用解码器及图形桌面）、RKNN 头和动态库。板端输入目录由本地离线拷贝获得，`V` 只需 `1.mp4`，`S` 需要大小写准确的 12 个序列，见 [视频清单](offline-videos.sha256) 和 [起帧与 ROI](offline-cases.plan)。视频与真值都不进入运行包。
