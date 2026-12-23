@@ -42,5 +42,7 @@ target_include_directories(AI BEFORE PRIVATE
   "${ROAD3_ROOT}/include" "${ROAD3_ROOT}/adapters/a8"
   "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/sr_include"
   "${CMAKE_CURRENT_SOURCE_DIR}/include_A6_A8")
-target_link_libraries(AI PUBLIC rknnrt pthread opencv_imgcodecs opencv_imgproc opencv_core yaml-cpp spdlog)
+# appearance_history.hpp uses calcOpticalFlowPyrLK. Keep video ahead of
+# imgproc/core for the SDK's static OpenCV link.
+target_link_libraries(AI PUBLIC rknnrt pthread dl opencv_imgcodecs opencv_video opencv_imgproc opencv_core yaml-cpp spdlog)
 install(TARGETS AI ARCHIVE DESTINATION bin)

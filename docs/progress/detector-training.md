@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-24T00:26:02+08:00 · 固定延迟回归、A8 链接与隔离交付
+
+`codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`。已提交上一里程碑 `2724596050b990eed245647a7bf7d9691ace5740`，本条及链接清单、隔离启动和打包工具以此为父提交。`RS=/home/u20/single-object-tracking/artifacts/road3-rc1/study`。本地 `main`、V9.7、开发板及交叉编译分支未变。
+
+- `deploy/road3-rc1/verify_replay.py` 分别按 `s1-d1/s1-d2/s1-dalternate/s2-d1…s7-d1`、`car_001-d1…car_010-d2` 对照已锁定 V9.7。`$RS/fixed/results.sha256` 为 `653c6f29c92fa4ce3659db550d46d05a49650c3abf9e0a4fbd2feb91af4ab33f`，每组 `command.json` 为准确命令和 SHA。29 组 24,741 帧，忽略七项实测耗时后逐列相同，24,712 个非 INIT 回调的输出重放和 HOST 记录相同。21,467 次接口可用，另有 1,040 次内部控制有效但接口不可用。seq1 晚一帧时原始 432–440 均不可用。保留初始化模式和时序差异。
+- 补列 `opencv_video`（缺少时实际链接报 `calcOpticalFlowPyrLK`）和 `dl`。主机导出 `audit.py --export-ai`，`cmake -DPLATFORM_TYPE=A8 …` 后用 `tests/road3_rc1_link.cpp` 对 `libAI.a` 执行 `--whole-archive --no-undefined`，四入口通过，7 个 RKNN 调用替身均未触发。板端头 `$RS/host-link/{build/libAI.a,test_link}` 分别为 `de554e8f8a359fc2e163bab722dfb537beae4e7db5b1acba001a14c1a72010e5`、`a78c9f9a82c7314aa6fba89d042a9be9d43baeb16afef3fce3e7748681250ede`，A8 SDK 头 `$RS/sdk-link/{build/libAI.a,test_link}` 分别为 `92781e3026752140cdee6c908a0590a8dee97a941713e05bcdd32d91ac7a118d`、`acff476ae40d5e289d1bb58334c4f3df0748e4193c7d04681f3710db3687c025`。
+- `cc -std=c11 -Wall -Wextra -Werror -O2 deploy/road3-rc1/runtime/with-video-config.c -o "$RS/launcher/check-wrapper"`，x86 `0eb0bcec13911702c011c34f6137789af6650519fa35af8480c5fe38b019bf5a`。`sh -n`、`busybox sh -n`、异常目录及非目标架构拒绝通过。打包器拒绝 x86 和带旧 RPATH 的历史程序。没有实际挂载、设备访问、生产编译、业务启动或吊舱验收。宿主媒体更新、系统配置及旧类名路径需要独立核查。
+
+### Handoff
+
+下一步导出干净快照、解包复建、汇总异步实测和既有实验边界，最后打标签。当前仅为候选，协调者仍需在原生 Debug 验证后锁定交付身份。
+
 ## 2026-12-23T23:53:32+08:00 · Road3-RC1 适配及主机预检
 
 `codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 V9.7 `39116ca93340f09438753d5fb0f4a2a911ae0fb0`。源码与本条同提交。未修改 `src/`、`include/`、`config/` 或研究工作树。V9.6 对比 V9.7 已见下节，选择后者，保留遮挡、出画、时序等风险。`main` 本地为 `4f4e8a2ad0117f76af3754337c8dd0f3ad51a8d4`，未合并，远程 SSH 超时。
