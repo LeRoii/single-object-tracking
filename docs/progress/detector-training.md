@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-24T01:35:16+08:00 · RC1 配置核对、模型来源与编译交接
+
+`codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 `bed71a65d194066b6349f837abe490dcdf6e1057`。`R=/home/u20/single-object-tracking`，`RS=$R/artifacts/road3-rc1/study`，`DD=rk3566/nanotrack_v3/deploy/road3-rc1`。仅更新文档。结果提交由 `git log --format=%H --diff-filter=A -- "$DD/SETTINGS.md"` 获取。
+
+- `git diff --exit-code 39116ca93340f09438753d5fb0f4a2a911ae0fb0 -- src include config` 在 `rk3566/nanotrack_v3` 为空。`$DD/README.md` 记录相对 V9.7 的部署、输入、安全、计时和接口差异。`$DD/SETTINGS.md` 经脚本逐项对比 `config/controller.conf` 与 `$RS/async/preflight/effective.json`（`e1b456c3f862a52161a3ca0cb5fa69de07588ba83db7f8eac298f69006c763d8`）。195 个显式值，6 个结构体初值，67 个 true，7 个 false。A8 点框来源不可判别，`measured_roi=false`，与 4K 实测框模式不同。保留原有阶段返回值、外部限幅和相机关闭约定。
+- 核对原始权重、ONNX、RKNN、标签、转换与 1,000 张校准图，`$RS/models-provenance.sha256` 共 1,017 项，`3b2370f63f4ff67fc0f145e306a31db172f3d9950a261557438d787e4db7300f`，可用 `sha256sum --quiet -c "$RS/models-provenance.sha256"` 复验。原 YOLOv8n 640 INT8 `37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0`，与转换时相比配套 manifest 仅 thresholds 修改，运行只用 `82bd69ae3bc0fce63252fe75af608af074abca6b0fe05579879fc631f3814254`。九项摘要及来源见 `$DD/config/inputs.sha256` 与 README。
+- `$DD/BUILD.md` 七组 Bash 命令过 `bash -n`。父提交 `python3 -B "$DD/export.py" "$RS/stage" "$RS/round2" --commit bed71a65d194066b6349f837abe490dcdf6e1057`，`round2/ARCHIVES.sha256` 为 `6e21568a4b4915c40cc62af6cd51752cf4e0f6dda07a6b3066356d5babc3f104`，按指南两种组合分别解包、逐文件复核，`guide-check.TAezLrTL` 用前轮 x86 拒绝推理桩 `road3_rc1_offline`（`e6b0e2652aa2b8dc275dcc51f4f5ebed04a5abac262f1d00f61a27438bf680bf`）执行 `offline.py --case preflight`，与主机读回逐字节相同。`guide-check.eJjYkBV6` 只校验 SDK 与输入。旧导出均为过程件。
+
+### Handoff
+
+待既有扰动组与扩展回放结束，做单独异步复测，形成最终摘要和不可移动的源码交接点。原生 Debug、实际 SDK 链接、设备运行库、私有挂载、真实视频和控制均未验证。公共契约和其他任务文件未改。
+
 ## 2026-12-24T01:12:05+08:00 · RC1 解包编译、加载标记和异步输出检查
 
 `codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 `d2abd8a4404c3ee699a97de564d899e74c90c110`。`R=/home/u20/single-object-tracking`，`RS=$R/artifacts/road3-rc1/study`，`DD=rk3566/nanotrack_v3/deploy/road3-rc1`。本次更新校验、打包预检和主机测试，算法与 A8 C++ 入口未改。
