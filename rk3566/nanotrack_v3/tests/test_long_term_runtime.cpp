@@ -1345,6 +1345,8 @@ void test_measured_vehicle_end() {
     for (int x = 432; x < 484; ++x) pixels[(y * 1600 + x) * 3 + 1] = 205;
   const ImageView image{pixels.data(), 1600, 1000, 1600 * 3, 3};
   ControllerConfig cfg;
+  expect_true(!cfg.road3_vehicle_end_calibration && !cfg.road3_vehicle_occlusion_trend &&
+                  !cfg.road3_vehicle_contrast_probe, "continuity options default off");
   expect_true(!cfg.road3_distinct_end_tracking && !cfg.road3_vehicle_contrast &&
                   !cfg.road3_vehicle_crossing_guard, "occlusion options default off");
   cfg.detector_profile.vocabulary = cfg.detector_vocabulary = DetectorVocabulary::kRoad3;
@@ -1357,9 +1359,13 @@ void test_measured_vehicle_end() {
   TargetClassRuntimeConfig classes;
   classes.class_count = 3;
   classes.match_config.detector_profile = cfg.detector_profile;
-  enum Case { Disabled, Click, Fixed, Known, DetectorError, Camera, Active, NoResponse, Offset, Failure };
+  enum Case { Disabled, Click, Fixed, Known, DetectorError, Camera, LegacyOverlap, Active, NoResponse, Offset, Calibrated, Overlap, Failure };
   for (int test = Disabled; test <= Failure; ++test) {
     cfg.road3_distinct_end_tracking = test != Disabled;
+    cfg.road3_vehicle_end_calibration = test == Calibrated || test == Overlap ||
+        test == Camera || test == Click || test == Known || test == DetectorError || test == Fixed;
+    cfg.tracking_safe_retry_enabled = test == Overlap;
+    cfg.road3_vehicle_occlusion_trend = test == Calibrated || test == Overlap;
     FakeTracker tracker;
     tracker.emit_recent_safe_roles = true;
     FakeDetector detector;
@@ -1368,6 +1374,8 @@ void test_measured_vehicle_end() {
     classes.requested_class_id = test == Fixed ? 2 : -1;
     DetectorBatch batch;
     if (test == Known) batch.candidates = {{roi, .91F, 2}};
+    if (test == LegacyOverlap || test == Overlap)
+      batch.candidates = {{roi, .91F, 2}, {{435, 310, 465, 210}, .63F, 2}};
     detector.blocking_batch = batch;
     LongTermRuntime runtime(cfg, tracker, detector, classes);
     InitializationClassSelection selection;
@@ -1378,7 +1386,11 @@ void test_measured_vehicle_end() {
     expect_true(init.local_template_bbox.has_value() == (test >= Active) &&
                     same_bbox(init.tracker_seed_bbox, roi) && same_bbox(init.display_bbox, roi) &&
                     (test < Active ? same_bbox(crop, roi) : crop.width < .25F * roi.width),
-                "only an unresolved measured rectangle may initialize a local template");
+                "only an eligible unaligned measured rectangle may initialize a local template");
+    if (test == Overlap || test == LegacyOverlap)
+      expect_true(!init.detector_aligned_seed && init.target_class.target_class_id == 2 &&
+                      init.tracker_seed_reason == "AMBIGUOUS_CLICK_INSTANCES",
+                  "end tracking cannot bypass click ambiguity or change the class");
     if (test < Active) continue;
     TrackerObservation o{1, 33, crop, {.99F, .98F, 9.F, 20.F, .5F}, TemplateKind::kRecent, 1};
     o.decoded_bbox = crop;
@@ -1399,10 +1411,13 @@ void test_measured_vehicle_end() {
       tracker.on_commit_after_write = {};
     }
     const auto result = runtime.process_frame(image, 1, 33);
-    expect_true(result.end_tracking && result.end_crop && !tracker.inferred_plans.empty() &&
+    expect_true(result.end_tracking && !result.tracking_safe_retry && result.end_crop &&
+                    !tracker.inferred_plans.empty() &&
                     !tracker.inferred_plans.back().primary_tracking_crop &&
                     tracker.inferred_plans.back().predicted_bbox.width < .25F * roi.width &&
                     tracker.visual_completions == 0, "whole-image geometry cannot replace local crop");
+    expect_true(result.plan.unclassified_long_roi == (test == Calibrated),
+                "only an enabled, unmatched measured ROI can use unclassified motion");
     if (test == Offset || test == NoResponse) {
       expect_true(result.observations.empty() && !result.output.accepted &&
                       !result.output.observation_valid && !result.output.template_transition,

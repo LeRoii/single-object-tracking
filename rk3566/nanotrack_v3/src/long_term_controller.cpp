@@ -861,7 +861,8 @@ void LongTermController::abort_frame() noexcept {
   frame_open_ = false;
   restore_prediction_checkpoint();
   reset_motion_input_gate();
-  if (config_.vehicle_passage_enabled(target_class_.target_class_id)) {
+  if (config_.vehicle_passage_enabled(target_class_.target_class_id) ||
+      config_.road3_vehicle_occlusion_trend) {
     vehicle_history_.clear();
     vehicle_clean_trend_.reset();
   }
@@ -1392,7 +1393,8 @@ void LongTermController::complete_frame(const SearchPlan& plan,
           (!output.unknown_learning_paused || isolated_margin);
     }
   }
-  if (config_.vehicle_passage_enabled(target_class_.target_class_id)) {
+  const bool classified_vehicle = config_.vehicle_passage_enabled(target_class_.target_class_id);
+  if (classified_vehicle || (plan.unclassified_long_roi && config_.road3_vehicle_occlusion_trend)) {
     const bool interrupted = plan.vehicle_history_interrupted || plan.camera_motion_applied ||
         plan.frame_id != last_frame_id_ + 1 ||
         plan.timestamp_ms - last_timestamp_ms_ > config_.motion_max_dt_ms;
@@ -1402,7 +1404,8 @@ void LongTermController::complete_frame(const SearchPlan& plan,
     const bool clean = output.accepted && output.observation_valid &&
         output.accepted_observation_path == AcceptedObservationPath::kDirect &&
         output.quality == QualityLevel::kReliable && !output.motion_input_frozen;
-    if (!continuous || output.reacquired || output.template_action == TemplateAction::kRollbackRecent) {
+    if (!classified_vehicle || !continuous || output.reacquired ||
+        output.template_action == TemplateAction::kRollbackRecent) {
       vehicle_exit_ = {};
     } else if (clean) {
       vehicle_exit_.observe(output.tracking_bbox, plan.timestamp_ms, plan.motion_velocity_x,
@@ -2324,7 +2327,8 @@ bool LongTermController::can_probe_vehicle_return(const SearchPlan& plan, bool c
   const auto age = plan.timestamp_ms - *last_detector_request_ms_;
   const auto interval = plan.timestamp_ms - last_timestamp_ms_;
   return interval <= config_.motion_max_dt_ms && age <= config_.detector_stale_ms &&
-         config_.detector_stale_ms - age < interval;
+         ((contrast && config_.road3_vehicle_contrast_probe) ||
+          config_.detector_stale_ms - age < interval);
 }
 
 // A new detection may have returned after an unrelated probe was chosen.
@@ -2373,6 +2377,24 @@ std::optional<MotionSnapshot> LongTermController::vehicle_passage(
       touches_image_boundary(*recent.decoded_bbox, frame_size_)) return std::nullopt;
   const float psr = *output.response_psr_relative_delta;
   const float apce = *output.response_apce_relative_delta;
+  // Unknown elongated ROIs can supply geometry only. Do not borrow a
+  // vehicle class, colour match, detector recovery or control permission.
+  const bool unclassified = !config_.vehicle_passage_enabled(target_class_.target_class_id);
+  if (config_.road3_vehicle_occlusion_trend && !plan.vehicle_camera_input &&
+      (!unclassified || plan.unclassified_long_roi)) {
+    if (auto fit = vehicle_history_.occluded_trend(
+            plan.timestamp_ms, *recent.decoded_bbox, psr, apce, plan.vehicle_appearance_mismatch,
+            unclassified)) {
+      if (!touches_image_boundary(fit->bbox, frame_size_) && fit->velocity_evidence_timestamp_ms &&
+          plan.timestamp_ms - *fit->velocity_evidence_timestamp_ms <= config_.motion_search_confidence_ms) {
+        // Freeze the pre-occlusion size and narrow the first search. Both
+        // actions remain subject to the normal staged verification.
+        rear_motion = transverse = true;
+        return fit;
+      }
+    }
+  }
+  if (unclassified) return std::nullopt;
   auto passage = vehicle_history_.passage(
       plan.timestamp_ms, *recent.decoded_bbox, psr, apce, plan.vehicle_appearance_mismatch);
   if (!plan.vehicle_appearance_mismatch && psr > -.15F && apce > -.10F) {
@@ -2778,7 +2800,9 @@ LongTermController::verify_recovery_candidate(
     output.recovery_reason = "PROBE_EXPIRED";
     return std::nullopt;
   }
-  const auto carrier = planned_candidate ? planned_candidate->subtarget_carrier : std::nullopt;
+  // A later association may reallocate the candidate table.
+  std::optional<BBox> carrier;
+  if (planned_candidate) carrier = planned_candidate->subtarget_carrier;
   const bool probe_verified = planned_candidate && planned_candidate->hits() > 0;
   const auto reliable_in_carrier = [&](const std::optional<EvaluatedObservation>& observation) {
     if (!carrier || !observation ||
@@ -3666,6 +3690,21 @@ void LongTermController::defer_recovery_acceptance(
                                       output.recovery_detector_center_fused);
       if (fitted && touches_image_boundary(*fitted, frame_size_)) fitted.reset();
     }
+    if (!fitted && config_.road3_vehicle_occlusion_trend && config_.road3_vehicle_long_body &&
+        !vehicle_transverse_ && vehicle_rear_motion_ && !plan.vehicle_camera_input &&
+        following_passage(plan, 1250)) {
+      // The trailer and detector can both include a tall occluder. Keep
+      // the old height only when length and position still agree.
+      const auto& prior = plan.motion_predicted_bbox;
+      if (prior.width >= 1.8F * prior.height && bbox.height >= 1.18F * prior.height &&
+          ref.height >= 1.08F * prior.height && ref.width <= 1.05F * prior.width &&
+          bbox_iou(ref, prior) > .50F && bbox_iou(bbox, prior) > .45F) {
+        const float w = .5F * (prior.width + ref.width);
+        const float y = .5F * (prior.y + ref.y) + .25F * (ref.height - prior.height);
+        fitted = BBox{.5F * (prior.x + ref.x), y, w, prior.height};
+        if (touches_image_boundary(*fitted, frame_size_)) fitted.reset();
+      }
+    }
     if (fitted) {
       bbox = *fitted;
       output.recovery_passage_fitted = true;
@@ -3679,10 +3718,16 @@ void LongTermController::defer_recovery_acceptance(
     output.selected_observation_bbox = selected.observation.bbox;
   recovery->motion.initialize(bbox, plan.timestamp_ms, frame_size_.width, frame_size_.height);
   if (following_passage(plan, config_.motion_search_confidence_ms) &&
-      output.recovery_support_reference &&
-      bbox_iou(plan.motion_predicted_bbox, bbox) >= .30F &&
       !touches_image_boundary(bbox, frame_size_)) {
-    recovery->motion.hold_trusted_trend(motion_.snapshot(plan.timestamp_ms));
+    // A confirmed long-body return can lack detector support. Continue
+    // only a closely aligned, independently fitted trajectory. Holding
+    // the snapshot preserves its original velocity evidence timestamp.
+    const float overlap = bbox_iou(plan.motion_predicted_bbox, bbox);
+    const bool aligned_roi = config_.road3_vehicle_occlusion_trend &&
+        plan.unclassified_long_roi && vehicle_transverse_ && vehicle_rear_motion_ &&
+        !plan.vehicle_camera_input && !plan.unknown_appearance_mismatch && overlap >= .65F;
+    if (aligned_roi || (output.recovery_support_reference && overlap >= .30F))
+      recovery->motion.hold_trusted_trend(motion_.snapshot(plan.timestamp_ms));
   }
   recovery->occlusion_decision = recovery->occlusion_evidence.observe(
       OcclusionEvidenceInput{bbox, bbox, selected.observation.metrics, true, false, false});
@@ -5150,7 +5195,9 @@ ControllerOutput LongTermController::finish_frame(
       output.motion_gate_reason = "VEHICLE_BORDER_FRAGMENT";
       disposition = RecentDisposition::kSearch;
     }
-    if (lateral_guard && !lateral_jump && !stationary_occlusion &&
+    const bool long_roi = plan.unclassified_long_roi && config_.road3_vehicle_occlusion_trend &&
+        current_bbox_.width > 1.45F * initial_bbox_.width;
+    if ((lateral_guard || long_roi) && !lateral_jump && !stationary_occlusion &&
         !plan.vehicle_history_interrupted && adjacent && recent) {
       passage = vehicle_passage(plan, recent->observation, output, rear_motion, transverse);
       const bool patch_conflict = plan.vehicle_patch && !recent_probation_ &&
@@ -5160,6 +5207,7 @@ ControllerOutput LongTermController::finish_frame(
         disposition = RecentDisposition::kSearch;
         response_continuity_reanchor = false;
         output.motion_gate_reason = patch_conflict ? "VEHICLE_PATCH_CONFLICT" :
+            transverse && rear_motion ? "VEHICLE_OCCLUSION_TREND" :
             transverse ? "VEHICLE_TRANSVERSE_JUMP" :
             rear_motion ? "VEHICLE_REAR_MOTION" :
             plan.vehicle_appearance_mismatch ? "VEHICLE_COLOR_PASSAGE" : "VEHICLE_PASSAGE";

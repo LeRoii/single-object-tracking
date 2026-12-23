@@ -108,6 +108,7 @@ struct RuntimeFrameResult {
   std::size_t vehicle_color_excluded = 0;
   std::size_t contrast_excluded = 0;
   std::optional<BBox> contrast_crop;
+  bool contrast_focus = false;
   bool transverse_crop = false;
   bool end_tracking = false;
   std::optional<BBox> end_crop;
@@ -270,7 +271,11 @@ class LongTermRuntime {
                                    std::uint64_t frame_id,
                                    std::int64_t timestamp_ms,
                                    bool lower_band_crossing = false,
-                                   const std::optional<CameraTranslation>& camera = std::nullopt);
+                                   const std::optional<CameraTranslation>& camera = std::nullopt
+#ifdef NANOTRACK_HOST_DISPLAY_CADENCE
+                                   , std::optional<float> display_sample_ms = std::nullopt
+#endif
+                                   );
 
   // After returning a revocation-bearing frame, processing and reinitialization
   // wait until the writer acknowledges that exact slot.

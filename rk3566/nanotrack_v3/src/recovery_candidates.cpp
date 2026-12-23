@@ -369,8 +369,8 @@ std::optional<RecoveryCandidateKey> RecoveryCandidateTable::observe(
     if (next_id_ == std::numeric_limits<std::uint64_t>::max()) {
       throw std::overflow_error("recovery candidate ID exhausted");
     }
-    entries_.push_back(RecoveryCandidate{RecoveryCandidateKey{
-        source, next_id_++, generation_}});
+    entries_.emplace_back();
+    entries_.back().key = RecoveryCandidateKey{source, next_id_++, generation_};
     entry = entries_.end() - 1;
   }
   auto& source_evidence = entry->evidence[index];
@@ -768,7 +768,9 @@ void RecoveryCandidateTable::record_identity_conflict(
 
 void RecoveryCandidateTable::mark_identity_conflict(const char* origin) noexcept {
   if (frame_ && (!conflict_trace_ || conflict_trace_->frame_id != frame_->frame_id)) {
-    conflict_trace_ = RecoveryConflictTrace{origin, frame_->frame_id};
+    conflict_trace_.emplace();
+    conflict_trace_->origin = origin;
+    conflict_trace_->frame_id = frame_->frame_id;
   }
   // Conflict is evidence scoped to the current candidate window. It must not
   // permanently poison an otherwise continuous NanoTrack tracklet after a

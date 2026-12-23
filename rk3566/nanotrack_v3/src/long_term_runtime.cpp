@@ -402,10 +402,17 @@ TargetClassInitializationResult LongTermRuntime::initialize(
   if (config.road3_distinct_end_tracking && config.passage_profile_enabled() &&
       config.road3_vehicle_long_body && config.guarded_visual_tracking_enabled &&
       config.detector_aligned_initialization_enabled && !initial_camera &&
-      result.measured_roi && result.batch && !result.detector_aligned_seed &&
-      result.target_class.status == TargetClassStatus::kUnknown &&
-      result.target_class.reason == TargetClassReason::kNoMatch)
-    vehicle_end_.initialize(image, seed, timestamp_ms);
+      result.measured_roi && result.batch && !result.detector_aligned_seed) {
+    if (result.target_class.status == TargetClassStatus::kUnknown &&
+        result.target_class.reason == TargetClassReason::kNoMatch) {
+      vehicle_end_.initialize(image, seed, timestamp_ms, config.road3_vehicle_end_calibration
+          ? VehicleEnd::Mode::kCalibrated : VehicleEnd::Mode::kOriginal);
+    } else if (config.road3_vehicle_end_calibration &&
+               result.target_class.status == TargetClassStatus::kEstablished &&
+               config.vehicle_passage_enabled(result.target_class.target_class_id)) {
+      vehicle_end_.initialize(image, seed, timestamp_ms, VehicleEnd::Mode::kClassified);
+    }
+  }
   if (vehicle_end_.enabled()) result.local_template_bbox = vehicle_end_.local_box(seed);
   tracker_.initialize(image, result.local_template_bbox.value_or(seed));
   detector_identity_.reset(FrameSize{image.width, image.height},
@@ -1182,7 +1189,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                                   std::uint64_t frame_id,
                                                   std::int64_t timestamp_ms,
                                                   bool lower_band_crossing,
-                                                  const std::optional<CameraTranslation>& camera) {
+                                                  const std::optional<CameraTranslation>& camera
+#ifdef NANOTRACK_HOST_DISPLAY_CADENCE
+                                                  , std::optional<float> display_sample_ms
+#endif
+                                                  ) {
   if (!initialized_) throw std::logic_error("long-term runtime is not initialized");
   if (frame_open_) throw std::logic_error("previous runtime frame is unfinished");
   if (revocation_waiting_for_ack_) throw std::logic_error("template slot revocation has not been logged");
@@ -1304,14 +1315,27 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                       result.plan.motion_predicted_bbox, timestamp_ms, guard_config.detector_stale_ms);
   };
   std::optional<VehiclePatch> patch;
+  const auto& init = last_initialization_;
+  const bool classified_roi = guard_config.road3_vehicle_end_calibration &&
+      guard_config.detector_aligned_initialization_enabled && init.batch &&
+      init.target_class.status == TargetClassStatus::kEstablished;
   const int detector_side = monitor_vehicle && guard_config.road3_vehicle_long_body &&
-      last_initialization_.measured_roi && last_initialization_.detector_aligned_seed
-      ? vehicle_detector_side(last_initialization_.original_roi) : kDetectorCropSide;
+      init.measured_roi && (init.detector_aligned_seed || classified_roi)
+      ? vehicle_detector_side(init.original_roi) : kDetectorCropSide;
+  // Never infer a vehicle class from shape alone. Use only measured
+  // extents, with a completed classification attempt and a static camera.
+  result.plan.unclassified_long_roi = guard_config.road3_vehicle_occlusion_trend &&
+      guard_config.passage_profile_enabled() && init.measured_roi && init.batch &&
+      !init.detector_aligned_seed && result.target_class.status == TargetClassStatus::kUnknown &&
+      result.target_class.reason == TargetClassReason::kNoMatch &&
+      init.original_roi.width >= 230.F && init.original_roi.width >= 1.9F * init.original_roi.height;
+  if (monitor_vehicle || result.plan.unclassified_long_roi) {
+    result.plan.vehicle_history_interrupted = discontinuity;
+    result.plan.vehicle_camera_input = camera.has_value();
+  }
   if (monitor_vehicle) {
     result.plan.vehicle_wide_context = detector_side > kDetectorCropSide &&
         image.width > kDetectorCropSide;
-    result.plan.vehicle_history_interrupted = discontinuity;
-    result.plan.vehicle_camera_input = camera.has_value();
     patch = vehicle_patch_;
     result.patch_crop = patch->advance(image, timestamp_ms, discontinuity);
     result.patch_score = patch->score();
@@ -1367,8 +1391,12 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
               (result.plan.tracking_phase == TrackingPhase::kTracking &&
                result.detector.ready && (refresh_growth || next_identity.should_request(timestamp_ms))))) {
     display_request = adaptive_display_.make_request(frame_id, timestamp_ms);
+    // An unaligned measured ROI may need more context at recovery.
+    // Keep normal refreshes at the original copy budget.
+    const int refresh_side = classified_roi && !init.detector_aligned_seed
+        ? kDetectorCropSide : detector_side;
     display_request->roi = detector_crop_roi(result.plan.predicted_bbox,
-                                             image.width, image.height, detector_side);
+                                             image.width, image.height, refresh_side);
     result.detector.request_frame_id = frame_id;
     result.detector.request_purpose = display_request->purpose;
     try {
@@ -1554,7 +1582,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
           controller_.last_detector_request_ms_ == prefetched_batch->source_timestamp_ms &&
           controller_.last_detector_request_frame_ == prefetched_batch->source_frame_id &&
           controller_.detector_eligibility_generation_ == prefetched_batch->generation) {
-        if (result.plan.vehicle_wide_context || result.target_class.class_only_match)
+        // Earlier contrast polling must not extend the geometric return window.
+        if (controller_.can_probe_vehicle_return(result.plan, false))
           result.plan.vehicle_return_crop = vehicle_return_crop(
               *prefetched_batch, guard_config.detector_profile,
               *controller_.last_detector_request_motion_bbox_, result.plan.motion_predicted_bbox,
@@ -1579,6 +1608,17 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
                                            timestamp_ms, guard_config.detector_stale_ms);
       if (result.contrast_crop) {
         inference_plan.predicted_bbox = *result.contrast_crop;
+        inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
+        inference_plan.search_scale = 1.F;
+        inference_plan.tentative_visual_crop.reset();
+        inference_plan.primary_tracking_crop = false;
+      } else if (guard_config.road3_vehicle_contrast_probe && result.plan.search_hint &&
+                 result.plan.search_hint->used && result.plan.recovery_probe &&
+                 !vehicle_end_.enabled()) {
+        // Avoid widening a tentative search hint across the adjacent lane.
+        // The motion-only audit and normal candidate tests remain intact.
+        result.contrast_focus = true;
+        inference_plan.predicted_bbox = result.plan.predicted_bbox;
         inference_plan.template_run_mode = TemplateRunMode::kRecentAndSafe;
         inference_plan.search_scale = 1.F;
         inference_plan.tentative_visual_crop.reset();
@@ -1626,7 +1666,8 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
     } else {
       result.observations = tracker_.infer(image, inference_plan, result.template_heads);
     }
-    if (guard_config.tracking_safe_retry_enabled &&
+    // A retry on the whole body is incompatible with a local end template.
+    if (!vehicle_end_.enabled() && guard_config.tracking_safe_retry_enabled &&
         result.target_class.status != TargetClassStatus::kUnknown &&
         result.plan.tracking_phase == TrackingPhase::kTracking &&
         inference_plan.template_run_mode == TemplateRunMode::kRecentOnly &&
@@ -2914,7 +2955,7 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   const bool guarded_unknown = guard_config.guarded_visual_tracking_enabled &&
       guard_config.unknown_response_grace_ms > 0 &&
       result.target_class.status == TargetClassStatus::kUnknown;
-  // An unclassified click cannot enter the vehicle path or use a
+  // An unclassified target cannot use vehicle identity checks or a
   // class-matched detector. During a long loss, a persistent colour
   // disappearing from both heads may veto a background-only recovery.
   const bool monitor_unknown_color = guarded_unknown && guard_config.passage_profile_enabled();
@@ -3347,7 +3388,11 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
   result.runtime_ms = std::chrono::duration<float, std::milli>(
                           std::chrono::steady_clock::now() - total_start)
                           .count();
+#ifdef NANOTRACK_HOST_DISPLAY_CADENCE
+  adaptive_display_.observe_runtime(display_sample_ms.value_or(result.runtime_ms));
+#else
   adaptive_display_.observe_runtime(result.runtime_ms);
+#endif
   if (visual_hit) {
     const bool consecutive = last_visual_hit_frame_ &&
         *last_visual_hit_frame_ + 1 == frame_id;
@@ -3936,7 +3981,9 @@ RuntimeFrameResult LongTermRuntime::process_frame(const ImageView& image,
         !result.output.template_transition && !result.plan.vehicle_appearance_mismatch) {
       if (patch) patch->observe_stationary(result.output.tracking_bbox, timestamp_ms, image);
       vehicle_colors_.observe(image, result.output.tracking_bbox, timestamp_ms);
-      if (learn_contrast) contrast.observe(image, result.output.tracking_bbox, timestamp_ms);
+      if (learn_contrast)
+        contrast.observe(image, result.output.tracking_bbox, timestamp_ms,
+                         guard_config.road3_vehicle_contrast_probe);
     }
   }
   vehicle_contrast_ = result.recovery_state_restored ? VehicleContrast{} : contrast;

@@ -28,6 +28,13 @@ RESERVE = {
     "provenance/passages.json": "aa1857ea66ab9fd7df3e06d82c983ee0d12f71d2523f8b6ccd95b3aaf38bbea3",
     "provenance/extras6.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
 }
+VALIDATION = {
+    "dataset-manifest.json": "534a5af750e134b28839cde0e1a99d52684149d8886654ca3e7367c1c16a8f13",
+    "annotations/episodes.json": "6064ba74c24d63c23b49dba6fef6087cfcc4b09338cd2cfb85c9abcc2fae4eed",
+    "annotations/events.json": "b507e0a107323d1f462590647d767ebe6f65b2c694d9470c29b5dd07b11be148",
+    "provenance/passages.json": "007fceace62b6b1398293188c36daa9f56f7156ec75618d1ee63b16cd17483ec",
+    "provenance/extras6.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+}
 TEMPORAL = {
     "dataset-manifest.json": "5e6416f8321457ab4d46584e3a3bb32eb2d468ab88f01bde53dd94d0e9510bce",
     "annotations/episodes.json": "c5809aafe9ce59334fb2924a6d78714f958a0fcf2e9634170438003ada28bcb3",

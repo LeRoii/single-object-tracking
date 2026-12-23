@@ -14,6 +14,13 @@ from road3 import passage_annotations as pa
 BOX = [1., 3., 18., 10.]
 
 
+def test_validation_package_only_selected_by_exact_manifest(tmp_path, monkeypatch):
+    assert len({p["dataset-manifest.json"] for p in
+                (pa.DATA, pa.QUEUE, pa.CHECK, pa.TEMPORAL, pa.RESERVE, pa.VALIDATION)}) == 6
+    monkeypatch.setattr(pa, "digest", lambda path: pa.VALIDATION["dataset-manifest.json"])
+    assert pa.package_for(tmp_path) == pa.VALIDATION
+
+
 def label(state, t=10):
     measured = state in (pa.VISIBLE, pa.PARTIAL)
     return dict(frame_id=t, target_state=state, annotation_policy_version="1.1",

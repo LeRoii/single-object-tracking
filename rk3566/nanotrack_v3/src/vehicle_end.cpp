@@ -8,12 +8,6 @@
 namespace nanotrack {
 namespace {
 
-// The length of a receding articulated vehicle can change faster than
-// its end. These perspective gains are experimental. Hold the original
-// orientation and reject cuts at image boundaries.
-constexpr float kLengthGain = 1.85F;
-constexpr float kHeightGain = 1.60F;
-
 bool interior(const BBox& b, int width, int height) {
   return b.width > 0 && b.height > 0 && b.x >= 2 && b.y >= 2 &&
       b.x + b.width < width - 2 && b.y + b.height < height - 2;
@@ -72,7 +66,9 @@ BBox at_end(const BBox& body, float w, float h, bool left, bool upper) {
 }
 }  // namespace
 
-bool VehicleEnd::initialize(const ImageView& image, const BBox& box, std::int64_t ms) {
+bool VehicleEnd::initialize(const ImageView& image, const BBox& box, std::int64_t ms,
+                            Mode mode) {
+  const bool classified = mode == Mode::kClassified;
   *this = {};
   if (!sampleable(image) || !interior(box, image.width, image.height) || ms < 0 ||
       box.width < 320 || box.width > 1280 || box.height < 128 ||
@@ -86,15 +82,17 @@ bool VehicleEnd::initialize(const ImageView& image, const BBox& box, std::int64_
     if (&s != &*best && s.n > .25F * best->n) return false;
 
   const float rx = (best->cx() - box.x) / box.width, ry = (best->cy() - box.y) / box.height;
-  if (std::min(rx, 1 - rx) > .18F || std::min(ry, 1 - ry) > .26F ||
+  if (std::min(rx, 1 - rx) > .18F || std::min(ry, 1 - ry) > (classified ? .31F : .26F) ||
       best->sigma_x() > .135F * box.height || best->sigma_y() > .19F * box.height)
     return false;
   const int channel = static_cast<int>(best - samples.begin());
-  const float w = std::clamp(5.F * best->sigma_x(), .33F * box.height, .55F * box.height);
+  const float w = std::clamp(5.F * best->sigma_x(),
+                             (mode == Mode::kCalibrated ? .38F : .33F) * box.height,
+                             (classified ? .66F : .55F) * box.height);
   const float h = w * 1.07F;
   const auto crop = at_end(box, w, h, rx < .5F, ry < .5F);
   const auto ref = sample(image, crop)[channel];
-  if (ref.n < .78F * best->n || ref.sigma_x() < .12F * w ||
+  if (ref.n < (classified ? .68F : .78F) * best->n || ref.sigma_x() < .12F * w ||
       ref.sigma_y() < .10F * h) return false;
   seed_ = box;
   channel_ = channel;
@@ -104,6 +102,25 @@ bool VehicleEnd::initialize(const ImageView& image, const BBox& box, std::int64_
   height_ = h;
   area_ = ref.n;
   spread_ = ref.sigma_x();
+  // Re-sample around the observed end so a small ROI offset does not
+  // systematically underestimate the baseline area of a narrow cab.
+  if (mode == Mode::kCalibrated) {
+    const BBox centered{ref.cx() - .62F * w, ref.cy() - .58F * h, 1.24F * w, 1.16F * h};
+    if (interior(centered, image.width, image.height)) {
+      const auto total = sample(image, centered)[channel];
+      if (total.n >= .8F * ref.n && total.n < 1.8F * ref.n &&
+          total.sigma_x() >= .10F * w && total.sigma_x() < .36F * w) {
+        area_ = total.n;
+        spread_ = total.sigma_x();
+      }
+    }
+  }
+  // A wide cab changes apparent area as it rotates. Limit its effect
+  // on full-body length and height and invert the same gains on rollback.
+  if (classified && w >= .5F * box.height) {
+    length_gain_ = .68F;
+    height_gain_ = .45F;
+  }
   x_ = ref.cx();
   y_ = ref.cy();
   offset_x_ = (x_ - crop.x) / w;
@@ -114,8 +131,8 @@ bool VehicleEnd::initialize(const ImageView& image, const BBox& box, std::int64_
 
 BBox VehicleEnd::local_box(const BBox& body) const noexcept {
   if (!enabled()) return body;
-  return at_end(body, width_ * std::pow(body.width / seed_.width, 1.F / kLengthGain),
-                height_ * std::pow(body.height / seed_.height, 1.F / kHeightGain), left_, upper_);
+  return at_end(body, width_ * std::pow(body.width / seed_.width, 1.F / length_gain_),
+                height_ * std::pow(body.height / seed_.height, 1.F / height_gain_), left_, upper_);
 }
 
 void VehicleEnd::miss(std::int64_t now, bool interrupted) {
@@ -175,8 +192,8 @@ bool VehicleEnd::restore_extent(TrackerObservation& observation, const BBox& cro
       patch.height < .72F * crop.height || patch.height > 1.36F * crop.height ||
       bbox_iou(patch, crop) < .48F) return false;
   // A full box may be estimated only from a geometrically compatible response.
-  const float w = seed_.width * std::pow(scale_, kLengthGain);
-  const float h = seed_.height * std::pow(scale_, kHeightGain);
+  const float w = seed_.width * std::pow(scale_, length_gain_);
+  const float h = seed_.height * std::pow(scale_, height_gain_);
   const float x = patch.x + .5F * (patch.width - crop.width);
   const float y = patch.y + .5F * (patch.height - crop.height);
   const BBox body{left_ ? x : x + crop.width - w, upper_ ? y : y + crop.height - h, w, h};

@@ -24,6 +24,9 @@ class VehicleMotionHistory {
   std::optional<MotionSnapshot> shortening(
       std::int64_t now, const BBox& raw, float apce_delta,
       ExtentPolicy policy = ExtentPolicy::kOriginal) const;
+  std::optional<MotionSnapshot> occluded_trend(
+      std::int64_t now, const BBox& raw, float psr, float apce,
+      bool appearance_conflict, bool unclassified) const;
   std::optional<MotionSnapshot> passage(std::int64_t now, const BBox& raw,
                                         float psr_delta, float apce_delta,
                                         bool appearance_conflict) const;
@@ -55,7 +58,8 @@ bool crosses_vehicle_path(const BBox& box, const BBox& reference, float vx, floa
 // three spaced observations before using it. A crop never constitutes a hit.
 class VehicleContrast {
  public:
-  void observe(const ImageView& image, const BBox& box, std::int64_t ms);
+  void observe(const ImageView& image, const BBox& box, std::int64_t ms,
+               bool neutral_only = false);
   bool ready(std::int64_t now) const;
   void clear_crop() { hint_.reset(); }
   void consider(const ImageView& image, const DetectorBatch& batch,
@@ -67,6 +71,7 @@ class VehicleContrast {
                    const BBox& motion, std::int64_t now) const;
 
  private:
+  bool neutral_only_ = false;
   int samples_ = 0;
   std::int64_t last_ = 0, source_ = 0;
   std::optional<BBox> hint_;

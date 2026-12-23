@@ -48,6 +48,7 @@ struct SearchPlan {
   // Hints from the current image. Never an observation or detector hit.
   bool vehicle_history_interrupted = false;
   bool vehicle_camera_input = false;
+  bool unclassified_long_roi = false;
   bool vehicle_wide_context = false;
   bool vehicle_appearance_mismatch = false;
   bool vehicle_stationary_hidden = false;

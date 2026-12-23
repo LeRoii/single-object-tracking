@@ -33,7 +33,7 @@ bool crosses_vehicle_path(const BBox& box, const BBox& reference, float vx, floa
 namespace {
 // Sample the upper interior to reduce contributions from wheels and shadow.
 // BGR and RGB share this approximation of intensity.
-std::optional<float> dark_fraction(const ImageView& image, const BBox& box) {
+std::optional<float> dark_fraction(const ImageView& image, const BBox& box, bool neutral_only) {
   if (!sampleable(image, box, 20, 12)) return std::nullopt;
   int count = 0;
   for (int y = 0; y < 10; ++y) {
@@ -42,7 +42,9 @@ std::optional<float> dark_fraction(const ImageView& image, const BBox& box) {
     for (int x = 0; x < 18; ++x) {
       const int u = static_cast<int>(box.x + box.width * (.12F + .76F * (x + .5F) / 18));
       const auto* p = row + 3 * u;
-      if (p[0] + 2 * p[1] + p[2] < 4 * 85) ++count;
+      if (p[0] + 2 * p[1] + p[2] < 4 * 85 &&
+          (!neutral_only || std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}) <= 36))
+        ++count;
     }
   }
   return count / 180.F;
@@ -60,10 +62,13 @@ bool near_motion(const BBox& b, const BBox& motion, float max_dx, float max_dy) 
 }
 }  // namespace
 
-void VehicleContrast::observe(const ImageView& image, const BBox& box, std::int64_t ms) {
+void VehicleContrast::observe(const ImageView& image, const BBox& box, std::int64_t ms,
+                              bool neutral_only) {
+  if (neutral_only != neutral_only_) *this = {};
+  neutral_only_ = neutral_only;
   if (samples_ && ms >= last_ && ms - last_ < 200) return;
   if (ms < last_ || ms - last_ > 650) samples_ = 0;
-  if (dark_fraction(image, box).value_or(0) <= .50F) {
+  if (dark_fraction(image, box, neutral_only_).value_or(0) <= .50F) {
     *this = {};
     return;
   }
@@ -93,7 +98,7 @@ void VehicleContrast::consider(const ImageView& image, const DetectorBatch& batc
     if (b.width < .45F * motion.width || b.width > 1.65F * motion.width ||
         b.height < .50F * motion.height || b.height > 1.60F * motion.height ||
         !near_motion(b, motion, 1.F, .65F)) continue;
-    const auto ratio = dark_fraction(image, b);
+    const auto ratio = dark_fraction(image, b, neutral_only_);
     if (!ratio) return;
     if (*ratio < .42F) continue;
     // A weak same-colour rival still prevents a preference.
@@ -113,7 +118,7 @@ std::optional<BBox> VehicleContrast::crop(const ImageView& image, const BBox& mo
   if (!hint_ || !ready(now) || !positive_box(motion) ||
       now < source_ || now - source_ > stale_ms) return std::nullopt;
   const auto current = projected_box(*hint_, reference_, motion);
-  if (dark_fraction(image, current).value_or(0) <= .42F) return std::nullopt;
+  if (dark_fraction(image, current, neutral_only_).value_or(0) <= .42F) return std::nullopt;
   return current;
 }
 
@@ -123,8 +128,8 @@ bool VehicleContrast::contradicts(const ImageView& image, const BBox& candidate,
   if (!ready(now) || !positive_box(request) || !positive_box(motion)) return false;
   const auto projected = projected_box(candidate, request, motion);
   return near_motion(projected, motion, 1.5F, 1.5F) &&
-      dark_fraction(image, candidate).value_or(1.F) < .38F &&
-      dark_fraction(image, projected).value_or(1.F) < .38F;
+      dark_fraction(image, candidate, neutral_only_).value_or(1.F) < .38F &&
+      dark_fraction(image, projected, neutral_only_).value_or(1.F) < .38F;
 }
 
 std::optional<BBox> fit_vehicle_return(const BBox& tracker, const BBox& prior,
@@ -459,6 +464,55 @@ std::optional<MotionSnapshot> VehicleMotionHistory::longer_trend(
             b.y - .5F * b.h + vy * gap, width, b.h};
   m.velocity_evidence_timestamp_ms = samples_[27].ms;
   return m;
+}
+
+// A cab or trailer can keep producing a high peak after the centre has
+// stopped following the vehicle. Fit the first 17 samples only. The last
+// 19 may already be biased by an occluder and must not refresh velocity.
+std::optional<MotionSnapshot> VehicleMotionHistory::occluded_trend(
+    std::int64_t now, const BBox& raw, float psr, float apce,
+    bool appearance_conflict, bool unclassified) const {
+  if (count_ != samples_.size() || now <= samples_.back().ms || !positive_box(raw) ||
+      !std::isfinite(psr) || !std::isfinite(apce)) return std::nullopt;
+  const auto a = mean(0), b = mean(10);
+  const float dt = (b.ms - a.ms) * .001F;
+  if (dt <= .08F || dt >= .55F) return std::nullopt;
+  const float vx = (b.x - a.x) / dt, vy = (b.y - a.y) / dt;
+  if (!(std::abs(vx) > .60F * a.w && std::abs(vx) < 3.4F * a.w &&
+        std::abs(vy) <= .48F * std::abs(vx))) return std::nullopt;
+  const auto x = [&](std::int64_t ms) { return a.x + vx * ((ms - a.ms) * .001F); };
+  const auto y = [&](std::int64_t ms) { return a.y + vy * ((ms - a.ms) * .001F); };
+  for (int i = 0; i <= 16; ++i) {
+    const auto& s = samples_[i];
+    if (std::abs(x(s.ms) - s.x) > .075F * a.w || std::abs(y(s.ms) - s.y) > .075F * a.h ||
+        std::abs(s.w - a.w) > .12F * a.w || std::abs(s.h - a.h) > .13F * a.h)
+      return std::nullopt;
+  }
+  // Normalise the lag in the direction of travel. A long trailer can
+  // shrink in both axes, or pick up a tall foreground structure.
+  const float dx = (x(now) - raw.x - .5F * raw.width) * std::copysign(1.F, vx) / a.w;
+  const float dy = (y(now) - raw.y - .5F * raw.height) * std::copysign(1.F, vy) / a.h;
+  const bool long_body = a.w > 1.8F * a.h && a.w > 220.F &&
+      std::abs(dx) < .32F && std::abs(dy) < .66F;
+  const bool shortened = long_body && a.w > 415.F && dx > .15F &&
+      raw.width < .73F * a.w && raw.height < .86F * a.h;
+  const bool tall = long_body && raw.height > 1.27F * a.h && raw.width < .90F * a.w &&
+      dx > .08F && std::abs(dy) > .13F;
+  const bool diagonal = std::abs(vy) >= .18F * std::abs(vx) && std::abs(vx) > .85F * a.w;
+  const bool crossed = diagonal && std::abs(dx) < .32F && dy > .38F && dy < .85F &&
+      psr < -.22F && apce < -.15F;
+  const bool fragment = diagonal && !appearance_conflict &&
+      std::abs(dx) < .38F && std::abs(dy) < .48F &&
+      ((raw.height < .74F * a.h && std::max(dx, dy) > .20F && apce < -.08F && psr < -.13F) ||
+       (raw.height < .95F * a.h && psr < -.24F && apce < -.22F));
+  if (!shortened && (unclassified || !(tall || crossed || fragment))) return std::nullopt;
+  MotionSnapshot fit;
+  fit.velocity_x = vx;
+  fit.velocity_y = vy;
+  fit.bbox = {x(now) - .45F * a.w, y(now) - .45F * a.h, .90F * a.w, .90F * a.h};
+  if (!positive_box(fit.bbox)) return std::nullopt;
+  fit.velocity_evidence_timestamp_ms = samples_[16].ms;
+  return fit;
 }
 
 std::optional<MotionSnapshot> VehicleMotionHistory::passage(

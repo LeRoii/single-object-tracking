@@ -18,6 +18,46 @@ void check(bool value, const char* description) {
   }
 }
 
+void occluded_trend_tests() {
+  for (int dir : {-1, 1}) {
+    VehicleMotionHistory h;
+    const auto at = [dir](int i) {
+      return BBox{800.F + dir * i * 8, 280.F + dir * i * 2, 160, 80};
+    };
+    for (int i = 0; i < 36; ++i) h.observe(i * 40, at(std::min(16, i)));
+    auto lagging = at(36);
+    lagging.y -= dir * 40;
+    const auto fit = h.occluded_trend(1440, lagging, -.30F, -.22F, false, false);
+    check(fit && fit->velocity_evidence_timestamp_ms == 640 &&
+              std::abs(fit->velocity_x - dir * 200.F) < .1F &&
+              std::abs(fit->velocity_y - dir * 50.F) < .1F &&
+              std::abs(fit->bbox.x + fit->bbox.width / 2 - at(36).x - 80) < .1F,
+          "diagonal fit excludes the stalled tail in both directions");
+    check(!h.occluded_trend(1440, lagging, -.05F, -.22F, false, false) &&
+              !h.occluded_trend(1440, lagging, -.30F, -.22F, false, true) &&
+              !h.occluded_trend(1400, lagging, -.30F, -.22F, false, false) &&
+              !h.occluded_trend(1440, lagging, -.30F, NAN, false, false) &&
+              !h.occluded_trend(1440, at(36), -.30F, -.22F, false, false),
+          "no diagonal entry on healthy, unclassified, stale or invalid evidence");
+    h.clear();
+    check(!h.occluded_trend(1440, lagging, -.30F, -.22F, false, false),
+          "interruption removes old evidence");
+  }
+  VehicleMotionHistory trailer, unstable;
+  for (int i = 0; i < 36; ++i) {
+    const BBox b{50.F + i * 16, 200, 480, 190};
+    trailer.observe(i * 40, b);
+    unstable.observe(i * 40, i == 8 ? BBox{250, 240, 480, 190} : b);
+  }
+  const BBox short_tail{626, 222, 280, 146};
+  const BBox tall_strip{611, 202, 390, 250};
+  check(trailer.occluded_trend(1440, short_tail, 0, 0, false, true) &&
+            !unstable.occluded_trend(1440, short_tail, 0, 0, false, true) &&
+            trailer.occluded_trend(1440, tall_strip, 0, 0, false, false) &&
+            !trailer.occluded_trend(1440, tall_strip, 0, 0, false, true),
+        "unknown long ROI requires a stable fit and shrinkage on both axes");
+}
+
 void return_tests() {
   for (int direction : {-1, 1}) {
     VehicleMotionHistory history;
@@ -303,6 +343,18 @@ void crossing_and_contrast_tests() {
         "cross-track error excludes forward displacement, vertical motion and equality");
   Pixels dark{}, light{};
   light.fill(198);
+  Pixels red{};
+  for (int y = 0; y < 96; ++y)
+    for (int x = 0; x < 320; ++x) red[y * stride + 3 * x + 2] = 130;
+  VehicleContrast legacy, neutral;
+  for (int ms : {0, 200, 400}) {
+    legacy.observe(image(red), seed, ms);
+    neutral.observe(image(red), seed, ms, true);
+  }
+  check(legacy.ready(400) && !neutral.ready(400), "saturated red is not neutral dark evidence");
+  for (int ms : {600, 800, 1000}) neutral.observe(image(dark), seed, ms, true);
+  check(neutral.ready(1000) && neutral.contradicts(image(red), seed, seed, seed, 1010),
+        "neutral gate applies to references and candidates");
   VehicleContrast a, b;
   for (int ms : {0, 33, 100, 200, 250}) a.observe(image(dark), seed, ms);
   check(!a.ready(260), "three frames without spacing cannot authorize a veto");
@@ -360,6 +412,20 @@ void vehicle_end_tests() {
     for (int v = y; v < y + 52; ++v)
       for (int u = x; u < x + 52; ++u) pixels[v * stride + 3 * u + channel] = 185;
   };
+  // A broad, saturated cab can be lower in the ROI than a corner mark.
+  for (int y = 168; y < 262; ++y)
+    for (int x = 194; x < 276; ++x) pixels[y * stride + 3 * x] = 185;
+  VehicleEnd wide;
+  check(!wide.initialize(view, body, 100) &&
+            !wide.initialize(view, body, 100, VehicleEnd::Mode::kCalibrated) &&
+            wide.initialize(view, body, 100, VehicleEnd::Mode::kClassified),
+        "allow a lower corner only for a measured classified vehicle");
+  if (wide.enabled()) {
+    const auto part = wide.local_box(body);
+    const auto less = wide.local_box({180, 150, 432, 198});
+    check(part.width >= .5F * body.height && less.width < .90F * part.width,
+          "use inverse rigid-cab gain for local tracking");
+  }
   for (int c : {0, 1, 2}) {
     for (bool right : {false, true}) {
       VehicleEnd end;
@@ -569,6 +635,7 @@ void patch_tests() {
 }  // namespace
 
 int main() {
+  occluded_trend_tests();
   motion_tests();
   extent_tests();
   return_tests();
