@@ -68,3 +68,11 @@ if(ROAD3_HOST_CLI)
   target_link_libraries(road3_host_cli PRIVATE road3_host_runtime nanotrack_cli
     nanotrack_interactive_control nanotrack_debug_telemetry ${OpenCV_LIBS})
 endif()
+
+# This check drives the A8 callback on real CPU ONNX results, with normal
+# YoloDetectorAdapter worker scheduling and no fixed-delay detector.
+if(A8_SDK_INCLUDE_DIR)
+  include("${nt}/tests/road3_rc1_offline.cmake")
+  road3_add_offline("${nt}" road3_host_runtime)
+  target_compile_definitions(road3_rc1_offline PRIVATE ROAD3_OFFLINE_ONNX=1)
+endif()

@@ -279,6 +279,24 @@ void callback_tests(cv::Mat& rgb, bool fused_enabled=true) {
   check(do_tracker_detector(rgb.data,&info,&display), "UNKNOWN still tracks without instance guide");
   tracker_ptr->missing=true;
   check(!do_tracker_detector(rgb.data,&info,&display), "missing observation/search returns false");
+  // A failed replacement command cannot revive the preceding valid track.
+  tracker_ptr->missing=false;
+  info.is_bad_frame=true;
+  calls=tracker_ptr->calls;
+  check(!do_tracker_detector(rgb.data,&info,&display) && tracker_ptr->calls==calls &&
+        display.width==0 && info.track_box_result.rect[0].width==0,
+        "bad frame returns no command and does not enter the tracker");
+  info.cmd=STATE_INIT_TRACK;
+  check(!do_tracker_detector(rgb.data,&info,&display) && !g_context->task_active,
+        "bad replacement INIT clears the previous task");
+  info.is_bad_frame=false;
+  info.cmd=STATE_DO_TRACK;
+  check(!do_tracker_detector(rgb.data,&info,&display) && tracker_ptr->calls==calls,
+        "no stale target after invalid replacement INIT");
+  info.cmd=STATE_INIT_TRACK;
+  check(do_tracker_detector(rgb.data,&info,&display), "valid replacement INIT is accepted");
+  check(!do_tracker_detector(nullptr,&info,&display) && !g_context->task_active,
+        "missing replacement pixels invalidate the previous task");
   g_context.reset(); std::filesystem::remove(log);
 }
 // Re-emit logged noninitialization frames through the SDK-facing function

@@ -1,0 +1,26 @@
+# Native SDK replay uses the licensed header but never links the host app,
+# camera, UART or servo libraries. This target is excluded from production.
+function(road3_add_offline nt)
+  if(NOT EXISTS "${A8_SDK_INCLUDE_DIR}/native-lib.h")
+    message(FATAL_ERROR "Provide A8_SDK_INCLUDE_DIR for Road3-RC1 offline checks")
+  endif()
+  set(header "${nt}/include/controller_config.hpp")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${header}")
+  file(STRINGS "${header}" fields REGEX "^  [a-zA-Z0-9_:]+ [a-z0-9_]+ = ")
+  set(code "")
+  foreach(field IN LISTS fields)
+    string(REGEX MATCH "^  [a-zA-Z0-9_:]+ ([a-z0-9_]+) = " match "${field}")
+    if(NOT CMAKE_MATCH_1 STREQUAL "detector_vocabulary")
+      string(APPEND code "  print_field(\"${CMAKE_MATCH_1}\", config.${CMAKE_MATCH_1});\n")
+    endif()
+  endforeach()
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/road3_fields.inc" "${code}")
+  foreach(test IN ITEMS road3_rc1_offline road3_rc1_invalid_init)
+    add_executable(${test} EXCLUDE_FROM_ALL "${nt}/tests/${test}.cpp")
+    target_include_directories(${test} PRIVATE
+      "${CMAKE_CURRENT_BINARY_DIR}" "${A8_SDK_INCLUDE_DIR}" "${nt}/adapters/a8" ${OpenCV_INCLUDE_DIRS})
+    target_compile_options(${test} PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(${test} PRIVATE nanotrack_production_deployment_config
+      nanotrack_sha256 ${OpenCV_LIBS} ${ARGN})
+  endforeach()
+endfunction()

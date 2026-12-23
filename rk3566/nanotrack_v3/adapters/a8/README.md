@@ -1,4 +1,14 @@
-# A8 相机位移适配源码候选
+# Road3-RC1 A8 适配器
+
+本工作树只使用 `/app/road3-rc1/config/production-deployment.conf` 和同目录校验表。
+控制器及模型身份见 [RC1 输入清单](../../deploy/road3-rc1/config/inputs.sha256)，
+测试入口见 [offline.py](../../deploy/road3-rc1/offline.py)。保持算法限幅关闭、相机补偿关闭。
+`STATE_DO_TRACK` 返回值按阶段决定，不能替代内部 `control_valid`，也不能证明实际伺服动作。
+历史启动脚本、相机开关及调试目录不适用于 RC1。请勿复制到交付包。
+
+---
+
+# 历史资料，仅用于核对 V9.7 之前的 A8 相机位移适配候选
 
 基于 `main@69edd22b6e23ee42466729a013d58fae9d7da3df`，沿用已记录的 A8
 `native-lib_impl.cpp` 接口实现，将 `PhaseCameraMotion` 的初始参考和逐帧位移

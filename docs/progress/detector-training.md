@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-23T23:53:32+08:00 · Road3-RC1 适配及主机预检
+
+`codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 V9.7 `39116ca93340f09438753d5fb0f4a2a911ae0fb0`。源码与本条同提交。未修改 `src/`、`include/`、`config/` 或研究工作树。V9.6 对比 V9.7 已见下节，选择后者，保留遮挡、出画、时序等风险。`main` 本地为 `4f4e8a2ad0117f76af3754337c8dd0f3ad51a8d4`，未合并，远程 SSH 超时。
+
+- 以下相对路径以 `rk3566/nanotrack_v3` 为根，`DD=deploy/road3-rc1`，`RS=/home/u20/single-object-tracking/artifacts/road3-rc1/study`。`$RS/stage` 逐项对照 [输入校验表](../../rk3566/nanotrack_v3/deploy/road3-rc1/config/inputs.sha256)（表 `c6583cabad554243715bf04523fcdde29cb08482050877a2f75dc7f90b0bf636`），NanoTrack 非量化、原版三类 YOLOv8n 640 RK3588 INT8，控制器与 V9.7 逐字节相同。生产入口只认隔离目录，拒绝错误配置、继承开关、坏帧输出与失败替换后的陈旧任务。关闭相机补偿和算法限幅，保持宿主独立限幅及阶段返回值。实际 A8 点选、异步时序与固定延迟基准有差异。
+- `ctest --test-dir "$RS/debug" --output-on-failure` 主机 Debug 35/35，`debug/test_a8_adapter` 为 `38bcce03fd798d813f7a66b5112671372d20d9c52f59259ff5a82d6aae9356d4`。`cmake --build "$RS/host" --parallel 2 --target road3_rc1_offline road3_host_replay road3_host_cli road3_rc1_invalid_init` 后运行 `"$RS/host/road3_rc1_invalid_init"`（`c2f69f45d962cffd476507aa8a3374a527ac486b8649dfa253ad5e17b51f109d`），4 类生产入口错误路径通过。`python3 "$DD/audit.py" --stage "$RS/stage" --binary "$RS/host/road3_rc1_offline"` 验 195 显式 + 6 继承字段和 23 项错误输入。`$RS/source-audit/build/libAI.a` 为 `cf48f00a52cb7aa46b5b68248798defb0ada666b196aa394553b7fd43d1292ef`，24 个编译单元，仅主机静态库。
+- `host/road3_rc1_offline` 为 `331c4e8804f78738be9f92cc2b0a6346f098c748e6e0e2bb2101153fae96a61e`，`offline.py --onnx` 24 例 17,719 帧在 `$RS/async`，17 帧接口可用但内部控制无效。`verify_replay.py --case archive` 以 228 份原有 4K 输出逐帧比较两个 SDK 适配器，40,516 次非初始化输出相同，含重复前缀，`$RS/fixed/archive.json` 为 `ff391fccf92f1ee79cece10512e045bb94a9a571f8898f0f43766c6886d94ad4`。不证明重新推理或伺服一致。
+
+### Handoff
+
+`host/road3_host_replay` 为 `85b5e634fa38375645088a286faa0b36d2aa36e3a41619a2c61725262fd23034`，29 组重跑中。待完成冻结和原生 Debug 交接。现有公共契约没有授权生产，板端、A8 交叉编译和人工实测均未完成。本对话不承担第二阶段。
+
 ## 2026-12-23T22:48:36+08:00 · Road3 V9.7 研究快照
 
 `codex/detector-road3-rk3588`，`/home/u20/.codex/worktrees/detector-road3-rk3588/single-object-tracking`，父提交 `0eeb1eac2898265d78195fbe45a306b12fa7fd63`。用户要求立即停止新增算法规则，原有 15 项改动单独保存，与本记录同提交。[核对命令及证据边界](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v97.md)，[148 项工件 SHA-256 与路径](../../rk3566/nanotrack_v3/docs/road3-rk3588-vehicle-v97.sha256)。

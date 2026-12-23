@@ -5,7 +5,7 @@
 #include "host_tracking_status.hpp"
 #include "camera_input.hpp"
 #include "frame_preprocessor.hpp"
-#include "corner_capture.hpp"
+#include "road3_rc1.hpp"
 #include "controller_config.hpp"
 #include "long_term_runtime.hpp"
 #include "nanotrack_v3.hpp"
@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -34,10 +35,9 @@
 namespace {
 
 constexpr char kDeploymentConfig[] =
-    "/app/nanotrack_rk3588_a8_camera_seed_20261129/config/production-deployment.conf";
-constexpr char kAlgorithmVersion[] = "nanotrack-a8-camera-seed-v1";
-constexpr char kFrameLog[] =
-    "/app/nanotrack_rk3588_a8_camera_seed_20261129/log/frames.csv";
+    "/app/road3-rc1/config/production-deployment.conf";
+constexpr char kAlgorithmVersion[] = "Road3-RC1";
+constexpr char kFrameLog[] = "/app/road3-rc1/log/frames.csv";
 
 struct AlgorithmContext {
   std::unique_ptr<nanotrack::ShortTermTracker> tracker;
@@ -51,14 +51,11 @@ struct AlgorithmContext {
   std::int64_t last_timestamp_ms = 0;
   bool task_active = false;
   bool control_limit_enabled = false;
-  bool detector_timing = false;
-  bool camera_motion_enabled = true;
   bool camera_overlap_enabled = true;
   bool camera_fused_enabled = true;
   bool fast_camera_resize = true;
   nanotrack_adapter::FramePreprocessor frame_preprocessor;
   nanotrack_adapter::CameraInput camera_input;
-  nanotrack_adapter::CornerCapture corner_capture;
   ControlErrorLimiter control_limiter;
   std::ofstream frame_log;
   nanotrack::DetectorTargetMode detector_target_mode = nanotrack::DetectorTargetMode::kFullObject;
@@ -280,131 +277,103 @@ void report_error(const char* operation, const std::exception& error) {
             << " error=" << error.what() << '\n';
 }
 
+// Shared construction for this callback and the offline SDK replay. The
+// public C entry point only accepts the fixed, hash-checked production root.
+std::unique_ptr<AlgorithmContext> make_context(
+    const AI_TRACK_INFO* info, const nanotrack::ProductionDeploymentConfig& deployment_config,
+    const std::string& frame_log_path) {
+  auto context = std::make_unique<AlgorithmContext>();
+  context->frame_width = info->rgb_img_size.width;
+  context->frame_height = info->rgb_img_size.height;
+  context->frame_stride = static_cast<std::size_t>(context->frame_width) * 3U;
+  std::fprintf(stderr,
+               "AI_TRACK_INIT platform=%d width=%d height=%d stride=%zu\n",
+               static_cast<int>(info->platform_type), context->frame_width,
+               context->frame_height, context->frame_stride);
+  nanotrack::ControllerConfig controller_config =
+      nanotrack::load_controller_config(deployment_config.controller_config_path);
+  context->detector_target_mode = controller_config.detector_target_mode;
+  // The experiment used no camera translation and no algorithm clamp.
+  // Do not inherit the old camera profile, debug capture or timing switches.
+  context->camera_fused_enabled = false;
+  context->camera_overlap_enabled = false;
+  context->fast_camera_resize = false;
+  context->camera_input.configure(false, controller_config.motion_max_dt_ms, false, false);
+  const bool write_header = !std::filesystem::exists(frame_log_path) ||
+                           std::filesystem::file_size(frame_log_path) == 0;
+  context->frame_log.open(frame_log_path, std::ios::app);
+  if (!context->frame_log) throw std::runtime_error("cannot open production frame log");
+  if (write_header) context->frame_log << nanotrack::tracking_csv_header() << '\n';
+  context->frame_log.flush();
+  if (!context->frame_log) throw std::runtime_error("cannot write production frame log");
+  context->tracker = std::make_unique<nanotrack::NanoTrackV3>(
+      deployment_config.tracker_model_dir);
+
+  nanotrack::YoloRknnEngineConfig detector_config;
+  detector_config.model_path = deployment_config.detector_model_path;
+  detector_config.manifest_path = deployment_config.detector_manifest_path;
+  detector_config.labels_path = deployment_config.detector_labels_path;
+  detector_config.confidence_threshold = 0.25F;
+  detector_config.nms_threshold = 0.45F;
+  detector_config.class_id = -1;
+  auto engine =
+      std::make_unique<nanotrack::YoloRknnEngine>(detector_config);
+  const std::size_t detector_class_count = engine->labels().size();
+  const auto detector_profile = engine->detector_profile();
+  controller_config.detector_vocabulary = detector_profile.vocabulary;
+  controller_config.detector_profile = detector_profile;
+  if (!nanotrack::road3_labels(engine->labels()) || !detector_profile.tiered_recovery() ||
+      !controller_config.passage_profile_enabled() || controller_config.tracking_instance_guide_enabled)
+    throw std::runtime_error("Road3-RC1 controller / detector profile mismatch");
+  nanotrack::DetectorWorkerOptions worker;
+  worker.cpus = {4, 5, 6, 7};
+  context->detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
+      std::move(engine), std::move(worker));
+
+  nanotrack::TargetClassRuntimeConfig target_class_config;
+  target_class_config.requested_class_id = -1;
+  target_class_config.class_count = detector_class_count;
+  target_class_config.match_config.detector_profile = detector_profile;
+  context->runtime = std::make_unique<nanotrack::LongTermRuntime>(
+      controller_config, *context->tracker, *context->detector,
+      target_class_config);
+  context->bgr_frame.create(context->frame_height, context->frame_width,
+                            CV_8UC3);
+  return context;
+}
+
 }  // namespace
 
 extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
+  // A failed reinitialization must not leave the previous model session live.
+  g_context.reset();
   clear_outputs(info, nullptr);
-  if (info == nullptr || !valid_frame_contract(*info)) return false;
-
+  if (info == nullptr) return false;
   info->is_bad_vis_model = true;
   info->is_bad_ir_model = false;
+  info->eo_model_ver[0] = '\0';
+  if (!valid_frame_contract(*info)) return false;
   try {
-    const nanotrack::ProductionDeploymentConfig deployment_config =
+    road3_rc1::verify_environment();
+    road3_rc1::verify_inputs(road3_rc1::kRoot);
+    const auto deployment_config =
         nanotrack::load_production_deployment_config(kDeploymentConfig);
-    auto context = std::make_unique<AlgorithmContext>();
-    context->frame_width = info->rgb_img_size.width;
-    context->frame_height = info->rgb_img_size.height;
-    context->frame_stride = static_cast<std::size_t>(context->frame_width) * 3U;
-    std::fprintf(stderr,
-                 "AI_TRACK_INIT platform=%d width=%d height=%d stride=%zu\n",
-                 static_cast<int>(info->platform_type), context->frame_width,
-                 context->frame_height, context->frame_stride);
-    nanotrack::ControllerConfig controller_config =
-        nanotrack::load_controller_config(deployment_config.controller_config_path);
-    context->detector_target_mode = controller_config.detector_target_mode;
-    if (const char* setting = std::getenv("AI_CONTROL_LIMIT")) {
-      if (std::string(setting) != "0" && std::string(setting) != "1")
-        throw std::runtime_error("AI_CONTROL_LIMIT must be 0 or 1");
-      context->control_limit_enabled = std::string(setting) == "1";
-    }
-    if (const char* setting = std::getenv("AI_CAMERA_MOTION")) {
-      if (std::string(setting) != "0" && std::string(setting) != "1")
-        throw std::runtime_error("AI_CAMERA_MOTION must be 0 or 1");
-      context->camera_motion_enabled = std::string(setting) == "1";
-    }
-    if (const char* setting = std::getenv("AI_CAMERA_FUSED_PREPROCESS")) {
-      if (std::string(setting) != "0" && std::string(setting) != "1")
-        throw std::runtime_error("AI_CAMERA_FUSED_PREPROCESS must be 0 or 1");
-      context->camera_fused_enabled = std::string(setting) == "1";
-    }
-    if (const char* setting = std::getenv("AI_CAMERA_FAST_RESIZE")) {
-      if (std::string(setting) != "0" && std::string(setting) != "1")
-        throw std::runtime_error("AI_CAMERA_FAST_RESIZE must be 0 or 1");
-      context->fast_camera_resize = std::string(setting) == "1";
-    }
-    if (const char* setting = std::getenv("AI_CAMERA_OVERLAP")) {
-      if (std::string(setting) != "0" && std::string(setting) != "1")
-        throw std::runtime_error("AI_CAMERA_OVERLAP must be 0 or 1");
-      context->camera_overlap_enabled = std::string(setting) == "1";
-    }
-    bool camera_worker = true;
-    if (const char* setting = std::getenv("AI_CAMERA_WORKER")) {
-      if (std::string(setting) != "0" && std::string(setting) != "1")
-        throw std::runtime_error("AI_CAMERA_WORKER must be 0 or 1");
-      camera_worker = std::string(setting) == "1";
-    }
-    // Opt in with the instance-guide profile; preserve old configs otherwise.
-    context->camera_input.configure(context->camera_motion_enabled &&
-        controller_config.tracking_instance_guide_enabled, controller_config.motion_max_dt_ms,
-        context->fast_camera_resize, camera_worker);
-    if (const char* capture = std::getenv("AI_CORNER_CAPTURE")) {
-      if (std::string(capture) != "0" && std::string(capture) != "1")
-        throw std::runtime_error("AI_CORNER_CAPTURE must be 0 or 1");
-      if (std::string(capture) == "1") {
-        const char* debug = std::getenv("AI_DEBUG_DIR");
-        if (!debug || !*debug) throw std::runtime_error("corner capture requires AI_DEBUG_DIR");
-        context->corner_capture.configure(std::string(debug) + "/corners");
-      }
-    }
-    const bool write_header = !std::filesystem::exists(kFrameLog) ||
-                             std::filesystem::file_size(kFrameLog) == 0;
-    context->frame_log.open(kFrameLog, std::ios::app);
-    if (!context->frame_log) throw std::runtime_error("cannot open production frame log");
-    if (write_header) context->frame_log << nanotrack::tracking_csv_header() << '\n';
-    context->frame_log.flush();
-    context->tracker = std::make_unique<nanotrack::NanoTrackV3>(
-        deployment_config.tracker_model_dir);
-
-    nanotrack::YoloRknnEngineConfig detector_config;
-    detector_config.model_path = deployment_config.detector_model_path;
-    detector_config.manifest_path = deployment_config.detector_manifest_path;
-    detector_config.labels_path = deployment_config.detector_labels_path;
-    detector_config.confidence_threshold = 0.25F;
-    detector_config.nms_threshold = 0.45F;
-    detector_config.class_id = -1;
-    auto engine =
-        std::make_unique<nanotrack::YoloRknnEngine>(detector_config);
-    const std::size_t detector_class_count = engine->labels().size();
-    const auto detector_profile = engine->detector_profile();
-    controller_config.detector_vocabulary = detector_profile.vocabulary;
-    controller_config.detector_profile = detector_profile;
-    nanotrack::DetectorWorkerOptions worker;
-    const auto flag = [](const char* name, bool fallback) {
-      const char* value = std::getenv(name);
-      if (!value) return fallback;
-      if (std::string(value) == "1") return true;
-      if (std::string(value) == "0") return false;
-      throw std::runtime_error(std::string(name) + " must be 0 or 1");
-    };
-    // On A8 the SDK can start us on a single little core. Do not change the
-    // callback's affinity or let detector CPU work preempt it on the same core.
-    if (flag("AI_DETECTOR_BIG_CORES", true)) worker.cpus = {4, 5, 6, 7};
-    context->detector_timing = flag("AI_DETECTOR_TIMING", std::getenv("AI_DEBUG_DIR") != nullptr);
-    worker.trace = context->detector_timing;
-    context->detector = std::make_unique<nanotrack::YoloDetectorAdapter>(
-        std::move(engine), std::move(worker));
-
-    nanotrack::TargetClassRuntimeConfig target_class_config;
-    target_class_config.requested_class_id = -1;
-    target_class_config.class_count = detector_class_count;
-    target_class_config.match_config.detector_profile = detector_profile;
-    context->runtime = std::make_unique<nanotrack::LongTermRuntime>(
-        controller_config, *context->tracker, *context->detector,
-        target_class_config);
-    context->bgr_frame.create(context->frame_height, context->frame_width,
-                              CV_8UC3);
-    g_context = std::move(context);
+    g_context = make_context(info, deployment_config, kFrameLog);
+    const auto& controller_config = g_context->runtime->controller().config();
 
     std::snprintf(info->eo_model_ver, sizeof(info->eo_model_ver), "%s",
                   kAlgorithmVersion);
     info->ir_model_ver[0] = '\0';
     info->is_bad_vis_model = false;
-    std::fprintf(stderr, "AI_READY core_base=69edd22 adapter=a8-camera-seed-v1 config=%s csv=%s "
-                 "controller=%s manifest=%s road3_staged=%d road3_vehicle_tight_output=%d\n",
-                 kDeploymentConfig, kFrameLog, deployment_config.controller_config_path.c_str(),
+    std::fprintf(stderr, "AI_READY candidate=%s inputs_sha256=%s config=%s csv=%s "
+                 "controller=%s manifest=%s road3_staged=%d road3_vehicle_tight_output=%d "
+                 "camera=%d control_limit=%d detector=YOLOv8n-640-INT8 classes=person,rider,vehicle\n",
+                 kAlgorithmVersion, road3_rc1::kInputDigest, kDeploymentConfig, kFrameLog,
+                 deployment_config.controller_config_path.c_str(),
                  deployment_config.detector_manifest_path.c_str(),
-                 detector_profile.tiered_recovery() ? 1 : 0,
-                 controller_config.road3_vehicle_tight_output ? 1 : 0);
+                 controller_config.detector_profile.tiered_recovery() ? 1 : 0,
+                 controller_config.road3_vehicle_tight_output ? 1 : 0,
+                 g_context->camera_input.enabled() ? 1 : 0, g_context->control_limit_enabled ? 1 : 0);
     return true;
   } catch (const std::exception& error) {
     g_context.reset();
@@ -437,7 +406,9 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
   if (info->cmd == STATE_NO_ACTION || info->cmd == STATE_AI_DETECT) {
     return false;
   }
-  if (!valid_frame_contract(*info) ||
+  // A new click always supersedes the old task, even with a bad input frame.
+  if (info->cmd == STATE_INIT_TRACK) context.task_active = false;
+  if (info->is_bad_frame || !valid_frame_contract(*info) ||
       info->rgb_img_size.width != context.frame_width ||
       info->rgb_img_size.height != context.frame_height || img_in == nullptr ||
       rect_show == nullptr) {
@@ -448,6 +419,11 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
   try {
     if (info->cmd != STATE_INIT_TRACK &&
         (info->cmd != STATE_DO_TRACK || !context.task_active)) return false;
+    const auto start = std::chrono::steady_clock::now();
+    const auto elapsed_us = [&] {
+      return static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now() - start).count());
+    };
     const std::int64_t timestamp_ms = next_timestamp_ms(context);
     const cv::Mat rgb(context.frame_height, context.frame_width, CV_8UC3, img_in,
                       context.frame_stride);
@@ -456,15 +432,6 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
         context.camera_fused_enabled,context.camera_overlap_enabled,context.fast_camera_resize);
     const nanotrack::ImageView image{context.bgr_frame.data,context.bgr_frame.cols,
         context.bgr_frame.rows,context.bgr_frame.step,context.bgr_frame.channels()};
-    nanotrack_adapter::CornerCapture::Meta capture_meta;
-    capture_meta.frame=context.frame_id+1;capture_meta.time_ms=timestamp_ms;
-    capture_meta.initial=info->cmd==STATE_INIT_TRACK;
-    if(camera_sample) {
-      capture_meta.epoch=camera_sample->epoch;capture_meta.valid=camera_sample->valid;
-      capture_meta.x=camera_sample->x;capture_meta.y=camera_sample->y;
-    }
-    capture_meta.response=context.camera_input.response();
-    context.corner_capture.capture(rgb,context.camera_input.diagnostic_gray(),capture_meta);
     if (info->cmd == STATE_INIT_TRACK) {
       const nanotrack::BBox initial_bbox =
           sanitize_input_bbox(info->init_track_box, context.frame_width,
@@ -497,11 +464,13 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
       info->track_box_result.rect[1] = initial_display_rect;
       info->track_box_result.rect[2] = initial_rect;
       *rect_show = initial_display_rect;
+      const auto& seed = initialization.tracker_seed_bbox;
       std::fprintf(
           stderr,
           "AI_TRACK_DIAG frame=%llu state=INIT real=(%d,%d,%d,%d) "
           "control=(%d,%d,%d,%d) control_err=(%d,%d) "
-          "seed_unverified=%d init_ack=1\n",
+          "seed_unverified=%d init_ack=1 seed=(%.3f,%.3f,%.3f,%.3f) seed_reason=%s "
+          "measured_roi=%d detector_ms=%.3f detector_error=%d callback_us=%lld\n",
           static_cast<unsigned long long>(context.frame_id), initial_rect.x,
           initial_rect.y, initial_rect.width, initial_rect.height,
           emitted_control_rect.x, emitted_control_rect.y,
@@ -510,7 +479,10 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
               context.frame_width / 2,
           emitted_control_rect.y + emitted_control_rect.height / 2 -
               context.frame_height / 2,
-          initialization.detector_aligned_seed ? 1 : 0);
+          initialization.detector_aligned_seed ? 1 : 0,
+          seed.x, seed.y, seed.width, seed.height, initialization.tracker_seed_reason.c_str(),
+          initialization.measured_roi ? 1 : 0, initialization.detector_ms,
+          initialization.detector_error.empty() ? 0 : 1, elapsed_us());
       // INIT acknowledges successful setup. The host may overwrite its box.
       // DO_TRACK retains the historical phase-based availability contract.
       return true;
@@ -520,14 +492,6 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
     const nanotrack::RuntimeFrameResult result = context.runtime->process_frame(
         image, ++context.frame_id, timestamp_ms, false,
         camera_sample);
-    if (context.detector_timing && result.detector.request_submitted) {
-      std::fprintf(stderr,
-          "AI_DET_FRAME frame=%llu skipped=%d before_tracker_ms=%.3f tracker_ms=%.3f "
-          "remaining_ms=%.3f runtime_ms=%.3f\n",
-          static_cast<unsigned long long>(result.output.frame_id),
-          result.tracker_skipped ? 1 : 0, result.before_tracker_ms, result.tracker_ms,
-          result.runtime_ms - result.before_tracker_ms - result.tracker_ms, result.runtime_ms);
-    }
     context.frame_log << nanotrack::tracking_csv_row(
         nanotrack::make_tracking_log_row(result)) << '\n';
     context.frame_log.flush();
@@ -542,7 +506,7 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
         "AI_CAMERA frame=%llu enabled=%d valid=%d epoch=%llu dx=%.3f dy=%.3f "
         "response=%.4f elapsed_ms=%.3f reason=%s seed_unverified=%d api_return=%d "
         "guide_applied=%d guide_prefetched=%d guide_source=%llu guide_age_ms=%lld guide_reason=%s "
-        "resize_ms=%.3f gray_ms=%.3f prepare_ms=%.3f phase_ms=%.3f fast_resize=%d cpu=%d cv_threads=%d worker=%d worker_cpu=%d affinity_error=%d dispatch_ms=%.3f overlap=%d preprocess_schema=1 fused_requested=%d fused_used=%d fused_workers=%d fused_ms=%.3f preprocessing_ms=%.3f fused_affinity_error=%d\n",
+        "resize_ms=%.3f gray_ms=%.3f prepare_ms=%.3f phase_ms=%.3f fast_resize=%d cpu=%d cv_threads=%d worker=%d worker_cpu=%d affinity_error=%d dispatch_ms=%.3f overlap=%d preprocess_schema=1 fused_requested=%d fused_used=%d fused_workers=%d fused_ms=%.3f preprocessing_ms=%.3f fused_affinity_error=%d callback_us=%lld\n",
         static_cast<unsigned long long>(result.output.frame_id),
         context.camera_input.enabled() ? 1 : 0, camera && camera->valid ? 1 : 0,
         static_cast<unsigned long long>(camera ? camera->epoch : 0),
@@ -561,7 +525,7 @@ extern "C" bool do_tracker_detector(unsigned char* img_in,
         context.camera_overlap_enabled && !context.frame_preprocessor.fused_used() ? 1 : 0,
         context.camera_fused_enabled ? 1 : 0,context.frame_preprocessor.fused_used() ? 1 : 0,
         context.frame_preprocessor.fused_used() ? 4 : 0,context.frame_preprocessor.fused_ms(),
-        context.frame_preprocessor.total_ms(),context.frame_preprocessor.affinity_error());
+        context.frame_preprocessor.total_ms(),context.frame_preprocessor.affinity_error(), elapsed_us());
     // A false host status does not cancel the runtime: subsequent callbacks must
     // continue searching until recovery or an explicit STATE_TRACK_CANCEL.
     return nanotrack_adapter::host_tracking_available(result);

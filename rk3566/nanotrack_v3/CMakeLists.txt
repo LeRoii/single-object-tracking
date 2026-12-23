@@ -357,6 +357,11 @@ if(ENABLE_RKNN_RUNTIME)
     add_test(NAME phase_camera_motion COMMAND test_phase_camera_motion)
   endif()
 
+  if(BUILD_TESTING AND BUILD_A8_ADAPTER_TESTS)
+    include(tests/road3_rc1_offline.cmake)
+    road3_add_offline("${CMAKE_CURRENT_SOURCE_DIR}" nanotrack_runtime nanotrack_yolo_detector)
+  endif()
+
   add_executable(nanotrack_v3 src/main.cpp)
   target_link_libraries(nanotrack_v3
     PRIVATE nanotrack_cli nanotrack_runtime nanotrack_yolo_detector
