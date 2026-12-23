@@ -1,5 +1,18 @@
 # Detector 训练任务进度
 
+## 2026-12-24T02:20:26+08:00 · Road3-RC1 主机基准冻结交接
+
+`codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 `428bcf7ee311ccf212b524c80cbeb3b2ff296b36`，研究对照 `39116ca93340f09438753d5fb0f4a2a911ae0fb0`。本提交只补离线统计和记录。源码身份取 `git rev-parse 'Road3-RC1^{commit}'`，在独立解包复核后记录于 `/home/u20/single-object-tracking/artifacts/road3-rc1/release/HANDOFF.md` 及三份归档的 `SOURCE`，不回写或移动已冻结标签。完整配置、入口、相对 V9.7 的所有行为差异和操作边界见 [README](../../rk3566/nanotrack_v3/deploy/road3-rc1/README.md)。
+
+- `R=/home/u20/single-object-tracking`，`RS=$R/artifacts/road3-rc1/study`，`DD=$R/.worktrees/road3-rc1/rk3566/nanotrack_v3/deploy/road3-rc1`。核对 [98 项文件清单](../../rk3566/nanotrack_v3/deploy/road3-rc1/evidence.sha256)（`e6b1d235ada67bbc89ffa2629614eed826b8795ee01b6e724bf8d36c746dfcaf`）。`$RS/stage/config/inputs.sha256` 为 `c6583cabad554243715bf04523fcdde29cb08482050877a2f75dc7f90b0bf636`，固定 NanoTrack 三图、原版三类 YOLOv8n 640 RK3588 INT8、两个清单、标签和配置。`$RS/async/seq1/effective.json` 为 `e1b456c3f862a52161a3ca0cb5fa69de07588ba83db7f8eac298f69006c763d8`。`$RS/host/road3_rc1_offline` 为 `331c4e8804f78738be9f92cc2b0a6346f098c748e6e0e2bb2101153fae96a61e`。`adapters/a8/native-lib_impl.cpp` 为 `51e8f2588f02c6cf200ac7b5ac0dfa8212ac2a1ab8f81ee1d5abd66aec6fd878`。
+- [命令与构建边界](../../rk3566/nanotrack_v3/deploy/road3-rc1/BUILD.md)及[逐例结果](../../rk3566/nanotrack_v3/deploy/road3-rc1/VALIDATION.md)。`verify_replay.py` 29 组共 24,712 次 DO，`verify_clips.py` 214 组共 38,088 次 DO，重新推理后适配器输出与 V9.7 一致。4K 有 10 组刷新间隔和 8 组暂停统计差异。V9.6 / V9.7 既有 1,680 次初框与时序扰动核对完毕。主机 CTest 35/35，在本工作树 `ROAD3_BROWSER_TEST=1` 的 pytest 467/467，`$RS/pytest-rc1.log` 为 `a6a0f1ce3385318f1f180f37fc69f2117097ce5d5220540275441c10440b6089`。
+- `offline.py --onnx` 实跑 24 例两轮，每轮 17,719 帧，已排除各 24 次 INIT。`"$P" -B "$DD/summarize.py" --study "$RS" --data "$R/data" --vehicle "$A/vehicle-v1" --out "$RS/baseline-checked.json"` 与 `baseline.json`、`baseline-repeat.json` 同为 `4ffe07cbd42017f650a59f84305425c8a2a212c0320b093373b3dca0eaee45a0`。`(cd "$RS"; sha256sum --quiet -c records.sha256 fixed/results.sha256 models-provenance.sha256 runtime.sha256)` 通过。`records.sha256` 为 `9e78c144f16216593f7e0d89eff2fcea67b3de630673b8aa595db7f88b2b5a1f`，共 1,559 项。
+- 真实异步存在风险。两轮分别有 17/6 帧可用却内部未授权，881/914 帧不可用仍有内部运动控制。`seq2` 长时间丢失，`car_003/004` 未重捕，`car_007` 显示失配，`car_010` 全遮挡误接受 3 帧，`11line` 出画仍有内部预测。外层 DO P95 33.564 / 24.036 ms，最大 1,621.384 / 2,482.594 ms。主机 CPU ONNX 不代表板端 RKNN 或串口实控。没有新规则、第二阶段审查或消融实验。
+
+### Handoff
+
+请协调者先登记标签和包身份作为待验证候选。使用 `release/packages` 的 `inputs` + `board` 做独立 RK3588 原生 Debug、交互调试及 24 例真实 RKNN 离线验证。仅在板端出具完整证据且协调者明确锁定后，生产任务取同版 `inputs` + `sdk` 交叉编译并静态核查，实际吊舱操作及验收均由人负责。[实测清单](../../rk3566/nanotrack_v3/deploy/road3-rc1/CHECKLIST.md)。公共契约 SHA-256 `df76f965a63143b73b4fb65168eccb01fc2cc876ba5dddb39d33691cd7a7c095` 未授权本版。原生板端、生产程序、实机依赖和人工实测均待完成。没有改其他进度文件、合并、发布远端或启动实机。
+
 ## 2026-12-24T01:53:46+08:00 · 原生调试窗口兼容性与人工检查表
 
 `codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 `db26121d4fa66e80c7efcb1717ea34e940f62776`。`RS=/home/u20/single-object-tracking/artifacts/road3-rc1/study`。本次仅修复妨碍交互调试的窗口判断，更新导出检查和 `rk3566/nanotrack_v3/deploy/road3-rc1/{README,BUILD,CHECKLIST}.md`。不改变生产程序的行为或算法参数。

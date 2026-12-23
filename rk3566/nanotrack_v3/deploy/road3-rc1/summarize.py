@@ -23,7 +23,10 @@ def read(path):
 
 
 def values(seq):
-    return dict(**stats(seq), mean=mean(seq), min=min(seq)) if seq else None
+    if not seq:
+        return None
+    return dict(**stats(seq), mean=mean(seq), min=min(seq),
+                p99=sorted(seq)[math.ceil(len(seq)*.99)-1])
 
 
 def check_record(folder, key):
@@ -144,6 +147,8 @@ def validate(folder, stage, case, inputs):
 def callback(path, stage, occ, draft, inputs):
     report, all_occ, all_draft = {}, [], []
     latency, batches, status, phase, source = [], [], Counter(), Counter(), Counter()
+    detector_ms, lag, callback_gaps, batch_purposes = [], [], [], Counter()
+    workers = Counter()
     for case in csv.DictReader((ROOT/"offline-cases.plan").read_text().splitlines()):
         name = case["name"]
         folder = path/name
@@ -153,6 +158,8 @@ def callback(path, stage, occ, draft, inputs):
         dims = tuple(int(fields[k]) for k in ("width","height"))
         check(int(fields["stride"]) == 3*dims[0], "non-packed frame")
         diag = keyed(err, "AI_CONTROL_LIMIT")
+        worker = [line.split(" requested_cpus=",1)[-1] for line in result["worker"]]
+        workers.update(worker or ["not_reported"])
         with (folder/"run/frames.csv").open() as f:
             rows = list(csv.DictReader(f))
         calls = [list(map(int, s.split()[1:])) for s in out if s.startswith("CALL ")]
@@ -187,8 +194,16 @@ def callback(path, stage, occ, draft, inputs):
             source[r["control_source"]] += 1
             status[r["detector_status"]] += 1
             latency.append((a[2],name,a[0]))
+            callback_gaps.append(int(r["timestamp_ms"]) - int(rows[i-1]["timestamp_ms"]))
             if r["detector_batch_frame_id"]:
-                batches.append((int(r["detector_batch_age_ms"]),r["detector_status"]))
+                age = int(r["detector_batch_age_ms"])
+                src = int(r["detector_batch_frame_id"]) - 1
+                check(0 <= src <= i and int(r["timestamp_ms"])-int(rows[src]["timestamp_ms"]) == age,
+                      (name, "detector request time", a[0]))
+                lag.append(i - src)
+                batch_purposes[r["detector_batch_purpose"]] += 1
+                detector_ms.append(float(r["detector_total_ms"]))
+                batches.append((age, r["detector_status"]))
             if key in occ:
                 check(refs[i]["frame"]==a[0],"occ alignment")
                 points.append(truth_at(refs[i],b,enabled,seen,valid))
@@ -222,6 +237,9 @@ def callback(path, stage, occ, draft, inputs):
     return dict(cases=report, do_track_us=values([x[0] for x in latency]),
                 init_us=values([r["init_us"] for r in report.values()]), worst=sorted(latency,reverse=True)[:10],
                 detector_age_ms=values([x[0] for x in batches]), detector_status=status,
+                detector_engine_ms=values(detector_ms), detector_lag_frames=values(lag),
+                detector_batch_purposes=batch_purposes, worker_logs=workers,
+                callback_start_gap_ms=values(callback_gaps),
                 over150_by_status=Counter(x[1] for x in batches if x[0]>150), phase=phase, control_source=source,
                 totals={**{k:sum(r[k] for r in report.values()) for k in
                             ("frames","frames_after_init","accepted","control_valid","available","eased",

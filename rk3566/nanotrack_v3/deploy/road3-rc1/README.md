@@ -100,7 +100,7 @@ git rev-parse Road3-RC1:rk3566/nanotrack_v3/{src,include,config}
 
 | 信号 | 实际来源和边界 |
 |---|---|
-| `STATE_INIT_TRACK` | 成功返回 true。`rect[0]` 和 `rect[2]` 为裁剪后的输入框，`rect[1]` 和 `rect_show` 为初始化显示框。历史宿主可能再改写初始框。首行 CSV 为合成握手行。真实跟踪种子看 `AI_TRACK_DIAG state=INIT seed=... seed_reason=...` |
+| `STATE_INIT_TRACK` | 成功返回 true。`rect[0]` 和 `rect[2]` 为裁剪后的输入框，`rect[1]` 和 `rect_show` 为初始化显示框。历史宿主可能再改写初始框。首行 CSV 为合成握手行。真实跟踪种子看 `AI_TRACK_DIAG` 中 `state=INIT` 那行的 `seed` 和 `seed_reason` |
 | `tracking_bbox` | 内部发布的跟踪/预测框，默认是 `rect[0]` 的来源。丢失时可能仍有非空坐标 |
 | `control_bbox` | 内部控制框。仅开启贴合输出、`vehicle_control_eased`、类别 2、已接受、有效观测和控制、`TRACKING`、`OBSERVATION` 且非重捕时进入 `rect[0]`，日志 `rect0_eased=1`。其余情况仍用跟踪/预测框 |
 | `display_bbox` | `rect[1]` 与 `rect_show`，允许独立平滑或预测。零额外边距不保证显示框始终等于最新检测框 |
