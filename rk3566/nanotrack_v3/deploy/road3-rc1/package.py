@@ -128,6 +128,9 @@ def assemble(a):
     require(len(libs) == len(a.lib) and all(re.fullmatch(r"lib[\w+.-]+\.so(?:\.\d+)*", n)
             and not n.startswith(("libc.so","libpthread.so","libdl.so","libm.so","libstdc++.so",
                                   "librknnrt.so")) for n in libs), "invalid local library")
+    device_names = {Path(n).name for n in dependencies}
+    require(len(device_names)==len(dependencies) and device_names.isdisjoint(libs),
+            "a library cannot have two declared sources")
     runtime = [v for n,v in dependencies.items() if Path(n).name == "librknnrt.so"]
     require(len(runtime)==1, "record one expected device RKNN runtime")
     direct = library_closure(a.app, a.helper, libs)

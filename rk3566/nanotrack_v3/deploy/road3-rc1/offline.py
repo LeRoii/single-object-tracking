@@ -79,6 +79,35 @@ def rect(values):
     return "(" + ",".join(map(str, values)) + ")"
 
 
+def verify_runtime(stdout, command, host):
+    """Separate C++ RKNN input preflight from the actual loaded backend."""
+    stage = Path(command[1])
+    tracker = Path(command[10]) if host else stage/"models/nanotrack"
+    detector = Path(command[11]) if host else stage/"models/detector/detector-rk3588-int8.rknn"
+    manifest = Path(command[12]) if host else stage/"models/detector/detector-manifest.json"
+    labels = stage/"models/detector/road3.txt"
+    ext = ".onnx" if host else ".rknn"
+    lines = [s for s in stdout if s.startswith(("RKNN_MODEL ", "YOLO_RKNN_MODEL "))]
+    paths = [f"RKNN_MODEL path={tracker/(name+ext)} api="
+             for name in ("template_backbone","search_backbone","head")]
+    paths.append(f"YOLO_RKNN_MODEL path={detector} manifest={manifest} labels={labels} api=")
+    trailer = f" target=rk3588 quantized={int(not host)} outputs=6"
+    check(len(lines)==4 and lines[-1].endswith(trailer), "wrong graph count or detector backend")
+    versions = []
+    for i,(line,prefix) in enumerate(zip(lines,paths)):
+        check(line.startswith(prefix), "unexpected graph "+line)
+        version = line[len(prefix):]
+        if i==3:
+            version = version[:-len(trailer)]
+        check(re.fullmatch(r".+ driver=.+",version) and
+              (version=="ONNXRuntime driver=x86 CPU" if host else
+               not any(marker in version for marker in ("ONNX","HOST_FIXTURE","NO_DRIVER"))),
+              "wrong API or driver "+version)
+        versions.append(version)
+    check(len(set(versions))==1,"runtime versions differ")
+    return versions[0]
+
+
 def analyze(work, stdout, stderr, case, host):
     count, first = int(case["frames"]), int(case["start0"])
     with (work / "frames.csv").open() as stream:
@@ -196,6 +225,8 @@ def main():
         stdout = (root/"out.log").read_text().splitlines()
         stderr = (root/"err.log").read_text().splitlines()
         fields = configuration(stdout, a.stage)
+        if case:
+            print(name, "loaded", verify_runtime(stdout,cmd,bool(a.onnx)))
         result = analyze(root/"run", stdout, stderr, case, bool(a.onnx)) if case else {}
         (root/"effective.json").write_text(json.dumps(fields, sort_keys=True, indent=2)+"\n")
         result["sha256"] = {str(p.relative_to(root)):sha(p) for p in sorted(root.rglob("*")) if p.is_file()}

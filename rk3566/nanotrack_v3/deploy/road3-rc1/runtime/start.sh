@@ -98,8 +98,21 @@ grep -q 'not found' "$dest/loader.txt" && fail 'missing library'
 awk '$2=="=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' "$dest/loader.txt" > "$dest/runtime-paths.txt"
 while IFS= read -r library; do
   [ -r "$library" ] || fail "unreadable library $library"
-  sha256sum "$library" >> "$dest/runtime-libs.sha256"
+  actual=$(sha256sum "$library") || fail "cannot hash $library"
+  echo "$actual" >> "$dest/runtime-libs.sha256"
+  # Match any pre-declared device library to the actual loader result.
+  # The resolution order can otherwise select a stale /app/lib copy.
+  base=${library##*/}
+  expected=$(awk -v name="$base" '{n=split($2,p,"/"); if (p[n]==name) print $0}' dependencies.sha256)
+  [ -z "$expected" ] || [ "$actual" = "$expected" ] || fail "unexpected dependency: $library"
+  case "$library" in "$root"/lib/*)
+    grep -Fqx "${actual%% *}  lib/$base" SHA256SUMS || fail "wrong packaged library $base" ;;
+  esac
 done < "$dest/runtime-paths.txt"
+for file in lib/*; do
+  [ -f "$file" ] || continue
+  grep -Fqx "$root/$file" "$dest/runtime-paths.txt" || fail "unused or shadowed $file"
+done
 rknn=$(awk '$1=="librknnrt.so" && $2=="=>" {print $3}' "$dest/loader.txt")
 [ -r "$rknn" ] || fail 'unresolved RKNN runtime'
 digest=$(sha256sum "$rknn" | cut -d' ' -f1)

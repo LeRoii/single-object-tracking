@@ -1,5 +1,17 @@
 # Detector 训练任务进度
 
+## 2026-12-24T01:12:05+08:00 · RC1 解包编译、加载标记和异步输出检查
+
+`codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`，父提交 `d2abd8a4404c3ee699a97de564d899e74c90c110`。`R=/home/u20/single-object-tracking`，`RS=$R/artifacts/road3-rc1/study`，`DD=rk3566/nanotrack_v3/deploy/road3-rc1`。本次更新校验、打包预检和主机测试，算法与 A8 C++ 入口未改。
+
+- 从父提交 `python3 -B "$DD/export.py" "$RS/stage" "$RS/round1" --commit d2abd8a4404c3ee699a97de564d899e74c90c110`，解包分别验 SHA。`round1/ARCHIVES.sha256` 为 `ae014cc1cd9fec4a8dda6e01812c4e5b8e3aa9e58cda79a8df5110e2bc200c10`。本机强制禁止推理的静态桩配 SDK 头编译解包的 board，Debug、ENABLE_RKNN_RUNTIME、BUILD_TESTING、BUILD_A8_ADAPTER_TESTS，`cmake --build "$RS/round1/host-dry/debug" --parallel 1 --target all road3_rc1_offline road3_rc1_invalid_init`。`ctest --test-dir "$RS/round1/host-dry/debug" --output-on-failure` 为 36/36，4 类入口错误拒绝。`round1/host-dry/debug/` 中 `nanotrack_v3`、`road3_rc1_offline`、`road3_rc1_invalid_init` 依次 `195aec6bb66422ec2fe888919feef0c23720a5453e33061a065cbd6a3181b6f3`、`e6b0e2652aa2b8dc275dcc51f4f5ebed04a5abac262f1d00f61a27438bf680bf`、`9b50800529f1711defa246c5b3f77089d2c1dde0becc971fa21bc800af08a6c1`。预检读回 `effective.json` 为 `e1b456c3f862a52161a3ca0cb5fa69de07588ba83db7f8eac298f69006c763d8`。试包仅作证据，交接应使用最终标签导出物。
+- `python3 -B tests/road3_rc1_init.py --sdk "$C/sdk/ai_alg/include" --lib "$RS/sdk-link/build/libAI.a" --opencv /usr/local/include/opencv4 --stage "$RS/stage" --output "$RS/init-fixture1"`，`C=$R/artifacts/detector-road3-rk3588-20261218/road3-v84c`。x86 `fixture` 为 `b6601f18db565d1e9c09030397a774c49febb54615abfa71c6ea7e6fe80c17c7`。仅在临时副本映射安装目录和相关摘要，模拟张量元数据，连续两次初始化就绪行与脚本吻合，错误 416 输入被拒绝。`python3 -B tests/road3_rc1_packaging.py --export "$RS/packing-test" …` 以临时文件和替代依赖测试打包。sh、BusyBox 各 1 正 5 反通过，补查同名库解析路径。无安装、真实挂载、应用启动或 NPU 证据。
+- `summarize.py --only fixed`、`--only async` 从原文件重核，`$RS/fixed-check.json`、`$RS/async-check3.json` 分别 `3ccc349585c71b86fd587321904e208eeeba343b1c407418a9232ecd9d809092`、`7e6e5b398e04b9d86a97b990bdbb83303eaa4c0adab93038a9d3193800af836f`。24 例实际加载 ONNX CPU，加入四模型路径和 API、驱动核验后重算摘要不变。仅用 V8.4 旧日志改前缀测解析器，排除 5 类错配。17,695 次非 INIT 的 rect 来源、几何、阶段核对通过。17 次接口可用但内部控制无效，881 次反向不一致。十车完全遮挡仍有 3 帧观测。4K 草稿中 11line 出画有 33 帧内部预测控制且接口不可用。
+
+### Handoff
+
+4K 固定延迟全量主机推理复验和早已启动的 V9.6/V9.7 扰动对照尚未结束。重跑独占本任务主机工作负载的 24 例后冻结。协调者需另行登记和锁定，开发板原生、生产编译与人工实测均未完成。
+
 ## 2026-12-24T00:26:02+08:00 · 固定延迟回归、A8 链接与隔离交付
 
 `codex/road3-rc1`，`/home/u20/single-object-tracking/.worktrees/road3-rc1`。已提交上一里程碑 `2724596050b990eed245647a7bf7d9691ace5740`，本条及链接清单、隔离启动和打包工具以此为父提交。`RS=/home/u20/single-object-tracking/artifacts/road3-rc1/study`。本地 `main`、V9.7、开发板及交叉编译分支未变。
