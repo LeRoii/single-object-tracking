@@ -210,6 +210,7 @@ struct ControllerConfig {
   float motion_max_acceleration_diagonals_per_s2 = 1000.0F;
   float motion_scale_rate_limit_per_s = 100.0F;
   std::int64_t search_probe_interval_ms = 100;
+  bool jump_guard_enabled = false;
 };
 
 ControllerConfig default_controller_config(const std::string& sensor);

@@ -171,6 +171,78 @@ void test_scene_translation_requires_reliable_tracking() {
               "a pan cannot bypass response, appearance or hard geometry failures");
 }
 
+void test_jump_guard() {
+  using namespace nanotrack;
+  const BBox original{200, 100, 100, 100}, jump{280, 100, 100, 100};
+  ControllerConfig config;
+  config.motion_search_enabled = true;
+  config.reliable_peak_margin = 0.04F;
+  const auto scenario = [&](bool enabled, float margin, BBox proposed, BBox next,
+                            bool known = false) {
+    config.jump_guard_enabled = enabled;
+    ResolvedControllerFixture c(config);
+    if (known) c.initialize(original, 0, 0, {640, 480}, make_fixed_target_class(2, true));
+    else c.initialize(original, 0, 0, {640, 480});
+    const auto step = [&](int frame, BBox box, float gap) {
+      auto plan = c.begin_frame(frame, frame * 40, false);
+      auto obs = reliable_observation(plan, TemplateKind::kRecent, box, frame);
+      obs.metrics.peak_margin = gap;
+      return c.finish_frame(plan, {obs}, std::nullopt);
+    };
+    step(1, original, 0.2F);
+    auto first = step(2, proposed, margin);
+    if (std::string(first.motion_gate_reason) == "JUMP_RECHECK") {
+      expect_true(!first.accepted && !first.motion_update_valid &&
+                  !first.template_transition && first.selected_observation_bbox &&
+                  first.selected_observation_bbox->x == proposed.x &&
+                  first.tracking_phase == TrackingPhase::kSuspected &&
+                  first.tracking_bbox.x == original.x && c.current_bbox().x == original.x,
+                  "pending jump keeps raw observation separate from A8 and trusted state");
+    }
+    return std::make_pair(first, step(3, next, 0.2F));
+  };
+  const auto held = [](const ControllerOutput& o) {
+    return std::string(o.motion_gate_reason) == "JUMP_RECHECK";
+  };
+  auto transient = scenario(true, 0.073F, jump, original);
+  expect_true(held(transient.first) && transient.second.accepted &&
+              transient.second.tracking_bbox.x == original.x, "return to original track");
+  auto consistent = scenario(true, 0.073F, jump, jump, true);
+  expect_true(held(consistent.first) && consistent.second.accepted &&
+              consistent.second.tracking_bbox.x == jump.x, "consistent second observation");
+  auto conflict = scenario(true, 0.073F, jump, {120, 100, 100, 100});
+  expect_true(held(conflict.first) && !conflict.second.accepted &&
+              conflict.second.tracking_phase == TrackingPhase::kSearching,
+              "third position starts search instead of holding indefinitely");
+  expect_true(scenario(false, 0.073F, jump, jump).first.accepted &&
+              scenario(true, 0.20F, jump, jump).first.accepted &&
+              scenario(true, 0.073F, original, original).first.accepted,
+              "disabled guard, distinct peak and local motion pass normally");
+
+  config.jump_guard_enabled = true;
+  config.unknown_response_grace_ms = 1500;
+  config.unknown_response_recovery_ms = 60;
+  config.unknown_response_stable_recovery_ms = 120;
+  config.unknown_search_seed_min_ms = 120;
+  config.unknown_suspect_min_failed_metrics = 3;
+  ResolvedControllerFixture c(config);
+  const auto unknown = make_unknown_target_class(TargetClassReason::kNoMatch);
+  c.initialize(original, 0, 0, {640, 480}, unknown);
+  auto plan = c.begin_frame(1, 40, false);
+  c.finish_frame(plan, {reliable_observation(plan, TemplateKind::kRecent, original)}, std::nullopt);
+  plan = c.begin_frame(2, 80, false);
+  auto weak = weak_observation(plan, TemplateKind::kRecent, jump, 2);
+  weak.metrics.peak_margin = 0.032F;
+  auto out = c.finish_frame(plan, {weak}, std::nullopt);
+  expect_true(held(out) && c.unknown_grace_since_ms_ == 80 &&
+              !c.unknown_search_trace_ && !c.unknown_grace_trace_,
+              "unknown grace preserves deadline but cannot learn the jump");
+  plan = c.begin_frame(3, 120, false);
+  expect_near(plan.predicted_bbox.x, original.x, 0.01F, "unknown next crop stays on prior track");
+  c.initialize(original, 3, 120, {640, 480}, unknown);
+  expect_true(!c.tentative_control_, "new click clears pending jump");
+}
+
 void test_appearance_hold() {
   using namespace nanotrack;
   ControllerConfig config;
@@ -3541,7 +3613,7 @@ void test_stable_paired_decoded_crop_shrinks_only_inference() {
     ResolvedControllerFixture controller(config);
     controller.initialize(trusted, 0, 0, {640, 480},
                           make_fixed_target_class(2, true));
-    controller.tentative_control_.emplace();
+    controller.tentative_control_ = LongTermController::TentativeControl{};
     auto& tentative = *controller.tentative_control_;
     tentative.bbox = trusted;
     tentative.timestamp_ms = 160;
@@ -7395,6 +7467,7 @@ void test_rollback_recent_probe() {
 }
 
 int main() {
+  test_jump_guard();
   test_crowded_detector_recovery();
   test_rollback_recent_probe();
 

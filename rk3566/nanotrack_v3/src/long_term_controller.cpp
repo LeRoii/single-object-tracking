@@ -242,6 +242,7 @@ void LongTermController::initialize(const BBox& initial_bbox,
   last_consumed_detector_frame_.reset();
   coast_probe_candidate_.reset();
   last_frame_id_ = frame_id;
+  initial_frame_id_ = frame_id;
   last_timestamp_ms_ = timestamp_ms;
   stable_frames_ = 0;
   last_recent_update_ms_ = timestamp_ms;
@@ -4447,6 +4448,56 @@ ControllerOutput LongTermController::finish_frame(
       selected = safe;
       disposition = RecentDisposition::kDirect;
       detector_paired_safe_reanchor = true;
+    }
+    // A8 publishes tracking_bbox even on SUSPECTED frames. Keep a competing
+    // peak out of both that position and the next crop until a second look.
+    // Never promote an observation rejected by the normal tracking gates.
+    if (config_.jump_guard_enabled && disposition != RecentDisposition::kSearch &&
+        selected && selected->observation.template_kind == TemplateKind::kRecent &&
+        !recent_probation_ && !recovery_probation_ && !plan.suspected_detector_guard &&
+        !plan.visual_occlusion_search && !selected->observation.appearance_unconfirmed &&
+        !tracklet_hold_used && last_frame_id_ != initial_frame_id_ &&
+        plan.frame_id == last_frame_id_ + 1 &&
+        plan.timestamp_ms - last_timestamp_ms_ <= config_.motion_max_dt_ms &&
+        last_output_phase_ != TrackingPhase::kSearching) {
+      constexpr float kJump = 0.70F;  // units of sqrt(reference box area)
+      constexpr float kCompetition = 0.08F;
+      constexpr float kConfirmation = 0.35F;
+      const bool adjacent = tentative_control_ &&
+          tentative_control_->frame_id == last_frame_id_;
+      const BBox previous = adjacent ? tentative_control_->observation_bbox : current_bbox_;
+      const auto& candidate = selected->observation.bbox;
+      const bool displaced = normalized_center_distance(candidate, previous) >= kJump;
+      if (adjacent && tentative_control_->pending_jump) {
+        // Returning to the old track needs no extra delay. A third, unrelated
+        // position must not cause an endless sequence of provisional holds.
+        if (displaced && normalized_center_distance(
+                candidate, *tentative_control_->pending_jump) > kConfirmation) {
+          output.motion_gate_reason = "JUMP_CONFLICT";
+          output.tentative_motion_conflict = true;
+          disposition = RecentDisposition::kSearch;
+          output.unknown_learning_paused = false;
+          recognized_learning_paused = false;
+        }
+      } else if (displaced && selected->center_residual >= kJump &&
+                 selected->observation.metrics.peak_margin < kCompetition) {
+        auto held = *selected;
+        held.observation.bbox = previous;
+        // assess_unknown_grace can already have seeded a crop and a search
+        // trace. Retain the original timeout, never the unconfirmed seed.
+        if (unknown_grace_since_ms_) {
+          unknown_grace_bbox_ = previous;
+          unknown_grace_reliable_since_ms_.reset();
+          unknown_grace_trace_.reset();
+          unknown_search_trace_.reset();
+        }
+        publish_tentative(plan, held, output);
+        tentative_control_->pending_jump = candidate;
+        output.selected_observation_bbox = candidate;
+        output.motion_gate_reason = "JUMP_RECHECK";
+        complete_frame(plan, output);
+        return output;
+      }
     }
     if (disposition == RecentDisposition::kTentative) {
       const bool paired_extent_verified =

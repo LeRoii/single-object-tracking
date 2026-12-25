@@ -307,8 +307,15 @@ extern "C" bool tracker_detector_init(AI_TRACK_INFO* info) {
                  "AI_TRACK_INIT platform=%d width=%d height=%d stride=%zu\n",
                  static_cast<int>(info->platform_type), context->frame_width,
                  context->frame_height, context->frame_stride);
-    const nanotrack::ControllerConfig controller_config =
+    nanotrack::ControllerConfig controller_config =
         nanotrack::load_controller_config(deployment_config.controller_config_path);
+    if (const char* setting = std::getenv("AI_JUMP_GUARD")) {
+      if (std::string(setting) != "0" && std::string(setting) != "1")
+        throw std::runtime_error("AI_JUMP_GUARD must be 0 or 1");
+      controller_config.jump_guard_enabled = std::string(setting) == "1";
+    }
+    std::fprintf(stderr, "AI_JUMP_GUARD enabled=%d\n",
+                 controller_config.jump_guard_enabled ? 1 : 0);
     context->detector_target_mode = controller_config.detector_target_mode;
     if (const char* setting = std::getenv("AI_CONTROL_LIMIT")) {
       if (std::string(setting) != "0" && std::string(setting) != "1")

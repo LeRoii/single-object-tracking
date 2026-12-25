@@ -515,6 +515,7 @@ class LongTermController {
     std::size_t paired_decoded_streak = 0;
     bool response_continuity_crop = false;
     std::size_t response_continuity_recovery_streak = 0;
+    std::optional<BBox> pending_jump = std::nullopt;
   };
 
   struct UnknownGraceTrace {
@@ -663,6 +664,7 @@ class LongTermController {
   std::optional<std::uint64_t> last_consumed_detector_frame_;
   std::optional<CoastProbeCandidate> coast_probe_candidate_;
   std::uint64_t last_frame_id_ = 0;
+  std::uint64_t initial_frame_id_ = 0;
   std::int64_t last_timestamp_ms_ = 0;
   SearchPlan active_plan_{};
   int stable_frames_ = 0;

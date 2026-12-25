@@ -1,0 +1,9 @@
+updated: 2026-12-25T16:34:39+08:00
+task: SOT-01
+branch: codex/field-jump-1225
+clone: /home/wjm/sot-field-1225
+consumed: 8e327c6589aa7b7423c34e70d2097539ff36f814
+evidence: '/mnt/c/Users/dell/Documents/ChatGPT/sot/screen25.csv'
+host: 'bash host25.sh, CMake ENABLE_RKNN_RUNTIME=OFF, 26/26 passed'
+inputs: '/mnt/c/Users/dell/Documents/ChatGPT/sot/nanotrack_rk3588_main_8e327c6_20261221/payload.sha256'
+handoff: 'Isolated field candidate only. Verify same vehicle before and after crossings, false holds, search and latency. No board validation, production approval or merge. Build hashes and run evidence in G:/3588深度学习模型训练日志/部署记录 by commit.'

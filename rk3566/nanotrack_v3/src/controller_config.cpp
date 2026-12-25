@@ -239,6 +239,7 @@ void set_value(ControllerConfig& config,
   else if (key == "motion_max_acceleration_diagonals_per_s2") config.motion_max_acceleration_diagonals_per_s2 = parse_float(key, value);
   else if (key == "motion_scale_rate_limit_per_s") config.motion_scale_rate_limit_per_s = parse_float(key, value);
   else if (key == "search_probe_interval_ms") config.search_probe_interval_ms = parse_integer(key, value);
+  else if (key == "jump_guard_enabled") config.jump_guard_enabled = parse_bool(key, value);
   else throw std::invalid_argument("unknown controller config key: " + key);
 }
 
@@ -788,6 +789,7 @@ std::string controller_config_identity(const ControllerConfig& config) {
   if (config.display_expire_shrink_enabled) stream << "|display_expire_shrink_enabled=1";
   if (config.published_axis_recovery_enabled) stream << "|published_axis_recovery_enabled=1";
   if (config.early_detector_validation_enabled) stream << "|early_detector_validation_enabled=1";
+  if (config.jump_guard_enabled) stream << "|jump_guard_enabled=1";
   return stream.str();
 }
 
