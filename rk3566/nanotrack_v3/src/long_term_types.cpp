@@ -78,6 +78,7 @@ const char* to_string(DetectorCandidateRejection value) {
     case DetectorCandidateRejection::kClassMismatch: return "CLASS_MISMATCH";
     case DetectorCandidateRejection::kPositionRejected: return "POSITION_REJECTED";
     case DetectorCandidateRejection::kCapacityRejected: return "CAPACITY_REJECTED";
+    case DetectorCandidateRejection::kLowConfidence: return "LOW_CONFIDENCE";
   }
   return "UNKNOWN";
 }

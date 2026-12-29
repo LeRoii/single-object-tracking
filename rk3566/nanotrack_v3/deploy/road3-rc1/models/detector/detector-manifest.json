@@ -1,0 +1,190 @@
+{
+  "artifact": {
+    "file": "detector-rk3588-int8.rknn",
+    "sha256": "37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0",
+    "size_bytes": 4142112
+  },
+  "calibrated": false,
+  "class_count": 3,
+  "conversion": {
+    "mean_values": [
+      [
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    "ptq": {
+      "count": 1000,
+      "list_sha256": "6607ab84a38dbe2c928b9e32ae87f968b50e61c2f9beb18fcb54c502f3d466ca",
+      "samples_sha256": "5ca3fcd29353045fb15491d338884e96d952778d324856e2b2add123ce91477c",
+      "source": "train",
+      "train_sha256": "2211c0fddffc5f36b6d9f7f3a835a51be0ee97b8f394456a8e59abf4d03a86e5"
+    },
+    "quantized": true,
+    "std_values": [
+      [
+        255.0,
+        255.0,
+        255.0
+      ]
+    ],
+    "target_platform": "rk3588"
+  },
+  "deployment_status": "function_only_board_unverified",
+  "dfl_bins": 16,
+  "input": {
+    "color_order": "RGB",
+    "dtype": "uint8",
+    "layout": "NHWC",
+    "name": "images",
+    "pad_value": 114,
+    "shape": [
+      1,
+      640,
+      640,
+      3
+    ]
+  },
+  "labels": {
+    "count": 3,
+    "file": "road3.txt",
+    "sha256": "77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2"
+  },
+  "outputs": [
+    {
+      "dtype": "float32",
+      "layout": "NCHW",
+      "name": "box_s8",
+      "role": "box_s8",
+      "shape": [
+        1,
+        64,
+        80,
+        80
+      ]
+    },
+    {
+      "dtype": "float32",
+      "layout": "NCHW",
+      "name": "class_s8",
+      "role": "class_s8",
+      "shape": [
+        1,
+        3,
+        80,
+        80
+      ]
+    },
+    {
+      "dtype": "float32",
+      "layout": "NCHW",
+      "name": "box_s16",
+      "role": "box_s16",
+      "shape": [
+        1,
+        64,
+        40,
+        40
+      ]
+    },
+    {
+      "dtype": "float32",
+      "layout": "NCHW",
+      "name": "class_s16",
+      "role": "class_s16",
+      "shape": [
+        1,
+        3,
+        40,
+        40
+      ]
+    },
+    {
+      "dtype": "float32",
+      "layout": "NCHW",
+      "name": "box_s32",
+      "role": "box_s32",
+      "shape": [
+        1,
+        64,
+        20,
+        20
+      ]
+    },
+    {
+      "dtype": "float32",
+      "layout": "NCHW",
+      "name": "class_s32",
+      "role": "class_s32",
+      "shape": [
+        1,
+        3,
+        20,
+        20
+      ]
+    }
+  ],
+  "profile": "road3_v1",
+  "provenance": {
+    "host_os": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+    "python_executable": "/home/u20/single-object-tracking/.venvs/rknn-convert/bin/python",
+    "source_commit": "6a6bc752dc78af818d322af64676d1142a027ad3",
+    "source_file": "detector.onnx",
+    "source_repository": "https://github.com/LeRoii/single-object-tracking",
+    "source_sha256": "62fd35d9ad278ac8cc389b1c7ebb09627e5bc81891f2692c79faa9b4ad1a57ac",
+    "source_size_bytes": 12074648,
+    "source_url": "file:///home/u20/single-object-tracking/artifacts/detector-road3-rk3588-20261218/onnx/yolov8n_refine_r1-640/detector.onnx",
+    "toolkit_version": "2.3.2"
+  },
+  "schema_version": 1,
+  "thresholds": {
+    "assistance": [
+      0.25,
+      0.25,
+      0.3
+    ],
+    "candidate": [
+      0.12,
+      0.12,
+      0.25
+    ],
+    "initialization": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "recovery": [
+      0.25,
+      0.25,
+      0.25
+    ],
+    "recovery_strong": [
+      0.4,
+      0.5,
+      0.6
+    ]
+  },
+  "training": {
+    "checkpoint": {
+      "file": "epoch70.pt",
+      "sha256": "9ff6984eceef8f402d3858eabeff9c5ece92713a76f841d76f121953fa3ad3df",
+      "size_bytes": 18479830
+    },
+    "config": {
+      "file": "args.yaml",
+      "sha256": "f1defaaaea9bfa6845e9286ff70514c6c6ed2164227565fefb73aa691061bb67",
+      "size_bytes": 1969
+    },
+    "dataset_audit": {
+      "file": "report.json",
+      "sha256": "ca2b2a78322dae0eb43f626381490c663b478388bf1de63b58b6b319c6859ddd",
+      "size_bytes": 2855
+    },
+    "repository": {
+      "commit": "062b08f6d5acca03092397985cdf0a79ac2c6ba8",
+      "url": "https://github.com/LeRoii/single-object-tracking"
+    },
+    "selection_sha256": "dc5361c599c07396cab3015873d3caaccbbd058f967bfad9d7e8c70dd054a3db"
+  }
+}

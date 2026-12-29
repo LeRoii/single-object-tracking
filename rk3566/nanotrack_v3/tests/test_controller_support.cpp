@@ -338,6 +338,66 @@ int main() {
   const ControllerConfig legacy_texture_config = load_controller_config(config_path);
   write_file(config_path, "");
   const ControllerConfig current_texture_config = load_controller_config(config_path);
+  for (const auto* entry : {"road3_vehicle_size_scale=0.95",
+                            "road3_vehicle_output_scale=0.95",
+                            "road3_vehicle_symmetric_size=true",
+                            "road3_vehicle_occlusion_guard=true",
+                            "road3_vehicle_motion_takeover=true",
+                            "road3_vehicle_high_score_guard=true",
+                            "road3_vehicle_weak_template_guard=true",
+                            "road3_vehicle_coast_continuity=true",
+                            "road3_vehicle_weak_recovery_refine=true",
+                            "road3_vehicle_fragment_entry_guard=true",
+                            "road3_vehicle_recovery_extent_guard=true",
+                            "road3_vehicle_coast_blend=true",
+                            "road3_vehicle_border_strip_guard=true",
+                            "road3_vehicle_shrink_continuity=true",
+                            "road3_vehicle_scale_transition=true",
+                            "road3_vehicle_tight_output=true",
+                            "road3_vehicle_resume_fit=true",
+                            "road3_vehicle_follow=true",
+                            "road3_vehicle_passage=true",
+                            "road3_vehicle_passage_fit=true",
+                            "road3_vehicle_stationary_guard=true",
+                            "road3_vehicle_extent_motion=true",
+                            "road3_vehicle_rect_seed=true",
+                            "road3_vehicle_long_body=true",
+                            "road3_vehicle_return_probe=true",
+                            "road3_vehicle_crossing_guard=true",
+                            "road3_vehicle_contrast=true",
+                            "road3_vehicle_occlusion_trend=true",
+                            "road3_vehicle_contrast_probe=true",
+                            "road3_vehicle_end_calibration=true",
+                            "road3_vehicle_entry_guard=true",
+                            "road3_vehicle_long_return=true",
+                            "road3_vehicle_neutral_guide=true",
+                            "road3_vehicle_exit_guard=true",
+                            "road3_vehicle_body_seed=true",
+                            "road3_vehicle_neutral_filter=true",
+                            "road3_vehicle_lane_guard=true",
+                            "road3_vehicle_contraction_guard=true",
+                            "road3_vehicle_overlap_guard=true",
+                            "road3_vehicle_patch_guard=true",
+                            "road3_vehicle_exit_margin=true",
+                            "road3_distinct_end_tracking=true"}) {
+    write_file(config_path, std::string(entry) + "\n");
+    const auto enabled = load_controller_config(config_path);
+    expect_true(controller_config_identity(enabled) != controller_config_identity(current_texture_config),
+                "Road3 opt-in must change controller identity");
+  }
+  for (const auto* invalid : {"0.89", "1.01", "nan", "inf"}) {
+    write_file(config_path, std::string("road3_vehicle_size_scale=") + invalid + "\n");
+    expect_config_error(config_path, "road3_vehicle_size_scale");
+    write_file(config_path, std::string("road3_vehicle_output_scale=") + invalid + "\n");
+    expect_config_error(config_path, "road3_vehicle_output_scale");
+  }
+  write_file(config_path, "road3_vehicle_output_scale=0.95\nroad3_vehicle_size_scale=0.95\n");
+  expect_config_error(config_path, "road3_vehicle_output_scale");
+  expect_true(current_texture_config.road3_vehicle_size_scale == 1.F &&
+                  current_texture_config.road3_vehicle_output_scale == 1.F &&
+                  !current_texture_config.road3_vehicle_occlusion_guard &&
+                  !current_texture_config.road3_vehicle_symmetric_size,
+              "old profiles preserve original vehicle behavior");
   write_file(config_path,"detector_aligned_initialization_enabled=true\n");
   const auto parsed_detector_aligned_initialization_enabled=load_controller_config(config_path);
   expect_true(parsed_detector_aligned_initialization_enabled.detector_aligned_initialization_enabled && !ControllerConfig{}.detector_aligned_initialization_enabled &&

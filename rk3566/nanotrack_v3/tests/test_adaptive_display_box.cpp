@@ -1215,6 +1215,22 @@ void test_display_rejects_neighbor_across_short_axis() {
 }
 
 int main() {
+  {
+    using namespace nanotrack;
+    const BBox target{50, 50, 64, 76};
+    auto settings = config();
+    AdaptiveDisplayBox legacy(settings);
+    legacy.initialize(target, established(1, target), {220, 220});
+    expect_true(!legacy.should_request(TrackingPhase::kTracking, 0, true),
+                "legacy bicycle is not a rider");
+    settings.detector_vocabulary = DetectorVocabulary::kRoad3;
+    AdaptiveDisplayBox rider(settings);
+    rider.initialize(target, established(1, target), {220, 220});
+    expect_true(rider.should_request(TrackingPhase::kTracking, 0, true),
+                "Road3 rider participates in generic refresh");
+    expect_true(!rider.should_request(TrackingPhase::kSearching, 0, true),
+                "rider obeys search/display exclusion");
+  }
   test_display_rejects_neighbor_across_short_axis();
 
   test_published_axis_recovery();

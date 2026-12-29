@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Road3 · 局部图像复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101519;color:#ecf3f7;font:15px/1.6 system-ui,sans-serif}
+header,main{max-width:1320px;margin:auto;padding:16px 26px}header{display:flex;align-items:center;gap:20px;border-bottom:1px solid #33434b}
+header b{letter-spacing:1px}header span{margin-left:auto;color:#8fdbca}progress{accent-color:#33d6b1;width:165px}
+main{display:grid;grid-template-columns:minmax(360px,1fr) minmax(340px,390px);gap:28px}aside{display:flex;flex-direction:column;gap:14px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#nav{justify-content:space-between;margin-bottom:12px}
+button,input,select{font:inherit;background:#202b32;color:inherit;border:1px solid #46555d;padding:7px 11px;border-radius:6px}
+input[type=number]{width:76px}input[type=checkbox]{accent-color:#31ceb1}button{cursor:pointer}
+button:hover,button.active{background:#34454d;border-color:currentColor}button.active{box-shadow:inset 0 -3px currentColor}
+button:disabled{opacity:.4;cursor:default}#accept{background:#69e0c1;color:#102522;font-weight:700;flex:1}
+#viewer{background:#080c0d;display:grid;place-items:center;border:1px solid #3a484f}
+canvas{width:min(100%,calc(100vh - 266px));min-width:320px;touch-action:none;cursor:crosshair;display:block}
+#viewControls button{padding:3px 10px}#zoom{min-width:35px;text-align:center}
+small,.muted{color:#adbdc4}#state{font-weight:600;color:#f3c978}#message{color:#fcb0a1;min-height:25px}
+#list{max-height:140px;overflow-y:auto;display:flex;flex-wrap:wrap;gap:6px}#list button{font-size:13px;padding:2px 8px}
+h3,p{margin:0}h3{font-size:15px}section{border-top:1px solid #33434b;padding-top:12px}#flags label{white-space:nowrap}
+footer{margin-top:10px}#identity{min-width:140px;flex:1}details{color:#c3d2d9}summary{cursor:pointer}
+@media(max-width:850px){main{grid-template-columns:1fr;padding:14px;gap:14px}header{padding:10px;flex-wrap:wrap;gap:10px}progress{width:90px}canvas{width:100%}}
+</style>
+</head>
+<body>
+<header><b>ROAD3　局部图像复核</b><small>训练期评测 · 416 × 416</small><span id="progress"></span><progress id="bar" max="900"></progress></header>
+<main><div>
+<section id="queue" hidden>
+<div class="row"><strong>忽略框复查</strong><select id="jump" aria-label="复查清单"></select></div>
+<p id="advice" style="color:#f3c978"></p>
+<small>建议仅供核对。确认无人骑乘时删除相应忽略框，勾选「空车」。难以辨认时可保留。每图检查后按 C，再点「确认并继续」。</small>
+<div id="ignores" class="row"></div>
+</section>
+<div class="row" id="nav"><select id="split"><option value="calibration">标定集</option><option value="frozen">冻结评测集</option></select>
+<div class="row"><button id="prev">上一张</button><input aria-label="帧号" id="number" type="number" min="1"><span id="size"></span><button id="next">下一张</button></div>
+<button id="pending">下一张待审</button></div>
+<div id="viewer"><canvas aria-label="复核图像" id="cv" width="832" height="832"></canvas></div>
+<footer class="row" id="viewControls"><button id="smaller" aria-label="缩小">−</button><output id="zoom">1×</output><button id="larger" aria-label="放大">＋</button>
+<button id="fit">全图</button><button id="pan" aria-pressed="false">平移</button>
+<label><input type="checkbox" id="show" checked>显示框</label><label><input type="checkbox" id="hints">存疑区域建议</label><span id="state"></span></footer>
+<small>滚轮缩放，右键拖动平移，点击右侧编号定位。拖空白处新增，拖框移动，拖四角缩放。按住 Shift 在框内新画，按住空格临时隐藏标注。</small>
+</div>
+<aside>
+<div class="row"><label for="identity">复核人</label><input id="identity" placeholder="输入姓名或工号" maxlength="80"></div>
+<div><h3>选择类别</h3><div class="row" id="tools"></div></div>
+<p class="muted">先逐一检查预标框的类别和边界，再补齐整张图的漏标。紫色虚线仅为不确定区域建议，不会自动成为忽略区。</p>
+<div class="row"><button id="del">删除选中</button><button id="undo">撤销</button><button id="reset">还原预标</button></div>
+<h3 id="count"></h3><div id="list"></div>
+<section><h3>图中场景（可多选）</h3><div class="row" id="flags"></div></section>
+<details open><summary>标注口径</summary><small>站、走、跑、坐和推车的人只框人体。骑行者与自行车、电瓶车、摩托或敞开骑乘三轮车合成一框，同车乘员一起框。空两轮车不框。各种机动车和封闭三轮车框整车，车内人员不再单框。框住可见范围并裁到图像边缘，确实无法判别的区域才画忽略框。对整张图仍有疑问时选“存疑”。</small></details>
+<section><label><input id="checked" type="checkbox" aria-keyshortcuts="C">我已核对所有类别、位置和遗漏，包括背景（C）</label></section>
+<div class="row"><button id="unsure">存疑</button><button id="accept">确认并继续</button></div>
+<div id="message" role="alert"></div>
+<small>1–4 选类别　Delete 删除　Esc 取消选择　Ctrl+Z 撤销。选中框时切换类别会修改该框。每次保存保留独立版本。</small>
+</aside></main>
+<script>
+const $=id=>document.getElementById(id), cv=$('cv'), ctx=cv.getContext('2d');
+const names=['人','骑行者','车辆','忽略'], colors=['#59f6cc','#ffcf54','#79bfff','#ff8a8b'];
+const flags={parked:'空车',pushing:'推车',passenger:'同车多人',crossing:'车辆交会',occlusion:'遮挡',background:'困难背景'};
+let index=[],pos=0,item=null,image=null,boxes=[],selected=-1,cls=0,drag=null,undo=[],dirty=false,hide=false,busy=false;
+let recheck=false;
+let zoom=1,left=0,topY=0,panning=false;
+function relative(e){
+ const r=cv.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]
+}
+function point(e){
+ const [u,v]=relative(e),span=416/zoom;
+ const pixel=(offset,t)=>Math.round(offset+span*Math.max(0,Math.min(1,t)));
+ return [pixel(left,u),pixel(topY,v)]
+}
+function viewport(scale,x,y){
+ zoom=scale;const max=416-416/zoom;
+ left=Math.max(0,Math.min(max,x));topY=Math.max(0,Math.min(max,y));
+ if(zoom===1)panning=false;
+ $('zoom').textContent=zoom+'×';$('smaller').disabled=zoom===1;$('larger').disabled=zoom===8;
+ $('pan').disabled=zoom===1;$('pan').classList.toggle('active',panning);
+ $('pan').setAttribute('aria-pressed',String(panning));
+ cv.style.cursor=drag?.mode==='pan'?'grabbing':panning?'grab':'crosshair';
+ draw()
+}
+function scaleBy(factor,u=.5,v=.5){
+ if(!item||busy||drag)return;
+ const scale=Math.min(8,Math.max(1,zoom*factor)),delta=416/zoom-416/scale;
+ viewport(scale,left+u*delta,topY+v*delta)
+}
+function locate(i){
+ if(drag||busy)return;
+ const [c,x,y,r,b]=boxes[i],size=Math.max(r-x,b-y);
+ selected=i;cls=c;panning=false;
+ const scale=size<=40?4:size<=128?2:1;
+ viewport(scale,(x+r)/2-208/scale,(y+b)/2-208/scale);refresh()
+}
+$('smaller').onclick=()=>scaleBy(.5);$('larger').onclick=()=>scaleBy(2);
+$('fit').onclick=()=>scaleBy(1/zoom);
+$('pan').onclick=()=>{if(!drag&&!busy){panning=!panning;viewport(zoom,left,topY)}};
+cv.oncontextmenu=e=>e.preventDefault();
+cv.onwheel=e=>{
+ if(!e.deltaY||e.ctrlKey||e.metaKey)return;
+ e.preventDefault();scaleBy(e.deltaY<0?2:.5,...relative(e))
+};
+const copy=()=>boxes.map(b=>b.slice());
+const setMsg=s=>$('message').textContent=s;
+async function request(path,opts){const r=await fetch(path,opts);if(!r.ok)throw Error((await r.json()).error||'读取失败');return r.json()}
+function changed(){dirty=true;$('checked').checked=false}
+function snapshot(){undo.push(copy());if(undo.length>60)undo.shift();changed()}
+function choose(c){
+ if(busy||drag||!item||item.locked)return;
+ cls=c;if(selected>=0&&boxes[selected][0]!==c){snapshot();boxes[selected][0]=c}refresh()
+}
+function button(label,handler,color){
+ const b=document.createElement('button');b.textContent=label;b.onclick=handler;b.style.color=color;return b
+}
+names.forEach((n,i)=>$('tools').append(button((i+1)+' '+n,()=>choose(i),colors[i])));
+for(const [name,value] of Object.entries(flags)){
+ const label=document.createElement('label'),box=document.createElement('input');
+ box.type='checkbox';box.id=name;box.onchange=changed;label.append(box,value);$('flags').append(label)
+}
+function draw(){
+ if(!image)return;
+ ctx.imageSmoothingEnabled=zoom===1;
+ ctx.drawImage(image,left,topY,416/zoom,416/zoom,0,0,832,832);
+ if(hide||!$('show').checked)return;
+ ctx.save();ctx.scale(2,2);
+ function rect([x,y,r,b]){return [(x-left)*zoom,(y-topY)*zoom,(r-x)*zoom,(b-y)*zoom]}
+ if($('hints').checked){ctx.setLineDash([4,3]);ctx.strokeStyle='#eaaaef';for(const b of item.hints)ctx.strokeRect(...rect(b));ctx.setLineDash([])}
+ boxes.forEach(([c,x,y,r,b],i)=>{
+  const [a,t,w,h]=rect([x,y,r,b]);
+  if(a+w<0||t+h<0||a>416||t>416)return;
+  ctx.lineWidth=i===selected?1.8:1;ctx.strokeStyle=colors[c];ctx.strokeRect(a,t,w,h);
+  ctx.fillStyle=colors[c];ctx.fillRect(a,Math.max(0,t-10),18,10);
+  ctx.fillStyle='#08161a';ctx.font='bold 8px system-ui';ctx.fillText(i+1,a+2,Math.max(8,t-2));
+  if(i===selected){ctx.fillStyle='#fff';for(const u of [a,a+w])for(const v of [t,t+h])ctx.fillRect(u-2,v-2,4,4)}
+ });
+ ctx.restore()
+}
+function refresh(){
+ const locked=!item||item.locked||busy;
+ $('ignores').replaceChildren();
+ if(recheck){
+  let n=0;
+  boxes.forEach((b,i)=>{
+   if(b[0]===3)$('ignores').append(button('定位忽略 '+(++n),()=>locate(i),colors[3]))
+  });
+  $('jump').disabled=busy;
+ }
+ $('list').replaceChildren();$('count').textContent='当前标注 · '+boxes.length+' 个';
+ boxes.forEach((b,i)=>{const [,x,y,r,k]=b;const el=button((i+1)+' '+names[b[0]]+' '+(r-x)+'×'+(k-y),()=>locate(i),colors[b[0]]);
+ el.classList.toggle('active',i===selected);$('list').append(el)});
+ [...$('tools').children].forEach((b,i)=>b.classList.toggle('active',i===cls));
+ $('del').disabled=locked||selected<0;$('undo').disabled=locked||!undo.length;
+ for(const id of ['reset','accept','unsure','checked'])$(id).disabled=locked;
+ for(const box of $('flags').querySelectorAll('input'))box.disabled=locked;
+ const done=index.filter(v=>v[1]==='reviewed').length;$('bar').max=index.length;$('bar').value=done;
+ $('progress').textContent=(recheck?'复查已确认 ':'已确认 ')+done+' / '+index.length+'　存疑 '+index.filter(v=>v[1]==='uncertain').length;
+ draw()
+}
+function splitStart(split){return index.findIndex(row=>row[0].startsWith(split+'_'))}
+function syncNav(){
+ if(!item)return;
+ if(recheck){
+  $('jump').selectedIndex=pos;
+  $('advice').textContent=index[pos][3];
+  $('prev').disabled=pos===0;
+  $('next').disabled=pos===index.length-1;
+  for(const [i,option] of Array.from($('jump').options).entries()){
+   const [id,status,category]=index[i];
+   const [split,num]=id.split('_');
+   const mark=status==='reviewed'?'✓ ':status==='uncertain'?'? ':'';
+   option.textContent=mark+(i+1)+' · '+(split==='frozen'?'冻结':'标定')+' '+(Number(num)+1)+' · '+category;
+  }
+  return
+ }
+ const split=item.split,start=splitStart(split);
+ $('split').value=split;$('number').value=pos+1-start;
+ $('number').max=index.filter(row=>row[0].startsWith(split+'_')).length;$('size').textContent='/ '+$('number').max
+}
+async function load(next){
+ if(busy||drag||!index[next]||dirty&&!confirm('未保存的编辑将丢失，是否继续？')){syncNav();return}
+ busy=true;setMsg('');refresh();
+ try{
+  const id=index[next][0], v=await request('/item/'+id), im=new Image();im.src='/image/'+id;await im.decode();
+  pos=next;item=v;image=im;const r=v.review;
+  boxes=(r?r.boxes:v.boxes).map(b=>b.slice()).concat((r?.ignore||[]).map(b=>[3,...b]));
+  $('state').textContent=v.locked?'已锁定':!r?'自动预标 · 未复核':(recheck&&index[pos][1]==='pending'?'待复查':r.status==='reviewed'?'已确认':'存疑')+' · 第 '+r.revision+' 版';
+  for(const name of Object.keys(flags))$(name).checked=r?.flags.includes(name)||false;
+  $('checked').checked=false;dirty=false;undo=[];selected=-1;drag=null;
+  viewport(1,0,0);$('list').scrollTop=0;
+ }catch(e){setMsg(e.message)}finally{busy=false;syncNav();refresh()}
+}
+function unreviewed(){
+ for(let step=1;step<index.length;step++){
+  const i=(pos+step)%index.length;if(index[i][1]==='pending')return i
+ }
+ return -1
+}
+async function save(accepted){
+ if(!item||item.locked||busy||drag)return;
+ const reviewer=$('identity').value.trim();
+ if(!reviewer)return setMsg('请填写复核人。');
+ if(accepted&&!$('checked').checked)return setMsg('确认前请逐一核对所有目标并勾选检查项。');
+ const data={reviewer,revision:item.review?.revision||0,image_sha256:item.image_sha256,
+ status:accepted?'reviewed':'uncertain',all_checked:accepted,boxes:boxes.filter(b=>b[0]!==3),
+ ignore:boxes.filter(b=>b[0]===3).map(b=>b.slice(1)),flags:Object.keys(flags).filter(k=>$(k).checked)};
+ busy=true;refresh();
+ try{
+  item.review=await request('/item/'+item.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  index[pos][1]=item.review.status;dirty=false;busy=false;const i=unreviewed();await load(i<0?pos:i);
+  if(i<0)setMsg(index.every(v=>v[1]==='reviewed')?'全部确认完成。':'请用「下一张待审」检查存疑项。')
+ }catch(e){setMsg(e.message)}finally{busy=false;refresh()}
+}
+cv.onpointerdown=e=>{
+ if(!item||busy||drag)return;
+ if(zoom>1&&(e.button===2||panning&&e.button===0)){
+  const [u,v]=relative(e);
+  drag={mode:'pan',pointer:e.pointerId,u,v,left,topY};cv.setPointerCapture(e.pointerId);
+  cv.style.cursor='grabbing';return
+ }
+ if(item.locked||e.button!==0||hide||!$('show').checked)return;
+ const [x,y]=point(e);let mode='move',hit=-1,corner;
+ if(!e.shiftKey){
+  for(let i=boxes.length-1;i>=0;i--){
+   const [,a,b,r,k]=boxes[i];
+   if(i===selected||selected===-1){
+    for(const xx of [a,r])for(const yy of [b,k])if(Math.hypot(x-xx,y-yy)*zoom<4){hit=i;mode='reshape';corner=[xx===a?r:a,yy===b?k:b]}
+   }
+   if(hit>=0)break;
+   if(x>=a&&x<=r&&y>=b&&y<=k){hit=i;break}
+  }
+ }
+ const before=copy();if(hit<0){mode='new';boxes.push([cls,x,y,x,y]);hit=boxes.length-1}
+ selected=hit;cls=boxes[hit][0];drag={before,x,y,mode,corner,pointer:e.pointerId};
+ cv.setPointerCapture(e.pointerId);refresh()
+};
+cv.onpointermove=e=>{
+ if(drag?.pointer!==e.pointerId)return;
+ if(drag.mode==='pan'){
+  const [u,v]=relative(e);
+  viewport(zoom,drag.left+(drag.u-u)*416/zoom,drag.topY+(drag.v-v)*416/zoom);return
+ }
+ const [x,y]=point(e);
+ if(drag.mode==='move'){
+  const [c,a,b,r,k]=drag.before[selected],dx=Math.max(-a,Math.min(416-r,x-drag.x)),dy=Math.max(-b,Math.min(416-k,y-drag.y));
+  boxes[selected]=[c,a+dx,b+dy,r+dx,k+dy]
+ }else{
+  const [a,b]=drag.corner||[drag.x,drag.y];
+  boxes[selected]=[cls,Math.min(a,x),Math.min(b,y),Math.max(a,x),Math.max(b,y)]
+ }
+ draw()
+};
+cv.onpointerup=e=>{
+ if(drag?.pointer!==e.pointerId)return;
+ if(drag.mode==='pan'){drag=null;viewport(zoom,left,topY);return}
+ const [,a,b,r,k]=boxes[selected];
+ if(a===r||b===k){boxes=drag.before;selected=-1}
+ else if(JSON.stringify(boxes)!==JSON.stringify(drag.before)){undo.push(drag.before);if(undo.length>60)undo.shift();changed()}
+ drag=null;refresh()
+};
+cv.onpointercancel=cv.onlostpointercapture=e=>{
+ if(drag?.pointer!==e.pointerId)return;
+ if(drag.mode!=='pan'){boxes=drag.before;selected=-1}
+ drag=null;viewport(zoom,left,topY);refresh()
+};
+$('show').onchange=draw;$('hints').onchange=draw;
+$('undo').onclick=()=>{if(undo.length){boxes=undo.pop();selected=-1;changed();refresh()}};
+$('reset').onclick=()=>{if(confirm('还原为自动建议框？')){snapshot();selected=-1;boxes=item.boxes.map(b=>b.slice());refresh()}};
+$('del').onclick=()=>{if(selected>=0){snapshot();boxes.splice(selected,1);selected=-1;refresh()}};
+$('prev').onclick=()=>load(pos-1);$('next').onclick=()=>load(pos+1);
+$('jump').onchange=()=>load($('jump').selectedIndex);
+$('pending').onclick=()=>{const next=unreviewed();if(next>=0)load(next);else{const i=index.findIndex(v=>v[1]==='uncertain');if(i>=0)load(i);else setMsg('暂无其他待审图。')}};
+$('number').onchange=()=>load(Math.max(1,Math.min(+$('number').max,Math.round(+$('number').value)))-1+splitStart($('split').value));
+$('split').onchange=()=>load(splitStart($('split').value));
+$('unsure').onclick=()=>save(false);$('accept').onclick=()=>save(true);
+document.addEventListener('keydown',e=>{
+ if(e.key.toLowerCase()==='c'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing){
+  if(!drag&&!busy&&!e.repeat&&!e.target.matches('input:not([type=checkbox]),select,textarea'))$('checked').click();
+  return
+ }
+ if(e.target.matches('input,select')||drag||busy)return;
+ if(e.key===' '){e.preventDefault();hide=true;draw()}
+ if(e.key==='Escape'){selected=-1;refresh()}
+ if(/^[1-4]$/.test(e.key))choose(+e.key-1);
+ if(e.key==='Delete')$('del').click();
+ if(e.key==='z'&&(e.ctrlKey||e.metaKey))$('undo').click()
+});
+document.addEventListener('keyup',e=>{if(e.key===' '){hide=false;draw()}});
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
+async function start(){
+ const queue=await request('/recheck');
+ recheck=queue.length>0&&!new URLSearchParams(location.search).has('all');
+ if(recheck){
+  $('queue').hidden=false;
+  for(const id of ['split','number','size','reset'])$(id).hidden=true;
+  for(const row of queue)$('jump').append(new Option('',row[0]));
+ }
+ index=recheck?queue:await request('/index');
+ const pending=index.findIndex(v=>v[1]==='pending');
+ await load(pending>=0?pending:Math.max(0,index.findIndex(v=>v[1]==='uncertain')))
+}
+start().catch(e=>setMsg(e.message));
+</script>
+</body>
+</html>

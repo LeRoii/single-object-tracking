@@ -321,6 +321,12 @@ std::vector<ValidatedScale> validate_scales(
   if (!class_count || *class_count == 0) {
     throw std::invalid_argument("class tensor must contain at least one class");
   }
+  if (!options.class_thresholds.empty() &&
+      (options.class_thresholds.size() != *class_count ||
+       !std::all_of(options.class_thresholds.begin(), options.class_thresholds.end(),
+                    finite_open_unit))) {
+    throw std::invalid_argument("invalid per-class confidence thresholds");
+  }
   if (options.class_id >= 0 &&
       static_cast<std::size_t>(options.class_id) >= *class_count) {
     throw std::invalid_argument("class filter is outside tensor class count");
@@ -360,7 +366,7 @@ YoloV8DecodeResult decode_yolov8_with_stats(
           if (score_sum < 0.0F) {
             throw std::invalid_argument("score-sum values must be non-negative");
           }
-          if (score_sum < options.confidence_threshold) continue;
+          if (options.class_thresholds.empty() && score_sum < options.confidence_threshold) continue;
         }
 
         int class_id = options.class_id;
@@ -386,7 +392,10 @@ YoloV8DecodeResult decode_yolov8_with_stats(
           throw std::invalid_argument(
               "class confidence must be finite and in [0,1]");
         }
-        if (confidence < options.confidence_threshold) continue;
+        const float floor = options.class_thresholds.empty()
+            ? options.confidence_threshold
+            : options.class_thresholds[static_cast<std::size_t>(class_id)];
+        if (confidence < floor) continue;
 
         const float left = dfl_distance(tensors.box, scale.box, 0,
                                         scale.dfl_bins, y, x);

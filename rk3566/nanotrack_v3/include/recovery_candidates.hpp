@@ -18,6 +18,8 @@ struct RecoveryCandidateEvidence {
   float motion_residual = 0.0F;
   std::optional<int> detector_class_id;
   bool tracker_verified = false;
+  int detector_tier = 0;
+  bool detector_probe_failed = false;
 };
 
 struct RecoveryCandidate {
@@ -28,6 +30,8 @@ struct RecoveryCandidate {
   // occurs. Keep that association through the second hit even if the detector
   // metadata ages out between the two frames.
   std::optional<std::uint64_t> detector_supported_hit_frame = std::nullopt;
+  // The tier of that hit survives detector expiry and unrelated refreshes.
+  int supported_detector_tier = 0;
   // Preserve the actual detector geometry behind the bound verification,
   // separately from subsequently decoded tracker shapes.
   std::optional<BBox> supported_detector_bbox;
@@ -80,6 +84,9 @@ class RecoveryCandidateTable {
       std::optional<BBox> motion_reference = std::nullopt);
   const RecoveryCandidate* find(RecoveryCandidateKey key) const noexcept;
   const RecoveryCandidate* select_probe() const noexcept;
+  // An unverified detector-only crop may yield the next probe to a fresh
+  // alternative. Keep both identities for conflict and confirmation checks.
+  void defer_unverified_detector(RecoveryCandidateKey key) noexcept;
   bool focus_detector(RecoveryCandidateKey key) noexcept;
   // A fresh paired tracker hypothesis may propose a detector outside the
   // motion gate. This is association only, never recovery authorization.
@@ -138,6 +145,7 @@ class RecoveryCandidateTable {
   bool shape_consistent(const BBox& reference, const BBox& bbox) const noexcept;
   bool can_retain_focus_history(RecoveryCandidateKey key) const noexcept;
 
+  DetectorProfile detector_profile_;
   std::size_t detector_capacity_;
   std::size_t required_hits_;
   std::int64_t gap_ms_;

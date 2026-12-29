@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tracker_math.hpp"
+#include "detector_profile.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -60,8 +61,6 @@ struct RecoveryCandidateKey {
 };
 
 enum class DetectorTargetMode { kFullObject, kSubtarget };
-enum class DetectorRequestPurpose { kNone, kSearchRecovery, kInitialization, kDisplayRefresh,
-                                    kVisualOcclusion, kSuspectedValidation };
 enum class DisplayBoxSource {
   kControllerFallback,
   kTrackerPropagated,
@@ -158,6 +157,13 @@ struct TargetClassMatchConfig {
   // Only candidates above this score may be compared with a clicked ROI.
   // Zero disables the filter for diagnostic/legacy comparisons.
   float min_confidence = 0.50F;
+  DetectorProfile detector_profile{};
+
+  float confidence_for(int id) const {
+    if (detector_profile.vocabulary != DetectorVocabulary::kRoad3 || id < 0 || id > 2)
+      return min_confidence;
+    return std::max(min_confidence, detector_profile.initialization[static_cast<std::size_t>(id)]);
+  }
 };
 
 struct TargetClassCandidateMatch {
@@ -183,6 +189,10 @@ struct TargetClassState {
   float runner_up_score = 0.0F;
   std::optional<TargetClassCandidateMatch> selected_candidate;
   std::vector<TargetClassCandidateMatch> candidates;
+  // Preserve the classifier evidence, even when its geometry belongs to
+  // an overlapping instance and cannot seed the tracker or the display.
+  bool class_only_match = false;
+  bool use_initial_envelope() const { return selected_candidate && !class_only_match; }
 };
 
 enum class DetectorClassDisposition {
@@ -192,7 +202,7 @@ enum class DetectorClassDisposition {
 enum class DetectorCandidateRejection {
   kNone, kInvalid, kGenerationInvalidated, kFrameMismatch, kStale,
   kHoldInvalidated, kTargetClassUnknown, kClassMismatch,
-  kPositionRejected, kCapacityRejected
+  kPositionRejected, kCapacityRejected, kLowConfidence
 };
 
 enum class SearchHintRejection { kNone, kExpired, kConflict, kAborted };

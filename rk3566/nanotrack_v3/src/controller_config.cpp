@@ -172,6 +172,70 @@ void set_value(ControllerConfig& config,
   else if (key == "recovery_motion_audit_enabled") config.recovery_motion_audit_enabled = parse_bool(key, value);
   else if (key == "detector_identity_enabled") config.detector_identity_enabled = parse_bool(key, value);
   else if (key == "detector_aligned_initialization_enabled") config.detector_aligned_initialization_enabled = parse_bool(key, value);
+  else if (key == "road3_vehicle_size_scale") config.road3_vehicle_size_scale = parse_float(key, value);
+  else if (key == "road3_vehicle_output_scale") config.road3_vehicle_output_scale = parse_float(key, value);
+  else if (key == "road3_vehicle_symmetric_size") config.road3_vehicle_symmetric_size = parse_bool(key, value);
+  else if (key == "road3_vehicle_occlusion_guard") config.road3_vehicle_occlusion_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_motion_takeover") config.road3_vehicle_motion_takeover = parse_bool(key, value);
+  else if (key == "road3_vehicle_high_score_guard") config.road3_vehicle_high_score_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_weak_template_guard") config.road3_vehicle_weak_template_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_coast_continuity") config.road3_vehicle_coast_continuity = parse_bool(key, value);
+  else if (key == "road3_vehicle_weak_recovery_refine") config.road3_vehicle_weak_recovery_refine = parse_bool(key, value);
+  else if (key == "road3_vehicle_fragment_entry_guard") config.road3_vehicle_fragment_entry_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_recovery_extent_guard") config.road3_vehicle_recovery_extent_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_coast_blend") config.road3_vehicle_coast_blend = parse_bool(key, value);
+  else if (key == "road3_vehicle_border_strip_guard") config.road3_vehicle_border_strip_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_shrink_continuity") config.road3_vehicle_shrink_continuity = parse_bool(key, value);
+  else if (key == "road3_vehicle_scale_transition") config.road3_vehicle_scale_transition = parse_bool(key, value);
+  else if (key == "road3_vehicle_tight_output") config.road3_vehicle_tight_output = parse_bool(key, value);
+  else if (key == "road3_vehicle_resume_fit") config.road3_vehicle_resume_fit = parse_bool(key, value);
+  else if (key == "road3_vehicle_follow") config.road3_vehicle_follow = parse_bool(key, value);
+  else if (key == "road3_vehicle_passage") config.road3_vehicle_passage = parse_bool(key, value);
+  else if (key == "road3_vehicle_passage_fit") config.road3_vehicle_passage_fit = parse_bool(key, value);
+  else if (key == "road3_vehicle_stationary_guard")
+    config.road3_vehicle_stationary_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_rect_seed")
+    config.road3_vehicle_rect_seed = parse_bool(key, value);
+  else if (key == "road3_vehicle_long_body")
+    config.road3_vehicle_long_body = parse_bool(key, value);
+  else if (key == "road3_vehicle_return_probe")
+    config.road3_vehicle_return_probe = parse_bool(key, value);
+  else if (key == "road3_vehicle_crossing_guard")
+    config.road3_vehicle_crossing_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_contrast")
+    config.road3_vehicle_contrast = parse_bool(key, value);
+  else if (key == "road3_vehicle_occlusion_trend")
+    config.road3_vehicle_occlusion_trend = parse_bool(key, value);
+  else if (key == "road3_vehicle_contrast_probe")
+    config.road3_vehicle_contrast_probe = parse_bool(key, value);
+  else if (key == "road3_vehicle_end_calibration")
+    config.road3_vehicle_end_calibration = parse_bool(key, value);
+  else if (key == "road3_vehicle_entry_guard")
+    config.road3_vehicle_entry_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_long_return")
+    config.road3_vehicle_long_return = parse_bool(key, value);
+  else if (key == "road3_vehicle_neutral_guide")
+    config.road3_vehicle_neutral_guide = parse_bool(key, value);
+  else if (key == "road3_vehicle_exit_guard")
+    config.road3_vehicle_exit_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_body_seed")
+    config.road3_vehicle_body_seed = parse_bool(key, value);
+  else if (key == "road3_vehicle_neutral_filter")
+    config.road3_vehicle_neutral_filter = parse_bool(key, value);
+  else if (key == "road3_vehicle_lane_guard")
+    config.road3_vehicle_lane_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_contraction_guard")
+    config.road3_vehicle_contraction_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_overlap_guard")
+    config.road3_vehicle_overlap_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_patch_guard")
+    config.road3_vehicle_patch_guard = parse_bool(key, value);
+  else if (key == "road3_vehicle_exit_margin")
+    config.road3_vehicle_exit_margin = parse_bool(key, value);
+  else if (key == "road3_distinct_end_tracking")
+    config.road3_distinct_end_tracking = parse_bool(key, value);
+  else if (key == "road3_vehicle_extent_motion")
+    config.road3_vehicle_extent_motion = parse_bool(key, value);
   else if (key == "tracking_instance_guide_enabled") config.tracking_instance_guide_enabled = parse_bool(key, value);
   else if (key == "tracking_instance_guide_prefetch_enabled") config.tracking_instance_guide_prefetch_enabled = parse_bool(key, value);
   else if (key == "detector_full_object_crop_enabled") config.detector_full_object_crop_enabled = parse_bool(key, value);
@@ -284,6 +348,14 @@ ControllerConfig default_controller_config(const std::string& sensor) {
 }
 
 void validate_controller_config(const ControllerConfig& config) {
+  if (!std::isfinite(config.road3_vehicle_size_scale) ||
+      config.road3_vehicle_size_scale < 0.9F || config.road3_vehicle_size_scale > 1.0F)
+    throw std::invalid_argument("road3_vehicle_size_scale must be in [0.9, 1]");
+  if (!std::isfinite(config.road3_vehicle_output_scale) ||
+      config.road3_vehicle_output_scale < 0.9F || config.road3_vehicle_output_scale > 1.0F)
+    throw std::invalid_argument("road3_vehicle_output_scale must be in [0.9, 1]");
+  if (config.road3_vehicle_output_scale != 1.F && config.road3_vehicle_size_scale != 1.F)
+    throw std::invalid_argument("road3_vehicle_output_scale cannot be combined with road3_vehicle_size_scale");
   if (config.tracking_instance_guide_max_age_ms < 1 || config.tracking_instance_guide_max_age_ms > 300)
     throw std::invalid_argument("tracking_instance_guide_max_age_ms must be in [1,300]");
   if (config.sensor != "visible" && config.sensor != "infrared") {
@@ -788,6 +860,50 @@ std::string controller_config_identity(const ControllerConfig& config) {
   if (config.display_expire_shrink_enabled) stream << "|display_expire_shrink_enabled=1";
   if (config.published_axis_recovery_enabled) stream << "|published_axis_recovery_enabled=1";
   if (config.early_detector_validation_enabled) stream << "|early_detector_validation_enabled=1";
+  if (config.road3_vehicle_size_scale != 1.0F)
+    stream << "|road3_vehicle_size_scale=" << config.road3_vehicle_size_scale;
+  if (config.road3_vehicle_output_scale != 1.0F)
+    stream << "|road3_vehicle_output_scale=" << config.road3_vehicle_output_scale;
+  if (config.road3_vehicle_symmetric_size) stream << "|road3_vehicle_symmetric_size=1";
+  if (config.road3_vehicle_occlusion_guard) stream << "|road3_vehicle_occlusion_guard=1";
+  if (config.road3_vehicle_motion_takeover) stream << "|road3_vehicle_motion_takeover=1";
+  if (config.road3_vehicle_high_score_guard) stream << "|road3_vehicle_high_score_guard=1";
+  if (config.road3_vehicle_weak_template_guard) stream << "|road3_vehicle_weak_template_guard=1";
+  if (config.road3_vehicle_coast_continuity) stream << "|road3_vehicle_coast_continuity=1";
+  if (config.road3_vehicle_weak_recovery_refine) stream << "|road3_vehicle_weak_recovery_refine=1";
+  if (config.road3_vehicle_fragment_entry_guard) stream << "|road3_vehicle_fragment_entry_guard=1";
+  if (config.road3_vehicle_recovery_extent_guard) stream << "|road3_vehicle_recovery_extent_guard=1";
+  if (config.road3_vehicle_coast_blend) stream << "|road3_vehicle_coast_blend=1";
+  if (config.road3_vehicle_border_strip_guard) stream << "|road3_vehicle_border_strip_guard=1";
+  if (config.road3_vehicle_shrink_continuity) stream << "|road3_vehicle_shrink_continuity=1";
+  if (config.road3_vehicle_scale_transition) stream << "|road3_vehicle_scale_transition=1";
+  if (config.road3_vehicle_tight_output) stream << "|road3_vehicle_tight_output=1";
+  if (config.road3_vehicle_resume_fit) stream << "|road3_vehicle_resume_fit=1";
+  if (config.road3_vehicle_follow) stream << "|road3_vehicle_follow=1";
+  if (config.road3_vehicle_passage) stream << "|road3_vehicle_passage=1";
+  if (config.road3_vehicle_passage_fit) stream << "|road3_vehicle_passage_fit=1";
+  if (config.road3_vehicle_stationary_guard) stream << "|road3_vehicle_stationary_guard=1";
+  if (config.road3_vehicle_extent_motion) stream << "|road3_vehicle_extent_motion=1";
+  if (config.road3_vehicle_rect_seed) stream << "|road3_vehicle_rect_seed=1";
+  if (config.road3_vehicle_long_body) stream << "|road3_vehicle_long_body=1";
+  if (config.road3_vehicle_return_probe) stream << "|road3_vehicle_return_probe=1";
+  if (config.road3_vehicle_crossing_guard) stream << "|road3_vehicle_crossing_guard=1";
+  if (config.road3_vehicle_contrast) stream << "|road3_vehicle_contrast=1";
+  if (config.road3_vehicle_occlusion_trend) stream << "|road3_vehicle_occlusion_trend=1";
+  if (config.road3_vehicle_contrast_probe) stream << "|road3_vehicle_contrast_probe=1";
+  if (config.road3_vehicle_end_calibration) stream << "|road3_vehicle_end_calibration=1";
+  if (config.road3_vehicle_entry_guard) stream << "|road3_vehicle_entry_guard=1";
+  if (config.road3_vehicle_long_return) stream << "|road3_vehicle_long_return=1";
+  if (config.road3_vehicle_neutral_guide) stream << "|road3_vehicle_neutral_guide=1";
+  if (config.road3_vehicle_exit_guard) stream << "|road3_vehicle_exit_guard=1";
+  if (config.road3_vehicle_body_seed) stream << "|road3_vehicle_body_seed=1";
+  if (config.road3_vehicle_neutral_filter) stream << "|road3_vehicle_neutral_filter=1";
+  if (config.road3_vehicle_lane_guard) stream << "|road3_vehicle_lane_guard=1";
+  if (config.road3_vehicle_contraction_guard) stream << "|road3_vehicle_contraction_guard=1";
+  if (config.road3_vehicle_overlap_guard) stream << "|road3_vehicle_overlap_guard=1";
+  if (config.road3_vehicle_patch_guard) stream << "|road3_vehicle_patch_guard=1";
+  if (config.road3_vehicle_exit_margin) stream << "|road3_vehicle_exit_margin=1";
+  if (config.road3_distinct_end_tracking) stream << "|road3_distinct_end_tracking=1";
   return stream.str();
 }
 

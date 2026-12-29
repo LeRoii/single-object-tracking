@@ -69,6 +69,8 @@ const char* rejection_name(DetectorCandidateRejection rejection) {
       return "POSITION_REJECTED";
     case DetectorCandidateRejection::kCapacityRejected:
       return "CAPACITY_REJECTED";
+    case DetectorCandidateRejection::kLowConfidence:
+      return "LOW_CONFIDENCE";
   }
   return "UNKNOWN";
 }

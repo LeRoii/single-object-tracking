@@ -89,12 +89,16 @@ For RK3588 recent/safe candidate verification, build the committed tree with
 -DCMAKE_CXX_FLAGS=-Werror=switch` and the board's RKNN headers and runtime.
 Run the complete native CTest suite before running the video. The candidate
 uses `config/visible-recent-safe-v1.conf` (`calibrated=false`) and writes
-tracking schema v16. Run each target with its own initial ROI and output
+tracking schema v17. Run each target with its own initial ROI and output
 directory, then run `scripts/verify_board.sh` with `EXPECTED_RKNN_TARGET=rk3588`
 and the repository's `scripts/evaluate_occ_video_1.py` with the matching
-`--target-id` and `--scope full`. The v12 verifier checks the optional JSONL
-companion when the session metadata advertises it. Archived v10 runs use
-`EXPECTED_TRACKING_SCHEMA=10` with the verifier and their original evaluator.
+`--target-id` and `--scope full`. The verifier checks the JSONL companion
+when the session metadata advertises it. For archived v10–v16 runs set
+`EXPECTED_TRACKING_SCHEMA` to the recorded version and use the original
+evaluator. The [Road3 RK3588 candidate](docs/road3-rk3588.md) additionally
+needs `tools/verify_detector_manifest.py` and `tools/rknn_targets.py` next to
+the scripts directory. The separate `CHECK_HOST_ONNX=1` mode verifies only
+host diagnostics.
 
 The RK3566 native build uses:
 

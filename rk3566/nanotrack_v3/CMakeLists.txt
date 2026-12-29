@@ -71,6 +71,8 @@ add_library(nanotrack_controller_support
   src/adaptive_display_box.cpp
   src/controller_config.cpp
   src/long_term_controller.cpp
+  src/vehicle_passage.cpp
+  src/vehicle_end.cpp
   src/long_term_runtime.cpp
   src/long_term_types.cpp
   src/recent_safe_templates.cpp
@@ -170,6 +172,19 @@ if(BUILD_TESTING)
       -ffunction-sections -fdata-sections)
     target_link_options(test_a8_adapter PRIVATE -Wl,--gc-sections)
     add_test(NAME a8_adapter COMMAND test_a8_adapter)
+    add_executable(test_detector_profile tests/test_detector_profile.cpp)
+    target_include_directories(test_detector_profile PRIVATE include ${RKNN_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(test_detector_profile PRIVATE nanotrack_sha256 nanotrack_cli ${OpenCV_LIBS})
+    target_compile_options(test_detector_profile PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME detector_profile COMMAND test_detector_profile)
+    # This standalone host probe provides mock RKNN entry points. No SDK library.
+    add_executable(road3_engine_probe EXCLUDE_FROM_ALL
+      tests/road3_engine_probe.cpp src/yolo_rknn_engine.cpp)
+    target_include_directories(road3_engine_probe PRIVATE include
+      ${RKNN_INCLUDE_DIR} ${OpenCV_INCLUDE_DIRS})
+    target_link_libraries(road3_engine_probe PRIVATE nanotrack_detector_adapter
+      nanotrack_yolov8_postprocess nanotrack_sha256 ${OpenCV_LIBS})
+    target_compile_options(road3_engine_probe PRIVATE -Wall -Wextra -Wpedantic)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       find_package(Python3 REQUIRED COMPONENTS Interpreter)
       add_test(NAME a8_stop COMMAND ${Python3_EXECUTABLE}
@@ -231,6 +246,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_controller_support PRIVATE nanotrack_controller_support)
   add_test(NAME controller_support COMMAND test_controller_support)
 
+  add_executable(test_vehicle_passage tests/test_vehicle_passage.cpp)
+  target_link_libraries(test_vehicle_passage PRIVATE nanotrack_controller_support)
+  add_test(NAME vehicle_passage COMMAND test_vehicle_passage)
+
   add_executable(test_long_term_controller tests/test_long_term_controller.cpp)
   target_link_libraries(test_long_term_controller PRIVATE nanotrack_debug_telemetry)
   add_test(NAME long_term_controller COMMAND test_long_term_controller)
@@ -278,6 +297,12 @@ if(BUILD_TESTING)
   add_executable(test_yolov8_postprocess tests/test_yolov8_postprocess.cpp)
   target_link_libraries(test_yolov8_postprocess PRIVATE nanotrack_yolov8_postprocess)
   add_test(NAME yolov8_postprocess COMMAND test_yolov8_postprocess)
+  add_executable(road3_decoder_probe EXCLUDE_FROM_ALL tests/road3_decoder_probe.cpp)
+  target_link_libraries(road3_decoder_probe PRIVATE nanotrack_yolov8_postprocess)
+  target_compile_options(road3_decoder_probe PRIVATE -Wall -Wextra -Wpedantic)
+  add_executable(road3_click_probe EXCLUDE_FROM_ALL tests/road3_click_probe.cpp)
+  target_link_libraries(road3_click_probe PRIVATE nanotrack_controller_support)
+  target_compile_options(road3_click_probe PRIVATE -Wall -Wextra -Wpedantic)
 
   add_executable(test_sha256 tests/test_sha256.cpp)
   target_link_libraries(test_sha256 PRIVATE nanotrack_sha256)
@@ -332,6 +357,11 @@ if(ENABLE_RKNN_RUNTIME)
     add_test(NAME phase_camera_motion COMMAND test_phase_camera_motion)
   endif()
 
+  if(BUILD_TESTING AND BUILD_A8_ADAPTER_TESTS)
+    include(tests/road3_rc1_offline.cmake)
+    road3_add_offline("${CMAKE_CURRENT_SOURCE_DIR}" nanotrack_runtime nanotrack_yolo_detector)
+  endif()
+
   add_executable(nanotrack_v3 src/main.cpp)
   target_link_libraries(nanotrack_v3
     PRIVATE nanotrack_cli nanotrack_runtime nanotrack_yolo_detector
@@ -354,6 +384,14 @@ if(ENABLE_RKNN_RUNTIME)
     PRIVATE nanotrack_yolo_detector ${OpenCV_LIBS}
   )
   target_compile_options(yolo_roi_replay PRIVATE -Wall -Wextra -Wpedantic)
+
+  add_executable(road3_roi_benchmark EXCLUDE_FROM_ALL tools/road3_roi_benchmark.cpp)
+  target_link_libraries(road3_roi_benchmark PRIVATE nanotrack_yolo_detector ${OpenCV_LIBS})
+  target_compile_options(road3_roi_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+
+  add_executable(road3_async_benchmark EXCLUDE_FROM_ALL tools/road3_async_benchmark.cpp)
+  target_link_libraries(road3_async_benchmark PRIVATE nanotrack_runtime nanotrack_yolo_detector)
+  target_compile_options(road3_async_benchmark PRIVATE -Wall -Wextra -Wpedantic)
 
   # Offline diagnostic only: this does not participate in recovery decisions.
   add_executable(nanotrack_reverse_probe tools/nanotrack_reverse_probe.cpp)

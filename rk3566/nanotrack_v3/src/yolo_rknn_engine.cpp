@@ -1,6 +1,6 @@
 #include "yolo_rknn_engine.hpp"
 
-#include "rknn_target.hpp"
+#include "detector_manifest.hpp"
 #include "scoped_cleanup.hpp"
 #include "sha256.hpp"
 #include "yolov8_postprocess.hpp"
@@ -16,7 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -30,28 +29,10 @@
 namespace nanotrack {
 namespace {
 
-constexpr int kPadValue = 114;
-
-struct TensorContract {
-  std::string name;
-  std::string role;
-  std::vector<std::int64_t> shape;
-  std::string dtype;
-  std::string layout;
-};
-
-struct DetectorManifest {
-  int input_size = 0;
-  std::string target_platform;
-  std::string model_file;
-  std::string model_sha256;
-  std::uintmax_t model_size = 0;
-  std::string labels_file;
-  std::string labels_sha256;
-  int class_count = 0;
-  int dfl_bins = 0;
-  std::vector<TensorContract> outputs;
-};
+using detector_manifest::DetectorManifest;
+using detector_manifest::TensorContract;
+using detector_manifest::kPadValue;
+using detector_manifest::validate_model_tensor;
 
 bool finite_open_unit(float value) {
   return std::isfinite(value) && value > 0.0F && value < 1.0F;
@@ -81,208 +62,6 @@ std::vector<std::uint8_t> read_binary_file(const std::string& path) {
     throw std::runtime_error("cannot read complete detector model: " + path);
   }
   return bytes;
-}
-
-std::vector<std::string> read_labels(const std::string& path) {
-  std::ifstream stream(path);
-  if (!stream) throw std::runtime_error("cannot open detector labels: " + path);
-  std::vector<std::string> labels;
-  std::string line;
-  while (std::getline(stream, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    if (line.empty()) {
-      throw std::runtime_error("detector labels contain an empty line: " + path);
-    }
-    labels.push_back(line);
-  }
-  if (!stream.eof() || labels.empty()) {
-    throw std::runtime_error("detector labels are empty or unreadable: " + path);
-  }
-  return labels;
-}
-
-cv::FileNode require_node(const cv::FileNode& parent,
-                          const std::string& key,
-                          const std::string& context) {
-  const cv::FileNode node = parent[key];
-  if (node.empty()) {
-    throw std::runtime_error("detector manifest missing " + context + "." + key);
-  }
-  return node;
-}
-
-std::string read_string(const cv::FileNode& parent,
-                        const std::string& key,
-                        const std::string& context) {
-  const cv::FileNode node = require_node(parent, key, context);
-  std::string value;
-  node >> value;
-  if (value.empty()) {
-    throw std::runtime_error("detector manifest " + context + "." + key +
-                             " must be a non-empty string");
-  }
-  return value;
-}
-
-int read_int(const cv::FileNode& parent,
-             const std::string& key,
-             const std::string& context) {
-  const cv::FileNode node = require_node(parent, key, context);
-  int value = 0;
-  node >> value;
-  return value;
-}
-
-bool read_bool(const cv::FileNode& parent,
-               const std::string& key,
-               const std::string& context) {
-  const int value = read_int(parent, key, context);
-  if (value != 0 && value != 1) {
-    throw std::runtime_error("detector manifest " + context + "." + key +
-                             " must be boolean");
-  }
-  return value != 0;
-}
-
-std::vector<std::int64_t> read_shape(const cv::FileNode& parent,
-                                     const std::string& context) {
-  const cv::FileNode shape = require_node(parent, "shape", context);
-  if (!shape.isSeq() || shape.size() != 4) {
-    throw std::runtime_error("detector manifest " + context +
-                             ".shape must contain four dimensions");
-  }
-  std::vector<std::int64_t> result;
-  for (const cv::FileNode& dimension : shape) {
-    int value = 0;
-    dimension >> value;
-    if (value <= 0) {
-      throw std::runtime_error("detector manifest tensor dimensions must be positive");
-    }
-    result.push_back(value);
-  }
-  return result;
-}
-
-void require_float_triplet(const cv::FileNode& conversion,
-                           const std::string& key,
-                           float expected) {
-  const cv::FileNode outer = require_node(conversion, key, "conversion");
-  if (!outer.isSeq() || outer.size() != 1 || !outer[0].isSeq() ||
-      outer[0].size() != 3) {
-    throw std::runtime_error("detector manifest conversion." + key +
-                             " must be a nested RGB triplet");
-  }
-  for (const cv::FileNode& item : outer[0]) {
-    float value = 0.0F;
-    item >> value;
-    if (!std::isfinite(value) || std::fabs(value - expected) > 1e-6F) {
-      throw std::runtime_error("detector manifest conversion." + key +
-                               " has an unexpected value");
-    }
-  }
-}
-
-DetectorManifest load_manifest(const YoloRknnEngineConfig& config) {
-  cv::FileStorage storage(config.manifest_path,
-                          cv::FileStorage::READ | cv::FileStorage::FORMAT_JSON);
-  if (!storage.isOpened()) {
-    throw std::runtime_error("cannot open detector manifest: " +
-                             config.manifest_path);
-  }
-  const cv::FileNode root = storage.root();
-  if (read_int(root, "schema_version", "manifest") != 1) {
-    throw std::runtime_error("detector manifest schema_version must be 1");
-  }
-  if (read_bool(root, "calibrated", "manifest")) {
-    throw std::runtime_error("detector manifest calibrated must be false");
-  }
-  if (read_string(root, "deployment_status", "manifest") !=
-      "function_only_board_unverified") {
-    throw std::runtime_error("detector manifest deployment_status is unsupported");
-  }
-
-  const cv::FileNode artifact = require_node(root, "artifact", "manifest");
-  const cv::FileNode labels = require_node(root, "labels", "manifest");
-  const cv::FileNode conversion = require_node(root, "conversion", "manifest");
-  const cv::FileNode input = require_node(root, "input", "manifest");
-  DetectorManifest manifest;
-  manifest.model_file = read_string(artifact, "file", "artifact");
-  manifest.model_sha256 = read_string(artifact, "sha256", "artifact");
-  const int model_size = read_int(artifact, "size_bytes", "artifact");
-  if (model_size <= 0) {
-    throw std::runtime_error("detector manifest artifact.size_bytes must be positive");
-  }
-  manifest.model_size = static_cast<std::uintmax_t>(model_size);
-  manifest.labels_file = read_string(labels, "file", "labels");
-  manifest.labels_sha256 = read_string(labels, "sha256", "labels");
-  manifest.class_count = read_int(root, "class_count", "manifest");
-  manifest.dfl_bins = read_int(root, "dfl_bins", "manifest");
-  if (manifest.class_count <= 0 || manifest.dfl_bins <= 1 ||
-      read_int(labels, "count", "labels") != manifest.class_count) {
-    throw std::runtime_error("detector manifest class or DFL count is invalid");
-  }
-
-  manifest.target_platform =
-      read_string(conversion, "target_platform", "conversion");
-  if (!is_supported_rknn_target(manifest.target_platform)) {
-    throw std::runtime_error("detector manifest target_platform is unsupported: " +
-                             manifest.target_platform);
-  }
-  if (read_bool(conversion, "quantized", "conversion")) {
-    throw std::runtime_error("detector manifest quantized must be false");
-  }
-  require_float_triplet(conversion, "mean_values", 0.0F);
-  require_float_triplet(conversion, "std_values", 255.0F);
-
-  const auto input_shape = read_shape(input, "input");
-  if (input_shape[0] != 1 || input_shape[1] != input_shape[2] ||
-      input_shape[1] < 32 || input_shape[1] % 32 != 0 ||
-      input_shape[3] != 3 ||
-      read_string(input, "dtype", "input") != "uint8" ||
-      read_string(input, "layout", "input") != "NHWC" ||
-      read_string(input, "color_order", "input") != "RGB" ||
-      read_int(input, "pad_value", "input") != kPadValue) {
-    throw std::runtime_error(
-        "detector manifest input must be square RGB UINT8 NHWC with pad 114");
-  }
-  manifest.input_size = static_cast<int>(input_shape[1]);
-
-  const cv::FileNode outputs = require_node(root, "outputs", "manifest");
-  if (!outputs.isSeq() || (outputs.size() != 6 && outputs.size() != 9)) {
-    throw std::runtime_error("detector manifest must declare six or nine outputs");
-  }
-  const bool score_sum = outputs.size() == 9;
-  std::size_t output_index = 0;
-  for (const int stride : {8, 16, 32}) {
-    const int grid = manifest.input_size / stride;
-    const std::vector<std::pair<std::string, int>> roles = score_sum
-        ? std::vector<std::pair<std::string, int>>{
-              {"box_s" + std::to_string(stride), 4 * manifest.dfl_bins},
-              {"class_s" + std::to_string(stride), manifest.class_count},
-              {"score_sum_s" + std::to_string(stride), 1}}
-        : std::vector<std::pair<std::string, int>>{
-              {"box_s" + std::to_string(stride), 4 * manifest.dfl_bins},
-              {"class_s" + std::to_string(stride), manifest.class_count}};
-    for (const auto& role : roles) {
-      const cv::FileNode node = outputs[static_cast<int>(output_index)];
-      TensorContract tensor;
-      tensor.name = read_string(node, "name", "outputs");
-      tensor.role = read_string(node, "role", "outputs");
-      tensor.shape = read_shape(node, "outputs");
-      tensor.dtype = read_string(node, "dtype", "outputs");
-      tensor.layout = read_string(node, "layout", "outputs");
-      if (tensor.role != role.first ||
-          tensor.shape !=
-              std::vector<std::int64_t>({1, role.second, grid, grid}) ||
-          tensor.dtype != "float32" || tensor.layout != "NCHW") {
-        throw std::runtime_error("detector manifest output contract mismatch at " +
-                                 role.first);
-      }
-      manifest.outputs.push_back(std::move(tensor));
-      ++output_index;
-    }
-  }
-  return manifest;
 }
 
 std::string tensor_description(const rknn_tensor_attr& attr) {
@@ -340,33 +119,11 @@ class YoloRknnEngine::Impl {
       throw std::invalid_argument("detector thresholds or class filter are invalid");
     }
 
-    manifest_ = load_manifest(config_);
-    const std::filesystem::path model_path(config_.model_path);
-    const std::filesystem::path labels_path(config_.labels_path);
-    if (model_path.filename() != manifest_.model_file ||
-        labels_path.filename() != manifest_.labels_file) {
-      throw std::runtime_error("detector artifact filenames do not match manifest");
-    }
-    if (!std::filesystem::is_regular_file(model_path) ||
-        std::filesystem::file_size(model_path) != manifest_.model_size) {
-      throw std::runtime_error("detector model size does not match manifest");
-    }
-    model_sha256_ = sha256_file(config_.model_path);
-    labels_sha256_ = sha256_file(config_.labels_path);
+    manifest_ = detector_manifest::load_manifest(config_);
+    labels_ = detector_manifest::verify_files(config_, manifest_);
+    model_sha256_ = manifest_.model_sha256;
+    labels_sha256_ = manifest_.labels_sha256;
     manifest_sha256_ = sha256_file(config_.manifest_path);
-    if (model_sha256_ != manifest_.model_sha256) {
-      throw std::runtime_error("detector model SHA-256 does not match manifest");
-    }
-    if (labels_sha256_ != manifest_.labels_sha256) {
-      throw std::runtime_error("detector labels SHA-256 does not match manifest");
-    }
-    labels_ = read_labels(config_.labels_path);
-    if (labels_.size() != static_cast<std::size_t>(manifest_.class_count)) {
-      throw std::runtime_error("detector labels count does not match manifest");
-    }
-    if (config_.class_id >= manifest_.class_count) {
-      throw std::invalid_argument("detector class filter exceeds manifest class count");
-    }
 
     model_bytes_ = read_binary_file(config_.model_path);
     try {
@@ -441,6 +198,8 @@ class YoloRknnEngine::Impl {
     for (std::size_t index = 0; index < native_outputs.size(); ++index) {
       native_outputs[index] = {};
       native_outputs[index].index = static_cast<std::uint32_t>(index);
+      // The SDK dequantizes exactly once. Both manifest variants describe
+      // the logical float NCHW view consumed by the DFL decoder.
       native_outputs[index].want_float = 1;
       native_outputs[index].is_prealloc = 0;
     }
@@ -485,6 +244,7 @@ class YoloRknnEngine::Impl {
       options.nms_threshold = config_.nms_threshold;
       options.class_id = config_.class_id;
       options.max_candidates = request.max_candidates;
+      options.class_thresholds = manifest_.profile.detection_floors(request.purpose);
       LetterboxTransform transform;
       transform.roi = BBox{static_cast<float>(input_crop.left),
                            static_cast<float>(input_crop.top),
@@ -533,6 +293,7 @@ class YoloRknnEngine::Impl {
     return output_tensor_descriptions_;
   }
   const std::vector<std::string>& labels() const { return labels_; }
+  const DetectorProfile& detector_profile() const { return manifest_.profile; }
 
  private:
   void query_and_validate_tensors() {
@@ -574,10 +335,7 @@ class YoloRknnEngine::Impl {
     const rknn_tensor_attr& input = input_attrs_.front();
     validate_actual_shape(input, {1, manifest_.input_size, manifest_.input_size, 3},
                           RKNN_TENSOR_NHWC, "input");
-    if ((input.type != RKNN_TENSOR_FLOAT32 &&
-         input.type != RKNN_TENSOR_FLOAT16)) {
-      throw std::runtime_error("RKNN input type is not the expected FP model input");
-    }
+    validate_model_tensor(input, manifest_.quantized, "input");
     input_tensor_description_ = tensor_description(input);
 
     for (std::size_t index = 0; index < output_attrs_.size(); ++index) {
@@ -585,10 +343,7 @@ class YoloRknnEngine::Impl {
       validate_actual_shape(output, manifest_.outputs[index].shape,
                             RKNN_TENSOR_NCHW,
                             manifest_.outputs[index].role);
-      if ((output.type != RKNN_TENSOR_FLOAT32 &&
-           output.type != RKNN_TENSOR_FLOAT16)) {
-        throw std::runtime_error("RKNN output type does not match FP manifest");
-      }
+      validate_model_tensor(output, manifest_.quantized, manifest_.outputs[index].role);
       output_tensor_descriptions_.push_back(tensor_description(output));
     }
     std::cout << "YOLO_RKNN_MODEL path=" << config_.model_path
@@ -596,6 +351,7 @@ class YoloRknnEngine::Impl {
               << " labels=" << config_.labels_path
               << " api=" << api_version_ << " driver=" << driver_version_
               << " target=" << manifest_.target_platform
+              << " quantized=" << manifest_.quantized
               << " outputs=" << output_attrs_.size() << '\n';
   }
 
@@ -669,6 +425,10 @@ YoloRknnEngine::output_tensor_descriptions() const {
 }
 const std::vector<std::string>& YoloRknnEngine::labels() const {
   return impl_->labels();
+}
+
+const DetectorProfile& YoloRknnEngine::detector_profile() const {
+  return impl_->detector_profile();
 }
 
 }  // namespace nanotrack

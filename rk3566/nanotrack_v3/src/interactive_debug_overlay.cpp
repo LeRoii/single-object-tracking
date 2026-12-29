@@ -84,6 +84,7 @@ const char* rejection_label(DetectorCandidateRejection rejection) {
       return "CLASS_MISMATCH";
     case DetectorCandidateRejection::kPositionRejected: return "REJECT_POS";
     case DetectorCandidateRejection::kCapacityRejected: return "CAPACITY";
+    case DetectorCandidateRejection::kLowConfidence: return "SCORE";
   }
   return "UNKNOWN";
 }
@@ -128,7 +129,7 @@ InteractiveDebugOverlay make_interactive_debug_overlay(
   if (result.initialization) {
     const auto& state = result.initialization->target_class;
     for (const auto& match : state.candidates) {
-      const bool selected = state.selected_candidate &&
+      const bool selected = state.use_initial_envelope() &&
           match.original_index == state.selected_candidate->original_index;
       const std::string label = initialization_label(match, selected, labels);
       if (!drawable_bbox(match.clipped_bbox)) {

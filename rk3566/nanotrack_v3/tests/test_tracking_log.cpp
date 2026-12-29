@@ -225,6 +225,13 @@ void test_recent_safe_serialization() {
   output.recovery_candidate_key = RecoveryCandidateKey{RecoveryCandidateSource::kSafe, 9, 2};
   output.recovery_confirmation_hits = 1;
   output.recovery_reason = "AWAITING_CONFIRMATION";
+  auto wait = frame;
+  wait.output.tracking_phase = TrackingPhase::kSearching;
+  wait.output.control_source = ControlSource::kNone;
+  wait.output.observation_present = wait.output.control_valid = false;
+  wait.output.state_change_reason = "VEHICLE_AWAITING_OBSERVATION";
+  expect_true(std::string(make_tracking_log_row(wait).rect0_source) == "UNCONFIRMED_TRACKING",
+              "an unavailable provisional rectangle is not a motion prediction");
   const auto row = make_tracking_log_row(frame);
   const auto csv = tracking_csv_header();
   const auto json = tracking_frame_json(row);

@@ -1,0 +1,124 @@
+{
+  "models": {
+    "head": {
+      "file": "head.rknn",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "layout": "NHWC",
+          "name": "template_feature",
+          "shape": [
+            1,
+            8,
+            8,
+            96
+          ]
+        },
+        {
+          "dtype": "float32",
+          "layout": "NHWC",
+          "name": "search_feature",
+          "shape": [
+            1,
+            16,
+            16,
+            96
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "dtype": "float32",
+          "layout": "NCHW",
+          "name": "cls",
+          "shape": [
+            1,
+            2,
+            15,
+            15
+          ]
+        },
+        {
+          "dtype": "float32",
+          "layout": "NCHW",
+          "name": "loc",
+          "shape": [
+            1,
+            4,
+            15,
+            15
+          ]
+        }
+      ],
+      "sha256": "4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5"
+    },
+    "search_backbone": {
+      "file": "search_backbone.rknn",
+      "inputs": [
+        {
+          "dtype": "uint8",
+          "layout": "NHWC",
+          "name": "image",
+          "shape": [
+            1,
+            255,
+            255,
+            3
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "dtype": "float32",
+          "layout": "NCHW",
+          "name": "feature",
+          "shape": [
+            1,
+            96,
+            16,
+            16
+          ]
+        }
+      ],
+      "sha256": "d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee"
+    },
+    "template_backbone": {
+      "file": "template_backbone.rknn",
+      "inputs": [
+        {
+          "dtype": "uint8",
+          "layout": "NHWC",
+          "name": "image",
+          "shape": [
+            1,
+            127,
+            127,
+            3
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "dtype": "float32",
+          "layout": "NCHW",
+          "name": "feature",
+          "shape": [
+            1,
+            96,
+            8,
+            8
+          ]
+        }
+      ],
+      "sha256": "eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55"
+    }
+  },
+  "provenance": {
+    "quantized": false,
+    "source_commit": "248663fde6bf7c40190cf10ee396d5662919ecd3",
+    "target_platform": "rk3588",
+    "toolkit_version": "2.3.2",
+    "weight_sha256": "4f0d25108385a67bdec5fa01ca37c74acb72343b53996dd645fe18b86e512e69"
+  },
+  "schema_version": 1
+}

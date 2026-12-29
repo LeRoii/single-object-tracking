@@ -553,3 +553,31 @@ b1491536ebe689b1b059391a7b972dbf6a85946c36147e16f5b47f88e9c3fa6b  /home/u20/sing
 ### Handoff
 
 本次仅修改本分支的显示候选、恢复复核、诊断标志与测试。未合入 main，未交叉编译或部署。五个源录屏是现场旧版输出，未当作原始算法输入。候选表和短片段状态只能近似重建，未证明新裁剪能持续锁住原车。夜间失锁、003/004 及拥挤场景恢复时长仍需复查。下一步在可用时由人工对照同色邻车、连续遮挡、夜间车灯，验证实际控制与耗时。
+
+## 2026-12-29T09:27:56+08:00 · Road3-RC1 合入 main
+
+- 工作树 /home/u20/single-object-tracking/.worktrees/road3-rc1-main，分支 codex/road3-rc1-main。以 main@4f4e8a2ad0117f76af3754337c8dd0f3ad51a8d4 执行 git merge --no-commit --no-ff Road3-RC1（8512dd69849ac25e31e1961bc1f0e6ddc616d571）。合并结果由 Road3-RC1-main^{commit} 定位。
+- 保留点选初始化和 Road3 骑行者测试。与原标签相比，运行源码、配置和测试无差异。按用户要求纳入部署模型，未引入训练权重。
+- 输入包 ec8e7cbbf6e2688e9c62a962930fda4d6543e95d47abdf6c078d7d7ee6af4d5e  /home/u20/single-object-tracking/artifacts/road3-rc1/release/packages/Road3-RC1-inputs.tar.gz。在 /home/u20/single-object-tracking/artifacts/road3-rc1/release/packages 执行 sha256sum -c ARCHIVES.sha256，三包通过。解包后 SHA256SUMS 通过。下列路径相对 rk3566/nanotrack_v3/deploy/road3-rc1，sha256sum -c config/inputs.sha256 及 Git 暂存内容逐项比对均通过。
+
+~~~
+64cc7fbaaa51924f3b6903c3faa34a839bf646183d3b4e97513b7ce6a47f06d9  config/controller.conf
+68a1d966d6bb3ebf5f8cbeac7119bdf5cade531e3a4f237c6b50a9227683c869  config/production-deployment.conf
+82bd69ae3bc0fce63252fe75af608af074abca6b0fe05579879fc631f3814254  models/detector/detector-manifest.json
+37b48e585e178586b4e9f7dab93832d054013876551ffa03268e4efc668edcf0  models/detector/detector-rk3588-int8.rknn
+77e1505bb2fb3104e25b43ae98d01bbfa15cab8d32d87a90360c4b96c6663df2  models/detector/road3.txt
+4da379f54093d79f02775e90bfea33ebee0837c6fc73a324499279b4c57807c5  models/nanotrack/head.rknn
+3599d7339ee4e3a8062e130549fdc868c29a1eeb3549745380f144e7fd985261  models/nanotrack/manifest.json
+d3cb0e3879df6a1272adb59bf501324f1f8f55b58309d3c4da4a731b600973ee  models/nanotrack/search_backbone.rknn
+eaf7f80f134d4ba5016b2c33620a631111a4143d5f4fdcea744ddc77bf137d55  models/nanotrack/template_backbone.rknn
+~~~
+
+主机回归 35/35 通过，日志 /tmp/rc1-main-1229.log。命令和重点测试程序 SHA-256 如下。
+
+~~~
+cmake -S "rk3566/nanotrack_v3" -B "/tmp/rc1-main-1229" -DBUILD_TESTING=ON -DENABLE_RKNN_RUNTIME=OFF -DBUILD_A8_ADAPTER_TESTS=ON -DA8_SDK_INCLUDE_DIR=/home/u20/.codex/worktrees/rk3588-a8-cross-compile/single-object-tracking/artifacts/direction-debug-20261119 -DRKNN_INCLUDE_DIR="/home/u20/single-object-tracking/artifacts/board-validation/ten-car-main-debug-integration-20261122" -DCMAKE_BUILD_TYPE=Release && cmake --build "/tmp/rc1-main-1229" -j6 && ctest --test-dir "/tmp/rc1-main-1229" --output-on-failure
+2ec32d50ff07f22421543ade2ae5b990c23aa22dac508c0892c26f1f7276c6d6  /tmp/rc1-main-1229/test_a8_adapter
+9c48ab348a2f25e8bd9dbab34742c2b469353df894600dc1274ddc8b3bf1c425  /tmp/rc1-main-1229/test_long_term_runtime
+~~~
+
+Handoff 本次只验证主机和交付输入完整性。未新增板端或吊舱验收证据，未调整生产交接。

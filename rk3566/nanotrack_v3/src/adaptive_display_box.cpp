@@ -96,7 +96,7 @@ void AdaptiveDisplayBox::initialize(const BBox& tracking_bbox,
                                     const ImageView* image) {
   frame_size_ = frame_size;
   initialized_ = true;
-  initialized_from_detector_ = target_class.selected_candidate.has_value();
+  initialized_from_detector_ = target_class.use_initial_envelope();
   first_update_ = true;
   class_id_ = target_class.target_class_id;
   pending_candidate_.reset();
@@ -123,7 +123,7 @@ void AdaptiveDisplayBox::initialize(const BBox& tracking_bbox,
   static_anchor_retired_ = false;
 
   BBox envelope = tracking_bbox;
-  if (target_class.selected_candidate) {
+  if (initialized_from_detector_) {
     envelope = padded(target_class.selected_candidate->clipped_bbox,
                       target_class.target_class_id);
   }
@@ -270,7 +270,7 @@ bool AdaptiveDisplayBox::should_request(TrackingPhase phase,
   if (!initialized_ || !config_.adaptive_display_enabled ||
       !config_.display_detector_refresh_enabled || !detector_ready ||
       refresh_paused_ || phase != TrackingPhase::kTracking) return false;
-  if (!class_id_ || (*class_id_ != 0 && *class_id_ != 2)) return false;
+  if (!class_id_ || !supports_detector_refresh(config_.detector_vocabulary, *class_id_)) return false;
   if (!last_request_ms_) return true;
   return timestamp_ms - *last_request_ms_ >= refresh_interval_ms_;
 }
@@ -350,7 +350,8 @@ std::optional<AdaptiveDisplayBox::DetectorEnvelopeCandidate>
 AdaptiveDisplayBox::select_candidate(
     const DetectorBatch& batch, const BBox& tracking_bbox,
     std::optional<int> class_id) const {
-  if (!class_id || (*class_id != 0 && *class_id != 2)) return std::nullopt;
+  if (!class_id || !supports_detector_refresh(config_.detector_vocabulary, *class_id))
+    return std::nullopt;
   const float tx = center_x(tracking_bbox);
   const float ty = center_y(tracking_bbox);
   const BBox expected = projected(tracking_bbox);

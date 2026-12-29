@@ -7,6 +7,8 @@
 #include "detector_track_identity.hpp"
 #include "long_term_controller.hpp"
 #include "short_term_tracker.hpp"
+#include "vehicle_end.hpp"
+#include "vehicle_passage.hpp"
 
 #include <array>
 #include <cstdint>
@@ -38,6 +40,9 @@ struct InitializationClassSelection {
   std::optional<DetectorBlockingResult> detection;
   std::size_t selected_candidate_index = 0;
   std::string detector_error;
+  // Only an explicit box drawn on the target conveys its visible extent.
+  // Point clicks (including the A8 adapter's request) retain their semantics.
+  bool measured_roi = false;
 };
 
 struct TargetClassInitializationResult {
@@ -45,9 +50,12 @@ struct TargetClassInitializationResult {
   std::uint64_t frame_id = 0;
   std::int64_t timestamp_ms = 0;
   BBox original_roi{};
-  BBox tracker_seed_bbox{};
+  bool measured_roi = false;
+  BBox tracker_seed_bbox{};  // Whole object for control and evaluation.
+  std::optional<BBox> local_template_bbox;
   std::string tracker_seed_reason = "DISABLED";
   bool detector_aligned_seed = false;
+  bool preserved_vehicle_end = false;
   int requested_class_id = -1;
   std::optional<std::uint64_t> request_id;
   std::optional<DetectorBatch> batch;
@@ -75,6 +83,7 @@ const char* to_string(TemplateSlotRevocationReason reason);
 struct RuntimeFrameResult {
   bool tracking_safe_retry = false;
   bool suspected_detector_crop_applied = false;
+  bool suspected_crop_refreshed = false;
   bool suspected_detector_crop_confirmed = false;
   bool raw_pair_detector_presence = false;
   bool visual_raw_pair_crop_refreshed = false;
@@ -94,6 +103,22 @@ struct RuntimeFrameResult {
   std::uint64_t instance_guide_source = 0;
   std::int64_t instance_guide_age_ms = -1;
   bool initialization_seed_unverified = false;
+  std::optional<BBox> vehicle_width_crop;
+  bool vehicle_receding_crop = false;
+  bool vehicle_focused_crop = false;
+  std::optional<BBox> patch_crop;
+  float patch_score = 0;
+  std::size_t vehicle_color_excluded = 0;
+  std::size_t contrast_excluded = 0;
+  std::optional<BBox> contrast_crop;
+  bool contrast_focus = false;
+  bool transverse_crop = false;
+  bool vehicle_entry_eased = false;
+  bool painted_extent_fitted = false;
+  bool rapid_patch_applied = false;
+  std::optional<BBox> neutral_crop;
+  bool end_tracking = false;
+  std::optional<BBox> end_crop;
   std::size_t identity_tracks = 0;
   std::size_t identity_consistent_tracks = 0;
   std::size_t identity_votes = 0;
@@ -126,6 +151,24 @@ struct RuntimeFrameResult {
   bool detector_size_output_retained = false;
   bool detector_center_output_applied = false;
   bool search_output_smoothed = false;
+  bool vehicle_coast_retained = false;
+  bool vehicle_coast_blended = false;
+  bool vehicle_shrink_blended = false;
+  bool vehicle_control_eased = false;
+  bool vehicle_tracking_eased = false;
+  bool vehicle_tight_output = false;
+  bool vehicle_shrink_fit = false;
+  bool vehicle_resume_eased = false;
+  bool vehicle_outline_fitted = false;
+  std::optional<BBox> vehicle_shrink_outline;
+  std::optional<BBox> vehicle_growth_outline;
+  struct OutlineSample {
+    BBox box;
+    std::int64_t source_ms;
+  };
+  std::optional<OutlineSample> vehicle_refresh;
+  bool vehicle_turn_fitted = false;
+  bool vehicle_center_adjusted = false;
   bool recovery_state_restored = false;
   bool recovery_rollback_camera_applied = false;
   bool camera_history_clipped = false;
@@ -175,6 +218,49 @@ struct RuntimeFrameResult {
   std::optional<TargetClassInitializationResult> initialization;
 };
 
+// Publication only. Never used for tracker geometry, detector validation,
+// motion updates or permission to control.
+class VehicleScaleTransition {
+ public:
+  void apply(RuntimeFrameResult& result, FrameSize size, std::int64_t max_dt_ms,
+             bool tight_output = false);
+
+ private:
+  struct Sample {
+    std::uint64_t frame;
+    std::int64_t ms;
+    BBox control, tracking;
+    bool growth, shrink;
+    int fit_direction = 0;
+    BBox display;
+  };
+  std::optional<Sample> previous_;
+  std::int64_t growth_until_ = 0, return_until_ = 0;
+};
+
+// A8 ignores the intermediate takeover frames. Track its last eligible
+// center separately from the per-frame motion path and the visible extent.
+class VehicleResumeFit {
+ public:
+  void apply(RuntimeFrameResult& result, FrameSize size, const ControllerConfig& config);
+
+ private:
+  std::optional<BBox> turn_outline(const RuntimeFrameResult& result, FrameSize size,
+                                   const ControllerConfig& config);
+  std::optional<RuntimeFrameResult::OutlineSample> refresh_;
+  float turn_vx_ = 0, turn_vy_ = 0;
+  bool contracting_ = false;
+  bool paired_ = false;
+  bool previous_turn_ = false;
+  std::int64_t center_until_ = 0;
+  std::int64_t last_coast_ms_ = 0;
+  std::optional<std::uint64_t> frame_;
+  std::int64_t ms_ = 0, command_ms_ = 0, resume_until_ = 0, shrink_until_ = 0;
+  std::int64_t growth_until_ = 0;
+  bool takeover_ = false;
+  std::optional<BBox> command_, display_, tracking_, published_;
+};
+
 class LongTermRuntime {
  public:
   LongTermRuntime(const ControllerConfig& config,
@@ -192,7 +278,11 @@ class LongTermRuntime {
                                    std::uint64_t frame_id,
                                    std::int64_t timestamp_ms,
                                    bool lower_band_crossing = false,
-                                   const std::optional<CameraTranslation>& camera = std::nullopt);
+                                   const std::optional<CameraTranslation>& camera = std::nullopt
+#ifdef NANOTRACK_HOST_DISPLAY_CADENCE
+                                   , std::optional<float> display_sample_ms = std::nullopt
+#endif
+                                   );
 
   // After returning a revocation-bearing frame, processing and reinitialization
   // wait until the writer acknowledges that exact slot.
@@ -209,6 +299,8 @@ class LongTermRuntime {
   void abandon_staged_recent(
       std::optional<TemplateSlotRevocationReason> reason = std::nullopt) noexcept;
   static void validate_image(const ImageView& image);
+  std::optional<BBox> fresh_shrink_crop(const DetectorBatch& batch, const BBox& predicted,
+                                        std::uint64_t frame, std::int64_t now, FrameSize size) const;
 
   ShortTermTracker& tracker_;
   DetectorAdapter& detector_;
@@ -219,6 +311,23 @@ class LongTermRuntime {
   bool detector_configured_ = false;
   bool initialized_ = false;
   bool initialization_seed_pending_ = false;
+  // Only actual accepted post-initialization motion evidence can seed coasting.
+  bool vehicle_motion_verified_ = false;
+  std::optional<std::uint64_t> vehicle_previous_frame_;
+  std::int64_t vehicle_previous_ms_ = 0;
+  void publish_vehicle_prediction(RuntimeFrameResult& result, FrameSize size);
+  struct VehicleCoastBlend {
+    std::optional<std::uint64_t> frame;
+    std::int64_t ms = 0;
+    std::optional<BBox> candidate;
+    float dx = 0, dy = 0;
+    float width = 0, height = 0;
+  } vehicle_coast_blend_, vehicle_shrink_blend_;
+  VehicleScaleTransition vehicle_transition_;
+  VehicleResumeFit vehicle_resume_fit_;
+  bool vehicle_waiting_for_observation_ = false;
+  bool blend_vehicle_coast(RuntimeFrameResult& result, std::optional<BBox> candidate,
+                           FrameSize size, VehicleCoastBlend& state);
   bool frame_open_ = false;
   std::optional<std::uint64_t> staged_template_slot_id_;
   std::optional<TemplateSlotRevocation> pending_template_slot_revocation_;
@@ -243,6 +352,7 @@ class LongTermRuntime {
     std::uint64_t frame_id = 0;
     BBox recent_bbox{};
     std::optional<VisualSearchHint> edge_support = std::nullopt;
+    std::int64_t timestamp_ms = 0;
   };
   std::deque<GuardObservation> guard_observations_;
   DetectorTrackIdentity detector_identity_;
@@ -312,6 +422,16 @@ class LongTermRuntime {
   std::size_t unknown_history_count_ = 0;
   std::size_t unknown_history_next_ = 0;
   std::int64_t unknown_history_ms_ = 0;
+  VehiclePatch vehicle_patch_;
+  PaintedExtent painted_extent_;
+  VehicleEntry vehicle_entry_;
+  std::optional<NeutralMotionGuide> neutral_guide_;
+  VehicleEntryBlend vehicle_entry_blend_;
+  VehicleWidthSupport vehicle_width_;
+  VehicleColorHistory vehicle_colors_;
+  VehicleContrast vehicle_contrast_;
+  VehicleEnd vehicle_end_;
+  std::optional<VehicleEnd> recovery_end_rollback_;
   bool guard_protection_active_ = false;
   int guarded_visual_misses_ = 0;
   TrackingPhase previous_output_phase_ = TrackingPhase::kInvalid;

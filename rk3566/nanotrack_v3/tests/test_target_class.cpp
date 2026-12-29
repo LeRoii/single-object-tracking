@@ -193,6 +193,19 @@ void construction_and_invalid_roi() {
 }
 }  // namespace
 int main() {
+  {
+    using namespace nanotrack;
+    TargetClassMatchConfig cfg;
+    cfg.detector_profile.vocabulary = DetectorVocabulary::kRoad3;
+    cfg.detector_profile.initialization[1] = .70F;
+    const BBox b{20, 20, 40, 80};
+    unknown(match(b, {{b, .70F, 1}}, cfg), TargetClassReason::kNoMatch,
+            "rider at strict confidence floor");
+    established(match(b, {{b, .71F, 1}}, cfg), 1, 0, "confirmed rider");
+    established(match(b, {{b, .65F, 0}}, cfg), 0, 0, "independent pedestrian floor");
+    cfg.detector_profile.vocabulary = DetectorVocabulary::kLegacy;
+    established(match(b, {{b, .65F, 1}}, cfg), 1, 0, "legacy threshold preserved");
+  }
   full_object_and_arbitrary_local_roi(); no_match_and_same_class_duplicates();
   cross_class_winner_and_ambiguity(); clipped_boxes_and_invalid_candidates();
   three_class_epsilon_chain_preserves_strongest_competitor();

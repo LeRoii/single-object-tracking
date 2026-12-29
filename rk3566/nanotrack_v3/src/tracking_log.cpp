@@ -140,6 +140,10 @@ void append_json_initialization(std::ostream& stream,
   append_json_bbox(stream, result.original_roi);
   stream << ", \"tracker_seed_bbox\": ";
   append_json_bbox(stream, result.tracker_seed_bbox);
+  if (result.local_template_bbox) {
+    stream << ", \"local_template_bbox\": ";
+    append_json_bbox(stream, *result.local_template_bbox);
+  }
   stream << ", \"detector_aligned_seed\": "
          << (result.detector_aligned_seed ? "true" : "false")
          << ", \"tracker_seed_reason\": \"" << json_escape(result.tracker_seed_reason) << "\"";
@@ -167,6 +171,7 @@ void append_json_initialization(std::ostream& stream,
   } else {
     stream << "null";
   }
+  if (result.target_class.class_only_match) stream << ", \"class_only_match\": true";
   stream << ", \"selected_candidate\": ";
   if (result.target_class.selected_candidate) {
     append_json_candidate(stream, *result.target_class.selected_candidate);
@@ -860,13 +865,14 @@ TrackingLogRow make_initial_log_row(std::uint64_t frame_id,
   row.detector_target_mode = detector_target_mode;
   row.target_class = target_class;
   row.display_class_id = target_class.target_class_id;
-  row.display_box_source = target_class.selected_candidate
+  row.display_box_source = target_class.use_initial_envelope()
       ? DisplayBoxSource::kDetectorInitialized
       : DisplayBoxSource::kTrackerPropagated;
   row.detector_worker_status = !detector_configured
                                    ? "disabled"
                                    : (detector_ready ? "ready" : "busy");
   row.note = "INITIALIZED";
+  if (target_class.class_only_match) row.note += ";CLASS_ONLY_MATCH";
   // The production CSV has no companion JSON. Retain bounded evidence for
   // the class assigned to the click, without serializing every detection.
   if (target_class.selected_candidate) {
@@ -910,6 +916,8 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
   row.unknown_grace_peak_clean_frames = output.unknown_grace_peak_clean_frames;
   row.unknown_grace_exit_reason = output.unknown_grace_exit_reason;
   row.rect0_source = output.accepted ? "ACCEPTED_OBSERVATION" :
+      std::string_view(output.state_change_reason) == "VEHICLE_AWAITING_OBSERVATION" ?
+          "UNCONFIRMED_TRACKING" :
       output.observation_present ? "RECENT_OBSERVATION" : "MOTION_PREDICTION";
   row.control_source = output.control_source;
   row.accepted_observation_path = output.accepted_observation_path;
@@ -1401,6 +1409,14 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
         std::to_string(result.plan.recovery_probation_detector_source_frame_id.value_or(0)) +
         ";hits=" + std::to_string(output.recovery_probation_detector_hits) + ")";
   }
+  if (output.recovery_patch_fitted) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PATCH_FITTED";
+  }
+  if (output.recovery_passage_fitted) {
+    if (!row.note.empty()) row.note += ";";
+    row.note += "RECOVERY_PASSAGE_FITTED";
+  }
   if (output.recovery_supported_center_fused) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_SUPPORTED_CENTER_FUSED";
@@ -1417,6 +1433,44 @@ TrackingLogRow make_tracking_log_row(const RuntimeFrameResult& result,
     if (!row.note.empty()) row.note += ";";
     row.note += "UNKNOWN_APPEARANCE_MISMATCH";
   }
+  if (result.transverse_crop) row.note += ";VEHICLE_TRANSVERSE_CROP";
+  if (result.plan.vehicle_lane_risk) row.note += ";VEHICLE_LANE_RISK";
+  if (result.vehicle_receding_crop) row.note += ";VEHICLE_RECEDING_CROP";
+  if (result.vehicle_focused_crop) row.note += ";VEHICLE_FOCUSED_CROP";
+  if (result.plan.vehicle_patch_hidden) row.note += ";VEHICLE_PATCH_HIDDEN";
+  if (result.plan.vehicle_patch_fit) row.note += ";VEHICLE_PATCH_MATCH";
+  if (result.rapid_patch_applied && result.patch_crop) {
+    const auto& b = *result.patch_crop;
+    row.note += ";VEHICLE_LANE_CROP(" + number(b.x) + "," + number(b.y) + "," +
+                number(b.width) + "," + number(b.height) + "," + number(result.patch_score) + ")";
+  }
+  if (result.painted_extent_fitted) row.note += ";VEHICLE_PAINTED_EXTENT";
+  if (result.vehicle_entry_eased) row.note += ";VEHICLE_FAST_ENTRY_BLEND";
+  if (result.neutral_crop) {
+    const auto& crop = *result.neutral_crop;
+    row.note += ";NEUTRAL_CROP(bbox=" + number(crop.x) + "," + number(crop.y) + "," +
+        number(crop.width) + "," + number(crop.height) + ")";
+  }
+  if (result.contrast_focus) row.note += ";VEHICLE_CONTRAST_FOCUS";
+  if (result.contrast_excluded)
+    row.note += ";VEHICLE_CONTRAST_EXCLUDED=" + std::to_string(result.contrast_excluded);
+  if (result.contrast_crop || result.end_tracking) {
+    const auto& crop = result.contrast_crop ? result.contrast_crop : result.end_crop;
+    if (!row.note.empty()) row.note += ";";
+    row.note += result.contrast_crop ? "VEHICLE_CONTRAST_CROP" : "VEHICLE_END";
+    if (crop)
+      row.note += "(bbox=" + number(crop->x) + "," + number(crop->y) + "," +
+          number(crop->width) + "," + number(crop->height) + ")";
+    else
+      row.note += "_MISSING";
+  }
+  if (result.plan.vehicle_return_crop) {
+    if (!row.note.empty()) row.note += ";";
+    const auto& crop = *result.plan.vehicle_return_crop;
+    row.note += "VEHICLE_RETURN_CROP(bbox=" + number(crop.x) + "," + number(crop.y) + "," +
+        number(crop.width) + "," + number(crop.height) + ")";
+  }
+  if (output.vehicle_return_aligned) row.note += ";VEHICLE_RETURN_ALIGNED";
   if (result.plan.recovery_paired_tracker_probe) {
     if (!row.note.empty()) row.note += ";";
     row.note += "RECOVERY_PAIRED_TRACKER_PROBE";

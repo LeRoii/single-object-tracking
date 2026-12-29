@@ -1,9 +1,11 @@
 #pragma once
 
 #include "long_term_types.hpp"
+#include "detector_profile.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace nanotrack {
@@ -133,6 +135,51 @@ struct ControllerConfig {
   // Experimental identity evidence uses a bounded independent refresh cadence.
   bool detector_identity_enabled = false;
   bool detector_aligned_initialization_enabled = false;
+  // Optional Road3 vehicle calibration. Keep other vocabularies and the
+  // detector envelope used for display and click arbitration unchanged.
+  float road3_vehicle_size_scale = 1.0F;
+  // Mutually exclusive alternative applied only at the output boundary.
+  float road3_vehicle_output_scale = 1.0F;
+  bool road3_vehicle_symmetric_size = false;
+  bool road3_vehicle_occlusion_guard = false;
+  bool road3_vehicle_motion_takeover = false;
+  bool road3_vehicle_high_score_guard = false;
+  bool road3_vehicle_weak_template_guard = false;
+  bool road3_vehicle_coast_continuity = false;
+  bool road3_vehicle_weak_recovery_refine = false;
+  bool road3_vehicle_fragment_entry_guard = false;
+  bool road3_vehicle_recovery_extent_guard = false;
+  bool road3_vehicle_coast_blend = false;
+  bool road3_vehicle_border_strip_guard = false;
+  bool road3_vehicle_shrink_continuity = false;
+  bool road3_vehicle_scale_transition = false;
+  bool road3_vehicle_tight_output = false;
+  bool road3_vehicle_resume_fit = false;
+  bool road3_vehicle_follow = false;
+  bool road3_vehicle_passage = false;
+  bool road3_vehicle_passage_fit = false;
+  bool road3_vehicle_stationary_guard = false;
+  bool road3_vehicle_extent_motion = false;
+  bool road3_vehicle_rect_seed = false;
+  bool road3_vehicle_long_body = false;
+  bool road3_vehicle_return_probe = false;
+  bool road3_vehicle_crossing_guard = false;
+  bool road3_vehicle_contrast = false;
+  bool road3_vehicle_occlusion_trend = false;
+  bool road3_vehicle_contrast_probe = false;
+  bool road3_vehicle_end_calibration = false;
+  bool road3_vehicle_entry_guard = false;
+  bool road3_vehicle_long_return = false;
+  bool road3_vehicle_neutral_guide = false;
+  bool road3_vehicle_exit_guard = false;
+  bool road3_vehicle_body_seed = false;
+  bool road3_vehicle_neutral_filter = false;
+  bool road3_vehicle_lane_guard = false;
+  bool road3_vehicle_contraction_guard = false;
+  bool road3_vehicle_overlap_guard = false;
+  bool road3_vehicle_patch_guard = false;
+  bool road3_vehicle_exit_margin = false;
+  bool road3_distinct_end_tracking = false;
   bool tracking_instance_guide_enabled = false;
   bool tracking_instance_guide_prefetch_enabled = false;
   std::int64_t tracking_instance_guide_max_age_ms = 300;
@@ -210,6 +257,24 @@ struct ControllerConfig {
   float motion_max_acceleration_diagonals_per_s2 = 1000.0F;
   float motion_scale_rate_limit_per_s = 100.0F;
   std::int64_t search_probe_interval_ms = 100;
+  // Populated only by the verified engine, never by a generic tracking config.
+  DetectorVocabulary detector_vocabulary = DetectorVocabulary::kLegacy;
+  DetectorProfile detector_profile{};
+
+  bool staged_vehicle(std::optional<int> id) const {
+    return id == 2 && detector_target_mode == DetectorTargetMode::kFullObject &&
+           detector_profile.tiered_recovery();
+  }
+
+  bool passage_profile_enabled() const {
+    return road3_vehicle_passage && road3_vehicle_occlusion_guard && motion_search_enabled &&
+        recovery_requires_detector_support && detector_target_mode == DetectorTargetMode::kFullObject &&
+        detector_profile.tiered_recovery();
+  }
+
+  bool vehicle_passage_enabled(std::optional<int> id) const {
+    return id == 2 && passage_profile_enabled();
+  }
 };
 
 ControllerConfig default_controller_config(const std::string& sensor);

@@ -6,8 +6,10 @@
 #include "motion_estimator.hpp"
 #include "occlusion_evidence.hpp"
 #include "response_baseline.hpp"
+#include "vehicle_passage.hpp"
 #include "recovery_candidates.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -42,6 +44,21 @@ struct SearchPlan {
   std::optional<float> detector_candidate_center_ratio;
   std::size_t detector_same_class_candidates = 0;
   bool detector_same_class_ambiguous = false;
+  bool vehicle_trial_veto = false;
+  // Hints from the current image. Never an observation or detector hit.
+  bool vehicle_history_interrupted = false;
+  bool vehicle_camera_input = false;
+  bool unclassified_long_roi = false;
+  bool vehicle_wide_context = false;
+  bool vehicle_appearance_mismatch = false;
+  bool vehicle_stationary_hidden = false;
+  bool vehicle_patch_hidden = false;
+  bool vehicle_hidden() const { return vehicle_stationary_hidden || vehicle_patch_hidden; }
+  bool vehicle_patch_fit = false;
+  bool vehicle_lane_risk = false;
+  std::optional<BBox> vehicle_patch;
+  std::optional<MotionSnapshot> vehicle_entry;
+  std::optional<BBox> vehicle_return_crop;
   bool detector_candidate_locked = false;
   std::size_t detector_probe_index = 0;
   bool request_detector = false;
@@ -57,6 +74,9 @@ struct SearchPlan {
   // A unique matching detector sequence supports target presence only. It
   // cannot directly accept the tracker box or alter the tracker crop.
   bool suspected_detector_presence = false;
+  // Two unique hits with a fresh, strong match to the *decoded* vehicle.
+  // Only permits continued local probing, never acceptance or learning.
+  bool vehicle_shrink_supported = false;
   // One fresh unique match allows a short wait for the independent second hit.
   bool suspected_detector_pending = false;
   // A unique fresh detector batch agrees with the already accepted staged
@@ -131,6 +151,9 @@ struct TemplateTransitionRequest {
   BBox bbox{};
   bool recovery = false;
   std::uint64_t template_slot_id = 0;
+  // Discard the staged slot, but retain a separately verified Recent track
+  // only after the tracker acknowledges the exact discard transaction.
+  bool retain_recent = false;
 };
 
 const char* to_string(TemplateTransitionResult result);
@@ -159,6 +182,8 @@ struct ControllerOutput {
   bool recovery_shape_window_reset = false;
   std::size_t recovery_focus_retained_hits = 0;
   bool recovery_alias_restarted = false;
+  bool vehicle_return_aligned = false;
+  bool vehicle_fast_entry = false;
   std::optional<BBox> recovery_support_reference;
   std::optional<std::uint64_t> recovery_support_frame;
   bool motion_update_valid = false;
@@ -301,6 +326,9 @@ struct ControllerOutput {
   std::size_t recovery_confirmation_hits = 0;
   bool recovery_detector_center_fused = false;
   bool recovery_supported_center_fused = false;
+  bool weak_recovery_trail_trimmed = false;
+  bool recovery_passage_fitted = false;
+  bool recovery_patch_fitted = false;
   bool recovery_conflict = false;
   std::vector<DetectorCandidateDiagnostic> detector_candidate_diagnostics;
   TargetClassState target_class{};
@@ -434,12 +462,13 @@ class LongTermController {
   void clear_suspicion() noexcept;
   void promote_shadow_prediction() noexcept;
   void restore_prediction_checkpoint() noexcept;
-  void complete_frame(const SearchPlan& plan, ControllerOutput& output);
+  void complete_frame(const SearchPlan& plan, ControllerOutput& output, bool retain_recent = false);
   BBox constrain_tentative_control(const BBox& observation,
                                   std::int64_t timestamp_ms) const;
   float trusted_elapsed_seconds(std::int64_t timestamp_ms) const;
   bool trusted_control_live(std::int64_t timestamp_ms) const;
   bool search_control_live(std::int64_t timestamp_ms) const;
+  bool can_publish_prediction(const SearchPlan&, bool confident) const;
   BBox bound_recent_scale(const BBox& bbox, std::int64_t timestamp_ms) const;
   bool add_confirmation(std::uint64_t frame_id, const BBox& bbox);
   bool uses_unified_recovery() const noexcept;
@@ -525,6 +554,38 @@ class LongTermController {
     int peak_clean_frames = 0;
   };
 
+  struct VehicleExtentHistory {
+    std::array<BBox, 3> previous{};
+    std::size_t count = 0;
+    int pending_border_strip = 0;  // -1 top, +1 bottom, 0 no evidence
+    unsigned border_grace_frames = 0;
+    bool last_peak_drop = false;
+    bool deferred_search = false;
+  };
+  bool vehicle_fragment(const SearchPlan& plan, const TrackerObservation& recent,
+                        const ResponseReference& reference);
+  VehicleExtentHistory vehicle_extent_{};
+  std::optional<MotionSnapshot> vehicle_passage(
+      const SearchPlan& plan, const TrackerObservation& recent,
+      const ControllerOutput& output, bool& rear_motion, bool& transverse,
+      bool& entry);
+  bool trusted_box_at_boundary() const;
+  bool can_discard_passage_trial(const SearchPlan& plan, const EvaluatedObservation& recent,
+                                 const EvaluatedObservation& staged, const ControllerOutput& output) const;
+  bool can_probe_vehicle_return(const SearchPlan& plan, bool contrast = false) const;
+  std::optional<RecoveryCandidateKey> vehicle_return_key(
+      const SearchPlan& plan, const EvaluatedObservation& recent, const EvaluatedObservation& safe,
+      const ControllerOutput& output) const;
+  bool following_passage(const SearchPlan& plan, std::int64_t max_age_ms) const;
+  VehicleMotionHistory vehicle_history_{};
+  VehicleLateralExit vehicle_exit_{};
+  VehicleBoundaryWindow vehicle_boundary_{};
+  std::optional<std::int64_t> vehicle_passage_start_;
+  bool vehicle_rear_motion_ = false;
+  bool vehicle_transverse_ = false;
+  std::optional<MotionSnapshot> vehicle_clean_trend_;
+  std::int64_t vehicle_trend_ms_ = 0;
+
   struct PredictionCheckpoint {
     MotionEstimator motion;
     std::optional<MotionEstimator> shadow_motion;
@@ -547,6 +608,9 @@ class LongTermController {
     int motion_risk_streak;
     std::optional<std::int64_t> motion_response_drop_since_ms;
     TrackingMode mode;
+    VehicleExtentHistory vehicle_extent;
+    VehicleLateralExit vehicle_exit;
+    VehicleBoundaryWindow vehicle_boundary;
   };
 
   // Trusted state retained across a recovery template trial. Frame IDs,
@@ -574,6 +638,8 @@ class LongTermController {
     std::size_t coast_age;
     std::size_t suspicion_frames;
     std::optional<ScaleReference> frozen_scale;
+    std::int64_t stage_ms;
+    float stage_x;
   };
   PredictionCheckpoint capture_prediction_checkpoint() const;
   void restore_recovery_state() noexcept;
@@ -584,6 +650,8 @@ class LongTermController {
   struct RecoveryAcceptance {
     explicit RecoveryAcceptance(const ControllerConfig& config)
         : motion(config), occlusion_evidence(config) {}
+    bool weak_vehicle = false;
+    int trim_direction = 0;
     BBox bbox{};
     BBox display_bbox{};
     MotionEstimator motion;
@@ -673,6 +741,11 @@ class LongTermController {
   std::shared_ptr<RecoveryAcceptance> pending_recovery_acceptance_;
   bool recent_probation_ = false;
   bool recovery_probation_ = false;
+  bool weak_vehicle_probation_ = false;
+  int weak_vehicle_split_frames_ = 0;
+  int trial_trim_direction_ = 0;
+  int trial_consistent_frames_ = 0;
+  int trial_offset_axis_ = 0;
   bool rollback_pending_ = false;
   bool resume_search_after_rollback_ = false;
   std::optional<BBox> rollback_recent_crop_;
